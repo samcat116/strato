@@ -111,7 +111,7 @@ actor VMCommandExecutionService {
     }
 
     private struct CompletedTransition: Sendable {
-        let context: VMGuestExecutionAuditContext
+        let context: GuestExecutionAuditContext
         let correctsTimeout: Bool
         let timestamp: Date
     }
@@ -129,12 +129,12 @@ actor VMCommandExecutionService {
     private struct TimedOutTransition: Sendable {
         let id: UUID
         let agentKey: String
-        let context: VMGuestExecutionAuditContext
+        let context: GuestExecutionAuditContext
         let timestamp: Date
     }
 
     private struct FailedTransition: Sendable {
-        let context: VMGuestExecutionAuditContext
+        let context: GuestExecutionAuditContext
         let correctsTimeout: Bool
         let timestamp: Date
     }
@@ -570,7 +570,7 @@ actor VMCommandExecutionService {
                 }
             }
             for transition in transitions {
-                let record = VMGuestExecutionAudit.makeCommandCompletedRecord(
+                let record = GuestExecutionAudit.makeCommandCompletedRecord(
                     transition.context,
                     outcome: .timedOut,
                     reason: Self.timeoutReason,
@@ -652,7 +652,7 @@ actor VMCommandExecutionService {
                         timestamp: claim.completedAt))
             }
             if let transition = persistence.transition {
-                let record = VMGuestExecutionAudit.makeCommandCompletedRecord(
+                let record = GuestExecutionAudit.makeCommandCompletedRecord(
                     transition.context,
                     outcome: .exited,
                     exitCode: exitCode,
@@ -871,7 +871,7 @@ actor VMCommandExecutionService {
                         timestamp: claim.completedAt))
             }
             if let transition = persistence.transition {
-                let record = VMGuestExecutionAudit.makeCommandCompletedRecord(
+                let record = GuestExecutionAudit.makeCommandCompletedRecord(
                     transition.context,
                     outcome: .failed,
                     reason: reason,
@@ -1020,7 +1020,7 @@ actor VMCommandExecutionService {
                 timestamp: claim.completedAt)
         }
         guard let transition else { return }
-        let record = VMGuestExecutionAudit.makeCommandCompletedRecord(
+        let record = GuestExecutionAudit.makeCommandCompletedRecord(
             transition.context,
             outcome: .failed,
             reason: reason,
@@ -1039,15 +1039,15 @@ actor VMCommandExecutionService {
 
     private static func auditContext(
         id: UUID, on db: any Database
-    ) async throws -> VMGuestExecutionAuditContext {
+    ) async throws -> GuestExecutionAuditContext {
         guard let execution = try await VMCommandExecution.find(id, on: db) else {
             throw Abort(.internalServerError, reason: "VM command execution is missing")
         }
         guard let payload = try await VMCommandPayload.find(id, on: db) else {
             throw Abort(.internalServerError, reason: "VM command payload is missing")
         }
-        return VMGuestExecutionAuditContext(
-            vmID: execution.vmID,
+        return GuestExecutionAuditContext(
+            resourceID: execution.vmID,
             organizationID: execution.organizationID,
             userID: execution.actorID,
             username: execution.actorUsername,

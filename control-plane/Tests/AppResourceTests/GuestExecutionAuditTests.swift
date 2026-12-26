@@ -7,7 +7,7 @@ import AppTestSupport
 @testable import App
 
 @Suite("VM guest execution audit", .serialized, .postgresFixture)
-struct VMGuestExecutionAuditTests {
+struct GuestExecutionAuditTests {
     private func events(
         _ type: AuditEventType,
         on database: any Database
@@ -25,8 +25,8 @@ struct VMGuestExecutionAuditTests {
             let organizationID = UUID()
             let userID = UUID()
             let apiKeyID = UUID()
-            let context = VMGuestExecutionAuditContext(
-                vmID: vmID,
+            let context = GuestExecutionAuditContext(
+                resourceID: vmID,
                 organizationID: organizationID,
                 userID: userID,
                 username: "audit-user",
@@ -37,14 +37,14 @@ struct VMGuestExecutionAuditTests {
                 argv: ["/usr/bin/printf", "%s", "hello world"])
 
             await app.audit.recordFailOpen(
-                VMGuestExecutionAudit.makeCommandRequestedRecord(context))
+                GuestExecutionAudit.makeCommandRequestedRecord(context))
             await app.audit.recordFailOpen(
-                VMGuestExecutionAudit.makeCommandCompletedRecord(
+                GuestExecutionAudit.makeCommandCompletedRecord(
                     context,
                     outcome: .timedOut,
                     reason: "  command\nexecution\ttimed out  "))
             await app.audit.recordFailOpen(
-                VMGuestExecutionAudit.makeCommandCompletedRecord(
+                GuestExecutionAudit.makeCommandCompletedRecord(
                     context,
                     outcome: .exited,
                     exitCode: 7,
@@ -95,18 +95,18 @@ struct VMGuestExecutionAuditTests {
     func execFactsRetainArgvAndBoundReasons() async throws {
         try await withTestApp { app in
             let argv = ["/bin/sh", "-c", String(repeating: "x", count: 70_000)]
-            let context = VMGuestExecutionAuditContext(
-                vmID: UUID(),
+            let context = GuestExecutionAuditContext(
+                resourceID: UUID(),
                 correlationID: UUID().uuidString,
                 argv: argv)
             let longReason = Array(repeating: "guest disconnected", count: 200).joined(separator: "\n")
 
             await app.audit.recordFailOpen(
-                VMGuestExecutionAudit.makeExecRequestedRecord(context))
+                GuestExecutionAudit.makeExecRequestedRecord(context))
             await app.audit.recordFailOpen(
-                VMGuestExecutionAudit.makeExecStartedRecord(context))
+                GuestExecutionAudit.makeExecStartedRecord(context))
             await app.audit.recordFailOpen(
-                VMGuestExecutionAudit.makeExecEndedRecord(
+                GuestExecutionAudit.makeExecEndedRecord(
                     context,
                     outcome: .disconnected,
                     reason: longReason))
@@ -124,19 +124,19 @@ struct VMGuestExecutionAuditTests {
             let ended = try #require(try await self.events(.vmExecEnded, on: app.db).first)
             #expect(ended.metadata?["outcome"] == "disconnected")
             #expect(ended.metadata?["phase"] == "ended")
-            #expect(ended.metadata?["reason"]?.count == VMGuestExecutionAudit.maxReasonCharacters)
+            #expect(ended.metadata?["reason"]?.count == GuestExecutionAudit.maxReasonCharacters)
             #expect(ended.metadata?["reason"]?.contains("\n") == false)
 
             let combiningReason = "e" + String(repeating: "\u{0301}", count: 10_000)
             #expect(combiningReason.count == 1)
-            let combiningRecord = VMGuestExecutionAudit.makeExecEndedRecord(
+            let combiningRecord = GuestExecutionAudit.makeExecEndedRecord(
                 context,
                 outcome: .refused,
                 reason: combiningReason)
             let boundedCombiningReason = try #require(combiningRecord.metadata?["reason"])
             #expect(
                 Validate.length(boundedCombiningReason)
-                    == VMGuestExecutionAudit.maxReasonCharacters)
+                    == GuestExecutionAudit.maxReasonCharacters)
         }
     }
 
@@ -169,14 +169,14 @@ struct VMGuestExecutionAuditTests {
                 cache: request.iamCache,
                 on: app.db)
             let correlationID = UUID().uuidString
-            let context = VMGuestExecutionAudit.makeContext(
-                vmID: vmID,
+            let context = GuestExecutionAudit.makeContext(
+                resourceID: vmID,
                 projectID: try project.requireID(),
                 correlationID: correlationID,
                 argv: ["/usr/bin/id"],
                 on: request)
 
-            #expect(context.vmID == vmID)
+            #expect(context.resourceID == vmID)
             #expect(context.organizationID == organization.id)
             #expect(context.userID == user.id)
             #expect(context.username == "context-user")
@@ -184,6 +184,19 @@ struct VMGuestExecutionAuditTests {
             #expect(context.adminBypass == false)
             #expect(context.correlationID == correlationID)
             #expect(context.argv == ["/usr/bin/id"])
+
+            // An attach is a request of its own, here without the API key and
+            // allowed by the platform administrator policy.
+            let attach = Request(
+                application: app, method: .GET, url: URI(path: "/api/vms/context/exec/attach"),
+                on: app.eventLoopGroup.next())
+            attach.iamAuthState.adminPolicyUsed.withLockedValue { $0 = true }
+            let attached = context.attached(by: attach)
+            #expect(attached.apiKeyID == nil)
+            #expect(attached.adminBypass)
+            #expect(attached.userID == user.id)
+            #expect(attached.correlationID == correlationID)
+            #expect(!attached.attached(by: request).adminBypass)
         }
     }
 

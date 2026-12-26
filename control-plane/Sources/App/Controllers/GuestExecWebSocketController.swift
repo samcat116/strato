@@ -234,6 +234,7 @@ struct GuestExecWebSocketController: RouteCollection {
                     resourceId: resourceId.uuidString,
                     userId: userId,
                     websocket: ws,
+                    request: req,
                     reservedLease: reserved
                 )
                 // The session owns the slot now; it releases it on teardown.

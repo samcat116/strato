@@ -449,7 +449,7 @@ struct SandboxController: RouteCollection {
     /// Any control-plane replica can serve the mint and the attach (STR-316).
     func exec(req: Request) async throws -> Response {
         let session: GuestExecSessionManager.PendingExecSession
-        switch try await admitExec(try req.content.decode(GuestExecRequest.self), on: req) {
+        switch try await admitExec(try req.content.decode(GuestExecRequest.self), route: "exec", on: req) {
         case .waking(let response): return response
         case .admitted(let admitted): session = admitted
         }
@@ -475,7 +475,7 @@ struct SandboxController: RouteCollection {
         let run = try req.content.decode(GuestExecRunRequest.self)
         try run.validate()
         let session: GuestExecSessionManager.PendingExecSession
-        switch try await admitExec(run.session, on: req) {
+        switch try await admitExec(run.session, route: "exec/run", on: req) {
         case .waking(let response): return response
         case .admitted(let admitted): session = admitted
         }
@@ -512,7 +512,9 @@ struct SandboxController: RouteCollection {
 
     /// Check that the caller may run this command in this sandbox now, and
     /// reserve the sandbox's activity for it. Every way to exec goes through here.
-    private func admitExec(_ execRequest: GuestExecRequest, on req: Request) async throws -> ExecAdmission {
+    private func admitExec(
+        _ execRequest: GuestExecRequest, route: String, on req: Request
+    ) async throws -> ExecAdmission {
         let user = try req.requireActingUser("Mutating a sandbox")
         try execRequest.validate()
 
@@ -561,6 +563,10 @@ struct SandboxController: RouteCollection {
         let sessionID = UUID()
         let admittedAt = try await SandboxActivityService.admitPending(
             id: sandboxID, sessionID: sessionID, agentID: agentId, agentKey: agent.identity.key, on: req.db)
+        let auditContext = GuestExecutionAudit.makeContext(
+            resource: .sandbox, resourceID: sandboxID, projectID: sandbox.$project.id,
+            correlationID: sessionID.uuidString, argv: execRequest.command, on: req)
+        await req.audit.recordFailOpen(GuestExecutionAudit.makeExecRequestedRecord(auditContext, route: route))
         return .admitted(
             req.guestExecSessionManager.createPendingSession(
                 sessionId: sessionID.uuidString,
@@ -575,6 +581,7 @@ struct SandboxController: RouteCollection {
                 rows: execRequest.rows,
                 cols: execRequest.cols,
                 outputMode: execRequest.outputMode ?? .raw,
+                auditContext: auditContext,
                 now: admittedAt
             ))
     }

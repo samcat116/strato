@@ -46,12 +46,16 @@ Event types:
 | `vm.exec.requested` | An interactive VM exec session was accepted and minted. |
 | `vm.exec.started` | The owning agent confirmed that the guest process started. |
 | `vm.exec.ended` | An interactive session exited, was refused, timed out, disconnected, or was terminated by its operator. |
+| `sandbox.exec.requested` / `sandbox.exec.started` / `sandbox.exec.ended` | The same three facts for a command in a sandbox, whether a client attached to it or `exec/run` ran it to its end. |
 | `ssf.*` | Actions taken by the [Shared Signals](/deployment/shared-signals) receiver: `ssf.event_received`, `ssf.sessions_revoked`, `ssf.api_keys_deactivated`, `ssf.user_disabled`, `ssf.user_enabled`, `ssf.stream_verified`, `ssf.stream_updated`, `ssf.event_ignored`, `ssf.event_error`, `ssf.subject_unmatched`. Security-relevant by construction — an IdP told Strato to revoke sessions or disable a user, and the trail shows what was done about it. |
 
 ### Guest execution metadata
 
-Guest execution events use `resourceType=vms` and the VM's canonical UUID as
-`resourceID`. Their metadata is deliberately small and fixed:
+Guest execution events use `resourceType=vms` or `sandboxes` and the guest's
+canonical UUID as `resourceID`. They name the user and, when one was used, the
+API key, so a coding agent with its own key can be told from the person who owns
+it. `*.exec.requested` names the key that asked for the session, and the later
+two events the key that attached to it. Their metadata is deliberately small and fixed:
 
 - `argv` is the command encoded as a JSON array, preserving argument
   boundaries;
@@ -154,8 +158,8 @@ returns — a caller that reads `/api/audit-events` immediately after a mutation
 may not see the row yet. For compliance regimes that require an ordinary audit
 event committed before the client is told the mutation succeeded, set
 `AUDIT_SYNCHRONOUS=true` and accept the per-mutation latency. The generic
-`api.request` facts for VM guest-execution routes and the `vm.command.*` and
-`vm.exec.*` domain facts are the deliberate exception: STR-84 requires those
+`api.request` facts for VM guest-execution routes and the `vm.command.*`,
+`vm.exec.*` and `sandbox.exec.*` domain facts are the deliberate exception: STR-84 requires those
 producers to remain independent of audit availability, so they always use the
 bounded background queue.
 

@@ -9696,12 +9696,27 @@ paths:
       - $ref: "#/components/parameters/LogEndQuery"
     get:
       operationId: listSandboxLogs
-      summary: Query a sandbox's workload logs
+      summary: Query a sandbox's logs
       description: >-
-        Sandbox workload stdout/stderr shipped by the agent and stored in Loki.
-        Returns an empty array when the deployment has no Loki endpoint
+        By default the sandbox workload's stdout/stderr. With `source=exec`, what
+        commands run in the sandbox read and printed, which also requires
+        sandbox:exec. Commands with a terminal are not recorded. Logs are stored
+        in Loki. Returns an empty array when the deployment has no Loki endpoint
         configured.
       tags: [Logs]
+      parameters:
+        - name: source
+          in: query
+          schema:
+            type: string
+            enum: [workload, exec]
+            default: workload
+        - name: sessionId
+          in: query
+          description: Only this exec session. Requires `source=exec`.
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: The matching log entries, newest first unless `direction=forward`.
@@ -10549,7 +10564,9 @@ components:
       name: start
       in: query
       required: false
-      description: Start of the time range, as a Unix timestamp in seconds.
+      description: >-
+        Start of the time range, as a Unix timestamp in seconds. It can have a
+        fraction. An entry's `unixTime` starts the range with that entry.
       schema:
         type: number
         format: double
@@ -10557,7 +10574,10 @@ components:
       name: end
       in: query
       required: false
-      description: End of the time range, as a Unix timestamp in seconds.
+      description: >-
+        End of the time range, as a Unix timestamp in seconds. It can have a
+        fraction. An entry's `unixTime` ends the range with that entry, and a
+        whole number includes that second.
       schema:
         type: number
         format: double
@@ -21363,6 +21383,15 @@ components:
         timestamp:
           type: string
           format: date-time
+          description: In whole seconds.
+        unixTime:
+          type: number
+          format: double
+          description: >-
+            The same time in seconds with its fraction. Use it as `start` or
+            `end` to read on from this entry. The answer repeats this entry and
+            any others written at almost the same moment, so skip entries
+            that are equal to one you already have.
         message:
           type: string
         labels:

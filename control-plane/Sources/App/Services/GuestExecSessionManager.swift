@@ -65,10 +65,9 @@ final class GuestExecSessionManager: @unchecked Sendable {
         let rows: Int?
         let cols: Int?
         let outputMode: GuestExecOutputMode
-        /// Immutable VM-only attribution retained until every asynchronous
-        /// lifecycle fact has been emitted. Sandbox exec deliberately leaves
-        /// this nil and never produces `vm.exec.*` audit events.
-        let auditContext: VMGuestExecutionAuditContext?
+        /// Immutable attribution retained until every asynchronous lifecycle
+        /// fact has been emitted.
+        let auditContext: GuestExecutionAuditContext?
         let createdAt: Date
         let expiresAt: Date
         /// Whether the coordination store holds this session too, so that any
@@ -79,7 +78,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         init(
             sessionId: String, resourceKind: GuestResourceKind, resourceId: String, agentKey: String, userId: String,
             command: [String], env: [String: String]?, workingDir: String?, tty: Bool, rows: Int?, cols: Int?,
-            outputMode: GuestExecOutputMode, auditContext: VMGuestExecutionAuditContext?, createdAt: Date,
+            outputMode: GuestExecOutputMode, auditContext: GuestExecutionAuditContext?, createdAt: Date,
             expiresAt: Date
         ) {
             self.sessionId = sessionId
@@ -107,14 +106,21 @@ final class GuestExecSessionManager: @unchecked Sendable {
         let agentKey: String
         let userId: String
         let outputMode: GuestExecOutputMode
-        let auditContext: VMGuestExecutionAuditContext?
+        let auditContext: GuestExecutionAuditContext?
         var agentConfirmedStarted: Bool
         var agentConfirmedStartedAt: Date?
         let attachedAt: Date
         var lastActivityAt: Date
+        /// Set when what the command reads and prints is recorded.
+        let recording: SandboxExecRecording?
         /// Set once the control plane told the agent to stop the command and
         /// waits to hear that it did.
-        var stopReason: String?
+        var stop: Stop?
+    }
+
+    struct Stop: Sendable {
+        let outcome: GuestExecutionAudit.ExecEndOutcome
+        let reason: String
     }
 
     init(app: Application) {
@@ -138,7 +144,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         rows: Int?,
         cols: Int?,
         outputMode: GuestExecOutputMode = .raw,
-        auditContext: VMGuestExecutionAuditContext? = nil,
+        auditContext: GuestExecutionAuditContext? = nil,
         now: Date = Date()
     ) -> PendingExecSession {
         let session = PendingExecSession(
@@ -265,7 +271,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// `sendExecStart(for:)`.
     ///
     /// `capture` takes the place of a browser for `run`. Unit tests pass neither
-    /// to exercise the lifecycle without a live socket.
+    /// to exercise the lifecycle without a live socket. `request` is the one that
+    /// attaches; without it the minting request keeps the attribution.
     func attachSession(
         sessionId: String,
         resourceKind: GuestResourceKind,
@@ -274,6 +281,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         websocket: WebSocket?,
         capture: GuestExecCapture? = nil,
         outputSink: (any BrowserFrameSink)? = nil,
+        request: Request? = nil,
         reservedLease: InteractiveSessionLease? = nil,
         now: Date = Date()
     ) throws -> PendingExecSession {
@@ -293,7 +301,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
             session = try attachSessionLocked(
                 sessionId: sessionId, resourceKind: resourceKind, resourceId: resourceId, userId: userId,
                 frontend: capture.map(Frontend.capture) ?? websocket.map(Frontend.browser), output: output,
-                lease: lease, now: now)
+                request: request, lease: lease, now: now)
         } catch {
             lease.release()
             throw error
@@ -334,6 +342,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         userId: String,
         frontend: Frontend?,
         output: BoundedBrowserOutput?,
+        request: Request?,
         lease: InteractiveSessionLease,
         now: Date
     ) throws -> PendingExecSession {
@@ -348,11 +357,15 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 agentKey: pending.agentKey,
                 userId: pending.userId,
                 outputMode: pending.outputMode,
-                auditContext: pending.auditContext,
+                auditContext: request.flatMap { pending.auditContext?.attached(by: $0) } ?? pending.auditContext,
                 agentConfirmedStarted: false,
                 agentConfirmedStartedAt: nil,
                 attachedAt: now,
-                lastActivityAt: now
+                lastActivityAt: now,
+                recording: pending.resourceKind == .sandbox && !pending.tty
+                    ? app.recordSandboxExec(
+                        sandboxID: pending.resourceId, sessionID: sessionId, agentKey: pending.agentKey)
+                    : nil
             )
             frontends[sessionId] = frontend
             if let output {
@@ -390,7 +403,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// the only one allowed to append `vm.exec.ended`.
     func endSession(
         sessionId: String,
-        outcome: VMGuestExecutionAudit.ExecEndOutcome,
+        outcome: GuestExecutionAudit.ExecEndOutcome,
         exitCode: Int? = nil,
         reason: String? = nil,
         timestamp: Date? = nil
@@ -633,6 +646,11 @@ final class GuestExecSessionManager: @unchecked Sendable {
         } catch {
             // Nobody can retry this session, so it must not keep the sandbox busy.
             try? await SandboxActivityService.end(id: sandboxID, sessionID: leaseID, on: app.db)
+            if let context = pending.auditContext {
+                await app.audit.recordFailOpen(
+                    GuestExecutionAudit.makeExecEndedRecord(
+                        context, outcome: .refused, reason: error.localizedDescription))
+            }
             throw error
         }
 
@@ -652,7 +670,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 : RunError.interrupted(reason: error.localizedDescription)
         }
 
-        var stopReason = "command timed out"
+        var stop = Stop(outcome: .timedOut, reason: "command timed out")
         var inputFailure: String?
         var started = false
         var stopping = false
@@ -678,7 +696,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 // the input came, its exit code is on the way.
                 let failure = "the end of its input could not be delivered"
                 inputFailure = failure
-                stopReason = failure
+                stop = Stop(outcome: .terminated, reason: failure)
                 capture.stopIsDue()
             case .exited(let code):
                 return RunResult(output: capture.output, exitCode: code)
@@ -694,7 +712,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 stopping = true
                 // An agent that is still starting the command handles this
                 // after the start, so only its answer proves that nothing runs.
-                requestExecStop(sessionId: sessionId, reason: stopReason)
+                requestExecStop(sessionId: sessionId, stop)
                 grace = Task {
                     try await Task.sleep(for: Self.runStopGrace)
                     capture.stopWaiting()
@@ -703,13 +721,13 @@ final class GuestExecSessionManager: @unchecked Sendable {
         }
         // Once more, because the first try may be lost. The caller has waited
         // long enough, so this doesn't wait for another replica to confirm it.
-        let close = GuestExecCloseMessage(sessionId: sessionId, reason: stopReason)
+        let close = GuestExecCloseMessage(sessionId: sessionId, reason: stop.reason)
         if app.agentSessionRelay.isRemote(sessionId) {
             app.agentSessionRelay.endWithoutWaiting(sessionID: sessionId, close)
         } else if let session = getSession(sessionId: sessionId) {
             try? await sendMessageToAgent(close, session: session)
         }
-        await endSession(sessionId: sessionId, outcome: .terminated, reason: stopReason)
+        await endSession(sessionId: sessionId, outcome: stop.outcome, reason: stop.reason)
         if let inputFailure { throw RunError.interrupted(reason: inputFailure) }
         guard started else {
             throw RunError.interrupted(reason: "it had not started when its time was up, and may still start briefly")
@@ -719,15 +737,16 @@ final class GuestExecSessionManager: @unchecked Sendable {
 
     /// Tell the agent to stop a command, and keep the session for its answer.
     /// Doesn't wait for the delivery, which must not hold up the caller's grace.
-    private func requestExecStop(sessionId: String, reason: String) {
+    private func requestExecStop(sessionId: String, _ stop: Stop) {
         let session = lock.withLock { () -> AttachedExecSession? in
-            sessions[sessionId]?.stopReason = reason
+            sessions[sessionId]?.stop = stop
             return sessions[sessionId]
         }
         // Without a session its ending is already among the events.
         guard let session else { return }
         Task {
-            try? await sendMessageToAgent(GuestExecCloseMessage(sessionId: sessionId, reason: reason), session: session)
+            try? await sendMessageToAgent(
+                GuestExecCloseMessage(sessionId: sessionId, reason: stop.reason), session: session)
         }
     }
 
@@ -736,6 +755,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         guard let session = getSession(sessionId: sessionId) else {
             throw GuestExecSessionError.sessionNotFound(sessionId)
         }
+        if let data { session.recording?.append(data, stream: "stdin") }
         let message: GuestExecInputMessage
         if let data {
             message = GuestExecInputMessage(sessionId: sessionId, rawData: data, eof: eof)
@@ -873,7 +893,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
             if let context = session.auditContext,
                 let startedAt = session.agentConfirmedStartedAt
             {
-                let auditRecord = VMGuestExecutionAudit.makeExecStartedRecord(
+                let auditRecord = GuestExecutionAudit.makeExecStartedRecord(
                     context,
                     timestamp: startedAt)
                 await app.audit.recordFailOpen(auditRecord)
@@ -908,11 +928,12 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// terminal contract; multiplexed sessions receive one stream tag byte
     /// followed by the exact agent payload.
     func handleOutput(sessionId: String, fromAgentKey agentKey: String, stream: String, data: Data) {
-        let capture = lock.withLock { () -> GuestExecCapture? in
-            guard sessions[sessionId]?.agentKey == agentKey, case .capture(let capture) = frontends[sessionId]
-            else { return nil }
-            return capture
+        let (recording, capture) = lock.withLock { () -> (SandboxExecRecording?, GuestExecCapture?) in
+            guard let session = sessions[sessionId], session.agentKey == agentKey else { return (nil, nil) }
+            guard case .capture(let capture) = frontends[sessionId] else { return (session.recording, nil) }
+            return (session.recording, capture)
         }
+        recording?.append(data, stream: stream)
         if let capture {
             capture.append(data, stream: stream)
             return
@@ -1004,8 +1025,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
         case .removed(let removed):
             let message = reason ?? "exec session closed by agent"
             removed.frontend?.failed(reason: message, agentSaysSo: true)
-            if let stopReason = removed.session.stopReason {
-                await recordEnded(removed, outcome: .terminated, reason: stopReason)
+            if let stop = removed.session.stop {
+                await recordEnded(removed, outcome: stop.outcome, reason: stop.reason)
                 return
             }
             await recordEnded(
@@ -1110,6 +1131,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         timestamp: Date?
     ) -> RemovedExecSession? {
         guard let session = sessions.removeValue(forKey: sessionId) else { return nil }
+        session.recording?.finish()
         terminationHandlers.removeValue(forKey: sessionId)
         terminationReasons.removeValue(forKey: sessionId)
         let observedAt = timestamp ?? Date()
@@ -1147,7 +1169,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
 
     private func recordEnded(
         _ removed: RemovedExecSession,
-        outcome: VMGuestExecutionAudit.ExecEndOutcome,
+        outcome: GuestExecutionAudit.ExecEndOutcome,
         exitCode: Int? = nil,
         reason: String? = nil
     ) async {
@@ -1155,7 +1177,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         // can already be observed, so adding a database round trip before the
         // enqueue lets a consumer's audit flush miss this claimed terminal event.
         if let context = removed.session.auditContext {
-            let auditRecord = VMGuestExecutionAudit.makeExecEndedRecord(
+            let auditRecord = GuestExecutionAudit.makeExecEndedRecord(
                 context,
                 outcome: outcome,
                 exitCode: exitCode,

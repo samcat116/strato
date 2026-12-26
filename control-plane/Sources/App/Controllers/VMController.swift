@@ -1425,8 +1425,8 @@ struct VMController: RouteCollection {
                 reason: "Agent '\(agent.name)' does not support VM guest exec for \(vm.hypervisorType.protocolValue)")
         }
 
-        let auditContext = VMGuestExecutionAudit.makeContext(
-            vmID: vmID,
+        let auditContext = GuestExecutionAudit.makeContext(
+            resourceID: vmID,
             projectID: vm.$project.id,
             correlationID: executionID.uuidString,
             argv: run.command,
@@ -1450,7 +1450,7 @@ struct VMController: RouteCollection {
             return execution
         }
         if recordAudit {
-            let requestedAuditRecord = VMGuestExecutionAudit.makeCommandRequestedRecord(auditContext)
+            let requestedAuditRecord = GuestExecutionAudit.makeCommandRequestedRecord(auditContext)
             await req.audit.recordFailOpen(requestedAuditRecord)
         }
 
@@ -1513,8 +1513,8 @@ struct VMController: RouteCollection {
 
         let sessionUUID = UUID()
         let sessionId = sessionUUID.uuidString
-        let auditContext = VMGuestExecutionAudit.makeContext(
-            vmID: vmID,
+        let auditContext = GuestExecutionAudit.makeContext(
+            resourceID: vmID,
             projectID: vm.$project.id,
             correlationID: sessionId,
             argv: execRequest.command,
@@ -1538,7 +1538,7 @@ struct VMController: RouteCollection {
             auditContext: auditContext
         )
         await req.guestExecSessionManager.sharePendingSession(session)
-        let requestedAuditRecord = VMGuestExecutionAudit.makeExecRequestedRecord(auditContext)
+        let requestedAuditRecord = GuestExecutionAudit.makeExecRequestedRecord(auditContext)
         await req.audit.recordFailOpen(requestedAuditRecord)
 
         let response = Response(status: .created)

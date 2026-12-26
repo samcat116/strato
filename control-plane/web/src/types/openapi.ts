@@ -6184,9 +6184,9 @@ export interface paths {
                 limit?: components["parameters"]["LogLimitQuery"];
                 /** @description Whether to read from the start or the end of the time range. */
                 direction?: components["parameters"]["LogDirectionQuery"];
-                /** @description Start of the time range, as a Unix timestamp in seconds. */
+                /** @description Start of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` starts the range with that entry. */
                 start?: components["parameters"]["LogStartQuery"];
-                /** @description End of the time range, as a Unix timestamp in seconds. */
+                /** @description End of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` ends the range with that entry, and a whole number includes that second. */
                 end?: components["parameters"]["LogEndQuery"];
             };
             header?: never;
@@ -6216,9 +6216,9 @@ export interface paths {
                 limit?: components["parameters"]["LogLimitQuery"];
                 /** @description Whether to read from the start or the end of the time range. */
                 direction?: components["parameters"]["LogDirectionQuery"];
-                /** @description Start of the time range, as a Unix timestamp in seconds. */
+                /** @description Start of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` starts the range with that entry. */
                 start?: components["parameters"]["LogStartQuery"];
-                /** @description End of the time range, as a Unix timestamp in seconds. */
+                /** @description End of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` ends the range with that entry, and a whole number includes that second. */
                 end?: components["parameters"]["LogEndQuery"];
             };
             header?: never;
@@ -6229,8 +6229,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Query a sandbox's workload logs
-         * @description Sandbox workload stdout/stderr shipped by the agent and stored in Loki. Returns an empty array when the deployment has no Loki endpoint configured.
+         * Query a sandbox's logs
+         * @description By default the sandbox workload's stdout/stderr. With `source=exec`, what commands run in the sandbox read and printed, which also requires sandbox:exec. Commands with a terminal are not recorded. Logs are stored in Loki. Returns an empty array when the deployment has no Loki endpoint configured.
          */
         get: operations["listSandboxLogs"];
         put?: never;
@@ -11640,8 +11640,16 @@ export interface components {
         };
         /** @description One log line with its Loki stream labels. */
         LogEntry: {
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description In whole seconds.
+             */
             timestamp: string;
+            /**
+             * Format: double
+             * @description The same time in seconds with its fraction. Use it as `start` or `end` to read on from this entry. The answer repeats this entry and any others written at almost the same moment, so skip entries that are equal to one you already have.
+             */
+            unixTime?: number;
             message: string;
             /** @description The Loki stream labels attached to this entry. */
             labels: {
@@ -12030,9 +12038,9 @@ export interface components {
         LogLimitQuery: number;
         /** @description Whether to read from the start or the end of the time range. */
         LogDirectionQuery: "forward" | "backward";
-        /** @description Start of the time range, as a Unix timestamp in seconds. */
+        /** @description Start of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` starts the range with that entry. */
         LogStartQuery: number;
-        /** @description End of the time range, as a Unix timestamp in seconds. */
+        /** @description End of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` ends the range with that entry, and a whole number includes that second. */
         LogEndQuery: number;
     };
     requestBodies: never;
@@ -23251,9 +23259,9 @@ export interface operations {
                 limit?: components["parameters"]["LogLimitQuery"];
                 /** @description Whether to read from the start or the end of the time range. */
                 direction?: components["parameters"]["LogDirectionQuery"];
-                /** @description Start of the time range, as a Unix timestamp in seconds. */
+                /** @description Start of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` starts the range with that entry. */
                 start?: components["parameters"]["LogStartQuery"];
-                /** @description End of the time range, as a Unix timestamp in seconds. */
+                /** @description End of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` ends the range with that entry, and a whole number includes that second. */
                 end?: components["parameters"]["LogEndQuery"];
             };
             header?: never;
@@ -23288,10 +23296,13 @@ export interface operations {
                 limit?: components["parameters"]["LogLimitQuery"];
                 /** @description Whether to read from the start or the end of the time range. */
                 direction?: components["parameters"]["LogDirectionQuery"];
-                /** @description Start of the time range, as a Unix timestamp in seconds. */
+                /** @description Start of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` starts the range with that entry. */
                 start?: components["parameters"]["LogStartQuery"];
-                /** @description End of the time range, as a Unix timestamp in seconds. */
+                /** @description End of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` ends the range with that entry, and a whole number includes that second. */
                 end?: components["parameters"]["LogEndQuery"];
+                source?: "workload" | "exec";
+                /** @description Only this exec session. Requires `source=exec`. */
+                sessionId?: string;
             };
             header?: never;
             path: {
