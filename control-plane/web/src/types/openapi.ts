@@ -5348,7 +5348,7 @@ export interface paths {
         };
         /**
          * List the machines that can act in an organization
-         * @description Service accounts, VMs, sandboxes and workloads registered from outside, each with its roles, SPIFFE IDs and certificate. Requires `iam:readPolicy` on the organization, and lists only the VMs, sandboxes and service accounts that the caller can read.
+         * @description Service accounts, VMs, sandboxes and workloads registered from outside, each with its roles, SPIFFE IDs and certificate. Requires `iam:readPolicy` on the organization, and lists only the VMs, sandboxes and service accounts that the caller can read. Workloads registered for the organization are all listed, since they have no read permission of their own.
          *
          *     Ordered by `group` and then by name. Every VM and sandbox has an identity from the start, so those with neither a role nor a certificate (`idle`) are only counted, unless `includeIdle` is set.
          */

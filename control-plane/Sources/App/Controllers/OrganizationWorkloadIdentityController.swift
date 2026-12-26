@@ -11,7 +11,9 @@ import Vapor
 /// were, under their own permissions. The list says who has access, so reading it
 /// takes `iam:readPolicy` on the organization, like reading its policies does. On
 /// top of that, a VM, sandbox or service account is listed only for callers who
-/// can read that one.
+/// can read that one. A directly registered workload is no node of the resource
+/// tree, so nothing can grant or refuse reading it alone: the organization's
+/// policy readers see the ones registered for that organization.
 struct OrganizationWorkloadIdentityController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         let identities = routes.grouped("api", "organizations", ":organizationID", "workload-identities")
@@ -227,7 +229,7 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
             page.flatMap { bindings[$0.candidate.id, default: []].map(\.roleID) }, on: req.db)
         let hostNames = try await readableHostNames(page.compactMap(\.candidate.hostID), on: req)
         let trustDomain = try await OrgTrustDomain.query(on: req.db)
-            .filter(\.$organizationID == organizationID).first()?.trustDomain
+            .filter(\.$organizationID == organizationID).filter(\.$phase == .active).first()?.trustDomain
 
         let items = page.map { group, _, candidate in
             Identity(

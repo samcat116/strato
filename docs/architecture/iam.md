@@ -876,7 +876,9 @@ The registry is the platform's. An organization reads its own identities at
 `GET /api/organizations/{id}/workload-identities`, which takes `iam:readPolicy`
 on the organization: service accounts, VMs, sandboxes and directly registered
 workloads with their roles, SPIFFE IDs and certificate state. A VM, sandbox or
-service account the caller can't read is left out. A role outside the
+service account the caller can't read is left out. A directly registered workload
+is no node of the tree and has no read action, so the organization's policy readers
+see every one registered for it. A role outside the
 organization is listed without the name of what it is on.
 Authored policies that name an identity count as access too, and those that name
 nobody are listed in `openPolicies`, since any identity may match them.
