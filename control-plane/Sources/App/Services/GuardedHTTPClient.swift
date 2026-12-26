@@ -1,5 +1,6 @@
 import AsyncHTTPClient
 import Foundation
+import NIOConcurrencyHelpers
 import NIOCore
 import NIOHTTP1
 import NIOPosix
@@ -313,7 +314,7 @@ final class GuardedHTTPClient: Sendable {
         _ body: (HTTPClient) async throws -> T
     ) async throws -> T {
         var lastError: Error?
-        let approvedAddresses = await addressesWithReachableFirst(target)
+        let approvedAddresses = try await addressesWithReachableFirst(target)
         for (index, address) in approvedAddresses.enumerated() {
             var configuration = HTTPClient.Configuration()
             // A transient client must not reintroduce redirect-following, which
@@ -356,36 +357,78 @@ final class GuardedHTTPClient: Sendable {
     /// The approved addresses, led by one that accepts connections, for a host
     /// that has both IPv4 and IPv6 addresses.
     ///
-    /// The resolver lists every address of one family before the other. On a
-    /// network where only the second family works, trying them in that order
-    /// costs `connectTimeout` for each address of the first: 40 seconds for a
-    /// registry with eight of them, which is longer than any caller waits. So
-    /// race the families the way NIO does for a client that is not pinned
-    /// (RFC 8305), over the approved addresses only, and pin to the winner. The
-    /// price is one more TCP handshake.
-    private func addressesWithReachableFirst(_ target: Target) async -> [String] {
+    /// The resolver lists one family before the other, so on a network where
+    /// only the second works, trying them in order costs `connectTimeout` for
+    /// each address of the first. Race them instead, as NIO does for a client
+    /// that is not pinned (RFC 8305), over the approved addresses only.
+    ///
+    /// Throws when no address accepts a connection: trying them again one by
+    /// one would only make an unreachable host take longer to fail.
+    private func addressesWithReachableFirst(_ target: Target) async throws -> [String] {
         let addresses = target.approvedAddresses
         guard let resolver = ApprovedAddressResolver(addresses, port: target.port, on: app.eventLoopGroup.next()),
             !resolver.ipv4.isEmpty, !resolver.ipv6.isEmpty
         else { return addresses }
 
-        let winner: SocketAddress?
-        do {
-            let channel = try await ClientBootstrap(group: resolver.eventLoop)
-                .resolver(resolver)
-                .connectTimeout(Self.connectTimeout)
-                .connect(host: target.host, port: target.port)
-                .get()
-            winner = channel.remoteAddress
-            channel.close(promise: nil)
-        } catch {
-            // Not the caller's failure yet: the attempts below report it.
-            return addresses
+        let race = ConnectionRace()
+        let channel = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard race.begin(continuation) else { return }
+                ClientBootstrap(group: resolver.eventLoop)
+                    .resolver(resolver)
+                    .connectTimeout(Self.connectTimeout)
+                    .connect(host: target.host, port: target.port)
+                    .whenComplete { race.finish($0) }
+            }
+        } onCancel: {
+            race.finish(.failure(CancellationError()))
         }
-        guard let ip = winner?.ipAddress,
-            let index = addresses.firstIndex(where: { (try? SocketAddress(ipAddress: $0, port: 0))?.ipAddress == ip })
+        let winner = channel.remoteAddress?.ipAddress
+        channel.close(promise: nil)
+        guard let winner,
+            let index = addresses.firstIndex(where: {
+                (try? SocketAddress(ipAddress: $0, port: 0))?.ipAddress == winner
+            })
         else { return addresses }
         return [addresses[index]] + addresses[..<index] + addresses[(index + 1)...]
+    }
+
+    /// Hands the first result of a connect to its waiter. NIO's connect cannot
+    /// be cancelled, so a cancelled caller stops waiting for it, and a
+    /// connection that arrives afterwards is closed.
+    private final class ConnectionRace: Sendable {
+        private enum State {
+            case idle
+            case waiting(CheckedContinuation<any Channel, any Error>)
+            case finished
+        }
+
+        private let state = NIOLockedValueBox(State.idle)
+
+        /// False when the race was cancelled before it began. The continuation
+        /// has been resumed then.
+        func begin(_ continuation: CheckedContinuation<any Channel, any Error>) -> Bool {
+            let begun = state.withLockedValue { state in
+                guard case .idle = state else { return false }
+                state = .waiting(continuation)
+                return true
+            }
+            if !begun { continuation.resume(throwing: CancellationError()) }
+            return begun
+        }
+
+        func finish(_ result: Result<any Channel, any Error>) {
+            let waiter = state.withLockedValue { state -> CheckedContinuation<any Channel, any Error>? in
+                defer { state = .finished }
+                guard case .waiting(let continuation) = state else { return nil }
+                return continuation
+            }
+            if let waiter {
+                waiter.resume(with: result)
+            } else if case .success(let channel) = result {
+                channel.close(promise: nil)
+            }
+        }
     }
 
     /// Answers NIO's address lookups from the addresses the guard approved, so

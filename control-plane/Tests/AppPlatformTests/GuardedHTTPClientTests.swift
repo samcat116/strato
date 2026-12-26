@@ -154,6 +154,41 @@ struct GuardedHTTPClientTests {
         }
     }
 
+    /// Nothing answers in either documentation range, so the race lasts its
+    /// whole five seconds. Trying the four addresses again one by one would
+    /// take twenty more, and a caller such as a webhook delivery holds its slot
+    /// for all of it.
+    @Test("A host that no address reaches fails after one race")
+    func unreachableHostFailsAfterOneRace() async throws {
+        try await withOrigin { app, port, _ in
+            app.guardedHTTPClient = GuardedHTTPClient(
+                app: app, validator: { _ in ["192.0.2.1", "192.0.2.2", "2001:db8::1", "2001:db8::2"] })
+
+            let elapsed = await ContinuousClock().measure {
+                await #expect(throws: (any Error).self) {
+                    try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping"))
+                }
+            }
+            #expect(elapsed < .seconds(9))
+        }
+    }
+
+    @Test("Cancelling a fetch ends the race at once")
+    func cancellationEndsTheRace() async throws {
+        try await withOrigin { app, port, _ in
+            app.guardedHTTPClient = GuardedHTTPClient(
+                app: app, validator: { _ in ["192.0.2.1", "2001:db8::1"] })
+
+            let elapsed = await ContinuousClock().measure {
+                let fetch = Task { try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping")) }
+                try? await Task.sleep(for: .milliseconds(100))
+                fetch.cancel()
+                await #expect(throws: (any Error).self) { try await fetch.value }
+            }
+            #expect(elapsed < .seconds(3))
+        }
+    }
+
     /// Racing must not widen the pin: with both families approved and neither
     /// listening, the fetch fails instead of finding the origin by name.
     @Test("Racing only connects to approved addresses")
