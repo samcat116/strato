@@ -25,9 +25,10 @@ public func parseGuestExecEnvironment(_ values: [String]) throws -> [String: Str
 }
 
 /// Converts a POSIX file descriptor into a cancellation-friendly async byte
-/// stream. `readabilityHandler` avoids parking a structured-concurrency child
-/// forever in a blocking `read(2)` after the remote process exits.
+/// stream that ends at end of file. Neither implementation parks a thread in a
+/// blocking `read(2)` that would outlive the remote process.
 public func fileHandleDataStream(_ handle: FileHandle) -> AsyncStream<Data> {
+    #if canImport(Darwin)
     AsyncStream { continuation in
         handle.readabilityHandler = { readable in
             let data = readable.availableData
@@ -42,7 +43,52 @@ public func fileHandleDataStream(_ handle: FileHandle) -> AsyncStream<Data> {
             handle.readabilityHandler = nil
         }
     }
+    #else
+    // `readabilityHandler` and the dispatch source under it can't be used on
+    // Linux: they never report end of file for a pipe whose writer has already
+    // closed it, and never fire at all for /dev/null. The remote command would
+    // then wait for its input to end forever.
+    AsyncStream { continuation in
+        let stop = PollingReaderStop()
+        continuation.onTermination = { _ in stop.request() }
+        Thread.detachNewThread {
+            readUntilEnd(of: handle, stop: stop) { continuation.yield($0) }
+            continuation.finish()
+        }
+    }
+    #endif
 }
+
+#if !canImport(Darwin)
+private final class PollingReaderStop: Sendable {
+    private let requested = Mutex(false)
+
+    var isRequested: Bool { requested.withLock { $0 } }
+
+    func request() { requested.withLock { $0 = true } }
+}
+
+/// Returns at end of file, on a read error, or shortly after `stop` is
+/// requested. Waiting in `poll(2)` with a timeout is what lets it notice `stop`.
+private func readUntilEnd(of handle: FileHandle, stop: PollingReaderStop, onData: (Data) -> Void) {
+    let stopCheckMilliseconds: Int32 = 200
+    var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+    while !stop.isRequested {
+        var descriptor = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        let ready = poll(&descriptor, 1, stopCheckMilliseconds)
+        if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+        guard ready > 0, !stop.isRequested else { return }
+
+        // Hang-ups and errors are also "ready"; `read` tells them apart from data.
+        let count = read(descriptor.fd, &buffer, buffer.count)
+        if count > 0 {
+            onData(Data(buffer[..<count]))
+        } else if count == 0 || (errno != EINTR && errno != EAGAIN) {
+            return
+        }
+    }
+}
+#endif
 
 public func standardOutputIsTerminal() -> Bool {
     isatty(STDOUT_FILENO) == 1

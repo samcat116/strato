@@ -1542,7 +1542,7 @@ message DesiredStateMessage {
   DesiredSiteUplink site_uplink = 17;
   // The Ceph cluster that Strato runs on the hosts of the agent's site
   // (STR-157, ADR 0002). Sent only to agents that agreed to
-  // `storage/ceph-cluster-v3`. Absence means the host takes no part in one. It
+  // `storage/ceph-cluster-v4`. Absence means the host takes no part in one. It
   // never tells an agent to remove daemons or data that are already there.
   // Optional:
   DesiredCephCluster ceph_cluster = 18;
@@ -4030,7 +4030,7 @@ enum NodeCapability {
   // `node-dependency/host-runtime-v1` protocol capability.
   NODE_CAPABILITY_SANDBOX_PLACEMENT = 9;
   // Running the daemons of a Ceph cluster that Strato manages. Sent only under
-  // the `storage/ceph-cluster-v3` protocol capability.
+  // the `storage/ceph-cluster-v4` protocol capability.
   NODE_CAPABILITY_CEPH_CLUSTER_HOST = 10;
 }
 
@@ -4095,7 +4095,7 @@ enum NodeDependencyID {
   NODE_DEPENDENCY_ID_CEPH_CLIENT = 5;
   // What cephadm needs to run Ceph's daemons here: systemd, a container engine,
   // LVM2, Python, a synchronized clock and an SSH server that lets root in with
-  // a key. Sent only under the `storage/ceph-cluster-v3` protocol capability.
+  // a key. Sent only under the `storage/ceph-cluster-v4` protocol capability.
   NODE_DEPENDENCY_ID_CEPH_CLUSTER = 6;
   NODE_DEPENDENCY_ID_HOST_MEMORY_PROFILE = 7;
   // The configured VM storage, volume storage, and image cache directories:

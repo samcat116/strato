@@ -29,3 +29,46 @@ struct NetworkIdentityTests {
         }
     }
 }
+
+@Suite("Failed network preparation")
+struct NetworkPreparationRollbackTests {
+    /// Restoring a sandbox prepares its network while the current guest may
+    /// still be running on it.
+    @Test("A failure removes the NIC only when it may not be in use", arguments: [true, false])
+    func rollback(rollsBack: Bool) async throws {
+        let service = FailingNetworkService()
+        let orchestrator = NetworkOrchestrator(networkService: service, logger: Logger(label: "test"))
+        let spec = NetworkSpec(network: "test", networkId: UUID(), macAddress: "52:54:00:AB:CD:EF")
+        await #expect(throws: NetworkError.self) {
+            _ = try await orchestrator.prepareAttachments(
+                vmId: "sandbox", networks: [spec], rollsBackOnFailure: rollsBack)
+        }
+        #expect(await service.detached == (rollsBack ? 1 : 0))
+    }
+}
+
+private actor FailingNetworkService: NetworkServiceProtocol {
+    private(set) var detached = 0
+
+    func connect() async throws {}
+    func disconnect() async {}
+
+    func createVMNetwork(
+        vmId: String, nicIndex: Int, config: VMNetworkConfig, placement: NICPlacement
+    ) async throws -> VMNetworkInfo {
+        throw NetworkError.tapError("busy")
+    }
+
+    func detachVMFromNetwork(vmId: String, nicIndex: Int, placement: NICPlacement) async throws {
+        detached += 1
+    }
+
+    func reconcileNetworks(
+        _ networks: [DesiredNetworkState], authoritative: Bool, networkControllerEpoch: UInt64?,
+        securityGroups: [DesiredSecurityGroup]?, portMemberships: [DesiredPortMembership],
+        metadataNetworks: [UUID]?, resolverNetworks: [ResolverNetworkConfig]?,
+        dnsZones: [DesiredDNSZone]?, siteUplink: DesiredSiteUplink?
+    ) async -> NetworkReconcileOutcome { .noOpinion }
+
+    func observedLoadBalancers() async -> [ObservedLoadBalancerState]? { nil }
+}

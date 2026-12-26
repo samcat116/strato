@@ -787,6 +787,14 @@ and it is what covers a namespace a crash sweep removed and an attachment this
 agent life never learned because the sandbox was adopted rather than created
 here.
 
+This happens while the old microVM is still there, because the old guest is only
+destroyed once the archive has been checked. Its VMM holds the TAP open, so the
+kernel refuses to delete or recreate the device (`Device or resource busy`). The
+plan tolerates that and keeps the TAP: a jailed VMM can only have opened a TAP
+owned by its own uid, so the owner is already right. If the network can't be
+realized, the restore fails without the usual rollback, which would delete the
+running guest's port, veth and namespace.
+
 ### Snapshot rows and convergence
 
 `SandboxSnapshot` rows track status (`creating`/`ready`/`deleting`/`error`),

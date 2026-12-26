@@ -68,6 +68,7 @@ struct CephClusterSettings {
     /// From `ceph osd pool ls detail`. The names are Ceph's.
     struct Pool: Decodable {
         let pool_name: String
+        let size: Int64
         let application_metadata: [String: [String: String]]?
     }
     /// From `identitiesCommand`.
@@ -96,6 +97,8 @@ struct CephClusterSettings {
     /// Where monitors may be, in CIDR notation.
     var monitorNetworks: Set<String>
     var pools: [String: Pool]
+    /// How many copies a new pool gets, also the one that Ceph makes for itself.
+    var defaultReplicaCount: Int64?
     var identities: [String: Identity]
     var work: CephClusterWork
 
@@ -106,12 +109,16 @@ struct CephClusterSettings {
                 ["ceph", "config", "get", "mon", "public_network"],
                 ["ceph", "osd", "pool", "ls", "detail", "--format", "json"],
                 Self.identitiesCommand,
+                ["ceph", "config", "get", "mon", "osd_pool_default_size"],
             ] + CephClusterWork.commands, fsid: fsid)
         let networks = String(decoding: output[1], as: UTF8.self).split { $0 == "," || $0.isWhitespace }
         return CephClusterSettings(
             services: try CephOutput.services(output[0]), monitorNetworks: Set(networks.map(String.init)),
-            pools: try CephOutput.poolSettings(output[2]), identities: try CephOutput.identities(output[3]),
-            work: try CephClusterWork(output: Array(output[4...])))
+            pools: try CephOutput.poolSettings(output[2]),
+            defaultReplicaCount: Int64(
+                String(decoding: output[4], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
+            identities: try CephOutput.identities(output[3]),
+            work: try CephClusterWork(output: Array(output[5...])))
     }
 }
 

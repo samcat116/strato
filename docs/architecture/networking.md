@@ -673,7 +673,9 @@ as the address here — OVN's `port_security` filters on the source MAC of the
 frame, so a fork that kept the source's would be up, addressed, and dropped
 upstream. A restore **in place** needs none of this: same sandbox, same
 identity, and all three device names derive from the sandbox id, so the
-checkpoint already names devices that still exist.
+checkpoint already names devices that still exist. The old VMM usually still
+holds the TAP open when the attachment is realized again, so the TAP is kept
+rather than recreated.
 
 Two things about that boundary are worth stating exactly, because both rest on
 `port_security` rather than on the guest. The flush is complete for IPv6 (every

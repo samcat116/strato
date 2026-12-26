@@ -11,8 +11,12 @@ struct CreateManagedCephClusterRequest: Content, ValidatedRequestBody {
     /// notation. Can't be changed later.
     var clusterNetwork: String?
     var containerImage: String?
+    /// How many copies of everything the cluster keeps: three, or one while the
+    /// site has too few hosts. Three when this is left out.
+    var replicaCount: Int?
 
     mutating func validate() throws {
+        if let count = replicaCount { try ManagedCephCluster.validateReplicaCount(count) }
         if let network = clusterNetwork { clusterNetwork = try Self.network(network) }
         if let image = containerImage { containerImage = try ManagedCephCluster.validatedImage(image) }
     }
@@ -117,6 +121,8 @@ struct ManagedCephClusterResponse: Content {
 
     let conditions: ResourceConditions
     let containerImage: String
+    /// How many copies of everything Ceph is to keep, also before there is a pool.
+    let replicaCount: Int
     /// What the daemons really run. Several during an upgrade.
     let version: String?
     let upgrade: Upgrade?
@@ -154,6 +160,12 @@ enum ManagedCephCluster {
         return text
     }
 
+    static func validateReplicaCount(_ count: Int) throws {
+        guard CephClusterPlan.replicaCounts.contains(count) else {
+            throw Abort(.badRequest, reason: "replicaCount must be 1 or \(CephClusterPlan.defaultReplicaCount)")
+        }
+    }
+
     // MARK: Changing
 
     static func create(
@@ -175,6 +187,7 @@ enum ManagedCephCluster {
         cluster.$storageControllerAgent.id = controller.agentID
         cluster.containerImage = request.containerImage ?? defaultImage
         cluster.clusterNetwork = request.clusterNetwork
+        cluster.plan = CephClusterPlan(replicaCount: request.replicaCount ?? CephClusterPlan.defaultReplicaCount)
         cluster.convergenceDeadline = instant.date.addingTimeInterval(convergenceBudget)
         try await cluster.save(on: db)
         return cluster
@@ -275,7 +288,7 @@ enum ManagedCephCluster {
                 },
                 pool: plan.hasPool
                     ? DesiredCephPool(
-                        name: CephClusterPlan.poolName, replicaCount: Int64(CephClusterPlan.replicaCount)) : nil,
+                        name: CephClusterPlan.poolName, replicaCount: Int64(plan.replicaCount)) : nil,
                 clients: try await clients(of: plan, secrets: secrets, on: db),
                 departures: plan.departures.map { DesiredCephDeparture(hostname: $0.hostname, isLost: $0.isLost) },
                 osdRemovals: plan.removals.map { DesiredCephOsdRemoval(osdId: Int64($0.osdID), keepsId: $0.keepsID) },
@@ -499,6 +512,7 @@ enum ManagedCephCluster {
                 .filter(\.$cluster.$id == cluster.requireID()).all().map { ($0.$agent.id, $0) })
         let controller = try await cluster.$storageControllerAgent.get(on: db)
         let disks = try await disks(of: cluster, agentIDs: candidates.map(\.agentID), on: db)
+        let replicaCount = cluster.plan?.replicaCount ?? CephClusterPlan.defaultReplicaCount
         let hosts = candidates.map { candidate in
             let record = records[candidate.agentID]
             let planned = cluster.plan?.hosts.first { $0.agentID == candidate.agentID }
@@ -522,6 +536,7 @@ enum ManagedCephCluster {
             from: cluster,
             management: ManagedCephClusterResponse(
                 conditions: cluster.conditions, containerImage: cluster.containerImage ?? defaultImage,
+                replicaCount: replicaCount,
                 version: cluster.contents?.version, upgrade: upgrade(of: cluster),
                 clusterNetwork: cluster.clusterNetwork, bootstrappedAt: cluster.bootstrappedAt,
                 storageController: try controller.map {
@@ -532,7 +547,7 @@ enum ManagedCephCluster {
                 notices: notices(for: cluster, at: site), hosts: hosts,
                 pool: cluster.contents?.pool.map {
                     .init(
-                        name: $0.name, replicaCount: CephClusterPlan.replicaCount, storedBytes: $0.storedBytes,
+                        name: $0.name, replicaCount: replicaCount, storedBytes: $0.storedBytes,
                         availableBytes: $0.availableBytes)
                 }),
             at: instant.date)
@@ -606,8 +621,19 @@ enum ManagedCephCluster {
                 "The cluster has one monitor, so it stops when that host does. It gets three once three hosts "
                     + "belong to it")
         }
+        let isSingleCopy = cluster.plan?.replicaCount == 1
         if cluster.plan?.hasPool != true {
-            notices.append("Projects can use the cluster once three hosts have a disk in it")
+            notices.append(
+                "Projects can use the cluster once \(isSingleCopy ? "a host has" : "three hosts have") a disk in it")
+        }
+        if isSingleCopy {
+            notices.append(
+                "The cluster keeps one copy of everything, so a disk that breaks takes the volumes of all projects "
+                    + "with it. It can keep three once three hosts have a disk in it")
+        } else if isMakingCopies(cluster) {
+            notices.append(
+                "Ceph is making three copies of everything. Until that is done, a disk that breaks can still take "
+                    + "the volumes of all projects with it")
         }
         if site.status != .active {
             notices.append("The site isn't active, so Ceph gets no new hosts and disks")

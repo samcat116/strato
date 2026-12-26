@@ -31,9 +31,13 @@ struct NetworkOrchestrator: Sendable {
     /// (STR-185), a property of the VM rather than of any one NIC, so it is
     /// passed alongside the spec list rather than read out of it. Sandboxes pass
     /// false: they have no metadata document, so there is nothing to switch off.
+    ///
+    /// Pass `rollsBackOnFailure: false` for a workload that may already be
+    /// running on these NICs: the rollback deletes its logical port, veth and
+    /// namespace, which would cut off a guest that a failed call must not touch.
     func prepareAttachments(
         vmId: String, networks: [NetworkSpec], metadataDenied: Bool = false,
-        placement: NICPlacement = .hostNamespace
+        placement: NICPlacement = .hostNamespace, rollsBackOnFailure: Bool = true
     ) async throws -> [ResolvedNetworkAttachment] {
         var resolved: [ResolvedNetworkAttachment] = []
         for (index, spec) in networks.enumerated() {
@@ -48,13 +52,16 @@ struct NetworkOrchestrator: Sendable {
             } catch {
                 let slot = nicSlot(for: spec, fallbackIndex: index)
                 logger.error(
-                    "Failed to realize NIC; rolling back already-realized NICs",
+                    rollsBackOnFailure
+                        ? "Failed to realize NIC; rolling back already-realized NICs"
+                        : "Failed to realize NIC; leaving the workload's existing NICs in place",
                     metadata: [
                         "strato.vm.id": .string(vmId),
                         "nicIndex": .stringConvertible(slot),
                         "network": .string(spec.network),
                         "error": .string(error.localizedDescription),
                     ])
+                guard rollsBackOnFailure else { throw error }
                 // Include the NIC that just failed: createVMNetwork may have
                 // created some of its resources (e.g. the OVN port exists but
                 // the TAP/OVS step threw). Teardown is idempotent, so covering

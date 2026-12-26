@@ -78,13 +78,9 @@ extension Agent {
             throw ConvergenceError.sourceNotReady("internal checkpoint storage has not been admitted")
         }
         let current = SandboxHostReservation.forManifestEntry(entry)
-        let spec = entry.sandboxSpec ?? desired.spec
         let (stagingBytes, stagingOverflow) = estimate.multipliedReportingOverflow(by: 2)
         guard !stagingOverflow else { throw ConvergenceError.sourceNotReady("checkpoint staging size overflow") }
-        let extra = HostReservation(
-            cpus: Int(spec.cpus),
-            memoryBytes: WorkloadMemoryReservation.sandbox(memoryBytes: spec.memoryBytes).effectiveBytes,
-            diskBytes: stagingBytes)
+        let extra = SandboxHostReservation.checkpointValidation(diskBytes: stagingBytes)
         let raw = await rawHostCapacitySnapshot()
         let claim =
             try retainedSuspensionClaims[item.id]
@@ -189,6 +185,10 @@ extension Agent {
         // it is what covers a namespace a crash sweep removed under the
         // sandbox, or an attachment this agent life never learned because the
         // sandbox was adopted rather than created here.
+        //
+        // The current guest is usually still running here, and stays until the
+        // archive has been checked. A network that can't be realized must leave
+        // that guest and its NIC alone, so nothing is rolled back.
         let restore = desired.restore
         let networks = desired.spec.hasNetwork ? [desired.spec.network] : []
         let jailUID = (managedSandboxes[item.id] ?? orphanedSandboxes[item.id])?.jailUID
@@ -198,7 +198,7 @@ extension Agent {
             : try sandboxNICPlacement(
                 sandboxId: item.id, jailUID: jailUID, existingJail: true)
         let attachments = try await networkOrchestrator.prepareAttachments(
-            vmId: item.id, networks: networks, placement: placement)
+            vmId: item.id, networks: networks, placement: placement, rollsBackOnFailure: false)
         let runtime = try requireSandboxRuntime()
         var entry = managedSandboxes[item.id] ?? orphanedSandboxes[item.id]
         var claim: HostCapacityClaim?

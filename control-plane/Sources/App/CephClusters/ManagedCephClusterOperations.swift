@@ -11,8 +11,14 @@ struct UpgradeCephClusterRequest: Content, ValidatedRequestBody {
     mutating func validate() throws { containerImage = try ManagedCephCluster.validatedImage(containerImage) }
 }
 
+struct UpdateCephReplicaCountRequest: Content, ValidatedRequestBody {
+    var replicaCount: Int
+
+    mutating func validate() throws { try ManagedCephCluster.validateReplicaCount(replicaCount) }
+}
+
 /// What an operator can do with a managed cluster that is in use: take disks and
-/// hosts out of it, and change Ceph's version (STR-159).
+/// hosts out of it, have it keep more copies, and change Ceph's version (STR-159).
 ///
 /// Each only changes what the cluster is to be. The storage controller carries it
 /// out, which takes hours when there is much data to move, and all of it can be
@@ -39,7 +45,14 @@ extension ManagedCephCluster {
         }
         if osd.isDestroyed == true, isReplaced { return }
         if osd.isUp {
-            guard contents.hasRoom(without: plan.leavingOSDs(in: contents).union([id]), needsPool: plan.hasPool) else {
+            try requireAllCopies(cluster)
+            guard contents.hasRoom(without: plan.leavingOSDs(in: contents).union([id]), for: plan) else {
+                guard plan.replicaCount > 1 else {
+                    throw Abort(
+                        .conflict,
+                        reason: "The other disks have no room for what is on OSD \(id), and the cluster keeps no other "
+                            + "copy of it. Strato keeps the disks below \(Self.ceilingPercent)% full. Add disks first")
+                }
                 throw Abort(
                     .conflict,
                     reason: "The other disks have no room for a copy of everything on OSD \(id). Every copy goes to "
@@ -56,6 +69,7 @@ extension ManagedCephCluster {
                     reason: "The host of OSD \(id) is offline, so its disk may be fine. Bring the host back, or take "
                         + "the host out of the cluster if it is lost")
             }
+            try requireOtherCopies(plan, of: "OSD \(id)")
         }
 
         let device = try await device(ofOSD: id, in: cluster, on: db)
@@ -121,17 +135,22 @@ extension ManagedCephCluster {
                     : "'\(agent.name)' is offline, so nothing can be moved off it. Bring it back, or say that it is "
                         + "lost")
         }
+        if isLost, cluster.contents?.osds.contains(where: { $0.agentID == agentID }) == true {
+            try requireOtherCopies(plan, of: "'\(agent.name)'")
+        }
+        if !isLost { try requireAllCopies(cluster) }
         if !isLost, let contents = cluster.contents {
             let own = Set(contents.osds.filter { $0.agentID == agentID }.map(\.id))
             guard
                 own.isEmpty
                     || contents.hasRoom(
-                        without: plan.leavingOSDs(in: contents).union(own), needsPool: plan.hasPool)
+                        without: plan.leavingOSDs(in: contents).union(own), for: plan)
             else {
                 throw Abort(
                     .conflict,
                     reason: "The other hosts have no room for a copy of everything on '\(agent.name)'. Every copy goes "
-                        + "to another host, so at least \(CephClusterPlan.replicaCount) others need disks, and Strato "
+                        + "to another host, so at least \(plan.replicaCount) "
+                        + "\(plan.replicaCount == 1 ? "other needs a disk" : "others need disks"), and Strato "
                         + "keeps them below \(Self.ceilingPercent)% full")
             }
         }
@@ -201,12 +220,51 @@ extension ManagedCephCluster {
         }
     }
 
+    // MARK: Copies
+
+    /// Refuses to write off the only copy of something. Ceph would wait for it for
+    /// good, and so would every VM that needs it.
+    private static func requireOtherCopies(_ plan: CephClusterPlan, of lost: String) throws {
+        guard plan.replicaCount == 1, plan.hasPool else { return }
+        throw Abort(
+            .conflict,
+            reason: "The cluster keeps one copy of everything, so nothing can replace what is on \(lost). Bring it "
+                + "back. If that can't be done, the volumes in this cluster are lost")
+    }
+
+    /// Has the cluster keep more copies of everything, once there are hosts for them.
+    static func setReplicaCount(_ count: Int, of cluster: CephCluster, on db: any Database) async throws {
+        guard cluster.managed, var plan = cluster.plan else {
+            throw Abort(.conflict, reason: "The cluster has no hosts yet")
+        }
+        guard count != plan.replicaCount else { return }
+        guard count > plan.replicaCount else {
+            throw Abort(.conflict, reason: "A cluster can't go back to fewer copies")
+        }
+        if plan.hasPool {
+            plan = try requireQuiet(cluster)
+            guard plan.departures.isEmpty, plan.removals.isEmpty else {
+                throw Abort(.conflict, reason: "Wait until the disks and hosts that are leaving the cluster are out")
+            }
+            guard let contents = cluster.contents, contents.hasRoom(without: [], for: plan, copies: count) else {
+                throw Abort(
+                    .conflict,
+                    reason: "\(count) copies need disks on \(count) hosts, because each goes to another host, and room "
+                        + "for all data on each of them. Strato keeps the disks below \(Self.ceilingPercent)% full")
+            }
+            plan.copiesRaisedAt = cluster.generation + 1
+        }
+        plan.replicaCount = count
+        try await change(cluster, to: plan, at: try await ClusterClock.read(on: db), on: db)
+    }
+
     // MARK: Version
 
     static func upgrade(_ cluster: CephCluster, to image: String, on db: any Database) async throws {
         guard cluster.managed, cluster.bootstrappedAt != nil, var plan = cluster.plan else {
             throw Abort(.conflict, reason: "There is no cluster yet that could be upgraded")
         }
+        try requireAllCopies(cluster)
         guard image != cluster.containerImage || plan.upgrade != nil else {
             throw Abort(.conflict, reason: "The cluster already runs \(image)")
         }
@@ -246,6 +304,19 @@ extension ManagedCephCluster {
         return plan
     }
 
+    /// Until Ceph has made the copies that were asked for, a disk can still hold the
+    /// only one, and what is used doesn't say how much there is to store. What is
+    /// lost for good may go nevertheless: its monitor has to move for the copies to be
+    /// finished, and the storage controller waits until all data is available.
+    private static func requireAllCopies(_ cluster: CephCluster) throws {
+        guard isMakingCopies(cluster) else { return }
+        throw Abort(.conflict, reason: "Wait until Ceph has made three copies of everything")
+    }
+
+    static func isMakingCopies(_ cluster: CephCluster) -> Bool {
+        (cluster.plan?.copiesRaisedAt).map { cluster.observedGeneration < $0 } ?? false
+    }
+
     private static func change(
         _ cluster: CephCluster, to plan: CephClusterPlan, at instant: ClusterInstant, on db: any Database
     ) async throws {
@@ -259,15 +330,16 @@ extension ManagedCephCluster {
 extension CephClusterContents {
     /// Whether everything still fits, with every copy on another host, when some
     /// OSDs are gone.
-    func hasRoom(without leaving: Set<Int>, needsPool: Bool) -> Bool {
+    /// - Parameter copies: How many there are to be. As many as now when nil.
+    func hasRoom(without leaving: Set<Int>, for plan: CephClusterPlan, copies: Int? = nil) -> Bool {
+        let copies = copies ?? plan.replicaCount
         let staying = osds.filter { $0.isUp && $0.isIn && !leaving.contains($0.id) }
         let hosts = Dictionary(grouping: staying) { $0.hostname ?? "" }.values.map { osds in
             Double(osds.reduce(0) { $0 + $1.capacityBytes }) * CephCapacityAdmission.admissionCeilingRatio
         }
-        guard !needsPool || hosts.count >= CephClusterPlan.replicaCount else { return false }
+        guard !plan.hasPool || hosts.count >= copies else { return false }
         // A host can't hold more than one copy of anything, however large it is.
-        let used = Double(osds.reduce(0) { $0 + $1.usedBytes })
-        let copy = used / Double(CephClusterPlan.replicaCount)
-        return hosts.reduce(0) { $0 + min($1, copy) } >= used * 0.999
+        let copy = Double(osds.reduce(0) { $0 + $1.usedBytes }) / Double(plan.replicaCount)
+        return hosts.reduce(0) { $0 + min($1, copy) } >= copy * Double(copies) * 0.999
     }
 }

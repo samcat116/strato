@@ -949,7 +949,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a sandbox
-         * @description Without suspend, suspends when the agent has reported a checkpoint estimate and the storage quota can hold it, and otherwise pauses. suspend=true requires suspension (409 without an estimate, 403 over quota); suspend=false always pauses. Suspension reserves internal checkpoint storage and converges to Suspended only after a verified durable checkpoint and VMM destruction. Start readmits compute.
+         * @description Without suspend, suspends when the agent has reported a checkpoint estimate, its host has room to verify the checkpoint and the storage quota can hold it, and otherwise pauses. suspend=true requires suspension (409 without an estimate, 403 over quota); suspend=false always pauses. Suspension reserves internal checkpoint storage and converges to Suspended only after a verified durable checkpoint and VMM destruction. Start readmits compute.
          */
         post: operations["stopSandbox"];
         delete?: never;
@@ -4944,6 +4944,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sites/{siteId}/ceph-cluster/replica-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Have a site's Ceph cluster keep more copies
+         * @description Has a managed cluster that keeps one copy of everything keep three. Ceph makes them while volumes stay usable, and `status.recovery` shows how far it is. Refused with 409 unless three hosts have disks with enough room, while disks or hosts are leaving, and for fewer copies than there are. Requires `manage` on the site.
+         */
+        put: operations["updateSiteCephReplicaCount"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sites/{siteId}/ceph-cluster/upgrade": {
         parameters: {
             query?: never;
@@ -4986,7 +5009,7 @@ export interface paths {
         get?: never;
         /**
          * Give a project access to a managed Ceph cluster
-         * @description For clusters that Strato runs. Strato makes the project's cephx identity, its key and its RBD namespace, and a storage pool that uses them. The storage controller then tells the cluster, and `isReady` turns true once that is done. Repeating the request only renames the storage pool. Refused until three hosts have a disk in the cluster. Requires `manage` on the site and project policy administration.
+         * @description For clusters that Strato runs. Strato makes the project's cephx identity, its key and its RBD namespace, and a storage pool that uses them. The storage controller then tells the cluster, and `isReady` turns true once that is done. Repeating the request only renames the storage pool. Refused until as many hosts as there are to be copies have a disk in the cluster. Requires `manage` on the site and project policy administration.
          */
         put: operations["grantManagedCephProjectAccess"];
         post?: never;
@@ -10465,6 +10488,16 @@ export interface components {
             clusterNetwork?: string;
             /** @description The Ceph image to run, with a tag or digest. Defaults to the version that Strato was tested with. */
             containerImage?: string;
+            /**
+             * @description How many copies of everything the cluster keeps, each on another host. With 3, volumes need three hosts with a disk. With 1, one host is enough, and a disk that breaks takes the volumes of all projects with it. 1 can become 3 later, and not the other way round.
+             * @default 3
+             * @enum {integer}
+             */
+            replicaCount: 1 | 3;
+        };
+        UpdateCephReplicaCountRequest: {
+            /** @enum {integer} */
+            replicaCount: 1 | 3;
         };
         UpdateStorageControllerRequest: {
             /** Format: uuid */
@@ -10511,6 +10544,8 @@ export interface components {
         ManagedCephCluster: {
             conditions: components["schemas"]["ResourceConditions"];
             containerImage: string;
+            /** @description How many copies of everything Ceph is to keep, also before there is a pool. */
+            replicaCount: number;
             /** @description What the daemons run, such as `20.2.6`. Several versions while an upgrade goes on. */
             version?: string;
             upgrade?: components["schemas"]["CephClusterUpgrade"];
@@ -10538,7 +10573,7 @@ export interface components {
             /** @description Why the upgrade stopped. Asking for the same image again makes it go on. */
             error?: string;
         };
-        /** @description The pool that holds the volumes of all projects. Absent until three hosts have a disk in the cluster; projects can't use it before that. */
+        /** @description The pool that holds the volumes of all projects. Absent until as many hosts as there are to be copies have a disk in the cluster; projects can't use it before that. */
         ManagedCephPool: {
             name: string;
             /** @description How many copies of everything there are, each on another host. */
@@ -21294,6 +21329,38 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The cluster, which the disk is leaving. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateSiteCephReplicaCount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCephReplicaCountRequest"];
+            };
+        };
+        responses: {
+            /** @description The cluster, which is about to make the copies. */
             202: {
                 headers: {
                     [name: string]: unknown;

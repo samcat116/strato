@@ -1481,7 +1481,8 @@ paths:
       summary: Stop a sandbox
       description: >-
         Without suspend, suspends when the agent has reported a checkpoint
-        estimate and the storage quota can hold it, and otherwise pauses.
+        estimate, its host has room to verify the checkpoint and the storage
+        quota can hold it, and otherwise pauses.
         suspend=true requires suspension (409 without an estimate, 403 over
         quota); suspend=false always pauses. Suspension reserves internal
         checkpoint storage and converges to Suspended only after a verified
@@ -7628,6 +7629,38 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /api/sites/{siteId}/ceph-cluster/replica-count:
+    parameters:
+      - $ref: "#/components/parameters/SiteID"
+    put:
+      operationId: updateSiteCephReplicaCount
+      summary: Have a site's Ceph cluster keep more copies
+      description: >-
+        Has a managed cluster that keeps one copy of everything keep three. Ceph
+        makes them while volumes stay usable, and `status.recovery` shows how far
+        it is. Refused with 409 unless three hosts have disks with enough room,
+        while disks or hosts are leaving, and for fewer copies than there are.
+        Requires `manage` on the site.
+      tags: [Sites]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCephReplicaCountRequest"
+      responses:
+        "202":
+          description: The cluster, which is about to make the copies.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CephClusterResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   /api/sites/{siteId}/ceph-cluster/upgrade:
     parameters:
       - $ref: "#/components/parameters/SiteID"
@@ -7691,8 +7724,9 @@ paths:
         identity, its key and its RBD namespace, and a storage pool that uses
         them. The storage controller then tells the cluster, and `isReady` turns
         true once that is done. Repeating the request only renames the storage
-        pool. Refused until three hosts have a disk in the cluster. Requires
-        `manage` on the site and project policy administration.
+        pool. Refused until as many hosts as there are to be copies have a
+        disk in the cluster. Requires `manage` on the site and project policy
+        administration.
       tags: [Sites]
       requestBody:
         required: true
@@ -19034,6 +19068,23 @@ components:
           description: >-
             The Ceph image to run, with a tag or digest. Defaults to the
             version that Strato was tested with.
+        replicaCount:
+          type: integer
+          enum: [1, 3]
+          default: 3
+          description: >-
+            How many copies of everything the cluster keeps, each on another
+            host. With 3, volumes need three hosts with a disk. With 1, one host
+            is enough, and a disk that breaks takes the volumes of all projects
+            with it. 1 can become 3 later, and not the other way round.
+
+    UpdateCephReplicaCountRequest:
+      type: object
+      required: [replicaCount]
+      properties:
+        replicaCount:
+          type: integer
+          enum: [1, 3]
 
     UpdateStorageControllerRequest:
       type: object
@@ -19105,12 +19156,17 @@ components:
     ManagedCephCluster:
       type: object
       description: How Strato runs a cluster. Present for managed clusters only.
-      required: [conditions, containerImage, notices, hosts]
+      required: [conditions, containerImage, replicaCount, notices, hosts]
       properties:
         conditions:
           $ref: "#/components/schemas/ResourceConditions"
         containerImage:
           type: string
+        replicaCount:
+          type: integer
+          description: >-
+            How many copies of everything Ceph is to keep, also before there is a
+            pool.
         version:
           type: string
           description: >-
@@ -19163,8 +19219,9 @@ components:
     ManagedCephPool:
       type: object
       description: >-
-        The pool that holds the volumes of all projects. Absent until three
-        hosts have a disk in the cluster; projects can't use it before that.
+        The pool that holds the volumes of all projects. Absent until as many
+        hosts as there are to be copies have a disk in the cluster; projects
+        can't use it before that.
       required: [name, replicaCount, storedBytes, availableBytes]
       properties:
         name: { type: string }
