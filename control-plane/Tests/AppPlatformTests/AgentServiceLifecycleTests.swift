@@ -181,19 +181,19 @@ final class AgentServiceLifecycleTests {
                     uniqueKeysWithValues: metrics.recorders.filter { $0.label == "strato_agent_up" }
                         .map { ($0.dimensions[0].1, $0.lastValue ?? .nan) })
             }
-            await loop.recordFleetPresence(at: .testing(now), factory: metrics)
+            await loop.recordFleetState(at: .testing(now), factory: metrics)
             #expect(
                 exported() == [
                     "healthy": 1, "lost-before-this-replica-started": 0, "just-closed": 0, "silent": 0,
                     "same-name": 0,
                 ])
 
-            let read = try metrics.expectGauge("strato_fleet_presence_read_timestamp_seconds")
+            let read = try metrics.expectGauge("strato_fleet_state_read_timestamp_seconds")
             #expect(read.lastValue == now.timeIntervalSince1970)
 
             // As another replica would.
             try await deregistered.delete(on: app.db)
-            await loop.recordFleetPresence(at: .testing(now), factory: metrics)
+            await loop.recordFleetState(at: .testing(now), factory: metrics)
             #expect(exported()["lost-before-this-replica-started"] == nil)
             #expect(exported().count == 4)
         }
@@ -239,13 +239,13 @@ final class AgentServiceLifecycleTests {
                         .filter { $0.label == "strato_site_network_controller_up" }
                         .map { ($0.dimensions[0].1, $0.lastValue ?? .nan) })
             }
-            await loop.recordFleetPresence(at: .testing(now), factory: metrics)
+            await loop.recordFleetState(at: .testing(now), factory: metrics)
             #expect(exported() == ["working": 1, "offline": 0, "incapable": 0, "undesignated": 0])
 
             // As another replica would.
             try await Agent.query(on: app.db).filter(\.$site.$id == working.requireID()).delete()
             try await working.delete(on: app.db)
-            await loop.recordFleetPresence(at: .testing(now), factory: metrics)
+            await loop.recordFleetState(at: .testing(now), factory: metrics)
             #expect(exported() == ["offline": 0, "incapable": 0, "undesignated": 0])
         }
     }
@@ -268,13 +268,13 @@ final class AgentServiceLifecycleTests {
 
             let loop = AgentMaintenanceLoop(app: app, interval: .seconds(3600))
             let metrics = TestMetrics()
-            await loop.recordInboundDNSZones(factory: metrics)
+            await loop.recordFleetState(at: .testing(Date()), factory: metrics)
             let zones = try metrics.expectGauge("strato_dns_inbound_zones")
             #expect(zones.lastValue == 1)
 
             outside.inboundEnabled = false
             try await outside.save(on: app.db)
-            await loop.recordInboundDNSZones(factory: metrics)
+            await loop.recordFleetState(at: .testing(Date()), factory: metrics)
             #expect(zones.lastValue == 0)
         }
     }

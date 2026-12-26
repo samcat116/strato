@@ -19,10 +19,9 @@ tests:
         values: 0x7 _x30
       - series: strato_agent_up{agent="back", instance="new"}
         values: _x7 1x30
-      # The test starts at Unix time 0.
-      - series: strato_fleet_presence_read_timestamp_seconds{instance="old"}
+      - series: strato_fleet_state_read_timestamp_seconds{instance="old"}
         values: 0+60x7 _x30
-      - series: strato_fleet_presence_read_timestamp_seconds{instance="new"}
+      - series: strato_fleet_state_read_timestamp_seconds{instance="new"}
         values: _x7 480+60x30
     alert_rule_test:
       - eval_time: 9m
@@ -59,10 +58,11 @@ tests:
         values: 1x40
       - series: strato_site_network_controller_up{site="home", instance="well"}
         values: 1x10 0x30
-      - series: strato_fleet_presence_read_timestamp_seconds{instance="cut-off"}
+      - series: strato_fleet_state_read_timestamp_seconds{instance="cut-off"}
         values: 0+60x10 600x30
-      - series: strato_fleet_presence_read_timestamp_seconds{instance="well"}
-        values: 0+60x40
+      # The database's clock is ten minutes behind.
+      - series: strato_fleet_state_read_timestamp_seconds{instance="well"}
+        values: -600+60x40
     alert_rule_test:
       - eval_time: 14m
         alertname: StratoAgentDown
@@ -91,7 +91,7 @@ tests:
         values: 1x2 0x20
       - series: strato_site_network_controller_up{site="office", instance="a"}
         values: 1x22
-      - series: strato_fleet_presence_read_timestamp_seconds{instance="a"}
+      - series: strato_fleet_state_read_timestamp_seconds{instance="a"}
         values: 0+60x22
     alert_rule_test:
       - eval_time: 10m
@@ -230,7 +230,7 @@ tests:
         values: 1x30
       - series: strato_agent_observed_inventory_refused{agent="on", instance="a"}
         values: 1x30
-      - series: strato_fleet_presence_read_timestamp_seconds{instance="a"}
+      - series: strato_fleet_state_read_timestamp_seconds{instance="a"}
         values: 0+60x30
       - series: strato_agent_desired_state_last_full_refetch_timestamp_seconds{agent="on", instance="a"}
         values: 60x30
@@ -295,6 +295,13 @@ tests:
         values: 0+60x10 _x900
       - series: strato_dns_inbound_zones{instance="a"}
         values: 2x800 0x100
+      - series: strato_fleet_state_read_timestamp_seconds{instance="a"}
+        values: 0+60x900
+      # This replica lost the database and doesn't know that the zones are off.
+      - series: strato_dns_inbound_zones{instance="b"}
+        values: 2x900
+      - series: strato_fleet_state_read_timestamp_seconds{instance="b"}
+        values: 0+60x700 42000x200
     alert_rule_test:
       - eval_time: 14m
         alertname: StratoDNSExportStale
@@ -323,6 +330,8 @@ tests:
         values: 0+60x10 600x30
       - series: strato_dns_inbound_zones{instance="a"}
         values: 1x40
+      - series: strato_fleet_state_read_timestamp_seconds{instance="a"}
+        values: 0+60x40
     alert_rule_test:
       - eval_time: 14m
         alertname: StratoDNSExportStale

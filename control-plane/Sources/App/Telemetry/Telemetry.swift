@@ -406,7 +406,7 @@ enum Telemetry {
     /// `strato_agent_up == 0 for 5m` actually fires, and the `agent` label
     /// identifies exactly which node is down.
     ///
-    /// Only `AgentMaintenanceLoop.recordFleetPresence` calls this. A gauge lives
+    /// Only `AgentMaintenanceLoop.recordFleetState` calls this. A gauge lives
     /// in one replica's memory, so writing it where a connection opens or closes
     /// would lose a down agent at a restart and leave another replica's `1` behind.
     static func recordAgentUp(agentName: String, up: Bool, factory: (any MetricsFactory)? = nil) {
@@ -418,13 +418,13 @@ enum Telemetry {
         destroyGauge(label: "strato_agent_up", dimensions: [("agent", agentName)], factory: factory)
     }
 
-    /// When this replica last read `strato_agent_up` and
-    /// `strato_site_network_controller_up` from the database. A replica that
-    /// loses the database keeps exporting what it read last, so alerts pass
-    /// over a replica whose value here is old.
-    static func recordFleetPresenceRead(at date: Date, factory: (any MetricsFactory)? = nil) {
+    /// When this replica last read `strato_agent_up`,
+    /// `strato_site_network_controller_up` and `strato_dns_inbound_zones` from the
+    /// database, by the database's clock. A replica that loses the database keeps
+    /// exporting what it read last, so alerts pass over one where this stands still.
+    static func recordFleetStateRead(at date: Date, factory: (any MetricsFactory)? = nil) {
         recordGauge(
-            label: "strato_fleet_presence_read_timestamp_seconds", value: date.timeIntervalSince1970,
+            label: "strato_fleet_state_read_timestamp_seconds", value: date.timeIntervalSince1970,
             factory: factory)
     }
 
@@ -527,7 +527,7 @@ enum Telemetry {
     /// in this area — one node going quiet stalls *every* new networked workload
     /// in its site, and this fires before an operator sees the first refusal.
     /// Alert on `strato_site_network_controller_up == 0`. Like `strato_agent_up`,
-    /// written only by `AgentMaintenanceLoop.recordFleetPresence`.
+    /// written only by `AgentMaintenanceLoop.recordFleetState`.
     static func recordSiteNetworkControllerUp(
         site: String, up: Bool, factory: (any MetricsFactory)? = nil
     ) {

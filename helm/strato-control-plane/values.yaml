@@ -663,7 +663,9 @@ opentelemetry:
       collectorTelemetry: true
 
     # Render Strato's alert rules as a PrometheusRule for the operator. The
-    # bundled Prometheus below always loads the same rules.
+    # bundled Prometheus below always loads the same rules. They assume that the
+    # Prometheus evaluating them stores one Strato deployment: with several, a
+    # healthy one can hide the outage of another.
     prometheusRule:
       enabled: false
       # Empty uses the release namespace.

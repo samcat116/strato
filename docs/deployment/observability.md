@@ -99,8 +99,8 @@ list, which Prometheus rereads when it changes. Updates leave it alone:
 - targets: ["alertmanager.example.com:9093"]
 ```
 
-The rules assume one Strato deployment per Prometheus. If yours stores several,
-their alerts are not told apart.
+The rules assume one Strato deployment per Prometheus. In one that stores several,
+a healthy deployment can hide the outage of another, so give each its own.
 
 ## Scraping the chart from an existing Prometheus
 
@@ -452,7 +452,7 @@ Totals are gauges that start over with the agent.
 | Metric | Type | Labels | Meaning |
 |--------|------|--------|---------|
 | `strato_site_network_controller_up` | gauge | `site` | `1` while the site's designated network controller can author its topology, `0` while it is offline or unable to, or while a site with overlay-capable hosts has none (issue #833). Read from the database like `strato_agent_up`. Absent for a site without overlay networking. **Alert on `== 0`** — the highest-value alert in this area: one node going quiet stalls *every* new networked workload in its site, and this fires before an operator sees the first refusal |
-| `strato_fleet_presence_read_timestamp_seconds` | gauge | — | When this replica last read `strato_agent_up` and `strato_site_network_controller_up` from the database. A replica that loses the database keeps exporting its last values, so the alerts pass over one whose value here is more than 5 minutes old |
+| `strato_fleet_state_read_timestamp_seconds` | gauge | — | When this replica last read `strato_agent_up`, `strato_site_network_controller_up` and `strato_dns_inbound_zones` from the database, by the database's clock. A replica that loses the database keeps exporting its last values, so the alerts pass over one where this has not changed for 5 minutes |
 | `strato_workload_tombstones_total` | counter | `kind` | A workload an agent holds was confirmed to have no control-plane row, so its teardown was authorized by tombstone. Expected near zero — ordinary deletes keep their rows until the agent confirms absence |
 | `strato_workload_teardowns_withheld_total` | counter | `reason` = `row_present_here` \| `row_on_other_agent` | An agent reported holding a workload a sync omitted while the row still exists, so teardown was refused. **Alert on it firing at all**: it means the control plane described a host incorrectly (before STR-98 the same condition destroyed the workloads instead of counting them) |
 | `strato_workload_claims_held` | gauge | `agent`, `reason` | Level-triggered companion to the counter above: how many workloads an agent currently holds that the control plane refused to tear down, recorded on every report including zero. Alert on `> 0` — the counter only fires at the transition, so it goes silent across a control-plane restart while the condition persists |
