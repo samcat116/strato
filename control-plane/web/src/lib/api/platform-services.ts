@@ -156,8 +156,6 @@ export const serviceAccountsApi = {
 
 export const workloadRegistrationsApi = {
   list: (signal?: AbortSignal) => listAllPages<WorkloadRegistration>("/api/workload-registrations", {}, signal),
-  create: (data: { spiffeId: string; organizationId: string; displayName?: string }) =>
-    api.post<WorkloadRegistration>("/api/workload-registrations", data),
   delete: (id: string) => api.delete<void>(`/api/workload-registrations/${id}`),
 };
 

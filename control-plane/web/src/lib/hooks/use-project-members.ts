@@ -42,6 +42,7 @@ function useInvalidateWorkloadGrants(projectId: string) {
         queryKey: ["project-members", projectId],
       }),
       queryClient.invalidateQueries({ queryKey: ["vm-project-grant"] }),
+      queryClient.invalidateQueries({ queryKey: ["workload-identities"] }),
     ]);
 }
 

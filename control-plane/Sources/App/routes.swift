@@ -109,6 +109,7 @@ func routes(_ app: Application) throws {
 
     // Workload Identity (SPIFFE / SPIRE) read API
     try app.register(collection: WorkloadIdentityController())
+    try app.register(collection: OrganizationWorkloadIdentityController())
 
     // Workload principals (issue #491): service accounts and the workload
     // registry mapping SPIFFE IDs to principals.

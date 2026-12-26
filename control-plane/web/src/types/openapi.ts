@@ -5316,6 +5316,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workload-identity/hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Guest certificates by host
+         * @description Every host with the number of VMs and sandboxes on it that have an identity, and how their certificates are doing. A host can run the guests of any organization. System administrators only.
+         */
+        get: operations["listWorkloadIdentityHosts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{organizationID}/workload-identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the machines that can act in an organization
+         * @description Service accounts, VMs, sandboxes and workloads registered from outside, each with its roles, SPIFFE IDs and certificate. Requires `iam:readPolicy` on the organization, and lists only the VMs, sandboxes and service accounts that the caller can read.
+         *
+         *     Ordered by `group` and then by name. Every VM and sandbox has an identity from the start, so those with neither a role nor a certificate (`idle`) are only counted, unless `includeIdle` is set.
+         */
+        get: operations["listOrganizationWorkloadIdentities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{organizationID}/workload-identities/issuer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What signs an organization's guest certificates
+         * @description The organization's trust domain and the root that its guests' certificates chain to, which is what another service needs to trust them. Requires `iam:readPolicy` on the organization.
+         */
+        get: operations["getOrganizationCertificateIssuer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/authorization/check": {
         parameters: {
             query?: never;
@@ -7015,18 +7083,7 @@ export interface components {
                 /** Format: date-time */
                 checkedAt: string;
             };
-            /** @description What the VM's host last knew of the identity daemon. Missing or older than 90 seconds means unknown. It says nothing about the VM's certificate. */
-            guestIdentityObservation?: {
-                /**
-                 * @description `connected` means the daemon runs and can reach its host. `absent` means no daemon is connected, because it is not installed, has not started yet, or stopped. `incompatible` means the daemon called with a protocol version that its host does not support.
-                 * @enum {string}
-                 */
-                daemon: "connected" | "absent" | "incompatible" | "unknown";
-                /** @description The version that a connected daemon reports. */
-                daemonVersion?: string;
-                /** Format: date-time */
-                checkedAt: string;
-            };
+            guestIdentityObservation?: components["schemas"]["GuestIdentityObservation"];
             /** @description Whether the guest agent is responding. Absent until the agent's slow poll has seen the guest once. */
             qgaAvailable?: boolean;
             /** @description What the guest OS calls itself, when it reported one. Distinct from `hostname`, which is the DNS label Strato registers it under. */
@@ -10951,6 +11008,135 @@ export interface components {
             labels?: {
                 [key: string]: string;
             } | null;
+        };
+        /** @description What the VM's host last knew of the identity daemon. Missing or older than 90 seconds means unknown. It says nothing about the VM's certificate. */
+        GuestIdentityObservation: {
+            /**
+             * @description `connected` means the daemon runs and can reach its host. `absent` means no daemon is connected, because it is not installed, has not started yet, or stopped. `incompatible` means the daemon called with a protocol version that its host does not support.
+             * @enum {string}
+             */
+            daemon: "connected" | "absent" | "incompatible" | "unknown";
+            /** @description The version that a connected daemon reports. */
+            daemonVersion?: string;
+            /** Format: date-time */
+            checkedAt: string;
+        };
+        /**
+         * @description `workload` is something outside Strato that was registered directly.
+         * @enum {string}
+         */
+        WorkloadIdentityKind: "service_account" | "vm" | "sandbox" | "workload";
+        /** @description One role that an identity holds. */
+        WorkloadIdentityRole: {
+            /** @description What it holds the role on, such as `project`. */
+            nodeType: string;
+            /**
+             * Format: uuid
+             * @description Absent when that isn't in this organization.
+             */
+            nodeId?: string;
+            /** @description Absent when that isn't in this organization. */
+            nodeName?: string;
+            /** Format: uuid */
+            roleId: string;
+            roleName: string;
+        };
+        WorkloadIdentitySPIFFEID: {
+            /** Format: uuid */
+            registrationId: string;
+            spiffeId: string;
+        };
+        /** @description A machine that can act in an organization. */
+        OrganizationWorkloadIdentity: {
+            /**
+             * Format: uuid
+             * @description The principal that roles are given to: the service account, or the workload registration of anything else.
+             */
+            id: string;
+            kind: components["schemas"]["WorkloadIdentityKind"];
+            /**
+             * @description `access` has a role. `certificate` has none but gets certificates. `unused` is a service account or outside workload without a role, and `idle` a VM or sandbox with neither.
+             * @enum {string}
+             */
+            group: "access" | "certificate" | "unused" | "idle";
+            name: string;
+            description?: string;
+            /**
+             * Format: uuid
+             * @description The VM or sandbox.
+             */
+            resourceId?: string;
+            /** @description The status of the VM or sandbox. */
+            status?: string;
+            /** Format: uuid */
+            projectId?: string;
+            projectName?: string;
+            /** Format: uuid */
+            hostId?: string;
+            /** @description Absent when the caller can't read the host. */
+            hostName?: string;
+            roles: components["schemas"]["WorkloadIdentityRole"][];
+            /** @description The names it signs in to Strato with. A service account can have several, or none, in which case nothing can use it. */
+            spiffeIds: components["schemas"]["WorkloadIdentitySPIFFEID"][];
+            /** @description The name in its certificates. Absent while they are off. */
+            certificateSpiffeId?: string;
+            /** @description The project has moved to another organization since certificates were turned on. The guest gets none until they are turned on again. */
+            certificateNameOutdated: boolean;
+            /** @description For a VM, whether it was created with the identity daemon. */
+            guestIdentityEnabled?: boolean;
+            guestIdentityObservation?: components["schemas"]["GuestIdentityObservation"];
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        WorkloadIdentityListPage: {
+            items: components["schemas"]["OrganizationWorkloadIdentity"][];
+            /** @description Total matching items, ignoring `limit`/`offset`. */
+            total: number;
+            limit: number;
+            offset: number;
+            /** @description Matching identities by `group`. `idle` counts them even when `items` leaves them out. */
+            counts: {
+                access: number;
+                certificate: number;
+                unused: number;
+                idle: number;
+            };
+        };
+        WorkloadIdentityIssuer: {
+            /** @description Whether this installation has the key service that signs certificates. */
+            available: boolean;
+            /** @description Absent until the first guest has certificates turned on. */
+            trustDomain?: string;
+            /** @description The root that the certificates chain to. */
+            bundlePem?: string;
+            /** @description VMs and sandboxes with certificates turned on. */
+            guests: number;
+        };
+        WorkloadIdentityHost: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            status: string;
+            /** @description VMs and sandboxes on this host that have an identity. */
+            guests: number;
+            /** @description Those with certificates turned on. */
+            certificates: number;
+            health?: components["schemas"]["GuestCertificateHealth"];
+        };
+        /** @description What the host last said about its running guests with certificates turned on. Absent while it has nothing to say. */
+        GuestCertificateHealth: {
+            /** @description Refused a certificate by the control plane. */
+            refused: number;
+            /** @description Has one that should have been replaced by now. */
+            expiring: number;
+            /** @description The last request failed. */
+            failing: number;
+            /** @description The host has no connection to the guest's identity daemon. */
+            disconnected: number;
+            /** @description The identity daemon speaks a version that the host doesn't. */
+            incompatible: number;
+            /** @description At least this many guests have one of the above. */
+            needingAttention: number;
         };
         /** @description SPIFFE/SPIRE trust-domain state as reported by the SPIRE server. */
         WorkloadIdentityOverview: {
@@ -22013,6 +22199,96 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    listWorkloadIdentityHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every host, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkloadIdentityHost"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listOrganizationWorkloadIdentities: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of items to return per page (1–500). */
+                limit?: components["parameters"]["ListLimitQuery"];
+                /** @description Number of items to skip before the page starts. */
+                offset?: components["parameters"]["ListOffsetQuery"];
+                /** @description Part of a name or SPIFFE ID, in any case. */
+                search?: string;
+                kind?: components["schemas"]["WorkloadIdentityKind"];
+                /** @description Identities that live in this project or have a role on it. */
+                projectId?: string;
+                /** @description One identity, whichever `group` it is in. */
+                id?: string;
+                /** @description Also list VMs and sandboxes with neither a role nor a certificate. Off unless `id` is given. */
+                includeIdle?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of identities. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkloadIdentityListPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getOrganizationCertificateIssuer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The issuer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkloadIdentityIssuer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     checkActions: {
