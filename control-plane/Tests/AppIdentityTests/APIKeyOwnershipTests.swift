@@ -143,6 +143,17 @@ final class APIKeyOwnershipTests {
             }
             let id = try #require(created?.id)
 
+            // The old spelling is refused, not ignored: ignoring it would issue
+            // a key without the node scope.
+            try await app.test(.POST, "/api/api-keys") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                req.headers.contentType = .json
+                req.body = ByteBuffer(
+                    string: #"{"name":"legacy","restriction":{"actions":["read"],"nodeID":"\#(first)"}}"#)
+            } afterResponse: { res async in
+                #expect(res.status == .badRequest)
+            }
+
             try await app.test(.PATCH, "/api/api-keys/\(id)") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 req.headers.contentType = .json
