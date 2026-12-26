@@ -10,6 +10,12 @@ mod linux;
 
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
+    // The kernel passes unknown boot parameters to its init as arguments, so
+    // only a process that is not PID 1 can have been started as a helper.
+    let argument = std::env::args().nth(1);
+    if std::process::id() != 1 && argument.as_deref() == Some(linux::files::HELPER_ARGUMENT) {
+        return linux::files::helper();
+    }
     linux::run()
 }
 

@@ -3625,6 +3625,40 @@ extension Strato_Agent_V1_SandboxStreamPortTarget {
     }
 }
 
+extension Strato_Agent_V1_SandboxStreamWriteFilesTarget {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPath: String? {
+        get { hasPath ? path : nil }
+        set {
+            if let newValue { path = newValue } else { clearPath() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalArchive: Bool? {
+        get { hasArchive ? archive : nil }
+        set {
+            if let newValue { archive = newValue } else { clearArchive() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMode: UInt32? {
+        get { hasMode ? mode : nil }
+        set {
+            if let newValue { mode = newValue } else { clearMode() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamReadFilesTarget {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPath: String? {
+        get { hasPath ? path : nil }
+        set {
+            if let newValue { path = newValue } else { clearPath() }
+        }
+    }
+}
+
 extension Strato_Agent_V1_SandboxStreamOpenMessage {
     /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
     public var optionalRequestID: String? {

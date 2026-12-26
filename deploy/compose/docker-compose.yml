@@ -477,6 +477,9 @@ services:
       # them at half of that.
       # GUEST_CERTIFICATE_TTL: "3600"
       # GUEST_SANDBOX_CERTIFICATE_TTL: "900"
+      # Largest upload to or download from a sandbox in one request, in bytes.
+      # nginx.conf allows 4 GiB.
+      # SANDBOX_FILE_TRANSFER_MAX_BYTES: "2147483648"
       # Workload Identity "Issuance" panel: read SPIRE's SVID-signing counters
       # from the compose Prometheus over a rolling 24h window. Unset this to
       # leave the panel unavailable. Metric names default to SPIRE's server CA

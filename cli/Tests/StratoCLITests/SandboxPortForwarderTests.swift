@@ -59,9 +59,13 @@ struct SandboxPortForwarderTests {
             #expect(events.withLock { $0.first } == .nothingListening(remotePort: 3000))
             let answer = try await exchange(port: port, send: Data("hi".utf8))
             #expect(answer.isEmpty)
-            #expect(
-                events.withLock { $0.last }
-                    == .connectionFailed(remotePort: 3000, message: "Nothing is listening on the port"))
+            let expected = SandboxPortForwarder.Event.connectionFailed(
+                remotePort: 3000, message: "Nothing is listening on the port")
+            // The connection closes just before the event arrives.
+            for _ in 0..<500 where events.withLock({ $0.last != expected }) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(events.withLock { $0.last } == expected)
         }
     }
 

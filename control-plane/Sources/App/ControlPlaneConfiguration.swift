@@ -93,6 +93,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
     case ssfPollIntervalSeconds = "SSF_POLL_INTERVAL_SECONDS"
     case sandboxRetentionHours = "SANDBOX_RETENTION_HOURS"
     case snapshotDefaultTTLSeconds = "SNAPSHOT_DEFAULT_TTL_SECONDS"
+    case sandboxFileTransferMaxBytes = "SANDBOX_FILE_TRANSFER_MAX_BYTES"
 
     func defaultValue(
         normalStatementTimeout: Int = DatabaseStatementTimeout.defaultMilliseconds
@@ -138,6 +139,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
         case .ssfPollIntervalSeconds: 60
         case .sandboxRetentionHours: AgentMaintenanceLoop.defaultSandboxRetentionHours
         case .snapshotDefaultTTLSeconds: nil
+        case .sandboxFileTransferMaxBytes: 2 * 1_024 * 1_024 * 1_024
         }
     }
 
@@ -163,7 +165,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
             .iamDecisionLogMaxQueueDepth, .iamDecisionLogMaxBatchSize,
             .webhookDeliveryIntervalSeconds, .webhookAutoDisableDays, .spireSVIDTTL,
             .spireIssuanceWindowHours, .guestIdentityJWTTTL, .guestIdentityJWTMaxTTL,
-            .ssfPollIntervalSeconds:
+            .ssfPollIntervalSeconds, .sandboxFileTransferMaxBytes:
             1...Int.max
         // Agents renew at half the lifetime: below five minutes a short outage
         // leaves guests without a certificate.
