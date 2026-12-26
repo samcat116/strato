@@ -2431,6 +2431,7 @@ final class SandboxTests {
         "A pending suspension gets more storage as the guest writes, within the quota",
         arguments: [
             (reported: 700, status: .running, estimate: 700, budget: 800),
+            (reported: 700, status: .stopped, estimate: 700, budget: 800),
             (reported: 400, status: .running, estimate: 500, budget: 600),
             (reported: 2 << 30, status: .running, estimate: 500, budget: 600),
             (reported: 700, status: .suspended, estimate: 700, budget: 600),

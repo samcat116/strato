@@ -37,11 +37,12 @@ enum SandboxSuspensionService {
         }
     }
 
-    /// Whether a suspension was admitted and the guest still runs, and so can
-    /// still write to its disk.
+    /// Whether a suspension was admitted and its checkpoint is still to be
+    /// taken. The guest runs until then, or is paused when the suspension
+    /// follows a snapshot that stopped it.
     private static func awaitsCapture(_ sandbox: Sandbox, observed: ObservedSandboxState) -> Bool {
         sandbox.desiredStatus == .suspended && sandbox.suspensionComputeReserved
-            && sandbox.suspensionStorageBytes > 0 && observed.status == .running
+            && sandbox.suspensionStorageBytes > 0 && [.running, .stopped].contains(observed.status)
     }
 
     /// Sets aside more storage for a pending suspension whose guest wrote more
