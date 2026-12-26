@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   isSystemAdmin: false,
   allowed: true,
   grantable: ["project-1"],
+  unreadable: [] as string[],
   openPolicies: [] as string[],
   identities: [] as unknown[],
 }));
@@ -37,11 +38,13 @@ vi.mock("@/providers", () => ({
 }));
 vi.mock("@/lib/hooks", async (original) => ({
   ...(await original<object>()),
-  usePermissions: (checks: { key: string; node: { type: string; id: string } }[]) => ({
+  usePermissions: (checks: { key: string; action: string; node: { type: string; id: string } }[]) => ({
     permissions: Object.fromEntries(
-      checks.map(({ key, node }) => [
+      checks.map(({ key, action, node }) => [
         key,
-        state.allowed && (node.type !== "project" || state.grantable.includes(node.id)),
+        state.allowed &&
+          (node.type !== "project" || state.grantable.includes(node.id)) &&
+          !(action === "iam:readPolicy" && state.unreadable.includes(node.id)),
       ])
     ),
     isLoading: false,
@@ -89,6 +92,7 @@ beforeEach(() => {
     isSystemAdmin: false,
     allowed: true,
     grantable: ["project-1"],
+    unreadable: [],
     openPolicies: [],
     identities: [
       identity("runner", { roles: [viewer] }),
@@ -129,11 +133,11 @@ function renderPage() {
 }
 
 /** Fills in and submits the dialog that connects a workload. */
-async function connect(): Promise<HTMLElement> {
+async function connect(spiffeId = "spiffe://example.org/ci"): Promise<HTMLElement> {
   fireEvent.click(await screen.findByRole("button", { name: "Connect a Workload" }));
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "nightly" } });
   fireEvent.change(screen.getByLabelText("SPIFFE ID"), {
-    target: { value: "spiffe://example.org/ci" },
+    target: { value: spiffeId },
   });
   const submit = screen.getByRole("button", { name: "Connect Workload" });
   fireEvent.click(submit);
@@ -252,6 +256,46 @@ describe("the Workload Identity page", () => {
     await waitFor(() =>
       expect(accounts.setProjectRole).toHaveBeenCalledWith("account-1", "viewer")
     );
+  });
+
+  it("lets a SPIFFE ID be corrected once it is known not to be registered", async () => {
+    accounts.create.mockResolvedValue({ id: "account-1", name: "nightly" });
+    accounts.createRegistration
+      .mockRejectedValueOnce(new ApiError(502, "Bad gateway"))
+      .mockRejectedValueOnce(new ApiError(400, "Not a valid SPIFFE ID"));
+    renderPage();
+    await connect();
+    const again = await screen.findByRole("button", { name: "Try Again" });
+    await waitFor(() => expect(again).toBeEnabled());
+    expect(screen.getByLabelText("SPIFFE ID")).toBeDisabled();
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.getByLabelText("SPIFFE ID")).toBeEnabled());
+    expect(accounts.setProjectRole).not.toHaveBeenCalled();
+  });
+
+  it("recognizes a registered trust domain by the form the registry keeps", async () => {
+    accounts.create.mockResolvedValue({ id: "account-1", name: "nightly" });
+    accounts.createRegistration
+      .mockRejectedValueOnce(new ApiError(504, "Gateway timeout"))
+      .mockRejectedValueOnce(new ApiError(409, "already registered"));
+    accounts.listRegistrations.mockResolvedValue([{ spiffeId: "spiffe://example.org/" }]);
+    accounts.setProjectRole.mockResolvedValue({});
+    renderPage();
+    await connect("spiffe://example.org");
+    const again = await screen.findByRole("button", { name: "Try Again" });
+    await waitFor(() => expect(again).toBeEnabled());
+    fireEvent.click(again);
+    await waitFor(() =>
+      expect(accounts.setProjectRole).toHaveBeenCalledWith("account-1", "viewer")
+    );
+  });
+
+  it("offers no new role on a project whose access the viewer can't read", async () => {
+    state.unreadable = ["project-1"];
+    state.identities = [identity("runner", {})];
+    renderPage();
+    expect(await screen.findByText(/^No role here/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add Role" })).toBeNull();
   });
 
   it("keeps a role changeable on a project that the viewer can't read", async () => {

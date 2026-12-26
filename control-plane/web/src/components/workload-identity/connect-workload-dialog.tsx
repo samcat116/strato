@@ -70,10 +70,15 @@ export function ConnectWorkloadDialog({
       await serviceAccountsApi.createRegistration(id, wanted);
     } catch (error) {
       if (isUnanswered(error)) setMayBeNamed(true);
-      // An earlier try may have got this far without hearing back.
-      if (!account || !(error instanceof ApiError) || error.status !== 409) throw error;
-      const names = await serviceAccountsApi.listRegistrations(id);
-      if (!names.some((registration) => registration.spiffeId === wanted)) throw error;
+      const status = error instanceof ApiError ? error.status : undefined;
+      if (account && status === 409) {
+        // An earlier try may have got this far without hearing back.
+        const names = await serviceAccountsApi.listRegistrations(id);
+        if (names.some(({ spiffeId }) => spiffeId === storedSpiffeId(wanted))) return;
+      }
+      // Invalid or somebody else's, so no earlier try added it either.
+      if (status === 400 || status === 409) setMayBeNamed(false);
+      throw error;
     }
   };
 
@@ -169,4 +174,9 @@ export function ConnectWorkloadDialog({
 /** Whether a request may have worked although it failed: no answer, or a gateway's. */
 function isUnanswered(error: unknown): boolean {
   return !(error instanceof ApiError) || error.status >= 500;
+}
+
+/** The registry keeps an ID that is only a trust domain with a slash at the end. */
+function storedSpiffeId(id: string): string {
+  return /^spiffe:\/\/[^/]+$/.test(id) ? `${id}/` : id;
 }
