@@ -7213,6 +7213,7 @@ export interface components {
             /** @description Omitted when the command was stopped at its timeout. */
             exitCode?: number;
             truncated: boolean;
+            /** @description The command was stopped at its timeout. False when it ended by itself just before the stop reached it. */
             timedOut: boolean;
         };
         SandboxFileUpload: {

@@ -66,6 +66,29 @@ struct GuestExecutionAuditContext: Codable, Sendable {
     }
 }
 
+extension GuestExecutionAuditContext {
+    private enum EarlierKeys: String, CodingKey { case vmID }
+
+    /// Replicas share sessions that nobody has attached yet. During an update
+    /// one can come from a replica that only knew VMs, and named them `vmID`.
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let vmID = try decoder.container(keyedBy: EarlierKeys.self).decodeIfPresent(UUID.self, forKey: .vmID)
+        self.init(
+            resource: try vmID.map { _ in .virtualMachine }
+                ?? values.decode(GuestExecutionResource.self, forKey: .resource),
+            resourceID: try vmID ?? values.decode(UUID.self, forKey: .resourceID),
+            organizationID: try values.decodeIfPresent(UUID.self, forKey: .organizationID),
+            userID: try values.decodeIfPresent(UUID.self, forKey: .userID),
+            username: try values.decodeIfPresent(String.self, forKey: .username),
+            apiKeyID: try values.decodeIfPresent(UUID.self, forKey: .apiKeyID),
+            sourceIP: try values.decodeIfPresent(String.self, forKey: .sourceIP),
+            adminBypass: try values.decode(Bool.self, forKey: .adminBypass),
+            correlationID: try values.decode(String.self, forKey: .correlationID),
+            argv: try values.decode([String].self, forKey: .argv))
+    }
+}
+
 /// Constructs and records the approved STR-84 event vocabulary.
 ///
 /// Callers own execution state transitions. This component owns only canonical

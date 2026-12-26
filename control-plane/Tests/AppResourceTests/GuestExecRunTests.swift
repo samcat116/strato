@@ -201,6 +201,52 @@ struct GuestExecRunTests {
         }
     }
 
+    @Test("A command that ends while its stop is on the way has an exit code")
+    func endsBeforeTheStop() async throws {
+        try await withExecReplicas { replicas in
+            async let response = run(RunBody(timeoutSeconds: 1), in: replicas)
+            let sessionID = try await start(in: replicas)
+            #expect(try await replicas.fixture.nextForAgent().type == .guestExecClose)
+            try replicas.fixture.report(GuestExecExitMessage(sessionId: sessionID, exitCode: 0))
+            let result = try await response.content.decode(GuestExecRunResponse.self)
+            #expect(result.exitCode == 0)
+            #expect(!result.timedOut)
+        }
+    }
+
+    private enum StartFailure: CaseIterable { case refused, unconfirmed }
+
+    @Test(
+        "The audit event of a failed start says refused only if the agent never got it",
+        arguments: StartFailure.allCases, [true, false])
+    private func auditsFailedStart(_ failure: StartFailure, isRun: Bool) async throws {
+        try await withExecReplicas { replicas in
+            await replicas.holder.replicaBridge.setPeerHandler(topic: AgentSessionRelay.topic) { _, _ in
+                if failure == .refused { throw AgentSessionRelay.RelayError.agentNotConnected }
+                try await Task.sleep(for: .seconds(60))
+                return nil
+            }
+            if isRun {
+                let response = try await run(in: replicas)
+                #expect(response.status == .badGateway)
+                let reason = try response.content.decode(Failure.self).reason
+                #expect(reason.contains(failure == .refused ? "did not start" : "may have run"))
+            } else {
+                let fixture = replicas.fixture
+                let session = try await fixture.mint(.sandbox, port: replicas.edgePort, on: replicas.edge)
+                    .content.decode(ExecMintResponse.self)
+                let client = try await fixture.attach(session, port: replicas.edgePort, on: replicas.edge)
+                #expect(try await client.nextControlFrame().type == "error")
+                try await client.waitForClose()
+            }
+            await replicas.edge.audit.flush()
+            let ended = try #require(
+                try await AuditEvent.query(on: replicas.edge.db)
+                    .filter(\.$eventType == "sandbox.exec.ended").first())
+            #expect(ended.metadata?["outcome"] == (failure == .refused ? "refused" : "disconnected"))
+        }
+    }
+
     private enum Loss: CaseIterable { case refused, lostBeforeStart, lostAfterStart }
 
     @Test("A failure says whether the command may have run", arguments: Loss.allCases)

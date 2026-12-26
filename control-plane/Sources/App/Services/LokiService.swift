@@ -276,6 +276,7 @@ struct LogEntry: Content {
     /// Encoded in whole seconds.
     let timestamp: Date
     /// The same time with its fraction, to continue a query from this entry.
+    /// Never a whole number.
     let unixTime: Double
     let message: String
     let labels: [String: String]
@@ -329,7 +330,11 @@ extension LokiQueryResponse {
             direction == .forward ? $0.nanoseconds < $1.nanoseconds : $0.nanoseconds > $1.nanoseconds
         }
         return sorted.map {
-            let unixTime = Double($0.nanoseconds) / 1_000_000_000
+            var unixTime = Double($0.nanoseconds) / 1_000_000_000
+            // As a query's bound, a whole number would stand for its whole
+            // second instead of this entry. The difference is a fraction of a
+            // microsecond, which `nanosecondRange` tolerates.
+            if unixTime == unixTime.rounded(.down) { unixTime = unixTime.nextUp }
             return LogEntry(
                 timestamp: Date(timeIntervalSince1970: unixTime), unixTime: unixTime,
                 message: $0.message, labels: $0.labels)

@@ -137,6 +137,25 @@ struct SandboxExecRecordingTests {
         #expect(range(1_800_000_000, 1_700_000_000).isEmpty)
     }
 
+    @Test("An entry at a whole second can be continued from without its whole second")
+    func continuesFromWholeSecond() throws {
+        let time: Int64 = 1_799_999_990_000_000_000
+        let page = LokiQueryResponse(
+            status: "success",
+            data: LokiData(
+                resultType: "streams", result: [LokiStreamResult(stream: [:], values: [[String(time), "x"]])])
+        ).entries(.backward)
+        let bound = Date(timeIntervalSince1970: try #require(page.first).unixTime)
+        #expect(page.first?.timestamp.ISO8601Format() == "2027-01-15T07:59:50Z")
+        let now = bound.addingTimeInterval(60)
+        let backward = LokiService.nanosecondRange(start: nil, end: bound, now: now)
+        #expect(backward.contains(time))
+        #expect(!backward.contains(time + 10_000))
+        let forward = LokiService.nanosecondRange(start: bound, end: nil, now: now)
+        #expect(forward.contains(time))
+        #expect(!forward.contains(time - 10_000))
+    }
+
     @Test("Entries written at one instant keep their order")
     func timestampsIncrease() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)

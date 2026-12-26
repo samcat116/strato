@@ -328,10 +328,7 @@ struct GuestExecWebSocketController: RouteCollection {
                             started = true
                         } catch {
                             req.logger.error("Failed to start guest exec on agent: \(error)")
-                            await manager.endSession(
-                                sessionId: sessionId,
-                                outcome: .refused,
-                                reason: "Could not dispatch exec start: \(error.localizedDescription)")
+                            await manager.startFailed(sessionId: sessionId, error)
                             try? await ws.send(
                                 #"{"type":"error","message":"Failed to start exec session on agent"}"#)
                             try? await ws.close(code: .unexpectedServerError)

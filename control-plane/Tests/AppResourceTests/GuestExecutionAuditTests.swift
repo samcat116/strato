@@ -18,6 +18,27 @@ struct GuestExecutionAuditTests {
             .all()
     }
 
+    @Test("A session shared by a replica of the previous version keeps its attribution")
+    func decodesEarlierContext() throws {
+        let vmID = UUID()
+        let earlier = """
+            {"vmID":"\(vmID)","username":"ada","adminBypass":true,"correlationID":"c","argv":["id"]}
+            """
+        let context = try JSONDecoder().decode(GuestExecutionAuditContext.self, from: Data(earlier.utf8))
+        #expect(context.resource == .virtualMachine)
+        #expect(context.resourceID == vmID)
+        #expect(context.username == "ada")
+        #expect(context.adminBypass)
+
+        let sandbox = GuestExecutionAuditContext(
+            resource: .sandbox, resourceID: UUID(), apiKeyID: UUID(), correlationID: "c", argv: ["id"])
+        let copy = try JSONDecoder().decode(
+            GuestExecutionAuditContext.self, from: JSONEncoder().encode(sandbox))
+        #expect(copy.resource == .sandbox)
+        #expect(copy.resourceID == sandbox.resourceID)
+        #expect(copy.apiKeyID == sandbox.apiKeyID)
+    }
+
     @Test("command facts use canonical fields and append a timeout correction")
     func commandFactsUseCanonicalContract() async throws {
         try await withTestApp { app in

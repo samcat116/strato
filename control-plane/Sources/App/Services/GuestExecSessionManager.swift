@@ -596,6 +596,15 @@ final class GuestExecSessionManager: @unchecked Sendable {
         }
     }
 
+    /// End a session whose start message could not be sent, or whose delivery
+    /// was not confirmed. In that case the command may have run.
+    func startFailed(sessionId: String, _ error: any Error) async {
+        await endSession(
+            sessionId: sessionId,
+            outcome: AgentSessionRelay.neverReachedAgent(error) ? .refused : .disconnected,
+            reason: "Could not dispatch exec start: \(error.localizedDescription)")
+    }
+
     // MARK: - Run to completion
 
     struct RunResult: Sendable {
@@ -664,7 +673,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         do {
             try await sendExecStart(for: pending, outputLimit: outputLimit)
         } catch {
-            await endSession(sessionId: sessionId, outcome: .refused, reason: "Could not dispatch exec start")
+            await startFailed(sessionId: sessionId, error)
             throw AgentSessionRelay.neverReachedAgent(error)
                 ? RunError.notStarted(reason: error.localizedDescription)
                 : RunError.interrupted(reason: error.localizedDescription)
@@ -699,6 +708,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 stop = Stop(outcome: .terminated, reason: failure)
                 capture.stopIsDue()
             case .exited(let code):
+                // Also when it was told to stop: it had ended by itself before
+                // the agent got to that.
                 return RunResult(output: capture.output, exitCode: code)
             case .closed(let reason):
                 if let inputFailure { throw RunError.interrupted(reason: inputFailure) }

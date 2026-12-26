@@ -546,6 +546,8 @@ have: that one, and any that other commands wrote at almost the same moment.
 - A session records at most 1 MiB of output and 64 KiB of input, then says that
   it stopped. Its environment is never recorded, but secrets in arguments, input
   or output are.
+- A line is recorded when it is complete, or when the command ends or gets
+  input. So a line that stdout began before stderr wrote one can come after it.
 - A run records what it returns; output past its `maxOutputBytes` may be missing.
 - Like workload logs, recordings are best effort: lines are dropped while Loki is
   down, and retention is Loki's. Without `LOKI_ENDPOINT` only the audit events
@@ -575,8 +577,10 @@ have: that one, and any that other commands wrote at almost the same moment.
   (1–600, default 60) and `maxOutputBytes` (at most 1 MiB, stdout and stderr
   together) are limits, not errors: the caller gets what was printed so far,
   with `timedOut` or `truncated` set. A 502 says whether the command may have
-  run. `timedOut` means that the command was told to stop. The response waits up
-  to 5 seconds for the agent to confirm it, and the guest kills the command as
+  run. `timedOut` means that the command was stopped at its timeout and has no
+  exit code. If it ended by itself while the stop was on its way, the response
+  has its exit code and `timedOut` is false. The response waits up to 5 seconds
+  for the agent to confirm a stop, and the guest kills the command as
   soon as its connection closes. If replicas can't reach each other, the
   command may go on until the relay's lease expires, about a minute later. A
   guest that doesn't confirm a start within 10 seconds counts as a command that
