@@ -591,6 +591,9 @@ actor InMemoryCoordinationStore: CoordinationStore {
 ///   guest's certificate, so that only a different one is audited (STR-175).
 /// - `lock:sweep:{name}` — expiring locks that make the background sweeps
 ///   cluster-singletons without leader election.
+/// - `guest-session:{id}:pending` — an exec session between its mint and its
+///   attach, for at most a minute, so that the two can reach different replicas.
+///   Losing one means the client mints again.
 /// - `resv:agent:{agentId}:*` — placement reservations the scheduler holds
 ///   between selecting an agent and the agent's resource reports catching up.
 ///
@@ -709,6 +712,38 @@ actor CoordinationService {
                 metadata: ["strato.agent.identity": .string(agentKey), "error": .string("\(error)")])
             return nil
         }
+    }
+
+    // MARK: Pending guest sessions (STR-316)
+
+    nonisolated static func pendingSessionKey(_ sessionId: String) -> String {
+        "guest-session:\(sessionId.lowercased()):pending"
+    }
+
+    /// Publish a minted session, so the replica that gets the attach can be a
+    /// different one. False means only the minting replica knows it.
+    func sharePendingSession(_ sessionId: String, value: String, ttlSeconds: Int) async -> Bool {
+        do {
+            try await storeCall {
+                try await self.store.setValue(
+                    Self.pendingSessionKey(sessionId), value: value, ttlSeconds: ttlSeconds)
+            }
+            return true
+        } catch {
+            // The error is left out: it can quote the command, and that can hold secrets.
+            logger.warning(
+                "Could not share a pending session; it can only be attached on this replica",
+                metadata: ["strato.session.id": .string(sessionId)])
+            return false
+        }
+    }
+
+    func pendingSession(_ sessionId: String) async throws -> String? {
+        try await storeCall { try await self.store.getValue(Self.pendingSessionKey(sessionId)) }
+    }
+
+    func removePendingSession(_ sessionId: String) async {
+        try? await storeCall { try await self.store.deleteKey(Self.pendingSessionKey(sessionId)) }
     }
 
     func clearAgentRoute(agentKey: String, replicaId: String) async {

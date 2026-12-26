@@ -15,6 +15,7 @@ what happens during deploys and failures.
 | Desired-state doorbell | Valkey pub/sub `agent:doorbell` | A single fleet-wide broadcast, not `replica:{id}:`-scoped. Latency optimization only (STR-146) |
 | Policy-set change broadcast | Valkey pub/sub `policy-set:version` | A broadcast, not `replica:{id}:`-scoped — every replica refreshes its compiled Cedar policy set; backstopped by a 30s periodic re-read |
 | Placement reservations, sweep locks | Valkey (`resv:*`, `lock:sweep:*`) | Phase 0 (issue #258) |
+| Minted exec sessions waiting for a client | Valkey `guest-session:{id}:pending` (TTL 60s) | Lets a client attach on another replica than the one that minted; the attach itself is decided in PostgreSQL, so one client wins (STR-316). Holds the command and its environment for that minute |
 
 The stuck-**convergence** sweep is deliberately absent from that table
 (STR-147). Marking a resource degraded past its deadline is idempotent and
@@ -150,30 +151,65 @@ Live frontend byte streams — console, interactive exec and connections to
 sandbox ports — do stay imperative
 by design (ADR 0001: session lifetime is a browser tab, not cluster intent),
 but they are **not** correlated request/response and never travelled this path:
-`ConsoleSessionManager`, `GuestExecSessionManager` and `SandboxStreamManager` write straight to the
-local socket and fail if this replica does not hold it, which is the
-single-replica limitation the interactive guest-exec and console surfaces
-record. Recorded VM commands are different: the browser does not own their
+exec sessions cross replicas through `AgentSessionRelay`
+([below](#live-sessions-across-replicas)), while `ConsoleSessionManager` and
+`SandboxStreamManager` still write straight to the local socket and fail if this
+replica does not hold it.
+Recorded VM commands are different: the browser does not own their
 lifetime, PostgreSQL owns the operation, and the same agent process re-offers a
 bounded authoritative result after reconnect until whichever replica holds the
 socket durably commits and acknowledges it. A monotonic agent revision and a
 payload compare-and-write in PostgreSQL prevent a delayed replica from
 overwriting newer recorded state.
 
-STR-152 (ADR stage 11) deleted the operation-specific request/response path:
-`AgentService.sendMessageToAgentWithResponse`, its pending continuations, and
-`ReplicaMessageBridge.call`. The TTL-bound `agent:{name}:replica` directory
+STR-152 (ADR stage 11) deleted the operation-specific request/response path,
+`AgentService.sendMessageToAgentWithResponse` and its pending continuations.
+Desired state must not return to it: `ReplicaMessageBridge.call` exists again,
+but only for live sessions. The TTL-bound `agent:{name}:replica` directory
 and `replica:{id}:rpc` channel remain for one-way delivery when the API request
 lands on a replica other than the one holding the agent socket. Guest exec and
 recorded VM commands use that path; desired-state changes do not.
 
-What that buys is the point of the whole ADR. Every remaining Valkey key and
-channel is a latency optimization or a duplicate-work guard. A coordination
+What that buys is the point of the whole ADR. Outside live sessions, every
+remaining Valkey key and channel is a latency optimization or a duplicate-work
+guard. An outage ends an exec session whose client and agent are on different
+replicas, and changes nothing durable. A coordination
 outage costs convergence latency and may cause an individual create to be
 refused when its selected node has filled since the last heartbeat; it cannot
 overcommit that node because agent admission is authoritative. There is no
 directory whose staleness loses in-memory request state across a process
 boundary.
+
+### Live sessions across replicas
+
+An exec session has a client on one replica, the *edge*, and an agent socket on
+another, the *holder*, unless the load balancer happens to pick the same one.
+`AgentSessionRelay` joins the two (STR-316). When both are the same replica it
+steps aside and messages go straight to the socket.
+
+- **Order and backpressure.** Messages travel as acknowledged calls on the
+  existing `replica:{id}:rpc` channels. Pub/sub may drop or reorder, so each
+  session has at most one batch (up to 64 KiB) in flight per direction and sends
+  the next after the previous one was acknowledged.
+- **No gaps.** A batch without an acknowledgement ends the session: resending
+  could repeat bytes, and skipping would lose them. The holder queues at most
+  what a browser socket may (`InteractiveOutputLimits`), then ends the session.
+  The edge bounds input the same way (`ExecInputQueue`) and joins small frames
+  that wait. After a failed delivery it drops what waits, so the guest never sees
+  input with a hole in it.
+- **Leases.** The edge renews its sessions every 10 seconds. A holder that hears
+  nothing for 60 seconds tells the agent to stop the process. An edge that gets
+  no answer for 45 seconds, or hears that the holder forgot the session, tells
+  its client. A crashed replica leaves neither a hung client nor an orphan.
+- **Evidence.** The holder heard the agent, so it records what the agent proves
+  about the guest (sandbox activity started or ended). Losing the relay proves
+  nothing about the guest process, so it releases no activity lease.
+- **Trust.** Only the replica a session was opened on may answer for it, and
+  only the agent it was opened against may write into it.
+
+Replicas have no address or credentials for each other, so the relay uses the
+store they already share instead of a direct connection. The relay is keyed by
+session kind; another kind of session joins by registering a receiver.
 
 ## Failure and deploy behavior
 

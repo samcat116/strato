@@ -448,10 +448,7 @@ struct SandboxController: RouteCollection {
     /// sandbox. Returns `201 Created` with the session id and the WebSocket
     /// attach path; the actual exec starts when the browser attaches.
     ///
-    /// Exec is relayed over the agent's WebSocket, so it requires the
-    /// control-plane replica that holds the agent socket (console parity;
-    /// the single-replica limitation is documented in
-    /// `docs/architecture/sandboxes.md`).
+    /// Any control-plane replica can serve the mint and the attach (STR-316).
     func exec(req: Request) async throws -> Response {
         let user = try req.requireActingUser("Mutating a sandbox")
 
@@ -493,15 +490,11 @@ struct SandboxController: RouteCollection {
             throw Abort(.internalServerError, reason: "Agent not found for sandbox")
         }
 
-        // Exec frames flow over the agent's WebSocket, which only this
-        // process can write to. If another replica holds the socket the
-        // client must retry against that replica (console parity).
-        guard req.application.websocketManager.getConnection(agentKey: agent.identity.key) != nil else {
+        // Any replica can serve this: `AgentSessionRelay` reaches the agent
+        // through whichever one holds its socket.
+        guard await req.application.agentSessionRelay.canReach(agentKey: agent.identity.key) else {
             throw Abort(
-                .serviceUnavailable,
-                reason:
-                    "Agent '\(agent.name)' is not connected to this control-plane replica; exec requires the replica holding the agent socket"
-            )
+                .serviceUnavailable, reason: "Agent '\(agent.name)' is not connected to the control plane")
         }
 
         let sessionID = UUID()
@@ -522,6 +515,7 @@ struct SandboxController: RouteCollection {
             outputMode: execRequest.outputMode ?? .raw,
             now: admittedAt
         )
+        await req.guestExecSessionManager.sharePendingSession(session)
 
         let response = Response(status: .created)
         try response.content.encode(

@@ -525,7 +525,7 @@ endpoint.
 
 - `POST /api/sandboxes/:id/exec` — guarded by the `exec` permission (an
   `actionVerbs` entry in `AuthorizationMiddleware`, plus the in-handler check).
-  Requires the sandbox running, placed, its agent socketed to **this replica**,
+  Requires the sandbox running, placed, its agent connected to some replica,
   and the agent at protocol ≥ 8. Returns `201 {sessionId, websocketPath,
   expiresAt, outputMode}`; pending sessions expire unattached after 60s.
   `outputMode` is `raw` by default or `multiplexed` when requested. The latter
@@ -547,15 +547,16 @@ endpoint.
   bridge is present and host vsock preflight passes, so the route returns 503
   instead of minting a session the assigned agent cannot execute.
 
-Like the VM console, interactive guest exec is **single-replica**: the browser WebSocket must
-land on the replica holding the agent socket (`GuestExecSessionManager`
-mirrors `ConsoleSessionManager` and does not forward over the coordination
-RPC channels). Cross-replica stream forwarding is future work for both
-tunnels; the POST fails fast with 503 when the agent is socketed elsewhere.
-The recorded `actions/run` path has no browser stream and is not subject to
-that attachment constraint: PostgreSQL owns its operation, and the agent can
-re-offer its authoritative result to whichever replica holds the successor
-socket.
+Exec works through **any replica** (STR-316): the POST, the WebSocket, and the
+agent's socket may each be on a different one. A minted session is shared for
+its 60 seconds, and `AgentSessionRelay` carries the live session to the replica
+that holds the agent socket; see
+[live sessions across replicas](./multi-replica.md#live-sessions-across-replicas).
+The POST answers 503 only when no replica holds that socket. The VM console is
+still single-replica: its WebSocket must land on the replica holding the agent
+socket. The recorded `actions/run` path has no browser stream: PostgreSQL owns
+its operation, and the agent can re-offer its authoritative result to whichever
+replica holds the successor socket.
 
 The frontend's sandbox detail page has Terminal and Logs tabs mirroring the
 VM page — the terminal drives exec sessions (default `/bin/sh`, PTY, resize

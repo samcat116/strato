@@ -9,7 +9,7 @@ import Vapor
 /// The deliberately narrow shape is also the privacy boundary: environment,
 /// working directory, terminal input/output, and wire frames cannot enter an
 /// audit record through this context.
-struct VMGuestExecutionAuditContext: Sendable {
+struct VMGuestExecutionAuditContext: Codable, Sendable {
     let vmID: UUID
     let organizationID: UUID?
     let userID: UUID?
