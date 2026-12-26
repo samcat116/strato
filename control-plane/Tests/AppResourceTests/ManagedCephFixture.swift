@@ -37,9 +37,10 @@ struct ManagedCephFixture {
         return try #require(response)
     }
 
-    func create(controller: UUID? = nil) async throws -> TestingHTTPResponse {
+    func create(controller: UUID? = nil, copies: Int? = nil) async throws -> TestingHTTPResponse {
         try await send(
-            .POST, path("/managed"), body: CreateManagedCephClusterRequest(storageControllerAgentId: controller))
+            .POST, path("/managed"),
+            body: CreateManagedCephClusterRequest(storageControllerAgentId: controller, replicaCount: copies))
     }
 
     func current() async throws -> CephClusterResponse {
@@ -97,9 +98,9 @@ struct ManagedCephFixture {
 
     /// Creates a cluster and has every host let its orchestrator in.
     /// - Returns: The storage controller.
-    func createWithMembers(_ agents: [String: UUID]) async throws -> UUID {
+    func createWithMembers(_ agents: [String: UUID], copies: Int? = nil) async throws -> UUID {
         let controller = try #require(agents.min { $0.key < $1.key })
-        _ = try await create(controller: controller.value)
+        _ = try await create(controller: controller.value, copies: copies)
         try await reportController(controller.value, name: controller.key)
         // In a fixed order, because the first three get the monitors.
         for (name, agent) in agents.sorted(by: { $0.key < $1.key }) where agent != controller.value {

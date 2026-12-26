@@ -26,6 +26,7 @@ import { formatCapacity } from "@/lib/format-bytes";
 import { errorMessage } from "@/lib/errors";
 import { confirmAction } from "@/providers/confirmation-provider";
 import {
+  CephCopies,
   CephDiskActions,
   CephHostActions,
   CephUpgrade,
@@ -62,6 +63,7 @@ export function CreateManagedCephClusterForm({ site, onClose }: { site: Site; on
   const create = useCreateManagedCephCluster(site.id);
   const [controller, setController] = useState("");
   const [clusterNetwork, setClusterNetwork] = useState("");
+  const [isSingleCopy, setIsSingleCopy] = useState(false);
   const hosts = (agents.data ?? []).filter((agent) => agent.siteId === site.id);
   const markedDisks = (devices.data ?? []).filter((device) => device.osdEligible && device.present);
   const hasReadyHost = hosts.some((host) => !missingForCeph(host));
@@ -72,6 +74,7 @@ export function CreateManagedCephClusterForm({ site, onClose }: { site: Site; on
       {
         storageControllerAgentId: controller || undefined,
         clusterNetwork: clusterNetwork.trim() || undefined,
+        replicaCount: isSingleCopy ? 1 : 3,
       },
       { onError: (error) => toast.error(errorMessage(error, "Failed to create the Ceph cluster")) }
     );
@@ -141,6 +144,24 @@ export function CreateManagedCephClusterForm({ site, onClose }: { site: Site; on
                   {host.name}
                 </option>
               ))}
+          </NativeSelect>
+        </Field>
+        <Field
+          id="ceph-copies"
+          label="Copies of everything"
+          hint={
+            isSingleCopy
+              ? "One host is enough. A disk that breaks takes the volumes of all projects with it. You can change to three copies later."
+              : "Each on another host, so volumes need three hosts with a disk. One host can fail without anyone noticing."
+          }
+        >
+          <NativeSelect
+            id="ceph-copies"
+            value={isSingleCopy ? "1" : "3"}
+            onChange={(event) => setIsSingleCopy(event.target.value === "1")}
+          >
+            <option value="3">Three</option>
+            <option value="1">One, without protection</option>
           </NativeSelect>
         </Field>
         <Field
@@ -270,7 +291,11 @@ export function ManagedCephClusterPanel({
               <>
                 <Fact label="Stored in volumes" value={formatCapacity(management.pool.storedBytes)} />
                 <Fact
-                  label={`Room left, with ${management.pool.replicaCount} copies`}
+                  label={
+                    management.pool.replicaCount === 1
+                      ? "Room left, with a single copy"
+                      : `Room left, with ${management.pool.replicaCount} copies`
+                  }
                   value={formatCapacity(management.pool.availableBytes)}
                 />
               </>
@@ -290,12 +315,19 @@ export function ManagedCephClusterPanel({
                   host.isStorageController && "Storage controller",
                   host.isMember && host.runsMonitor && "Monitor",
                 ]}
-                actions={<CephHostActions siteId={site.id} host={host} />}
+                actions={<CephHostActions siteId={site.id} host={host} replicaCount={management.replicaCount} />}
                 disks={host.disks.map((disk) => (
                   <DiskRow
                     key={disk.deviceId ?? `osd-${disk.osdId}`}
                     disk={disk}
-                    actions={<CephDiskActions siteId={site.id} host={host} disk={disk} />}
+                    actions={
+                      <CephDiskActions
+                        siteId={site.id}
+                        host={host}
+                        disk={disk}
+                        replicaCount={management.replicaCount}
+                      />
+                    }
                   />
                 ))}
                 {...hostState(host, isCreated)}
@@ -305,6 +337,7 @@ export function ManagedCephClusterPanel({
         </div>
 
         <div className="grid items-start gap-4 sm:grid-cols-2">
+          {isCreated && <CephCopies siteId={site.id} management={management} />}
           {isCreated && <CephUpgrade siteId={site.id} management={management} />}
           {otherHosts.length > 0 && (
             <Field

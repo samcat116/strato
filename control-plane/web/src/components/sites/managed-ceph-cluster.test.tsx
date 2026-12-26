@@ -50,6 +50,7 @@ const cluster = (management: Partial<Managed["management"]> = {}, more: Partial<
     management: {
       conditions: { converged: false, targetGeneration: 1, observedGeneration: 0 },
       containerImage: "ceph:v20",
+      replicaCount: 3,
       notices: [],
       hosts: [
         host("a", { isStorageController: true }),
@@ -104,8 +105,18 @@ describe("CreateManagedCephClusterForm", () => {
       expect(create).toHaveBeenCalledWith("s1", {
         storageControllerAgentId: "ready",
         clusterNetwork: "10.20.0.0/24",
+        replicaCount: 3,
       })
     );
+  });
+
+  it("keeps a single copy only when asked to, and says what that means", async () => {
+    const create = open([agent("ready")]);
+    screen.getByText(/volumes need three hosts with a disk/);
+    fireEvent.change(screen.getByLabelText("Copies of everything"), { target: { value: "1" } });
+    screen.getByText(/A disk that breaks takes the volumes of all projects with it/);
+    fireEvent.click(submit());
+    await waitFor(() => expect(create).toHaveBeenCalledWith("s1", expect.objectContaining({ replicaCount: 1 })));
   });
 
   it("names the disks that Ceph is going to erase", () => {
@@ -280,6 +291,40 @@ describe("operating a cluster", () => {
     await waitFor(() => expect(keep).toHaveBeenCalledWith("s1", 4));
   });
 
+  it("doesn't offer to give up the only copy", () => {
+    const hosts = [
+      host("a", { ...member, disks: [{ ...disk, deviceId: "d1", osdId: 3, state: "down" }] }),
+      host("b", { ...member, isOnline: false, disks: [{ ...disk, deviceId: "d2", osdId: 4, state: "down" }] }),
+      host("c", { ...member, isOnline: false }),
+    ];
+    open({ replicaCount: 1, hosts });
+    expect(screen.queryByRole("button", { name: "Actions for OSD 3 of host-a" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Actions for host-b" })).toBeNull();
+    screen.getByRole("button", { name: "Actions for host-c" });
+  });
+
+  it("goes from one copy to three once three hosts have a disk", async () => {
+    const update = vi.spyOn(sitesApi, "updateCephReplicaCount").mockResolvedValue(cluster());
+    const withDisk = (id: string, osdId: number) =>
+      host(id, { ...member, disks: [{ ...disk, deviceId: id, osdId, state: "up" }] });
+    const pool = { name: "strato", replicaCount: 1, storedBytes: 0, availableBytes: 2 ** 30 };
+    const status = { checks: [], monCount: 1, monQuorumCount: 1, osdCount: 1, osdUpCount: 1, osdInCount: 1 };
+    open({ replicaCount: 1, pool, hosts: [withDisk("a", 0)] }, { status });
+    screen.getByText("Room left, with a single copy");
+    screen.getByText(/There is 1 now/);
+    const button = () => screen.getByRole<HTMLButtonElement>("button", { name: "Keep Three Copies…" });
+    expect(button().disabled).toBe(true);
+    cleanup();
+
+    open({ replicaCount: 1, hosts: [withDisk("a", 0), withDisk("b", 1), withDisk("c", 2)] });
+    fireEvent.click(button());
+    await waitFor(() => expect(update).toHaveBeenCalledWith("s1", 3));
+    cleanup();
+
+    open({ hosts: [withDisk("a", 0)] });
+    expect(screen.queryByText("Copies of everything")).toBeNull();
+  });
+
   it("takes a host out, gives up one that is offline, and never the storage controller", async () => {
     const remove = vi.spyOn(sitesApi, "removeCephHost").mockResolvedValue(cluster());
     const keep = vi.spyOn(sitesApi, "keepCephHost").mockResolvedValue(cluster());
@@ -345,13 +390,14 @@ describe("operating a cluster", () => {
 describe("ManagedCephAccessPanel", () => {
   const access = (isReady: boolean) =>
     ({ projectId: "p", isReady, storagePool: { name: "Shop on Lab", mode: "ceph" } }) as CephProjectAccess;
-  const open = (current: CephProjectAccess | null, hasPool = true) => {
+  const open = (current: CephProjectAccess | null, hasPool = true, replicaCount = 3) => {
     vi.spyOn(sitesApi, "getCephProjectAccess").mockResolvedValue(current as CephProjectAccess);
     show(
       <ManagedCephAccessPanel
         siteId="s1"
         project={{ id: "p", name: "Shop" }}
         hasPool={hasPool}
+        replicaCount={replicaCount}
         picker={null}
         onClose={() => {}}
       />
@@ -379,5 +425,8 @@ describe("ManagedCephAccessPanel", () => {
     open(null, false);
     await screen.findByText("Projects can get access once three hosts have a disk in the cluster.");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Give Access" }).disabled).toBe(true);
+    cleanup();
+    open(null, false, 1);
+    await screen.findByText("Projects can get access once a host has a disk in the cluster.");
   });
 });

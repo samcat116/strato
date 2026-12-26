@@ -296,6 +296,19 @@ access changes. Only a different plan gives the cluster a new generation.
 - **The pool** `strato` is created once three hosts have a disk, with three copies on
   different hosts. Fewer hosts couldn't take any writes. All projects share it, each
   in a namespace of its own.
+- **A single copy** (`replicaCount` 1) is for a site that starts with one host, and is
+  chosen when the cluster is created. The storage controller lowers Ceph's
+  `osd_pool_default_size` before the first disk joins, because Ceph then makes its own
+  pool `.mgr` with that many copies. It mutes `POOL_NO_REDUNDANCY`, and the site says the
+  same as a notice. Strato refuses to write off a disk or host that is down, as nothing
+  could replace its data. Two copies aren't offered, and there is no way back to one.
+- **From one copy to three** the storage controller goes once three hosts have room, with
+  `ceph osd pool set … size` for both pools. It sets 2 first, and 3 when every placement
+  group is clean on two disks. `size 3` also raises `min_size` to 2, so a group with one
+  copy would take no reads or writes until its second one is done. The generation has
+  converged when all copies exist. Until then no working disk or host can leave and Ceph can't
+  be upgraded, because any disk may hold the only copy of something. What is lost can
+  still be given up. The storage controller does that once all data is available.
 - **Projects**: the control plane makes each key, stores it encrypted, and sends it to
   the storage controller, which imports it. Volumes are refused until the storage
   controller reports the identity by name. That doesn't depend on the generation, so
@@ -648,7 +661,8 @@ path is where all the value is.
   natural DR follow-up; decide it separately.
 - **The `local` pool stays the default and stays supported.** Sites below
   roughly three nodes with real disks cannot run Ceph well, and that is a
-  permanent product boundary rather than a gap to close.
+  permanent product boundary rather than a gap to close. An operator who accepts
+  the risk can still start with a single copy.
 - **macOS agents stay local.** Firecracker is included via krbd; macOS is
   not.
 - This is a quarters-not-weeks effort, and phase 4 hands us an ongoing

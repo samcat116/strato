@@ -58,6 +58,10 @@ final class FakeCeph {
     var disks: [String: [String]] = [:]
     var unmanaged: Set<String> = []
     var pools: [String: Bool] = [:]
+    var sizes: [String: Int] = [:]
+    /// How many copies there really are. As many as there should be when nil.
+    var copies: Int?
+    var defaultSize = 3
     var namespaces: [String] = []
     var identities: [String: (key: String, caps: [String: String])] = ["client.admin": ("secret", ["mon": "allow *"])]
     var ciphers = ["aes256k"]
@@ -92,7 +96,8 @@ final class FakeCeph {
         }
         switch command.prefix(4).filter({ $0 != "--format" && $0 != "json" }).dropFirst().joined(separator: " ") {
         case "cephadm get-pub-key": return Data((Self.key + "\n").utf8)
-        case "config get mon": return Data((networks + "\n").utf8)
+        case "config get mon":
+            return Data(((command.last == "osd_pool_default_size" ? "\(defaultSize)" : networks) + "\n").utf8)
         case "mon dump":
             json = [
                 "mons": [["name": "node-1", "public_addrs": ["addrvec": [["type": "v2", "addr": "10.0.0.1:3300"]]]]],
@@ -179,7 +184,12 @@ final class FakeCeph {
                     ]
                 }
         case "osd pool ls":
-            json = pools.map { ["pool_name": $0, "application_metadata": $1 ? ["rbd": [:]] : [:]] }
+            json = pools.map {
+                ["pool_name": $0, "size": sizes[$0] ?? 3, "application_metadata": $1 ? ["rbd": [:]] : [:]]
+            }
+        case let groups where groups.hasPrefix("pg ls-by-pool"):
+            let count = copies ?? sizes[command[3]] ?? 3
+            json = ["pg_ready": true, "pg_stats": [["pgid": "2.0", "state": groupState, "acting": Array(0..<count)]]]
         case "namespace ls --pool": json = namespaces.map { ["name": $0] }
         default: throw CephClusterError.commandFailed("no output for \(command)")
         }
@@ -280,10 +290,15 @@ final class FakeCeph {
             return
         } else if words.starts(with: ["orch", "set-unmanaged"]) {
             unmanaged.insert(String(words[2].dropFirst("osd.strato-".count)))
+        } else if words.starts(with: ["config", "set", "global", "osd_pool_default_size"]) {
+            defaultSize = Int(words[4])!
         } else if words.starts(with: ["config", "set"]) {
             networks = words[4]
         } else if words.starts(with: ["osd", "pool", "create"]) {
             pools[words[3]] = false
+            sizes[words[3]] = Int(words.last!)
+        } else if words.starts(with: ["osd", "pool", "set"]) {
+            sizes[words[3]] = Int(words[5])
         } else if words.starts(with: ["pool", "init"]) {
             pools[words[2]] = true
         } else if words.starts(with: ["namespace", "create"]) {
@@ -292,6 +307,8 @@ final class FakeCeph {
             ciphers = words[3].components(separatedBy: ",")
         } else if words.starts(with: ["health", "mute"]) {
             mutes.append(words[2])
+        } else if words.starts(with: ["health", "unmute"]) {
+            mutes.removeAll { $0 == words[2] }
         } else if words.starts(with: ["auth", "rm"]) {
             identities[words[2]] = nil
         } else if words.starts(with: ["auth", "import"]) {

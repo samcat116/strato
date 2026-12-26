@@ -31,6 +31,10 @@ struct CephClusterConfigurator {
     static let expectedWarnings = [
         "AUTH_INSECURE_KEYS_ALLOWED", "AUTH_INSECURE_KEYS_CREATABLE", "AUTH_INSECURE_CLIENT_KEY_TYPE",
     ]
+    /// What Ceph warns about when a pool keeps one copy.
+    static let singleCopyWarning = "POOL_NO_REDUNDANCY"
+    /// The pool that Ceph makes for its manager with the first disk.
+    static let managerPool = ".mgr"
     private static let monitorNetworkOption = "public_network"
 
     let host: any CephClusterHosting
@@ -54,6 +58,7 @@ struct CephClusterConfigurator {
             }
             outcome.clients = desired.clients.values.filter { isReady($0, settings) }.map(\.name) + retired
             if try await enrollHosts(&outcome) { outcome.look = try await look() }
+            if let pool = desired.optionalPool { try await setDefaultReplicaCount(pool, settings) }
             let placed = try await placeDaemons(settings, on: outcome.look)
             let removed = await removeWhatIsToGo(settings, &outcome)
             await forgetSettledCrashes(settings.work, &outcome)
@@ -61,6 +66,7 @@ struct CephClusterConfigurator {
             guard outcome.look.hasManager else { return outcome }
             if let pool = desired.optionalPool, try await ensurePool(pool, settings, outcome.look) {
                 poolIsReady = true
+                try await raiseReplicaCount(pool, settings, &outcome)
                 try await ensureClients(of: pool, settings, &outcome)
             }
             if placed || removed || poolIsReady { outcome.look = try await look() }
@@ -173,7 +179,76 @@ struct CephClusterConfigurator {
         if current?.application_metadata?["rbd"] == nil {
             try await host.change(["rbd", "pool", "init", pool.name], input: nil, fsid: fsid)
         }
+        if pool.replicaCount == 1, !look.mutedChecks.contains(Self.singleCopyWarning) {
+            // The operator chose that, and Strato says it. Otherwise the cluster
+            // would never be healthy.
+            try await host.change(
+                ["ceph", "health", "mute", Self.singleCopyWarning, "--sticky"], input: nil, fsid: fsid)
+        }
         return true
+    }
+
+    /// Before the first disk is there: with it Ceph makes a pool for its manager,
+    /// and one host can't hold three copies of that either. When more copies are to
+    /// be made, `raiseReplicaCount` sets it at the end.
+    private func setDefaultReplicaCount(_ pool: DesiredCephPool, _ settings: CephClusterSettings) async throws {
+        let current = settings.defaultReplicaCount ?? 0
+        guard current != pool.replicaCount, current > pool.replicaCount || settings.pools[pool.name] == nil else {
+            return
+        }
+        try await setDefaultReplicaCount(pool.replicaCount)
+    }
+
+    private func setDefaultReplicaCount(_ count: Int64) async throws {
+        try await host.change(
+            ["ceph", "config", "set", "global", "osd_pool_default_size", "\(count)"], input: nil, fsid: fsid)
+    }
+
+    /// Has Ceph make more copies of what is there. Never fewer. The default stays
+    /// behind until all of them are made, which tells that from a cluster that lost
+    /// copies later.
+    ///
+    /// One at a time, because Ceph wants more than half of the copies for a write.
+    /// It would take none to a group that has one of three, for as long as it takes
+    /// to copy all of it. With one of two it does.
+    private func raiseReplicaCount(
+        _ pool: DesiredCephPool, _ settings: CephClusterSettings, _ outcome: inout Outcome
+    ) async throws {
+        let pools = [pool.name, Self.managerPool].compactMap { settings.pools[$0] }
+        let isDefaultBehind =
+            settings.pools[pool.name] != nil && (settings.defaultReplicaCount ?? 0) < pool.replicaCount
+        guard isDefaultBehind || pools.contains(where: { $0.size < pool.replicaCount }) else { return }
+        guard outcome.look.hostsWithDisks.count >= pool.replicaCount else {
+            outcome.waits.append("waiting for disks on \(pool.replicaCount) hosts")
+            return
+        }
+        // First, so that an interruption leaves the warning and not the silence.
+        if outcome.look.mutedChecks.contains(Self.singleCopyWarning) {
+            try await host.change(["ceph", "health", "unmute", Self.singleCopyWarning], input: nil, fsid: fsid)
+        }
+        var isDone = true
+        for current in pools {
+            var hasAll = true
+            if current.size > 1 {
+                let groups = try await host.read(
+                    [["ceph", "pg", "ls-by-pool", current.pool_name, "--format", "json"]], fsid: fsid)
+                hasAll = try CephOutput.hasAllCopies(groups[0], count: current.size)
+            }
+            if hasAll, current.size >= pool.replicaCount { continue }
+            isDone = false
+            guard hasAll else { continue }
+            let next = "\(current.size + 1)"
+            try await host.change(
+                ["ceph", "osd", "pool", "set", current.pool_name, "size", next], input: nil, fsid: fsid)
+            logger.notice(
+                "Ceph makes another copy of everything",
+                metadata: ["pool": "\(current.pool_name)", "copies": "\(next)"])
+        }
+        guard isDone else {
+            outcome.waits.append("making \(pool.replicaCount) copies of everything")
+            return
+        }
+        if isDefaultBehind { try await setDefaultReplicaCount(pool.replicaCount) }
     }
 
     // MARK: Projects
@@ -227,10 +302,15 @@ struct CephClusterConfigurator {
         Data(base64Encoded: key)?.prefix(2) == Data([1, 0])
     }
 
-    /// Whether Ceph warns about the project identities' keys again.
+    /// Whether Ceph warns again about the project identities' keys, or about a
+    /// single copy that is wanted.
     func shouldSilence(_ look: CephClusterLook) -> Bool {
-        desired.clients.values.contains { Self.usesOlderCipher($0.key) }
-            && look.status.checks.values.contains { Self.expectedWarnings.contains($0.code) }
+        var expected: [String] = []
+        if desired.clients.values.contains(where: { Self.usesOlderCipher($0.key) }) {
+            expected += Self.expectedWarnings
+        }
+        if desired.optionalPool?.replicaCount == 1 { expected.append(Self.singleCopyWarning) }
+        return look.status.checks.values.contains { expected.contains($0.code) }
     }
 
     /// Since 20.2.6 a new cluster refuses AES-128 keys (CVE-2025-30156). The
