@@ -42,7 +42,7 @@ public final class OCIImageFlattener {
     private static let opaqueWhiteout = ".wh..wh..opq"
     private static let whiteoutPrefix = ".wh."
     private static let maxSymlinkHops = 40
-    private static let maxTextFileBytes: Int64 = 4 * 1024 * 1024
+    static let maxTextFileBytes = 4 * 1024 * 1024
 
     public convenience init(rootPath: String, logger: Logger, applyOwnership: Bool = geteuid() == 0) throws {
         try self.init(
@@ -105,7 +105,10 @@ public final class OCIImageFlattener {
     }
 
     /// The text of a file the image ships, or nil when it has none. Symlinks
-    /// resolve inside the root, like everywhere else here.
+    /// resolve inside the root, like everywhere else here. Of a file above
+    /// ``maxTextFileBytes`` it returns the whole lines within that limit: an
+    /// image must not decide how much memory the agent uses, and most images
+    /// don't need what comes after.
     func text(ofFile path: String) throws -> String? {
         // A path that leads nowhere, or to something other than a regular file
         // (reading a FIFO would block), is as good as missing.
@@ -113,10 +116,13 @@ public final class OCIImageFlattener {
             let attributes = try? FileManager.default.attributesOfItem(atPath: resolved),
             attributes[.type] as? FileAttributeType == .typeRegular
         else { return nil }
-        guard let size = attributes[.size] as? NSNumber, size.int64Value <= Self.maxTextFileBytes else {
-            throw OCIError.layerUnpackFailed(detail: "/\(path) is larger than \(Self.maxTextFileBytes) bytes")
+        let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: resolved))
+        defer { try? handle.close() }
+        var data = try handle.read(upToCount: Self.maxTextFileBytes + 1) ?? Data()
+        if data.count > Self.maxTextFileBytes {
+            data = data[..<(data.lastIndex(of: UInt8(ascii: "\n")) ?? data.startIndex)]
         }
-        return String(decoding: try Data(contentsOf: URL(fileURLWithPath: resolved)), as: UTF8.self)
+        return String(decoding: data, as: UTF8.self)
     }
 
     // MARK: - Entry application

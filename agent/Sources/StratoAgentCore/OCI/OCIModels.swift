@@ -217,12 +217,10 @@ public struct SandboxGuestConfig: Codable, Sendable, Equatable {
         self.supplementaryGroups = supplementaryGroups
     }
 
-    /// Whether the guest can run this as is. An image without a `User` runs as
-    /// root, which needs no lookup, so configs cached before lookups existed
-    /// stay usable for those images.
-    var hasResolvedUser: Bool {
-        supplementaryGroups != nil || (user ?? "").isEmpty
-    }
+    /// Whether ``resolvingUser(passwd:group:)`` has run. Configs cached before
+    /// it existed need it too when they have no `User`, because an image can
+    /// put root in more groups.
+    var hasResolvedUser: Bool { supplementaryGroups != nil }
 
     /// This config with `User` looked up in the image's own account files.
     func resolvingUser(passwd: String, group: String) throws -> SandboxGuestConfig {

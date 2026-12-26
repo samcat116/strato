@@ -271,18 +271,18 @@ struct SandboxImageServiceTests {
         #expect(await builder.snapshots.isEmpty)
     }
 
-    @Test("a cached config whose user was never looked up is built again")
-    func cachedUnresolvedUser() async throws {
+    @Test("a cached config whose user was never looked up is built again", arguments: ["app", ""])
+    func cachedUnresolvedUser(user: String) async throws {
         let cacheRoot = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: cacheRoot) }
         let transport = MockOCITransport()
-        await scriptImage(try makeFixture(user: "app"), on: transport)
+        await scriptImage(try makeFixture(user: user), on: transport)
         let builder = RecordingImageBuilder()
         let service = makeService(cacheRoot: cacheRoot, transport: transport, builder: builder)
         let first = try await service.materializeRootfs(image: image)
 
         let old = SandboxGuestConfig(
-            entrypoint: ["/bin/app"], cmd: [], env: [], workingDir: nil, user: "app")
+            entrypoint: ["/bin/app"], cmd: [], env: [], workingDir: nil, user: user)
         #expect(!old.hasResolvedUser)
         let oldData = try JSONEncoder().encode(old)
         try oldData.write(to: URL(fileURLWithPath: first.configPath))
