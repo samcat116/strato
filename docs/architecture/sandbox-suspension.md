@@ -2,10 +2,15 @@
 
 The guarded lifecycle is wired end to end, and a plain stop uses it. `POST stop`
 with no body (or no `suspend` field) suspends when the owning agent has reported a
-checkpoint estimate and the project's storage quota can hold it, and otherwise
-pauses as before. `{"suspend": true}` requires suspension and returns the
+checkpoint estimate, its host has room to verify the checkpoint (128 MiB of memory
+and two copies of the checkpoint on disk, by the agent's last report), and the
+project's storage quota can hold it. Otherwise it pauses as before.
+`{"suspend": true}` requires suspension and returns the
 refusal (`409` without an estimate, `403` over quota) instead of pausing;
-`{"suspend": false}` always pauses. `POST snapshots` with `stop=true,suspend=true`
+`{"suspend": false}` always pauses. The agent makes the final capacity decision. If
+the host filled up since its last report, or `{"suspend": true}` skipped the check,
+the agent's refusal shows on the sandbox, and the agent tries again until the stop's
+convergence deadline. `POST snapshots` with `stop=true,suspend=true`
 first captures the user-owned snapshot, then suspends the parent on its shared
 lane. Automatic idle suspension (STR-313) stays off by default.
 
@@ -111,12 +116,16 @@ hard bound on uninterruptible kernel I/O. Internal restore loads paused, commits
 `resuming`, then resumes and verifies identity. A failure after that commit retains
 the guest and memory reservation instead of replaying an older checkpoint.
 
-Host admission reserves both capture and shadow filesystem copies, plus the extra
-proof VMM. File restore reserves the archive and fresh jail copy through restart.
+Host admission reserves both capture and shadow filesystem copies, plus the fixed
+128 MiB allowance of the extra proof VMM. It does not reserve the guest's memory or
+vCPUs a second time: the proof VMM maps the memory file privately and never runs a
+vCPU, so guest pages are clean page cache that the host can reclaim. Its jail gets the
+same 128 MiB as its `memory.max`, so it can't exceed what was reserved. A full host can
+therefore still suspend sandboxes to free memory. File restore reserves the archive and fresh jail copy through restart.
 Host manifests retain spec/UID, release guest CPU/RAM only on verified suspended
 facts, and retain checkpoint storage. Restore persists the full reservation before
 spawning. Failed reservation writes retain the admission claim for retry.
-Each validation VMM publishes its own durable CPU/RAM/disk reservation and restore
+Each validation VMM publishes its own durable RAM/disk reservation and restore
 permit before spawning. Failed destruction or process inventory keeps those
 owners across agent restart; cleanup releases them only after process death and
 artifact removal are proved. Unknown proof inventory advertises no available

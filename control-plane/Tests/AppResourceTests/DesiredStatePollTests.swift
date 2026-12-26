@@ -462,6 +462,51 @@ struct DesiredStatePollTests {
         }
     }
 
+    /// An idle poll is the fleet's steady state, so it must cost one assembly,
+    /// not two. A change nobody rang for is therefore not noticed by the poll
+    /// that was already parked; it costs one round trip, because the agent's
+    /// next poll assembles before it parks.
+    @Test("A poll whose hold window expires answers from the assembly it already made")
+    func expiredWindowDoesNotAssembleAgain() async throws {
+        try await withRunningPollApp { app, port in
+            self.enableSPIRE(on: app)
+            let agent = try await self.registerAgentRow(app: app, name: "poll-agent")
+            app.desiredStatePollHoldWindow = .seconds(2)
+            app.desiredStatePollRandomUnit = { 1.0 }
+
+            let first = try await self.poll(app: app, port: port)
+            let etag = try #require(first.headers.first(name: .eTag))
+
+            let parked = Task { try await self.poll(app: app, port: port, ifNoneMatch: etag) }
+            var isParked = false
+            for _ in 0..<200 {
+                isParked = await app.desiredStatePollRegistry.parkedAgentKeys
+                    .contains("spiffe://strato.local/agent/poll-agent")
+                if isParked { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(isParked)
+
+            // Placed without a doorbell, as a missed ring would leave it.
+            let builder = TestDataBuilder(db: app.db)
+            let org = try await builder.createOrganization(name: "Silent Org")
+            let project = try await builder.createProject(
+                name: "Silent Project", description: "poll tests", organization: org)
+            let vm = try await builder.createVM(name: "silent-vm", project: project)
+            vm.hypervisorId = agent.id!.uuidString
+            try await vm.save(on: app.db)
+            try await attachBootVolume(to: vm, on: agent.id!.uuidString, using: app.db)
+
+            let expired = try await parked.value
+            #expect(expired.status == .notModified)
+            #expect(expired.headers.first(name: .eTag) == etag)
+
+            let next = try await self.poll(app: app, port: port, ifNoneMatch: etag)
+            #expect(next.status == .ok)
+            #expect(try self.decodeSync(next).vms.values.map(\.vmID) == [vm.id!.uuidString])
+        }
+    }
+
     // MARK: Authentication and scoping
 
     @Test("A request with no client certificate is unauthorized")

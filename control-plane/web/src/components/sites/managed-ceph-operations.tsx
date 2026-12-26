@@ -58,18 +58,20 @@ function ActionsMenu({ siteId, label, actions }: { siteId: string; label: string
   );
 }
 
-function hostActions(host: CephClusterHost): Action[] {
+function hostActions(host: CephClusterHost, replicaCount: number): Action[] {
   const { agentId, name } = host;
+  // Nothing could bring back what only its disks hold.
+  const givingUp = replicaCount === 1 && host.disks.some((disk) => disk.osdId !== undefined) ? [] : [giveUp(host)];
   if (host.departure) {
     const keep: Action = {
       label: host.departure.isDone ? "Let It In Again" : "Keep Host",
       operation: { kind: "keepHost", agentId },
     };
     // It may break while it is being emptied.
-    return host.departure.isDone || host.departure.isLost || host.isOnline ? [keep] : [keep, giveUp(host)];
+    return host.departure.isDone || host.departure.isLost || host.isOnline ? [keep] : [keep, ...givingUp];
   }
   if (!(host.isMember || host.isAuthorized) || host.isStorageController) return [];
-  if (!host.isOnline) return [giveUp(host)];
+  if (!host.isOnline) return givingUp;
   return [
     {
       label: "Take Host Out…",
@@ -100,7 +102,7 @@ function giveUp({ agentId, name }: CephClusterHost): Action {
   };
 }
 
-function diskActions(disk: CephClusterDisk, host: CephClusterHost): Action[] {
+function diskActions(disk: CephClusterDisk, host: CephClusterHost, replicaCount: number): Action[] {
   const { osdId } = disk;
   if (osdId === undefined || host.departure) return [];
   const name = `${disk.devicePath ?? `OSD ${osdId}`} of ${host.name}`;
@@ -115,6 +117,8 @@ function diskActions(disk: CephClusterDisk, host: CephClusterHost): Action[] {
     case "replaceable":
       return [{ label: "Don't Replace It", operation: remove(false) }];
     case "down":
+      // There is no other copy to replace it from.
+      if (replicaCount === 1) return [];
       return [
         {
           label: "Replace Disk…",
@@ -163,24 +167,34 @@ function diskActions(disk: CephClusterDisk, host: CephClusterHost): Action[] {
   }
 }
 
-export function CephHostActions({ siteId, host }: { siteId: string; host: CephClusterHost }) {
-  return <ActionsMenu siteId={siteId} label={`Actions for ${host.name}`} actions={hostActions(host)} />;
+export function CephHostActions({
+  siteId,
+  host,
+  replicaCount,
+}: {
+  siteId: string;
+  host: CephClusterHost;
+  replicaCount: number;
+}) {
+  return <ActionsMenu siteId={siteId} label={`Actions for ${host.name}`} actions={hostActions(host, replicaCount)} />;
 }
 
 export function CephDiskActions({
   siteId,
   host,
   disk,
+  replicaCount,
 }: {
   siteId: string;
   host: CephClusterHost;
   disk: CephClusterDisk;
+  replicaCount: number;
 }) {
   return (
     <ActionsMenu
       siteId={siteId}
       label={`Actions for OSD ${disk.osdId} of ${host.name}`}
-      actions={diskActions(disk, host)}
+      actions={diskActions(disk, host, replicaCount)}
     />
   );
 }
@@ -199,6 +213,48 @@ export function describeCephRecovery(status: CephCluster["status"]): string | un
     recovery.bytesPerSecond > 0 && `${formatCapacity(recovery.bytesPerSecond)}/s`,
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : undefined;
+}
+
+/** The way from one copy of everything to three, once there are hosts for them. */
+export function CephCopies({
+  siteId,
+  management,
+}: {
+  siteId: string;
+  management: NonNullable<CephCluster["management"]>;
+}) {
+  const { run, isPending } = useRun(siteId);
+  if (management.replicaCount !== 1) return null;
+  const hosts = management.hosts.filter((host) => host.disks.some((disk) => disk.state === "up")).length;
+  return (
+    <div className="space-y-2">
+      <div className="text-sm font-medium">Copies of everything</div>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={isPending || hosts < 3}
+        onClick={() =>
+          void run({
+            operation: { kind: "keepThreeCopies" },
+            confirmation: {
+              title: "Keep three copies",
+              description:
+                "Ceph copies everything to two more hosts, which can take hours. Volumes stay usable. They then " +
+                "take three times the space, and the cluster can't go back to one copy.",
+              confirmLabel: "Keep Three Copies",
+            },
+          })
+        }
+      >
+        Keep Three Copies…
+      </Button>
+      <p className="text-xs text-muted-foreground">
+        {hosts < 3
+          ? `Needs three hosts with a disk in the cluster. There ${hosts === 1 ? "is 1" : `are ${hosts}`} now.`
+          : "One host can then fail without anyone noticing."}
+      </p>
+    </div>
+  );
 }
 
 /** Ceph's version, and the way to another one. */

@@ -112,6 +112,50 @@ struct SandboxCaptureRecoveryTests {
         try await agent.eventLoopGroup.shutdownGracefully()
     }
 
+    /// A suspension frees the sandbox's memory, so a host that is short of it
+    /// must still admit one. The check VMM's own allowance is all it may need.
+    @Test("A full host admits a suspension with room for the check VMM alone", arguments: [true, false])
+    func suspensionOnFullHost(roomForCheck: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mib: Int64 = 1024 * 1024
+        let id = UUID()
+        // Every vCPU of the host, and all its memory but 1 GiB for the host and
+        // one allowance for this sandbox, with or without another one spare.
+        let host = SimulationConfig(enabled: true, cpuCores: 8, memoryMB: 8192)
+        let memoryBytes = (8192 - 1024 - 128 - (roomForCheck ? 128 : 127)) * mib
+        let spec = SandboxSpec(image: "test", cpus: 8, memoryBytes: memoryBytes)
+        let record = SandboxSuspensionRecord(
+            sandboxId: id, snapshotId: UUID(), generation: 4, activityEpoch: 0, jailUID: 100000, spec: spec)
+        let runtime = CaptureRecoveryRuntime(record: record)
+        let agent = Agent(
+            agentID: "full-host", webSocketURL: "ws://localhost/agent/ws",
+            configuration: runtimeTestConfiguration(path: root.path, simulation: host),
+            logger: Logger(label: "full-host"))
+        await agent.seedCaptureRecovery(runtime: runtime, record: record)
+        let available = await agent.rawHostCapacitySnapshot().available
+        #expect(available.cpuMicroUnits == 0)
+        #expect(available.memoryBytes == (roomForCheck ? 128 : 127) * mib)
+
+        let desired = DesiredSandboxState(
+            sandboxId: id, spec: spec, desiredStatus: .suspended, generation: 4,
+            suspensionStorageBudgetBytes: 1024 * mib)
+        let item = ReconcileWorkItem(
+            kind: .sandbox, id: id.uuidString, generation: 4, steps: [.shutdown], target: .sandbox(desired))
+        if roomForCheck {
+            // This runtime refuses every suspension it is asked for, so its
+            // error means that the host admitted this one.
+            await #expect(throws: SandboxSuspensionGuard.GateError.stale) {
+                try await agent.sandboxReconcileSuspend(item)
+            }
+        } else {
+            await #expect(throws: HostCapacityAdmissionError.self) {
+                try await agent.sandboxReconcileSuspend(item)
+            }
+        }
+        try await agent.eventLoopGroup.shutdownGracefully()
+    }
+
     @Test(
         arguments: [SandboxSuspensionRecord.Phase.capturing, .resumed],
         [SandboxSuspensionGuestFence.State.preparePending, .prepared, .releasePending])

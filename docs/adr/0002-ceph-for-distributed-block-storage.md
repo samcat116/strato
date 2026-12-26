@@ -150,6 +150,9 @@ Specifically:
   memory (roughly 4 GiB per OSD) and network (10 GbE strongly preferred)
   that Ceph expects. Small and single-node sites stay on the `local` pool
   permanently — this is a real product boundary, not a temporary gap.
+  *Amended:* an operator can create a cluster that keeps a single copy, with
+  one host and one disk, and go to three copies later. It is never the
+  default, and Strato says that a broken disk then takes all volumes with it.
 - **cephadm requires root SSH between agents in a site.** The bootstrap
   host's mgr reaches the others; agents distribute the generated `ceph.pub`
   among themselves. This keeps Strato's property that the control plane

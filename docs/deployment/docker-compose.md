@@ -275,6 +275,7 @@ add those to `.env` (or an override file) to change them:
 | `STRATO_GRAVATAR_ENABLED` | `true` | Frontend Gravatar profile pictures; `false` avoids third-party requests (not written by `setup.sh`). |
 | `IMAGE_STORAGE_BACKEND` / `IMAGE_S3_*` | `filesystem` | Keep image bytes in an S3-compatible bucket instead of the `image_storage` volume (not written by `setup.sh`); see [Storage](/architecture/storage). |
 | `DATABASE_TLS` | `disable` | Postgres TLS mode — set `require` if you point the stack at an external database (not written by `setup.sh`). |
+| `DATABASE_POOL_SIZE` | `16` | Postgres connections one control-plane replica may open, from 1 through 10000. Divided across event loops (one per CPU), rounded up, with at least two per loop; replicas × this value must stay under Postgres's `max_connections`. |
 | `DATABASE_LOCK_TIMEOUT_MS` | `5000` | Maximum lock wait per statement. Must be positive, at most 2147483647 ms, and shorter than `DATABASE_STATEMENT_TIMEOUT_MS`; disabled on the pinned migration session and restored afterward. |
 | `DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS` | `60000` | Terminates sessions idle inside a transaction. Positive milliseconds up to 2147483647; disabled during migrations. Connection loss is never automatically retried. |
 | `DATABASE_STATEMENT_TIMEOUT_MS` | `300000` | Maximum duration of any control-plane Postgres statement, in milliseconds. Must be an integer from 1 through 2147483647; invalid values stop startup instead of leaving queries unbounded. |

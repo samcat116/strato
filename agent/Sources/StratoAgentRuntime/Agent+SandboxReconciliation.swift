@@ -78,13 +78,9 @@ extension Agent {
             throw ConvergenceError.sourceNotReady("internal checkpoint storage has not been admitted")
         }
         let current = SandboxHostReservation.forManifestEntry(entry)
-        let spec = entry.sandboxSpec ?? desired.spec
         let (stagingBytes, stagingOverflow) = estimate.multipliedReportingOverflow(by: 2)
         guard !stagingOverflow else { throw ConvergenceError.sourceNotReady("checkpoint staging size overflow") }
-        let extra = HostReservation(
-            cpus: Int(spec.cpus),
-            memoryBytes: WorkloadMemoryReservation.sandbox(memoryBytes: spec.memoryBytes).effectiveBytes,
-            diskBytes: stagingBytes)
+        let extra = SandboxHostReservation.checkpointValidation(diskBytes: stagingBytes)
         let raw = await rawHostCapacitySnapshot()
         let claim =
             try retainedSuspensionClaims[item.id]

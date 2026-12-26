@@ -1264,7 +1264,8 @@ pieces that matter:
   stranding the ones already written.
 - **Recording is bounded, not free.** Recording is off the request path but
   not off the connection pool: a row still costs a connection, against a
-  Fluent pool that defaults to one connection per event loop. It used to cost
+  Fluent pool that is bounded per event loop (`DATABASE_POOL_SIZE` divided
+  across the loops; the driver's own default was one each). It used to cost
   one background task and one single-row insert *per check*, so a VM create —
   three authorizations — spawned three inserts competing with the create's own
   queries; the wait for a connection, up to ~530ms on a loaded host, is what

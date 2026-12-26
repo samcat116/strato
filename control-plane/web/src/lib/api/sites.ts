@@ -126,6 +126,10 @@ export const sitesApi = {
     return api.put<CephCluster>(`/api/sites/${id}/ceph-cluster/osds/${osdId}`);
   },
 
+  updateCephReplicaCount(id: string, replicaCount: 1 | 3): Promise<CephCluster> {
+    return api.put<CephCluster>(`/api/sites/${id}/ceph-cluster/replica-count`, { replicaCount });
+  },
+
   upgradeCephCluster(id: string, containerImage: string): Promise<CephCluster> {
     return api.put<CephCluster>(`/api/sites/${id}/ceph-cluster/upgrade`, { containerImage });
   },
