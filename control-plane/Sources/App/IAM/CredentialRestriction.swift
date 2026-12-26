@@ -216,6 +216,13 @@ struct CredentialRestrictionPayload: Content, Equatable {
     var nodeType: String?
     var nodeID: UUID?
 
+    private enum CodingKeys: String, CodingKey {
+        case role
+        case actions
+        case nodeType
+        case nodeID = "nodeId"
+    }
+
     init(role: UUID? = nil, actions: [String]? = nil, nodeType: String? = nil, nodeID: UUID? = nil) {
         self.role = role
         self.actions = actions
