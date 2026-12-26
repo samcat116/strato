@@ -148,6 +148,9 @@ The important ones to know when navigating `Services/`:
   contents (never stored); see [dns](./dns.md).
 - **`ConsoleSessionManager` / `GuestExecSessionManager`** — bridge frontend
   WebSockets to the agent socket for consoles and VM/sandbox guest exec.
+  Exec sessions reach an agent socket on another replica through
+  **`AgentSessionRelay`**; see
+  [multi-replica](./multi-replica.md#live-sessions-across-replicas).
   `ConsoleSessionManager` carries both of a VM's consoles: the serial console
   upgrades in one step (`GET /api/vms/:id/console`), while the graphics console
   (issue #566) is minted and attached in two — `POST /api/vms/:id/console/vnc`
