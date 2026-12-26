@@ -28,6 +28,10 @@ struct GuestExecutionAuditContext: Codable, Sendable {
     private(set) var adminBypass: Bool
     let correlationID: String
     let argv: [String]
+    /// The same id again for a VM, under the name it had when only VMs were
+    /// audited. Replicas share sessions that nobody has attached yet, and during
+    /// an update the other one can be older.
+    private let vmID: UUID?
 
     init(
         resource: GuestExecutionResource = .virtualMachine,
@@ -51,6 +55,7 @@ struct GuestExecutionAuditContext: Codable, Sendable {
         self.adminBypass = adminBypass
         self.correlationID = correlationID
         self.argv = argv
+        vmID = resource == .virtualMachine ? resourceID : nil
     }
 
     /// The same execution as started by `request`. A session can be attached
@@ -67,13 +72,10 @@ struct GuestExecutionAuditContext: Codable, Sendable {
 }
 
 extension GuestExecutionAuditContext {
-    private enum EarlierKeys: String, CodingKey { case vmID }
-
-    /// Replicas share sessions that nobody has attached yet. During an update
-    /// one can come from a replica that only knew VMs, and named them `vmID`.
+    /// An older replica writes `vmID` and neither `resource` nor `resourceID`.
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        let vmID = try decoder.container(keyedBy: EarlierKeys.self).decodeIfPresent(UUID.self, forKey: .vmID)
+        let vmID = try values.decodeIfPresent(UUID.self, forKey: .vmID)
         self.init(
             resource: try vmID.map { _ in .virtualMachine }
                 ?? values.decode(GuestExecutionResource.self, forKey: .resource),

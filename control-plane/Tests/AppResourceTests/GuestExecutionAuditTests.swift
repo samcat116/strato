@@ -18,7 +18,7 @@ struct GuestExecutionAuditTests {
             .all()
     }
 
-    @Test("A session shared by a replica of the previous version keeps its attribution")
+    @Test("Replicas of this version and the previous one can read each other's shared sessions")
     func decodesEarlierContext() throws {
         let vmID = UUID()
         let earlier = """
@@ -29,6 +29,17 @@ struct GuestExecutionAuditTests {
         #expect(context.resourceID == vmID)
         #expect(context.username == "ada")
         #expect(context.adminBypass)
+
+        // What the previous version requires.
+        struct EarlierContext: Decodable {
+            let vmID: UUID
+            let adminBypass: Bool
+            let correlationID: String
+            let argv: [String]
+        }
+        let sent = try JSONDecoder().decode(EarlierContext.self, from: JSONEncoder().encode(context))
+        #expect(sent.vmID == vmID)
+        #expect(sent.argv == ["id"])
 
         let sandbox = GuestExecutionAuditContext(
             resource: .sandbox, resourceID: UUID(), apiKeyID: UUID(), correlationID: "c", argv: ["id"])
