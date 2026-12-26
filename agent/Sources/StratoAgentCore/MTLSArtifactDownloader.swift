@@ -163,10 +163,11 @@ public struct MTLSArtifactDownloader: Sendable {
     /// `SnapshotArtifactTransfer.FileDownloader` adapter: stream `url` to
     /// `destinationPath`. The transfer layer stages, checksum-verifies, and
     /// publishes, so partial bytes on failure are its concern; failures
-    /// surface as `DownloadFailure` with the transient flag intact.
+    /// surface as `DownloadFailure` with the transient flag intact. The file is
+    /// sparse where the artifact is empty.
     @Sendable
     public func downloadSnapshotArtifact(url: URL, to destinationPath: String) async throws {
-        try await stream(url: url, to: destinationPath)
+        try await stream(url: url, to: destinationPath, sparse: true)
     }
 
     /// `SnapshotArtifactTransfer.FileUploader` adapter (issue #428): one mTLS
@@ -412,9 +413,9 @@ public struct MTLSArtifactDownloader: Sendable {
     /// bounded memory. The destination holds partial bytes on failure — every
     /// caller stages into a private path and verifies a checksum before
     /// publishing, so cleanup-on-error is their concern, not a correctness one.
-    private func stream(url: URL, to destinationPath: String) async throws {
+    private func stream(url: URL, to destinationPath: String, sparse: Bool = false) async throws {
         try await withClient(purpose: "download") { client in
-            try await streamWithClient(client, url: url, to: destinationPath)
+            try await streamWithClient(client, url: url, to: destinationPath, sparse: sparse)
         }
     }
 
@@ -456,7 +457,9 @@ public struct MTLSArtifactDownloader: Sendable {
         }
     }
 
-    private func streamWithClient(_ client: HTTPClient, url: URL, to destinationPath: String) async throws {
+    private func streamWithClient(
+        _ client: HTTPClient, url: URL, to destinationPath: String, sparse: Bool
+    ) async throws {
         let request = HTTPClientRequest(url: url.absoluteString)
 
         let response: HTTPClientResponse
@@ -486,6 +489,14 @@ public struct MTLSArtifactDownloader: Sendable {
                 forWritingAt: FilePath(destinationPath),
                 options: .newFile(replaceExisting: true)
             ) { handle in
+                if sparse {
+                    var writer = SparseChunkWriter(handle)
+                    for try await buffer in response.body {
+                        try await writer.write(buffer)
+                    }
+                    try await writer.finish()
+                    return
+                }
                 try await handle.withBufferedWriter { writer in
                     for try await buffer in response.body {
                         _ = try await writer.write(contentsOf: buffer)

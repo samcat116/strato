@@ -85,7 +85,7 @@ extension SandboxController {
                 let project = try await current.project(on: db)
                 try await QuotaEnforcementService.reserveSnapshotStorage(
                     for: project, environment: current.environment,
-                    size: current.size ?? 0, on: db)
+                    size: current.exportSize ?? current.size ?? 0, on: db)
             }
             return try await SnapshotArtifactMutation.requestExport(
                 snapshot, actor: .user(userID), idempotencyContext: req.idempotencyContext,
@@ -127,10 +127,11 @@ extension SandboxController {
         let key = SandboxSnapshotObjectKey.artifact(
             projectId: snapshot.$project.id, snapshotId: snapshotID, kind: kind)
 
-        // No single artifact can legitimately exceed the recorded archive
-        // footprint; double it for filesystem rounding, with a floor for
-        // rows whose size estimate was small.
-        let maxBytes = max((snapshot.size ?? 0) * 2, Int64(1) << 30)
+        // No single artifact can legitimately exceed the whole export; double it
+        // for filesystem rounding, with a floor for rows whose size estimate was
+        // small.
+        let (bound, overflow) = (snapshot.exportSize ?? snapshot.size ?? 0).multipliedReportingOverflow(by: 2)
+        let maxBytes = overflow ? Int64.max : max(bound, Int64(1) << 30)
 
         let store = req.application.imageObjectStore
         let (size, sha256) = try await store.receive(req.body, key: key, maximumBytes: maxBytes)

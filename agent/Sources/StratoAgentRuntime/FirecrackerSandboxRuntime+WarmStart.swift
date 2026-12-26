@@ -28,7 +28,8 @@ extension FirecrackerSandboxRuntime {
             configCapacityBytes: SandboxConfigDrive.standardBlockImageBytes,
             jailed: jailNewSandboxes,
             cpuTemplate: spec.optionalCpuTemplate,
-            nicCount: nicCount)
+            nicCount: nicCount,
+            diskBytes: spec.optionalDiskBytes)
     }
 
     /// Kick off a background warm-template build for `key`. Skipped — not

@@ -4957,6 +4957,16 @@ extension Strato_Agent_V1_ObservedSnapshotFacts {
             }
         }
     }
+    var _jsonExportSizeBytes: Int64? {
+        get { hasExportSizeBytes ? (exportSizeBytes) : nil }
+        set {
+            if let value = newValue {
+                self.exportSizeBytes = value
+            } else {
+                clearExportSizeBytes()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedSnapshotState {
@@ -6460,6 +6470,16 @@ extension Strato_Agent_V1_SandboxSpec {
                 self.memorySharingScope = value.uuidString
             } else {
                 clearMemorySharingScope()
+            }
+        }
+    }
+    var _jsonDiskBytes: Int64? {
+        get { hasDiskBytes ? (diskBytes) : nil }
+        set {
+            if let value = newValue {
+                self.diskBytes = value
+            } else {
+                clearDiskBytes()
             }
         }
     }

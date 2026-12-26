@@ -50,6 +50,13 @@ final class Sandbox: Model, @unchecked Sendable {
     @Field(key: "memory")
     var memory: Int64
 
+    /// Root disk size in bytes, image included. A sandbox created without one
+    /// gets the default at placement. Nil on a placed sandbox means as large as
+    /// the image needs, because its host couldn't set a size or it is older than
+    /// the setting. Immutable once placed, and a fork has its source's.
+    @OptionalField(key: "disk")
+    var disk: Int64?
+
     /// Entrypoint/cmd/env/workdir overrides over the OCI image config, applied
     /// by the guest agent (override wins on key collision).
     @OptionalField(key: "entrypoint")
@@ -228,6 +235,7 @@ final class Sandbox: Model, @unchecked Sendable {
         image: String,
         cpus: Int,
         memory: Int64,
+        disk: Int64? = nil,
         entrypoint: [String]? = nil,
         cmd: [String]? = nil,
         env: [String: String] = [:],
@@ -243,6 +251,7 @@ final class Sandbox: Model, @unchecked Sendable {
         self.image = image
         self.cpus = cpus
         self.memory = memory
+        self.disk = disk
         self.entrypoint = entrypoint
         self.cmd = cmd
         self.env = env
@@ -443,6 +452,7 @@ extension Sandbox {
             restoreFrom: restoreFrom,
             cpuTemplate: cpuTemplate,
             memorySharingScope: $project.id,
+            diskBytes: disk,
             resourceClass: resourceClass,
             admittedReservation: admittedReservation
         )
@@ -508,6 +518,7 @@ struct SandboxDetailResponse: Content {
     let imageDigest: String?
     let cpus: Int
     let memory: Int64
+    let disk: Int64?
     let entrypoint: [String]?
     let cmd: [String]?
     let env: [String: String]
@@ -590,6 +601,7 @@ struct SandboxDetailResponse: Content {
         self.imageDigest = sandbox.imageDigest
         self.cpus = sandbox.cpus
         self.memory = sandbox.memory
+        self.disk = sandbox.disk
         self.entrypoint = sandbox.entrypoint
         self.cmd = sandbox.cmd
         self.env = sandbox.env

@@ -70,7 +70,7 @@ extension Agent {
             }
             return
         }
-        let estimate = try await runtime.suspensionStorageEstimate(sandboxId: item.id)
+        let estimate = try await runtime.suspensionStorage(sandboxId: item.id).requiredBytes
         let previousBytes = entry.sandboxSuspension?.checkpointBytes ?? 0
         let (requiredBytes, overflow) = estimate.addingReportingOverflow(previousBytes)
         guard !overflow, desired.hasSuspensionStorageBudgetBytes, desired.suspensionStorageBudgetBytes >= requiredBytes
@@ -98,9 +98,13 @@ extension Agent {
         }
         do {
             if let fence {
-                try await runtime.suspendSandbox(sandboxId: item.id, fence: fence)
+                try await runtime.suspendSandbox(
+                    sandboxId: item.id, fence: fence,
+                    storageBudgetBytes: desired.suspensionStorageBudgetBytes)
             } else {
-                try await runtime.suspendSandbox(sandboxId: item.id, generation: desired.generation, automatic: false)
+                try await runtime.suspendSandbox(
+                    sandboxId: item.id, generation: desired.generation, automatic: false,
+                    storageBudgetBytes: desired.suspensionStorageBudgetBytes)
             }
         } catch {
             entry.sandboxSuspension = try await runtime.suspensionRecord(sandboxId: item.id)
@@ -930,7 +934,7 @@ extension Agent {
                     exitCode = await runtime.exitCode(sandboxId: sandboxId)
                 }
             }
-            let estimate = try? await sandboxRuntime?.suspensionStorageEstimate(sandboxId: sandboxId)
+            let storage = try? await sandboxRuntime?.suspensionStorage(sandboxId: sandboxId)
             // Facts first: the record must be at least as new as the generation
             // its evidence is reported for.
             let facts = await reconciler.facts(for: sandboxId, kind: .sandbox)
@@ -952,7 +956,7 @@ extension Agent {
                     suspensionStorageReservedBytes: record.map {
                         max($0.checkpointBytes, $0.storageReservationBytes ?? 0)
                     } ?? 0,
-                    suspensionStorageEstimateBytes: estimate
+                    suspensionStorageEstimateBytes: storage?.requestedBytes
                 ))
             reported.insert(sandboxId)
         }

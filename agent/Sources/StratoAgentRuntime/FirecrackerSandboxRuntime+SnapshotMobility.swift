@@ -111,9 +111,16 @@ extension FirecrackerSandboxRuntime {
 
         // Make room before pulling multi-gigabyte files in; the fresh entry
         // itself is protected by the sweep's grace window afterwards. The
-        // reservation covers every concurrent import, not just this one.
-        let incoming = artifacts.reduce(Int64(0)) { $0 + $1.sizeBytes }
+        // reservation covers every concurrent import, not just this one. It
+        // leaves out the disk: that is sparse, and its size would evict
+        // entries that fit beside what it really holds. Only a host without
+        // the free space for a full disk makes that room beforehand.
+        let incoming = artifacts.filter { $0.kind != .rootfs }.reduce(Int64(0)) { $0 + $1.sizeBytes }
         sweepSnapshotImports(incomingBytes: incoming + snapshotImportBytesInFlight)
+        if let free = HostResources.diskCapacity(forPath: snapshotImportRoot)?.free {
+            let whole = artifacts.reduce(Int64(0)) { $0 + $1.sizeBytes }
+            freeHostSpace(forImportBytes: whole + snapshotImportBytesInFlight, freeBytes: free)
+        }
         snapshotImportBytesInFlight += incoming
 
         let downloadLogger = logger
@@ -130,7 +137,8 @@ extension FirecrackerSandboxRuntime {
                         "kind": .string(kind.protocolValue),
                         "sizeBytes": .stringConvertible(descriptor.sizeBytes),
                     ])
-                try await transfer.download(descriptor, to: importDir + "/" + kind.filename)
+                let path = importDir + "/" + kind.filename
+                try await transfer.download(descriptor, to: path)
             }
         }
         snapshotImportsInFlight[snapshotId] = task
@@ -147,6 +155,8 @@ extension FirecrackerSandboxRuntime {
             discardPartialImport(importDir)
             throw SandboxRuntimeError.snapshotIOFailed(error.localizedDescription)
         }
+        // Now that the disk's data can be measured, make room for it as well.
+        sweepSnapshotImports(incomingBytes: snapshotImportBytesInFlight - incoming)
         return importDir
     }
 
@@ -172,14 +182,35 @@ extension FirecrackerSandboxRuntime {
     /// priority within the shared budget — rebuilding one costs a full cold
     /// boot, while an evicted import only costs a re-download.
     func sweepSnapshotImports(incomingBytes: Int64) {
-        let root = snapshotImportRoot
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: root) else { return }
         let warmBytes = DiskCacheLRU.directorySize(atPath: warmCache.rootPath)
         DiskCacheLRU.sweep(
-            entryDirectories: names.map { root + "/" + $0 },
+            entryDirectories: snapshotImportEntries(),
             budgetBytes: max(0, warmCacheBudgetBytes - warmBytes),
             incomingBytes: incomingBytes,
             logger: logger)
+    }
+
+    /// Evict imports, within the budget or not, until the host has room for
+    /// `forImportBytes`.
+    func freeHostSpace(forImportBytes incomingBytes: Int64, freeBytes: Int64) {
+        guard freeBytes < incomingBytes else { return }
+        DiskCacheLRU.sweep(
+            entryDirectories: snapshotImportEntries(),
+            budgetBytes: DiskCacheLRU.directorySize(atPath: snapshotImportRoot) + freeBytes,
+            incomingBytes: incomingBytes,
+            logger: logger)
+    }
+
+    /// The import cache's entries for a sweep. Those still downloading are
+    /// marked as used first: one large file can take longer than the grace
+    /// window, and nothing else renews the directory's time meanwhile.
+    private func snapshotImportEntries() -> [String] {
+        for snapshotId in snapshotImportsInFlight.keys {
+            DiskCacheLRU.touch(entryDirectory: snapshotImportDirectory(snapshotId))
+        }
+        let root = snapshotImportRoot
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
+        return names.map { root + "/" + $0 }
     }
 
     /// Undo a pause whose request failed after reaching any of the vCPUs.

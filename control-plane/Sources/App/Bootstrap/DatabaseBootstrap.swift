@@ -338,5 +338,6 @@ extension Application {
         // replica. Built concurrently; adds no columns.
         migrations.add(AddSweepPredicateIndexes())
         migrations.add(AddAgentGuestCertificateHealth())
+        migrations.add(AddSandboxDisk())
     }
 }

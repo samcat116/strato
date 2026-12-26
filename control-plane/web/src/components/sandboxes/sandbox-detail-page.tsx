@@ -9,6 +9,7 @@ import dynamic from "next/dynamic";
 import {
   Cpu,
   MemoryStick,
+  HardDrive,
   Clock,
   ExternalLink,
   Terminal,
@@ -216,6 +217,13 @@ export function SandboxDetailPage({ id }: { id: string }) {
                   {formatMemory(sandbox.memory)}
                 </div>
             </StatCard>
+            {sandbox.disk != null && (
+              <StatCard title="Disk" icon={<HardDrive className="h-4 w-4" />}>
+                <div className="text-xl font-bold text-foreground">
+                  {formatMemory(sandbox.disk)}
+                </div>
+              </StatCard>
+            )}
             <SandboxTtlCard
               ttlSeconds={sandbox.ttlSeconds}
               expiresAt={sandbox.expiresAt}

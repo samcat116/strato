@@ -62,6 +62,11 @@ final class SandboxSnapshot: Model, @unchecked Sendable {
     @OptionalField(key: "size")
     var size: Int64?
 
+    /// What an export carries, when that is more than `size` because the disk
+    /// is sparse on its host. Nil means the same as `size`.
+    @OptionalField(key: "export_size")
+    var exportSize: Int64?
+
     /// The agent holding the artifacts. Restore placement is pinned here in
     /// v1. Recorded at creation from the sandbox's placement.
     @OptionalField(key: "agent_id")
@@ -379,6 +384,7 @@ extension SandboxSnapshot: SnapshotArtifactResource {
         desiredStatus = committed.desiredStatus
         agentId = committed.agentId
         size = committed.size
+        exportSize = committed.exportSize
         storagePath = committed.storagePath
         firecrackerVersion = committed.firecrackerVersion
         architecture = committed.architecture
@@ -399,6 +405,10 @@ extension SandboxSnapshot: SnapshotArtifactResource {
         var changed = false
         if facts.hasSizeBytes, size != facts.sizeBytes {
             size = facts.sizeBytes
+            changed = true
+        }
+        if facts.hasExportSizeBytes, exportSize != facts.exportSizeBytes {
+            exportSize = facts.exportSizeBytes
             changed = true
         }
         if facts.hasStoragePath, storagePath != facts.storagePath {

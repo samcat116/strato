@@ -395,6 +395,7 @@ extension FirecrackerSandboxRuntime {
 
             rootfsPath = plan.hostPath(forInJail: SandboxJailPlan.rootfsPathInJail)
             try await reflinkCopy(from: rootfsSourcePath, to: rootfsPath)
+            try await SandboxRootfsDisk(logger: logger).grow(imageAt: rootfsPath, to: spec.optionalDiskBytes)
             configPath = plan.hostPath(forInJail: SandboxJailPlan.configPathInJail)
             try configData.write(to: URL(fileURLWithPath: configPath))
             // Kernel/initramfs are shared read-only artifacts: hard-link when
@@ -447,6 +448,7 @@ extension FirecrackerSandboxRuntime {
                 try FileManager.default.removeItem(atPath: rootfsPath)
             }
             try await reflinkCopy(from: rootfsSourcePath, to: rootfsPath)
+            try await SandboxRootfsDisk(logger: logger).grow(imageAt: rootfsPath, to: spec.optionalDiskBytes)
             configPath = dir + "/config.img"
             try configData.write(to: URL(fileURLWithPath: configPath))
             vsockUdsPath = vsockUDSPath(vmId)

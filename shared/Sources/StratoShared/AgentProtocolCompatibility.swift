@@ -13,7 +13,7 @@ public enum AgentProtocolCompatibility {
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
             bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles, cephImageBase, cephLiveClone, volumeRestore,
-            volumeSnapshotExport, cephCluster, cephObserver,
+            volumeSnapshotExport, cephCluster, cephObserver, sandboxDiskSize,
         ]
         return offer
     }
@@ -69,6 +69,12 @@ public enum AgentProtocolCompatibility {
 
     /// The agent also opens those streams to files in the sandbox (STR-314).
     public static let sandboxFiles = "sandbox/files-v1"
+
+    /// The agent gives a sandbox the root disk size in `SandboxSpec.disk_bytes`.
+    /// An agent without this capability ignores the field and starts the
+    /// sandbox with a disk as large as its image, so the control plane must not
+    /// place a sandbox that asks for a size there.
+    public static let sandboxDiskSize = "sandbox/disk-size-v1"
 
     /// The agent clones a Ceph volume from `DesiredVolumeSource.image_base_volume_id`,
     /// and can delete a volume that has such clones (STR-160). The control plane

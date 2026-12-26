@@ -72,7 +72,8 @@ public enum DiskCacheLRU {
         }
     }
 
-    /// Recursive sum of regular-file sizes under a directory.
+    /// Recursive sum of what the regular files under a directory occupy. A
+    /// sparse file counts with its data, not with its size.
     public static func directorySize(atPath path: String) -> Int64 {
         guard let enumerator = FileManager.default.enumerator(atPath: path) else { return 0 }
         var total: Int64 = 0
@@ -81,7 +82,8 @@ public enum DiskCacheLRU {
             guard let attributes = try? FileManager.default.attributesOfItem(atPath: itemPath),
                 attributes[.type] as? FileAttributeType == .typeRegular
             else { continue }
-            total += (attributes[.size] as? Int64) ?? 0
+            let size = (attributes[.size] as? Int64) ?? 0
+            total += min(size, SnapshotFootprint.allocatedBytes(at: itemPath) ?? size)
         }
         return total
     }

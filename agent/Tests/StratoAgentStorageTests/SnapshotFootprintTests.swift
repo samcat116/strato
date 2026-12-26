@@ -77,7 +77,9 @@ struct SnapshotFootprintTests {
         try Data(repeating: 0xAB, count: 128 * 1024).write(to: URL(fileURLWithPath: path))
 
         let measured = try #require(SnapshotFootprint.allocatedBytes(at: path))
-        #expect(measured > 0)
+        #expect(measured >= 128 * 1024)
+        // What the file holds, plus at most some filesystem overhead.
+        #expect(measured < 256 * 1024)
 
         // Nil is "unknown", never "empty" — a file the agent cannot read must
         // not make the artifact free in the control plane's accounting.

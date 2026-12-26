@@ -41,6 +41,8 @@ public struct WarmSnapshotKey: Sendable, Equatable {
     public let jailed: Bool
     public let cpuTemplate: String?
     public let nicCount: Int
+    /// The root disk's size, nil for one that is as large as its image.
+    public let diskBytes: Int64?
 
     public init(
         imageDigest: String,
@@ -52,7 +54,8 @@ public struct WarmSnapshotKey: Sendable, Equatable {
         configCapacityBytes: Int,
         jailed: Bool,
         cpuTemplate: String? = nil,
-        nicCount: Int = 0
+        nicCount: Int = 0,
+        diskBytes: Int64? = nil
     ) {
         self.imageDigest = imageDigest
         self.guestVersion = guestVersion
@@ -64,6 +67,7 @@ public struct WarmSnapshotKey: Sendable, Equatable {
         self.jailed = jailed
         self.cpuTemplate = cpuTemplate
         self.nicCount = nicCount
+        self.diskBytes = diskBytes
     }
 
     /// The cache entry directory name for this key. Every component is
@@ -91,6 +95,9 @@ public struct WarmSnapshotKey: Sendable, Equatable {
         // the sandboxes they were always valid for.
         if nicCount > 0 {
             components.append("\(nicCount)nic")
+        }
+        if let diskBytes {
+            components.append("\(diskBytes)disk")
         }
         return components.joined(separator: "_")
     }
@@ -172,7 +179,7 @@ public struct WarmSandboxSnapshotCache: Sendable {
     public init(rootPath: String) {
         self.init(
             rootPath: rootPath,
-            rootfsHasher: { try FileHashing.sha256Hex(ofFileAt: $0) })
+            rootfsHasher: { try SparseFileDigest.sha256Hex(ofFileAt: $0) })
     }
 
     init(rootPath: String, rootfsHasher: @escaping @Sendable (String) throws -> String) {

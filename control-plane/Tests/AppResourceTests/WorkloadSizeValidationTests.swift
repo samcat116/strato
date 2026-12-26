@@ -159,6 +159,7 @@ final class WorkloadSizeValidationTests {
         let projectId: UUID?
         let cpus: Int?
         let memory: Int64?
+        var disk: Int64?
     }
 
     /// Asserts a rejection came from the new size guard rather than from any
@@ -349,7 +350,30 @@ final class WorkloadSizeValidationTests {
         }
     }
 
-    @Test("POST /api/sandboxes accepts a sandbox sized exactly at both limits")
+    @Test(
+        "POST /api/sandboxes rejects a 'disk' outside its limits with 400",
+        arguments: [
+            (Int64.max, "must not exceed"), (WorkloadSizeLimits.maxSandboxDiskBytes + 1, "must not exceed"),
+            (0, "must be positive"), (-1, "must be positive"),
+        ])
+    func sandboxCreateRejectsBadDisk(disk: Int64, reason: String) async throws {
+        try await withApp { app, project, _, token in
+            try await app.test(.POST, "/api/sandboxes") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode(
+                    CreateSandboxBody(
+                        name: "bad-disk", image: "ghcr.io/acme/worker:v1",
+                        projectId: project.id, cpus: 1, memory: self.gb(1), disk: disk))
+            } afterResponse: { res in
+                #expect(res.status == .badRequest)
+                #expect(res.body.string.contains("'disk' \(reason)"))
+            }
+            let count = try await Sandbox.query(on: app.db).count()
+            #expect(count == 0)
+        }
+    }
+
+    @Test("POST /api/sandboxes accepts a sandbox sized exactly at its limits")
     func sandboxCreateAcceptsSizesAtTheLimit() async throws {
         try await withApp { app, project, _, token in
             var createdSandboxID: UUID?
@@ -359,7 +383,7 @@ final class WorkloadSizeValidationTests {
                     CreateSandboxBody(
                         name: "exactly-at-the-limit", image: "ghcr.io/acme/worker:v1",
                         projectId: project.id, cpus: WorkloadSizeLimits.maxVCPUs,
-                        memory: WorkloadSizeLimits.maxMemoryBytes))
+                        memory: WorkloadSizeLimits.maxMemoryBytes, disk: WorkloadSizeLimits.maxSandboxDiskBytes))
             } afterResponse: { res in
                 #expect(res.status == .accepted)
                 createdSandboxID = try res.content.decode(AcceptedMutation<SandboxDetailResponse>.self).resource.id
@@ -369,6 +393,7 @@ final class WorkloadSizeValidationTests {
             let created = try #require(await Sandbox.find(sandboxID, on: app.db))
             #expect(created.cpus == WorkloadSizeLimits.maxVCPUs)
             #expect(created.memory == WorkloadSizeLimits.maxMemoryBytes)
+            #expect(created.disk == WorkloadSizeLimits.maxSandboxDiskBytes)
 
             try await waitForCreateToSettle(resourceID: sandboxID, on: app.db)
         }

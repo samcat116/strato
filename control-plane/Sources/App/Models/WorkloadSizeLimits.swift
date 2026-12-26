@@ -26,4 +26,8 @@ enum WorkloadSizeLimits {
     /// Ceiling on a VM's boot disk: the same 256 TiB a volume may request,
     /// since that disk becomes a volume.
     static let maxDiskBytes: Int64 = Int64(Volume.maxSizeGB) * 1024 * 1024 * 1024
+
+    /// Ceiling on a sandbox's root disk: 1 TiB. The disk is one file on its
+    /// host, and every checkpoint of the sandbox copies what is in it.
+    static let maxSandboxDiskBytes: Int64 = 1024 * 1024 * 1024 * 1024
 }

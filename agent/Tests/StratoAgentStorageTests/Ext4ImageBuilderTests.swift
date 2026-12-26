@@ -22,7 +22,7 @@ struct Ext4ImageBuilderTests {
         let tree = try makeTree(in: dir, fileBytes: 10_000_000)
 
         let builder = Ext4ImageBuilder(logger: Logger(label: "test"))
-        let size = builder.imageSizeBytes(forTree: tree)
+        let size = builder.imageSizeBytes(for: builder.measure(treePath: tree))
         #expect(size >= 10_000_000 + builder.minimumHeadroomBytes)
         #expect(size >= builder.minimumImageBytes)
         #expect(size % 4096 == 0)
@@ -30,7 +30,7 @@ struct Ext4ImageBuilderTests {
         // An empty tree still yields a usable minimum-size image.
         let emptyTree = dir + "/empty"
         try FileManager.default.createDirectory(atPath: emptyTree, withIntermediateDirectories: true)
-        let emptySize = builder.imageSizeBytes(forTree: emptyTree)
+        let emptySize = builder.imageSizeBytes(for: builder.measure(treePath: emptyTree))
         #expect(emptySize == builder.minimumImageBytes)
     }
 
@@ -54,12 +54,19 @@ struct Ext4ImageBuilderTests {
 
         let invocation = await recorded.invocations.first
         #expect(invocation?.executable == "/bin/ls")
-        #expect(invocation?.arguments == ["-F", "-q", "-d", tree, imagePath])
+        #expect(invocation?.arguments == ["-F", "-q", "-b", "4096", "-N", "8192", "-d", tree, imagePath])
 
         // The image file was pre-sized for mkfs.
         let attributes = try FileManager.default.attributesOfItem(atPath: imagePath)
         let size = attributes[.size] as? Int64
-        #expect(size == builder.imageSizeBytes(forTree: tree))
+        #expect(size == builder.imageSizeBytes(for: builder.measure(treePath: tree)))
+    }
+
+    @Test("an image of many small files gets an inode for each of them")
+    func manySmallFiles() {
+        let builder = Ext4ImageBuilder(logger: Logger(label: "test"))
+        let content = Ext4ImageBuilder.TreeContent(bytes: 0, entries: 100_000)
+        #expect(builder.inodeCount(for: content) == 126_024)
     }
 
     @Test("a failing mkfs surfaces stderr and removes the partial image")

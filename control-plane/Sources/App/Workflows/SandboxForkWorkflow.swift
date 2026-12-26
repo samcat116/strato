@@ -48,6 +48,7 @@ extension SandboxCreationWorkflow {
                 image: sandbox.image,
                 cpus: sandbox.cpus,
                 memory: sandbox.memory,
+                disk: sandbox.disk,
                 entrypoint: sandbox.entrypoint,
                 cmd: sandbox.cmd,
                 env: merged,

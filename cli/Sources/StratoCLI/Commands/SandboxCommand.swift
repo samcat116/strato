@@ -113,6 +113,9 @@ struct SandboxCommand: AsyncParsableCommand {
         @Option(name: .long, help: "Guest memory in bytes.")
         var memory: Int64?
 
+        @Option(name: .long, help: "Root disk size in bytes, image included (10 GiB by default).")
+        var disk: Int64?
+
         @Option(name: .long, help: "Lifetime budget in seconds (auto-delete).")
         var ttl: Int?
 
@@ -130,7 +133,8 @@ struct SandboxCommand: AsyncParsableCommand {
                                 site: resourceClassSite, classID: resourceClassId),
                             name: name, image: image,
                             projectId: try resolveProject(project, environment: env),
-                            environment: environment, cpus: cpus, memory: memory, ttlSeconds: ttl))
+                            environment: environment, cpus: cpus, memory: memory, disk: disk,
+                            ttlSeconds: ttl))
                 ).accepted.body.json
                 try await handleMutation(
                     AcceptedMutation(id: accepted.mutationId), client: client, noWait: noWait,

@@ -1,6 +1,12 @@
 import Foundation
 import StratoShared
 
+#if os(Linux)
+import Glibc
+#else
+import Darwin
+#endif
+
 /// Re-measuring the one artifact family whose bytes keep growing after capture
 /// (STR-181).
 ///
@@ -24,22 +30,18 @@ public enum SnapshotFootprint {
     /// Allocated blocks rather than `st_size`, because the number this reports
     /// is actual storage use and what fills a hypervisor's disk is allocation — a
     /// qcow2 overlay is written sparsely, so its apparent size runs ahead of
-    /// what it costs. Falls back to the apparent size on a filesystem that does
-    /// not report allocation, which is still a better answer than nil.
+    /// what it costs.
+    ///
+    /// Asks `stat` and not `URLResourceValues`: on Linux Foundation multiplies
+    /// the 512-byte blocks by the filesystem's block size, so its
+    /// `totalFileAllocatedSize` is eight times too large on ext4.
     ///
     /// Nil is "unknown", never "empty": a footprint the agent could not measure
     /// must not silently be reported as a free one.
     public static func allocatedBytes(at path: String) -> Int64? {
-        let url = URL(fileURLWithPath: path)
-        if let values = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey]),
-            let allocated = values.totalFileAllocatedSize
-        {
-            return Int64(allocated)
-        }
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
-            let size = attributes[.size] as? NSNumber
-        else { return nil }
-        return size.int64Value
+        var status = stat()
+        guard stat(path, &status) == 0 else { return nil }
+        return Int64(status.st_blocks) * 512
     }
 
     /// The facts to report for one artifact: the recorded ones, plus a freshly

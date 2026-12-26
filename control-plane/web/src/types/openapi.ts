@@ -7252,6 +7252,11 @@ export interface components {
              * @description Guest memory in bytes.
              */
             memory?: number;
+            /**
+             * Format: int64
+             * @description Root disk size in bytes, image included; 10 GiB by default. An image that needs more gets the size it needs. Only an up-to-date host can set a size, so a create that names one needs such a host. The disk takes up space on its host only as the sandbox writes to it. It can't be changed later.
+             */
+            disk?: number;
             entrypoint?: string[];
             cmd?: string[];
             /** @description Environment variables. On a fork they are laid over the source's and reach the commands run with `exec`; see `ForkSandboxSnapshotRequest`. */
@@ -7381,6 +7386,11 @@ export interface components {
             cpus: number;
             /** Format: int64 */
             memory: number;
+            /**
+             * Format: int64
+             * @description Root disk size in bytes. Missing until a sandbox created without one has a host. Missing for good when the host couldn't set a size, or the sandbox is from before it could be chosen: its disk is then as large as its image, plus some headroom.
+             */
+            disk?: number;
             entrypoint?: string[];
             cmd?: string[];
             env: {

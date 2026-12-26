@@ -13,6 +13,10 @@ import Darwin
 /// The runtime owns the archive and excludes writers while publishing/verifying.
 public struct SandboxCheckpointManifest: Codable, Sendable, Equatable {
     public static let filename = "checkpoint-integrity.json"
+    /// Version 1 has each file's plain SHA-256, version 2 its
+    /// `SparseFileDigest`. Both can be verified.
+    static let currentVersion = 2
+    static let supportedVersions = 1...currentVersion
     public let version: Int
     public let sandboxId: String
     public let snapshotId: String
@@ -24,7 +28,8 @@ public struct SandboxCheckpointManifest: Codable, Sendable, Equatable {
     /// Structural checks only. Call verifyIfPresent to hash the actual files;
     /// this value alone is never a restorable or reclamation proof.
     public var hasValidShape: Bool {
-        version == 1 && UUID(uuidString: sandboxId) != nil && UUID(uuidString: snapshotId) != nil
+        Self.supportedVersions.contains(version) && UUID(uuidString: sandboxId) != nil
+            && UUID(uuidString: snapshotId) != nil
             && !identityNonce.isEmpty && !firecrackerVersion.isEmpty && guestControlProtocolVersion > 0
             && artifacts.count == SandboxSnapshotArtifactKind.knownCases.count
             && Set(artifacts.map(\.kind)) == Set(SandboxSnapshotArtifactKind.knownCases)
@@ -38,6 +43,22 @@ public struct SandboxCheckpointManifest: Codable, Sendable, Equatable {
         public let kind: SandboxSnapshotArtifactKind
         public let sizeBytes: Int64
         public let sha256: String
+        /// What the file occupied when it was captured, which is less than its
+        /// size when it is sparse. Nil in version 1.
+        public var occupiedBytes: Int64? = nil
+
+        func hasSameContent(as other: Artifact) -> Bool {
+            kind == other.kind && sizeBytes == other.sizeBytes && sha256 == other.sha256
+        }
+    }
+
+    /// The storage all artifacts take, `Int64.max` when that can't be counted.
+    public var storageBytes: Int64 {
+        artifacts.reduce(0) { partial, artifact in
+            let bytes = artifact.occupiedBytes ?? artifact.sizeBytes
+            let (sum, overflow) = partial.addingReportingOverflow(bytes)
+            return overflow || bytes < 0 ? Int64.max : sum
+        }
     }
 
     public enum CheckpointError: Error, Sendable, Equatable {
@@ -63,10 +84,10 @@ public struct SandboxCheckpointManifest: Codable, Sendable, Equatable {
         let archive = try openDirectory(directory)
         defer { _ = close(archive) }
         let artifacts = try SandboxSnapshotArtifactKind.knownCases.map {
-            try inspect(kind: $0, archive: archive, flush: true)
+            try inspect(kind: $0, archive: archive, version: currentVersion, flush: true)
         }
         let manifest = Self(
-            version: 1, sandboxId: sandboxId, snapshotId: snapshotId,
+            version: currentVersion, sandboxId: sandboxId, snapshotId: snapshotId,
             identityNonce: identityNonce, firecrackerVersion: firecrackerVersion,
             guestControlProtocolVersion: guestControlProtocolVersion, artifacts: artifacts)
         let data = try JSONEncoder().encode(manifest)
@@ -126,8 +147,9 @@ public struct SandboxCheckpointManifest: Codable, Sendable, Equatable {
             manifest.identityNonce == identityNonce
         else { throw CheckpointError.identityMismatch }
         for expected in manifest.artifacts {
-            let actual = try inspect(kind: expected.kind, archive: archive, flush: false)
-            guard expected == actual else { throw CheckpointError.integrityMismatch }
+            let actual = try inspect(
+                kind: expected.kind, archive: archive, version: manifest.version, flush: false)
+            guard expected.hasSameContent(as: actual) else { throw CheckpointError.integrityMismatch }
         }
         return manifest
     }
@@ -147,13 +169,37 @@ public struct SandboxCheckpointManifest: Codable, Sendable, Equatable {
         return metadata
     }
 
-    private static func inspect(kind: SandboxSnapshotArtifactKind, archive: Int32, flush: Bool) throws -> Artifact {
+    private static func inspect(
+        kind: SandboxSnapshotArtifactKind, archive: Int32, version: Int, flush: Bool
+    ) throws -> Artifact {
         let fd = openat(archive, kind.filename, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { throw CheckpointError.ioFailure(errno) }
         defer { _ = close(fd) }
         let before = try regularFile(fd)
         guard before.st_size > 0 else { throw CheckpointError.invalidArtifact }
         if flush, fsync(fd) != 0 { throw CheckpointError.ioFailure(errno) }
+        let sha256 =
+            version == 1 ? try plainSHA256(fd, size: before.st_size) : try sparseSHA256(fd, size: before.st_size)
+        let after = try regularFile(fd)
+        guard after.st_size == before.st_size else { throw CheckpointError.integrityMismatch }
+        // A filesystem may set aside more than the file's size.
+        let occupied = min(Int64(after.st_blocks) * 512, Int64(after.st_size))
+        return Artifact(
+            kind: kind, sizeBytes: Int64(after.st_size), sha256: sha256,
+            occupiedBytes: version == 1 ? nil : occupied)
+    }
+
+    private static func sparseSHA256(_ fd: Int32, size: off_t) throws -> String {
+        do {
+            return try SparseFileDigest.sha256Hex(descriptor: fd, sizeBytes: Int64(size))
+        } catch SparseFileDigest.DigestError.io(let code) {
+            throw CheckpointError.ioFailure(code)
+        } catch SparseFileDigest.DigestError.truncated {
+            throw CheckpointError.integrityMismatch
+        }
+    }
+
+    private static func plainSHA256(_ fd: Int32, size: off_t) throws -> String {
         var hash = SHA256()
         var total: Int64 = 0
         var buffer = [UInt8](repeating: 0, count: 1_048_576)
@@ -163,16 +209,11 @@ public struct SandboxCheckpointManifest: Codable, Sendable, Equatable {
             guard count >= 0 else { throw CheckpointError.ioFailure(errno) }
             if count == 0 { break }
             total += Int64(count)
-            guard total <= before.st_size else { throw CheckpointError.integrityMismatch }
+            guard total <= size else { throw CheckpointError.integrityMismatch }
             hash.update(data: Data(buffer.prefix(count)))
         }
-        let after = try regularFile(fd)
-        guard total == before.st_size, after.st_size == before.st_size else {
-            throw CheckpointError.integrityMismatch
-        }
-        return Artifact(
-            kind: kind, sizeBytes: total,
-            sha256: hash.finalize().map { String(format: "%02x", $0) }.joined())
+        guard total == size else { throw CheckpointError.integrityMismatch }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     private static func readAll(_ fd: Int32, limit: Int) throws -> Data {

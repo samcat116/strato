@@ -21,8 +21,12 @@ configuration, density, headroom and resource-class changes. These wire numbers
 belong to the former JSON protocol; all of them are part of the Protobuf protocol
 major 1 baseline.
 
-The control plane reserves checkpoint storage using the owning agent's actual
-rootfs/config plus guest-memory estimate. It retains CPU/memory until a settled,
+The control plane reserves checkpoint storage using the owning agent's estimate:
+guest memory, config, and what the sparse rootfs occupies plus room for more
+writes, never more than the disk's full size (`SandboxSuspensionStorage`). A
+guest can write past that before it is frozen. The agent then waits and reports
+a higher estimate, and the control plane adds the difference to the budget if the
+quota has room for it. Otherwise the suspension runs into its deadline. It retains CPU/memory until a settled,
 verified, VMM-destroyed fact matches the current desired generation and admitted
 budget. Sandbox count, placement, UID/network identity and checkpoint storage
 remain reserved. Start, explicit restore and exec wake transactionally readmit
@@ -56,7 +60,11 @@ state. Cross-host checkpoint transport is not provided by this local lifecycle.
 New local sandbox checkpoints publish `checkpoint-integrity.json` after capturing
 memory/vmstate and copying rootfs/config while the guest is paused. It binds the
 sandbox ID, snapshot ID, guest identity nonce, Firecracker version, guest protocol,
-and sizes/SHA-256 of all four artifacts. Hashing uses bounded buffers off the
+and sizes/SHA-256 of all four artifacts. Since version 2 the digest skips the
+holes and zero blocks of a sparse file, and the manifest also records what each
+file occupies, which is what the checkpoint is charged. Version 1 manifests are
+still accepted. An agent from before version 2 refuses a version 2 manifest, so
+sandboxes suspended by a newer agent can't be woken after a downgrade. Hashing uses bounded buffers off the
 runtime actor. Files are opened relative to a pinned archive directory with
 `O_NOFOLLOW`; nonregular files and hard links are refused. Artifacts are fsynced
 before an exclusive temporary manifest is fsynced and renamed; the archive and its

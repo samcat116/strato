@@ -96,15 +96,18 @@ public protocol SandboxRuntimeService: SandboxStreamOpener {
     /// STR-312's sole suspension entry point. Automatic callers must have
     /// supplied known eligibility and admitted no commands/sessions. Unsupported
     /// runtimes fail; mock lifecycle is not evidence of memory reclamation.
-    func suspendSandbox(sandboxId: String, generation: Int64, automatic: Bool) async throws
+    /// A checkpoint that takes more than `storageBudgetBytes`, together with
+    /// the one it replaces, is refused before the guest is touched.
+    func suspendSandbox(sandboxId: String, generation: Int64, automatic: Bool, storageBudgetBytes: Int64) async throws
 
     /// Disabled-by-default automatic hook; requires a negotiated guest transport
     /// and durable CP admission fencing. Manual callers use the existing method.
-    func suspendSandbox(sandboxId: String, fence: SandboxAutomaticSuspensionFence) async throws
+    func suspendSandbox(sandboxId: String, fence: SandboxAutomaticSuspensionFence, storageBudgetBytes: Int64)
+        async throws
 
     /// Durable local evidence; consumers cannot infer suspension from Stopped.
     func suspensionRecord(sandboxId: String) async throws -> SandboxSuspensionRecord?
-    func suspensionStorageEstimate(sandboxId: String) async throws -> Int64
+    func suspensionStorage(sandboxId: String) async throws -> SandboxSuspensionStorage
     func resumeSuspension(sandboxId: String, networkAttachments: [ResolvedNetworkAttachment]) async throws
     func resumeSuspension(sandboxId: String, networkAttachments: [ResolvedNetworkAttachment], expectedGeneration: Int64)
         async throws
@@ -257,7 +260,9 @@ extension SandboxRuntimeService {
         try await resumeSuspension(sandboxId: sandboxId, networkAttachments: networkAttachments)
     }
 
-    public func suspendSandbox(sandboxId: String, fence: SandboxAutomaticSuspensionFence) async throws {
+    public func suspendSandbox(
+        sandboxId: String, fence: SandboxAutomaticSuspensionFence, storageBudgetBytes: Int64
+    ) async throws {
         throw SandboxRuntimeError.notSnapshottable("automatic suspension transport is not configured")
     }
 
@@ -269,11 +274,13 @@ extension SandboxRuntimeService {
     public func closeStream(sessionId: String) async {}
 
     public func noteSandboxIntent(sandboxId: String, generation: Int64, desiredRunning: Bool) async {}
-    public func suspendSandbox(sandboxId: String, generation: Int64, automatic: Bool) async throws {
+    public func suspendSandbox(
+        sandboxId: String, generation: Int64, automatic: Bool, storageBudgetBytes: Int64
+    ) async throws {
         throw SandboxRuntimeError.notSnapshottable("this runtime does not implement durable suspension")
     }
     public func suspensionRecord(sandboxId: String) async throws -> SandboxSuspensionRecord? { nil }
-    public func suspensionStorageEstimate(sandboxId: String) async throws -> Int64 {
+    public func suspensionStorage(sandboxId: String) async throws -> SandboxSuspensionStorage {
         throw SandboxRuntimeError.notSnapshottable("this runtime cannot size a durable suspension")
     }
     public func resumeSuspension(sandboxId: String, networkAttachments: [ResolvedNetworkAttachment]) async throws {
@@ -317,7 +324,10 @@ extension SandboxRuntimeService {
 public struct SandboxSnapshotResult: Sendable {
     public let memorySizeBytes: Int64
     public let vmstateSizeBytes: Int64
+    /// What the root disk occupies.
     public let rootfsSizeBytes: Int64
+    /// The root disk's size, which is more when it is sparse.
+    public let rootfsLogicalBytes: Int64
     /// The agent-owned directory holding the snapshot artifacts.
     public let storagePath: String
     /// `vmm_version` of the Firecracker that took the snapshot.
@@ -338,11 +348,14 @@ public struct SandboxSnapshotResult: Sendable {
     public let guestCredentialNotAfter: Date?
 
     public var totalSizeBytes: Int64 { memorySizeBytes + vmstateSizeBytes + rootfsSizeBytes }
+    /// What an export of the snapshot carries.
+    public var exportSizeBytes: Int64 { memorySizeBytes + vmstateSizeBytes + rootfsLogicalBytes }
 
     public init(
         memorySizeBytes: Int64,
         vmstateSizeBytes: Int64,
         rootfsSizeBytes: Int64,
+        rootfsLogicalBytes: Int64? = nil,
         storagePath: String,
         firecrackerVersion: String,
         guestControlProtocolVersion: Int,
@@ -353,6 +366,7 @@ public struct SandboxSnapshotResult: Sendable {
         self.memorySizeBytes = memorySizeBytes
         self.vmstateSizeBytes = vmstateSizeBytes
         self.rootfsSizeBytes = rootfsSizeBytes
+        self.rootfsLogicalBytes = rootfsLogicalBytes ?? rootfsSizeBytes
         self.storagePath = storagePath
         self.firecrackerVersion = firecrackerVersion
         self.guestControlProtocolVersion = guestControlProtocolVersion

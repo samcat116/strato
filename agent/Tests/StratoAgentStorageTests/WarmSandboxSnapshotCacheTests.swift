@@ -43,7 +43,8 @@ struct WarmSandboxSnapshotCacheTests {
         configCapacityBytes: Int = 256 * 1024,
         jailed: Bool = true,
         cpuTemplate: String? = nil,
-        nicCount: Int = 0
+        nicCount: Int = 0,
+        diskBytes: Int64? = nil
     ) -> WarmSnapshotKey {
         WarmSnapshotKey(
             imageDigest: digest,
@@ -55,7 +56,8 @@ struct WarmSandboxSnapshotCacheTests {
             configCapacityBytes: configCapacityBytes,
             jailed: jailed,
             cpuTemplate: cpuTemplate,
-            nicCount: nicCount)
+            nicCount: nicCount,
+            diskBytes: diskBytes)
     }
 
     private func makeTempRoot() throws -> String {
@@ -145,6 +147,16 @@ struct WarmSandboxSnapshotCacheTests {
         _ = try await publishEntry(cache, key: networkless)
         #expect(await cache.lookup(networked) == nil, "a no-NIC template cannot warm-start a networked sandbox")
         #expect(await cache.lookup(networkless) != nil)
+    }
+
+    @Test("templates with different disk sizes are separate entries")
+    func diskSizeInKey() {
+        let unsized = makeKey()
+        let small = makeKey(diskBytes: 10 << 30)
+        let large = makeKey(diskBytes: 20 << 30)
+        #expect(Set([unsized, small, large].map(\.directoryName)).count == 3)
+        // Entries from before the disk size keep their names.
+        #expect(!unsized.directoryName.contains("disk"))
     }
 
     @Test("sanitizing two different digests cannot alias them")
@@ -276,7 +288,7 @@ struct WarmSandboxSnapshotCacheTests {
         #expect(meta.artifactIntegrity?.memorySizeBytes == 1)
         #expect(meta.artifactIntegrity?.vmstateSizeBytes == 1)
         #expect(meta.artifactIntegrity?.rootfsSizeBytes == 1)
-        let expectedRootfsHash = try FileHashing.sha256Hex(
+        let expectedRootfsHash = try SparseFileDigest.sha256Hex(
             ofFileAt: cache.entryDirectory(for: key) + "/" + WarmSandboxSnapshotCache.rootfsFile)
         #expect(meta.artifactIntegrity?.rootfsSHA256 == expectedRootfsHash)
     }
@@ -409,7 +421,7 @@ struct WarmSandboxSnapshotCacheTests {
             rootfsHasher: { path in
                 hashingStarted.withLock { $0 = true }
                 finishHashing.wait()
-                return try FileHashing.sha256Hex(ofFileAt: path)
+                return try SparseFileDigest.sha256Hex(ofFileAt: path)
             })
 
         let lookup = Task { await cache.lookup(key) }
@@ -461,7 +473,7 @@ struct WarmSandboxSnapshotCacheTests {
                 rootfsHasher: { path in
                     hashes.withLock { $0 += 1 }
                     finishHashing.wait()
-                    return try FileHashing.sha256Hex(ofFileAt: path)
+                    return try SparseFileDigest.sha256Hex(ofFileAt: path)
                 }))
 
         let creates = (0..<8).map { _ in Task { await runtime.create(key) } }

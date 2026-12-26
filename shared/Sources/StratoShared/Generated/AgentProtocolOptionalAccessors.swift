@@ -5895,6 +5895,13 @@ extension Strato_Agent_V1_ObservedSnapshotFacts {
             if let newValue { guestCredentialNotAfter = newValue } else { clearGuestCredentialNotAfter() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalExportSizeBytes: Int64? {
+        get { hasExportSizeBytes ? exportSizeBytes : nil }
+        set {
+            if let newValue { exportSizeBytes = newValue } else { clearExportSizeBytes() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedSnapshotState {
@@ -7170,6 +7177,13 @@ extension Strato_Agent_V1_SandboxSpec {
         get { hasMemorySharingScope ? memorySharingScope : nil }
         set {
             if let newValue { memorySharingScope = newValue } else { clearMemorySharingScope() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalDiskBytes: Int64? {
+        get { hasDiskBytes ? diskBytes : nil }
+        set {
+            if let newValue { diskBytes = newValue } else { clearDiskBytes() }
         }
     }
 }

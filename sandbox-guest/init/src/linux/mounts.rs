@@ -73,12 +73,16 @@ pub fn mount_container_rootfs(spec: &RootfsSpec) -> Result<()> {
     if spec.readonly {
         flags |= MsFlags::MS_RDONLY;
     }
+    // The kernel would otherwise zero the unused inode tables of a grown disk
+    // in the background, which takes up space on the host for nothing: a sparse
+    // disk reads as zeros already.
+    let data = (spec.fstype == "ext4").then_some("noinit_itable");
     mount(
         Some(spec.device.as_str()),
         NEW_ROOT,
         Some(spec.fstype.as_str()),
         flags,
-        NO_DATA,
+        data,
     )
     .map_err(|e| {
         format!(
