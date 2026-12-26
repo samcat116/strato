@@ -66,7 +66,8 @@ done
 
 compose up -d --no-deps prometheus proxy >/dev/null 2>&1 || fail "prometheus and proxy didn't start"
 
-# Both images have busybox wget. Its --post-file needs a file in the container.
+# Neither port is published. The Prometheus image has only busybox wget, the
+# proxy's has curl.
 in_proxy() { compose exec -T proxy "$@"; }
 query() { compose exec -T prometheus wget -qO- "http://localhost:9090/api/v1/$1"; }
 
