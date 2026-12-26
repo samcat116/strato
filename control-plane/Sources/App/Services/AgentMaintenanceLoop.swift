@@ -223,12 +223,13 @@ actor AgentMaintenanceLoop {
         }
 
         // The DNS exporter is a process of its own and takes its metrics with it
-        // when it stops. This says that somebody still needs it.
+        // when it stops. This says that somebody still needs it. After an error
+        // the last count stays: the exporter needs the same table, so its outage
+        // may be the one to report.
         do {
             let zones = try await DNSZone.query(on: app.db).filter(\.$inboundEnabled == true).count()
             Telemetry.recordInboundDNSZones(count: zones, factory: factory)
         } catch {
-            Telemetry.removeInboundDNSZones(factory: factory)
             app.logger.warning("Could not count the DNS zones for outside clients for metrics: \(error)")
         }
     }

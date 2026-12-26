@@ -1484,10 +1484,6 @@ enum Telemetry {
         recordGauge(label: "strato_dns_inbound_zones", value: Double(count), factory: factory)
     }
 
-    static func removeInboundDNSZones(factory: (any MetricsFactory)? = nil) {
-        destroyGauge(label: "strato_dns_inbound_zones", dimensions: [], factory: factory)
-    }
-
     // MARK: - Metric construction
 
     private static func recordGauge(

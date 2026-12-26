@@ -127,16 +127,11 @@ groups:
           runbook: Webhook outbox is falling behind
 
       # From the zones, because an exporter that stops takes its metrics with it.
-      # Like strato:agent_up:max, it passes over a replica that lost the database.
+      # A replica that lost the database keeps its last count. That can prolong
+      # this alert, but leaving the replica out could hide an outage.
       - alert: StratoDNSExportStale
         expr: |
-          max(
-            strato_dns_inbound_zones
-            unless (
-              changes(strato_fleet_state_read_timestamp_seconds[10m]) == 0
-              and count_over_time(strato_fleet_state_read_timestamp_seconds[10m]) > 1
-            )
-          ) > 0
+          max(strato_dns_inbound_zones) > 0
           unless
           time() - max(strato_dns_export_last_success_timestamp_seconds) <= 300
         for: 2m

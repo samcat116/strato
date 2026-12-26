@@ -312,13 +312,6 @@ tests:
         values: 0+60x10 _x900
       - series: strato_dns_inbound_zones{instance="a"}
         values: 2x800 0x100
-      - series: strato_fleet_state_read_timestamp_seconds{instance="a"}
-        values: 0+60x900
-      # This replica lost the database and doesn't know that the zones are off.
-      - series: strato_dns_inbound_zones{instance="b"}
-        values: 2x900
-      - series: strato_fleet_state_read_timestamp_seconds{instance="b"}
-        values: 0+60x700 42000x200
     alert_rule_test:
       - eval_time: 14m
         alertname: StratoDNSExportStale
@@ -347,8 +340,6 @@ tests:
         values: 0+60x10 600x30
       - series: strato_dns_inbound_zones{instance="a"}
         values: 1x40
-      - series: strato_fleet_state_read_timestamp_seconds{instance="a"}
-        values: 0+60x40
     alert_rule_test:
       - eval_time: 14m
         alertname: StratoDNSExportStale

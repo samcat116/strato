@@ -143,19 +143,31 @@ final class AgentServiceLifecycleTests {
             }
 
             try await app.agentService.beginObservedInventorySession(for: agent.identity.key)
+            let resources = AgentResources(
+                totalCPU: 8, availableCPU: 8, totalMemory: 1024, availableMemory: 1024,
+                totalDisk: 1024, availableDisk: 1024)
             let report = ObservedStateReport(
-                agentId: try agent.requireID().uuidString, vms: [],
-                resources: AgentResources(
-                    totalCPU: 8, availableCPU: 8, totalMemory: 1024, availableMemory: 1024,
-                    totalDisk: 1024, availableDisk: 1024))
+                agentId: try agent.requireID().uuidString, vms: [], resources: resources)
             await app.agentService.applyObservedStateReport(
                 try MessageEnvelope(message: report), fromAgentKey: agent.identity.key)
-            let reportedAt = try #require(await app.agentService.inventoryReportedAt[agent.name])
-            await app.agentService.forgetQuietAgentReports(at: reportedAt + .seconds(60), factory: metrics)
+            let reportedAt = try #require(await app.agentService.inventoryHealthHeardAt[agent.name])
+
+            // Connected, but without another inventory report.
+            func heartbeat() async throws {
+                try await app.agentService.updateAgentHeartbeat(
+                    AgentHeartbeatMessage(agentId: try agent.requireID().uuidString, resources: resources),
+                    fromAgentKey: agent.identity.key)
+            }
+            try await heartbeat()
+            let heardAt = try #require(await app.agentService.inventoryHealthHeardAt[agent.name])
+            #expect(heardAt > reportedAt)
+
+            await app.agentService.forgetQuietAgentReports(at: heardAt + .seconds(60), factory: metrics)
             #expect(metrics.recorders.count == 4)
-            await app.agentService.forgetQuietAgentReports(at: reportedAt + .seconds(61), factory: metrics)
+            await app.agentService.forgetQuietAgentReports(at: heardAt + .seconds(61), factory: metrics)
             #expect(metrics.recorders.isEmpty)
-            #expect(await app.agentService.inventoryReportedAt.isEmpty)
+            try await heartbeat()
+            #expect(await app.agentService.inventoryHealthHeardAt.isEmpty)
         }
     }
 

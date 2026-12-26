@@ -989,7 +989,7 @@ starting points; tune to your fleet size and SLOs.
   | `StratoAgentManifestUnreadable` | The agent can't read its own list of workloads | The agent's log, then the disk that holds its state |
 
 - With several replicas, one that an agent has left forgets its values about a
-  minute after the last report.
+  minute after it last heard from the agent.
 
 ### Registration failures spiking
 

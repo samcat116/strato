@@ -489,6 +489,9 @@ extension AgentService {
             Telemetry.recordGuestIdentityHealth(agentID: agentID, health: health)
             guestIdentityReportedAt[agentID] = health == nil ? nil : .now
         }
+        // An agent can fail to send its inventory and still be connected here.
+        // What it last said then stands.
+        if inventoryHealthHeardAt[agent.name] != nil { inventoryHealthHeardAt[agent.name] = .now }
         let changesUplink = applyUplinkFacts(message, to: agent)
         let changesPorts = message.hasNetworkPorts && message.networkPorts.values != agent.networkPorts
         if changesPorts { agent.networkPorts = message.networkPorts.values }
@@ -514,10 +517,10 @@ extension AgentService {
             Telemetry.removeGuestIdentityHealth(agentID: agentID, factory: factory)
             guestIdentityReportedAt[agentID] = nil
         }
-        for (agentName, reportedAt) in inventoryReportedAt
-        where now - reportedAt > .seconds(AgentMaintenanceLoop.staleHeartbeatSeconds) {
+        for (agentName, heardAt) in inventoryHealthHeardAt
+        where now - heardAt > .seconds(AgentMaintenanceLoop.staleHeartbeatSeconds) {
             Telemetry.removeAgentInventoryHealth(agentName: agentName, factory: factory)
-            inventoryReportedAt[agentName] = nil
+            inventoryHealthHeardAt[agentName] = nil
         }
     }
 
