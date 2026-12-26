@@ -183,6 +183,13 @@ strato sandbox snapshot list <sandbox-id>
 strato sandbox snapshot delete <sandbox-id> <snapshot-id>
 ```
 
+`fork` starts new sandboxes from a snapshot, for example one per attempt at a
+task. Variables given with `--env` reach the commands run in the forks:
+
+```bash
+strato sandbox fork --count 4 --name attempt --env TASK=fix-login -o json <sandbox-id> <snapshot-id>
+```
+
 To open a server that runs in the sandbox, forward its port to your computer
 and use `http://localhost:3000` there:
 

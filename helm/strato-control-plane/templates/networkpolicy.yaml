@@ -22,6 +22,13 @@ spec:
         - protocol: TCP
           port: {{ .Values.service.port }}
     {{- end }}
+    {{- if .Values.strato.sandboxPreviews.origin }}
+    # Sandbox previews, which check every request themselves.
+    - from: []
+      ports:
+        - protocol: TCP
+          port: {{ .Values.strato.sandboxPreviews.port }}
+    {{- end }}
     {{- if and .Values.spire.enabled .Values.spire.envoy.enabled }}
     # Envoy sidecar terminates agent mTLS on these ports. The mTLS port is
     # self-authenticating (client cert required), so allowing all sources is safe;

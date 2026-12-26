@@ -28,54 +28,13 @@ import Vapor
 /// forward, not stable across the upgrade.
 enum DecoyKeyService {
     /// Gets the decoy key, generating and persisting one if none exists yet.
-    /// Concurrent first calls (multi-replica boot) race benignly: the loser of
-    /// the insert re-reads the winner's key.
     static func getKey(from app: Application) async throws -> String {
         if let cachedKey = app.decoyKeyCache.key {
             return cachedKey
         }
-
-        if let setting = try await AppSetting.query(on: app.db)
-            .filter(\.$key == AppSetting.decoyCredentialKey)
-            .first()
-        {
-            app.decoyKeyCache.key = setting.value
-            return setting.value
-        }
-
-        let newKey = generateRandomKey()
-        let setting = AppSetting(key: AppSetting.decoyCredentialKey, value: newKey)
-
-        do {
-            try await setting.save(on: app.db)
-            app.decoyKeyCache.key = newKey
-            app.logger.info("Generated and stored new decoy credential key")
-            return newKey
-        } catch {
-            // Handle race condition: another instance may have inserted the key
-            // Re-query to get the existing key
-            if let existingSetting = try await AppSetting.query(on: app.db)
-                .filter(\.$key == AppSetting.decoyCredentialKey)
-                .first()
-            {
-                app.decoyKeyCache.key = existingSetting.value
-                app.logger.info("Loaded decoy credential key from database (concurrent insert)")
-                return existingSetting.value
-            }
-            // If still not found, rethrow the original error
-            throw error
-        }
-    }
-
-    /// Generates a cryptographically secure random key
-    /// - Returns: 64-character hex string (256 bits)
-    private static func generateRandomKey() -> String {
-        var generator = SystemRandomNumberGenerator()
-        var bytes = [UInt8](repeating: 0, count: 32)
-        for i in 0..<bytes.count {
-            bytes[i] = UInt8.random(in: 0...255, using: &generator)
-        }
-        return bytes.map { String(format: "%02x", $0) }.joined()
+        let key = try await AppSetting.secret(named: AppSetting.decoyCredentialKey, on: app.db)
+        app.decoyKeyCache.key = key
+        return key
     }
 }
 

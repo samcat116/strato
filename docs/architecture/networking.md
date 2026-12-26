@@ -1992,6 +1992,16 @@ verification on real multi-node hardware (recipe in
   IPv4 subnet, and each NIC carries one address row per family. IPv6 is
   allocated, delivered (RA + DHCPv6), and realized; what remains open is
   IPv6-specific L3 work such as external egress.
+- **OVN stops sending router advertisements** when a router's NAT rules or load
+  balancers change (STR-412). `ovn-northd` 26.03.0 to 26.03.3 and 26.09.0 then drop
+  the `ipv6_ra_*` options of all the router's ports from the southbound database, and
+  running guests would lose their IPv6 default route up to 18 hours later. On every
+  pass, the network controller compares the southbound `Port_Binding` rows with the
+  router ports that should advertise. If the options are missing, it changes
+  `strato-ra-refresh` in the `external_ids` of one port, which makes `ovn-northd`
+  write them again for all. So a gap lasts five minutes at most. Remove this once the
+  oldest supported OVN has the upstream fix (`476ddc10a`), expected in 26.03.4 and
+  26.09.1.
 - **The metadata service is verified on one hypervisor only.** On 2026-12-22 an
   Ubuntu 24.04 guest on an Ubuntu 26.04 host (OVN 26.03) booted through the
   NoCloud path and read the EC2-style tree over the OVN localport, on both

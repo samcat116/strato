@@ -28,10 +28,10 @@ struct ValkeySessionDriverTests {
         private(set) var writes = 0
         private(set) var deletes = 0
 
-        func read(_ key: String, refreshingTTL ttl: Int) async throws -> ByteBuffer? {
+        func read(_ key: String, refreshingTTL ttl: Int?) async throws -> ByteBuffer? {
             reads += 1
             guard var entry = entries[key] else { return nil }
-            entry.ttl = ttl
+            entry.ttl = ttl ?? entry.ttl
             entries[key] = entry
             return entry.value
         }
@@ -232,6 +232,20 @@ struct ValkeySessionDriverTests {
         #expect(ttl == ValkeySessionDriver.defaultTTL)
     }
 
+    @Test("Peeking at a session finds it without extending it")
+    func peekingLeavesTheExpiryAlone() async throws {
+        try await withDriver { driver, store, app in
+            app.sessions.use { _ in driver }
+            let id = try await driver.createSession(["user": "alice"], for: self.request(on: app)).get()
+            await store.setTTL(5, for: self.key(for: id))
+            #expect(try await app.peekSession(id)?["user"] == "alice")
+            #expect(await store.ttl(for: self.key(for: id)) == 5)
+
+            try await driver.deleteSession(id, for: self.request(on: app)).get()
+            #expect(try await app.peekSession(id) == nil)
+        }
+    }
+
     /// `/health/ready` probes session storage on every poll, on every replica —
     /// so the probe has to be one read and nothing else. A write would put the
     /// readiness interval's worth of traffic into the session keyspace.
@@ -252,7 +266,7 @@ struct ValkeySessionDriverTests {
     func readinessProbePropagatesFailure() async throws {
         struct Unreachable: Error {}
         struct FailingStore: SessionStore {
-            func read(_ key: String, refreshingTTL ttl: Int) async throws -> ByteBuffer? { throw Unreachable() }
+            func read(_ key: String, refreshingTTL ttl: Int?) async throws -> ByteBuffer? { throw Unreachable() }
             func write(_ key: String, value: ByteBuffer, ttl: Int) async throws {}
             func delete(_ key: String) async throws {}
         }

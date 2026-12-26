@@ -1024,6 +1024,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sandboxes/{sandboxID}/ports/{port}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+                /** @description The TCP port that a server inside the sandbox listens on. */
+                port: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open a sandbox port over HTTPS
+         * @description Returns an address that shows the port in a browser, and a token for programs. Requires `sandbox:exec`, which is checked again on every request to the preview. Nothing is opened inside the sandbox until then. Returns 501 when this deployment serves no previews.
+         */
+        post: operations["openSandboxPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sandbox-previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether this deployment serves sandbox previews */
+        get: operations["getSandboxPreviewSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sandboxes/{sandboxID}/files": {
         parameters: {
             query: {
@@ -7305,6 +7347,26 @@ export interface components {
             /** Format: date-time */
             updatedAt?: string;
         };
+        SandboxPreviewRequest: {
+            /**
+             * @description Where in the preview to go first. Begins with a single `/`.
+             * @default /
+             */
+            path: string;
+        };
+        SandboxPreview: {
+            /** @description Shows the port in a browser. Follow it within a minute; the browser can then use the preview for as long as `token` works. */
+            url: string;
+            /** @description The preview's own origin, for programs. */
+            origin: string;
+            /** @description Send it in the `X-Strato-Preview-Token` header with each request to `origin`. It opens only this port, and stops working when the credential that asked for it does. */
+            token: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        SandboxPreviewSettings: {
+            enabled: boolean;
+        };
         /** @description A sandbox's NIC. The sandbox analogue of `NetworkInterface`, without `orderIndex` (sandboxes are single-NIC) or `observedAddresses` (which need a guest agent). */
         SandboxNetworkInterface: {
             /** Format: uuid */
@@ -12245,6 +12307,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description This deployment is not set up for it. */
+        NotImplemented: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description The uploaded body exceeded the size limit. */
         PayloadTooLarge: {
             headers: {
@@ -14078,6 +14149,61 @@ export interface operations {
                 };
             };
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    openSandboxPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+                /** @description The TCP port that a server inside the sandbox listens on. */
+                port: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SandboxPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description How to reach the port. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxPreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    getSandboxPreviewSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxPreviewSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
     downloadSandboxFiles: {

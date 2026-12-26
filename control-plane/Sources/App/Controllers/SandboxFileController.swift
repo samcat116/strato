@@ -55,6 +55,9 @@ extension SandboxController {
     /// can object to beforehand has a proper status. A transfer that breaks
     /// later ends the connection early, which every HTTP client reports.
     func downloadFiles(req: Request) async throws -> Response {
+        // It wakes a suspended sandbox, which a page in a preview must not do
+        // with its visitor's session.
+        try CrossOriginRequestMiddleware(configuration: req.controlPlaneConfiguration).requireOwnPage(req)
         let user = try req.requireActingUser("Reading files from a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
         let path = try Self.filePath(try req.query.decode(FileQuery.self))

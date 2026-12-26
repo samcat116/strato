@@ -1,5 +1,6 @@
 import Foundation
 import StratoAPIClient
+import Synchronization
 import Testing
 
 @testable import StratoCLICore
@@ -52,6 +53,54 @@ struct OperationWaiterTests {
             #expect(final.kind == .create)
             #expect(transport.recordedRequests.count == 2)
             #expect(transport.recordedRequests.first?.path == "/api/operations/\(Self.operationID)")
+        }
+    }
+
+    @Test("Too many requests make the waiter pause, not give up")
+    func rateLimited() async throws {
+        try await withTemporaryDirectoryAsync { directory in
+            let refusal = MockTransport.ScriptedResponse(
+                statusCode: 429, json: #"{"error":true,"reason":"Rate limit exceeded."}"#)
+            let transport = MockTransport(responses: [
+                refusal, .init(statusCode: 200, json: Self.json(status: "pending")), refusal,
+                .init(statusCode: 200, json: Self.json(status: "succeeded")),
+            ])
+            let pauses = Mutex<[Double]>([])
+            let waiter = OperationWaiter(
+                pollInterval: 1, timeout: 60, sleeper: { seconds in pauses.withLock { $0.append(seconds) } })
+
+            let final = try await waiter.wait(
+                for: AcceptedMutation(id: Self.operationID),
+                client: try client(transport: transport, directory: directory))
+            #expect(final.succeeded)
+            #expect(pauses.withLock { $0 } == [10, 1, 10, 1])
+        }
+    }
+
+    @Test("No pause outlasts the timeout", arguments: [true, false])
+    func pausesEndAtTheTimeout(refused: Bool) async throws {
+        try await withTemporaryDirectoryAsync { directory in
+            let pending = Self.json(status: "pending")
+            let transport = MockTransport { _ in
+                refused
+                    ? .init(statusCode: 429, json: #"{"error":true,"reason":"Rate limit exceeded."}"#)
+                    : .init(statusCode: 200, json: pending)
+            }
+            let longest = Mutex(0.0)
+            let waiter = OperationWaiter(
+                pollInterval: 30, timeout: 0.5,
+                sleeper: { seconds in
+                    longest.withLock { $0 = max($0, seconds) }
+                    try await Task.sleep(for: .seconds(min(seconds, 1)))
+                })
+
+            await #expect(throws: CLIError.self) {
+                try await waiter.wait(
+                    for: AcceptedMutation(id: Self.operationID),
+                    client: try client(transport: transport, directory: directory))
+            }
+            #expect(longest.withLock { $0 } <= 0.5)
+            #expect(!transport.recordedRequests.isEmpty)
         }
     }
 

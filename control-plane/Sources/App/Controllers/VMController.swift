@@ -1678,31 +1678,35 @@ struct VMController: RouteCollection {
                 .filter(\.$vm.$id == vmID)
                 .filter(\.$volumeType == .boot)
                 .all()
-            guard bootVolumes.count == 1, let bootVolume = bootVolumes.first else {
+            guard bootVolumes.count <= 1 else {
                 throw Abort(
                     .internalServerError,
-                    reason: "VM \(vmID) must have exactly one managed boot volume during deletion")
+                    reason: "VM \(vmID) must have at most one managed boot volume during deletion")
             }
-            if !vm.finalizers.contains(ResourceFinalizer.bootVolumeAbsent.rawValue) {
+            // No boot volume is a delete that got past it: this one was
+            // repeated, or a start had undone it halfway (STR-430). The
+            // volume's reap can't clear the VM's token any more.
+            vm.finalizers.removeAll { $0 == ResourceFinalizer.bootVolumeAbsent.rawValue }
+            if let bootVolume = bootVolumes.first {
                 vm.finalizers.append(ResourceFinalizer.bootVolumeAbsent.rawValue)
-            }
-            if !bootVolume.isTerminating {
-                try await ResourceFinalizerService.stampForDeletion(bootVolume, on: db)
-                bootVolume.setDesiredStatus(.absent)
-                let expectedGeneration = bootVolume.generation
-                guard
-                    case .applied = try await bootVolume.advanceDesiredStateGeneration(
-                        expectedGeneration: expectedGeneration, on: db)
-                else {
-                    throw ConvergenceWriteError.unsupportedDatabase
+                if !bootVolume.isTerminating {
+                    try await ResourceFinalizerService.stampForDeletion(bootVolume, on: db)
+                    bootVolume.setDesiredStatus(.absent)
+                    let expectedGeneration = bootVolume.generation
+                    guard
+                        case .applied = try await bootVolume.advanceDesiredStateGeneration(
+                            expectedGeneration: expectedGeneration, on: db)
+                    else {
+                        throw ConvergenceWriteError.unsupportedDatabase
+                    }
+                    try await bootVolume.save(on: db)
+                    _ = try await ResourceEvent.record(
+                        .delete,
+                        resourceKind: .volume,
+                        resourceID: try bootVolume.requireID(),
+                        actor: .user(userID),
+                        on: db)
                 }
-                try await bootVolume.save(on: db)
-                _ = try await ResourceEvent.record(
-                    .delete,
-                    resourceKind: .volume,
-                    resourceID: try bootVolume.requireID(),
-                    actor: .user(userID),
-                    on: db)
             }
             vm.setDesiredStatus(.absent)
         }
@@ -1718,6 +1722,7 @@ struct VMController: RouteCollection {
         let user = try req.requireActingUser("Mutating a VM")
         let vm = try await fetchVMWithAction(req: req, action: "vm:pause")
 
+        try vm.requireNotTerminating()
         guard vm.canPause else {
             throw Abort(.badRequest, reason: "VM cannot be paused in current state: \(vm.status.protocolValue)")
         }
@@ -1740,6 +1745,7 @@ struct VMController: RouteCollection {
         let user = try req.requireActingUser("Mutating a VM")
         let vm = try await fetchVMWithAction(req: req, action: "vm:resume")
 
+        try vm.requireNotTerminating()
         guard vm.canResume else {
             throw Abort(.badRequest, reason: "VM cannot be resumed in current state: \(vm.status.protocolValue)")
         }
@@ -1772,6 +1778,7 @@ struct VMController: RouteCollection {
         let user = try req.requireActingUser("Mutating a VM")
         let vm = try await fetchVMWithAction(req: req, action: "vm:start")
 
+        try vm.requireNotTerminating()
         guard vm.canStart else {
             throw Abort(.badRequest, reason: "VM cannot be started in current state: \(vm.status.protocolValue)")
         }
@@ -1823,6 +1830,7 @@ struct VMController: RouteCollection {
         let user = try req.requireActingUser("Mutating a VM")
         let vm = try await fetchVMWithAction(req: req, action: "vm:stop")
 
+        try vm.requireNotTerminating()
         guard vm.canStop else {
             throw Abort(.badRequest, reason: "VM cannot be stopped in current state: \(vm.status.protocolValue)")
         }
@@ -1842,6 +1850,7 @@ struct VMController: RouteCollection {
         let user = try req.requireActingUser("Mutating a VM")
         let vm = try await fetchVMWithAction(req: req, action: "vm:restart")
 
+        try vm.requireNotTerminating()
         guard vm.isRunning else {
             throw Abort(.badRequest, reason: "VM must be running to restart. Current state: \(vm.status.protocolValue)")
         }

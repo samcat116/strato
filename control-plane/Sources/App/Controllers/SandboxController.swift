@@ -359,6 +359,7 @@ struct SandboxController: RouteCollection {
         let user = try req.requireActingUser("Mutating a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:start")
 
+        try sandbox.requireNotTerminating()
         guard sandbox.canStart else {
             throw Abort(
                 .badRequest, reason: "Sandbox cannot be started in current state: \(sandbox.status.protocolValue)")
@@ -380,6 +381,7 @@ struct SandboxController: RouteCollection {
         let user = try req.requireActingUser("Mutating a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:stop")
 
+        try sandbox.requireNotTerminating()
         guard sandbox.canStop else {
             throw Abort(
                 .badRequest, reason: "Sandbox cannot be stopped in current state: \(sandbox.status.protocolValue)")
@@ -416,6 +418,7 @@ struct SandboxController: RouteCollection {
         let user = try req.requireActingUser("Mutating a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:restart")
 
+        try sandbox.requireNotTerminating()
         guard sandbox.isRunning else {
             throw Abort(
                 .badRequest,

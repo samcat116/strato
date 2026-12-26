@@ -167,6 +167,114 @@ final class ResourceFinalizerTests {
         }
     }
 
+    // MARK: - A delete can't be undone (STR-430)
+
+    @Test(
+        "A VM being deleted refuses every power action",
+        arguments: [
+            (VMStatus.shutdown, "start"), (.running, "start"), (.running, "stop"), (.running, "pause"),
+            (.running, "restart"), (.paused, "resume"),
+        ])
+    func deletingVMRefusesPowerActions(status: VMStatus, action: String) async throws {
+        try await withFinalizerApp { app, _, _, vm, token in
+            try await attachBootVolume(to: vm, on: nil, using: app.db)
+            vm.setStatus(status)
+            try await self.placeOnAgent(app: app, vm: vm)
+            let vmID = try vm.requireID()
+            let headers: HTTPHeaders = ["Authorization": "Bearer \(token)"]
+
+            try await app.test(.DELETE, "/api/vms/\(vmID)", headers: headers) { res in
+                #expect(res.status == .accepted)
+            }
+            let deleting = try #require(try await VM.find(vmID, on: app.db))
+
+            try await app.test(.POST, "/api/vms/\(vmID)/\(action)", headers: headers) { res in
+                #expect(res.status == .conflict)
+                #expect(res.body.string.contains("being deleted"))
+            }
+
+            let after = try #require(try await VM.find(vmID, on: app.db))
+            #expect(after.desiredStatus == .absent)
+            #expect(after.generation == deleting.generation)
+        }
+    }
+
+    @Test(
+        "A sandbox being deleted refuses every power action",
+        arguments: [(SandboxStatus.stopped, "start"), (.running, "stop"), (.running, "restart")])
+    func deletingSandboxRefusesPowerActions(status: SandboxStatus, action: String) async throws {
+        try await withFinalizerApp { app, _, project, _, token in
+            let sandbox = try await TestDataBuilder(db: app.db).createSandbox(
+                name: "deleting-sbx", project: project)
+            sandbox.setStatus(status)
+            try await self.placeOnAgent(app: app, sandbox: sandbox)
+            let sandboxID = try sandbox.requireID()
+            let headers: HTTPHeaders = ["Authorization": "Bearer \(token)"]
+
+            try await app.test(.DELETE, "/api/sandboxes/\(sandboxID)", headers: headers) { res in
+                #expect(res.status == .accepted)
+            }
+            try await app.test(.POST, "/api/sandboxes/\(sandboxID)/\(action)", headers: headers) { res in
+                #expect(res.status == .conflict)
+                #expect(res.body.string.contains("being deleted"))
+            }
+
+            let after = try #require(try await Sandbox.find(sandboxID, on: app.db))
+            #expect(after.desiredStatus == .absent)
+        }
+    }
+
+    /// What a start accepted during a delete left behind: a VM that is meant to
+    /// run, with its boot volume gone.
+    @Test("DELETE removes a VM whose boot volume is already gone, also when repeated")
+    func deleteWithoutBootVolume() async throws {
+        try await withFinalizerApp { app, _, _, vm, token in
+            // The token stays on a live VM only if its boot volume's reap
+            // never cleared it.
+            vm.finalizers = [
+                ResourceFinalizer.agentAbsent.rawValue, ResourceFinalizer.bootVolumeAbsent.rawValue,
+            ]
+            vm.setFixtureDesiredStatus(.running)
+            let agentID = try await self.placeOnAgent(app: app, vm: vm)
+            let vmID = try vm.requireID()
+
+            for _ in 1...2 {
+                try await app.test(
+                    .DELETE, "/api/vms/\(vmID)", headers: ["Authorization": "Bearer \(token)"]
+                ) { res in
+                    #expect(res.status == .accepted)
+                }
+                let deleting = try #require(try await VM.find(vmID, on: app.db))
+                #expect(deleting.desiredStatus == .absent)
+                #expect(deleting.finalizers == [ResourceFinalizer.agentAbsent.rawValue])
+            }
+
+            await app.agentService.applyObservedStateReport(
+                try self.emptyReport(agentId: agentID), fromAgentKey: agentKey("finalizer-agent"))
+
+            #expect(try await VM.find(vmID, on: app.db) == nil)
+            #expect(try await self.deletionCompleted(for: vmID, on: app.db) != nil)
+        }
+    }
+
+    @Test("DELETE removes a VM with no boot volume when its agent is offline")
+    func offlineDeleteWithoutBootVolume() async throws {
+        try await withFinalizerApp { app, _, _, vm, token in
+            vm.hypervisorId = UUID().uuidString
+            try await vm.save(on: app.db)
+            let vmID = try vm.requireID()
+
+            try await app.test(
+                .DELETE, "/api/vms/\(vmID)", headers: ["Authorization": "Bearer \(token)"]
+            ) { res in
+                #expect(res.status == .accepted)
+            }
+            await app.backgroundTasks.drain(timeout: .seconds(10))
+
+            #expect(try await VM.find(vmID, on: app.db) == nil)
+        }
+    }
+
     // MARK: - Clearing and reaping
 
     @Test("Offline VM abandonment reaps the boot volume and VM as one operation")

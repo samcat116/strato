@@ -9,6 +9,8 @@ import type {
   SandboxExecRequest,
   SandboxExecSession,
   SandboxLogEntry,
+  SandboxPreview,
+  SandboxPreviewSettings,
   SandboxLogsQueryParams,
   AcceptedMutation,
   SandboxSnapshot,
@@ -145,6 +147,15 @@ export const sandboxesApi = {
       undefined,
       idempotencyKey
     );
+  },
+
+  previewSettings(signal?: AbortSignal): Promise<SandboxPreviewSettings> {
+    return api.get<SandboxPreviewSettings>("/api/sandbox-previews", undefined, signal);
+  },
+
+  // The returned `url` works for a minute, so follow it at once.
+  openPreview(id: string, port: number, path: string): Promise<SandboxPreview> {
+    return api.post<SandboxPreview>(`/api/sandboxes/${encodeURIComponent(id)}/ports/${port}/preview`, { path });
   },
 
   // Starts a browser download of one of an exported snapshot's files (backend

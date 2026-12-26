@@ -1553,3 +1553,36 @@ establish those properties.
 - Volumes, disk hot-plug, or live migration for sandboxes.
 - macOS agents — Firecracker is Linux/KVM-only; capability gating keeps them
   out of placement.
+
+### Previews in the browser
+
+A preview is a port shown at a web address. Setup is in
+[Sandbox previews](../deployment/sandbox-previews.md), and the reasons for the
+design are in [ADR 0022](../adr/0022-sandbox-previews-on-their-own-origin.md).
+
+`SandboxPreviewListener` is an HTTP server beside the API's, on
+`SANDBOX_PREVIEW_PORT`. It takes one request per connection:
+
+1. It reads the head and finds the sandbox and port in the `Host`
+   (`SandboxPreviewAddress`).
+2. It checks the pass in the cookie or the `X-Strato-Preview-Token` header
+   (`SandboxPreviewPass`: port, principal, credential, expiry, signed), then the
+   permission `sandbox:exec` for that principal and credential. That answer is
+   kept for 15 seconds, because a page load is dozens of requests.
+3. It opens a sandbox stream, sends the head as `SandboxPreviewRewriting`
+   changes it, and copies bytes both ways. The response's head is changed too,
+   and its body is not looked at. Upgrades and streamed responses need nothing
+   more.
+
+A browser gets its cookie by way of Strato: a page load without one is sent to
+`/sandboxes/open`, which signs the visitor in if needed, asks
+`POST /api/sandboxes/:id/ports/:port/preview` for an address with a ticket that
+is valid for a minute, and goes there. `/.strato/open` on the preview's host
+exchanges the ticket for the cookie. Other paths under `/.strato/` are reserved.
+
+Previews use at most half of a sandbox's 128 streams. Requests beyond that wait
+their turn for up to 20 seconds, since a browser may ask for hundreds of modules
+at once.
+
+`CrossOriginRequestMiddleware` protects the API from pages in previews: with a
+session cookie, anything but a plain read must come from Strato's own origin.
