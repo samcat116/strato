@@ -75,7 +75,7 @@ for _ in $(seq 30); do
   sleep 1
 done
 
-loaded="$(query rules | jq '[.data.groups[].rules[]] | length')"
+loaded="$(query rules | jq '[.data.groups[].rules[] | select(.type == "alerting")] | length')"
 [[ "$loaded" == "$(grep -c '^ *- alert:' "$rules")" ]] || fail "Prometheus loaded $loaded alert rules"
 echo "docker-compose.yml: Prometheus loads every alert rule"
 

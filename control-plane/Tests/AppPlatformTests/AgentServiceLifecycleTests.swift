@@ -188,6 +188,9 @@ final class AgentServiceLifecycleTests {
                     "same-name": 0,
                 ])
 
+            let read = try metrics.expectGauge("strato_fleet_presence_read_timestamp_seconds")
+            #expect(read.lastValue == now.timeIntervalSince1970)
+
             // As another replica would.
             try await deregistered.delete(on: app.db)
             await loop.recordFleetPresence(at: .testing(now), factory: metrics)
@@ -244,6 +247,35 @@ final class AgentServiceLifecycleTests {
             try await working.delete(on: app.db)
             await loop.recordFleetPresence(at: .testing(now), factory: metrics)
             #expect(exported() == ["offline": 0, "incapable": 0, "undesignated": 0])
+        }
+    }
+
+    @Test("only the DNS zones that are on for outside clients are counted")
+    func inboundDNSZoneMetrics() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let user = try await builder.createUser()
+            let organization = try await builder.createOrganization(name: "DNS Org")
+            let project = try await builder.createProject(
+                name: "DNS Project", description: "", organization: organization)
+            let outside = DNSZone(
+                name: "outside.internal", projectID: try project.requireID(), createdByID: try user.requireID())
+            outside.inboundEnabled = true
+            try await outside.save(on: app.db)
+            try await DNSZone(
+                name: "inside.internal", projectID: project.requireID(), createdByID: user.requireID()
+            ).save(on: app.db)
+
+            let loop = AgentMaintenanceLoop(app: app, interval: .seconds(3600))
+            let metrics = TestMetrics()
+            await loop.recordInboundDNSZones(factory: metrics)
+            let zones = try metrics.expectGauge("strato_dns_inbound_zones")
+            #expect(zones.lastValue == 1)
+
+            outside.inboundEnabled = false
+            try await outside.save(on: app.db)
+            await loop.recordInboundDNSZones(factory: metrics)
+            #expect(zones.lastValue == 0)
         }
     }
 

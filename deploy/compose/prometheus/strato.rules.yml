@@ -115,12 +115,10 @@ groups:
           description: The oldest one has waited for {{ $value | humanizeDuration }}.
           runbook: Webhook outbox is falling behind
 
-      # The gauge counts what the seven-day history still holds, so a new drop is
-      # a rise. `or vector(0)` covers the first hour of metrics.
+      # From the time of the last drop, because the count of dropped deliveries
+      # also falls when old ones leave the history.
       - alert: StratoWebhookDeliveriesDropped
-        expr: |
-          max(strato_webhook_delivery_dropped)
-          > (max(strato_webhook_delivery_dropped offset 1h) or vector(0))
+        expr: time() - max(strato_webhook_delivery_last_dropped_timestamp_seconds) < 3600
         labels:
           severity: warning
         annotations:
@@ -128,22 +126,41 @@ groups:
           description: A subscription's queue was full, so its oldest deliveries were given up.
           runbook: Webhook outbox is falling behind
 
-      # The last timestamp is remembered, because an exporter that stops takes its
-      # series with it.
+      # From the zones, because an exporter that stops takes its metrics with it.
       - alert: StratoDNSExportStale
-        expr: time() - max(last_over_time(strato_dns_export_last_success_timestamp_seconds[6h])) > 300
+        expr: |
+          max(strato_dns_inbound_zones) > 0
+          unless
+          time() - max(strato_dns_export_last_success_timestamp_seconds) <= 300
         for: 2m
         labels:
           severity: warning
         annotations:
           summary: Outside DNS clients are getting old answers
-          description: The DNS exporter last heard from the control plane {{ $value | humanizeDuration }} ago.
+          description: >-
+            {{ $value }} zones are on for outside clients, but no DNS exporter has
+            heard from the control plane in the last 5 minutes.
           runbook: DNS export is stale
 
   - name: strato-agents
     rules:
+      # A replica that loses the database keeps exporting what it read last, and
+      # its 1 would hide the 0 of the others.
+      - record: strato:agent_up:max
+        expr: |
+          max by (agent) (
+            strato_agent_up
+            and ignoring (agent) time() - strato_fleet_presence_read_timestamp_seconds < 300
+          )
+      - record: strato:site_network_controller_up:max
+        expr: |
+          max by (site) (
+            strato_site_network_controller_up
+            and ignoring (site) time() - strato_fleet_presence_read_timestamp_seconds < 300
+          )
+
       - alert: StratoAgentDown
-        expr: max by (agent) (strato_agent_up) == 0
+        expr: strato:agent_up:max == 0
         for: 5m
         labels:
           severity: warning
@@ -153,7 +170,7 @@ groups:
           runbook: Agent disconnected too long
 
       - alert: StratoAgentDownLong
-        expr: max by (agent) (strato_agent_up) == 0
+        expr: strato:agent_up:max == 0
         for: 15m
         labels:
           severity: critical
@@ -163,7 +180,7 @@ groups:
           runbook: Agent disconnected too long
 
       - alert: StratoSiteNetworkControllerDown
-        expr: max by (site) (strato_site_network_controller_up) == 0
+        expr: strato:site_network_controller_up:max == 0
         for: 5m
         labels:
           severity: critical
@@ -173,7 +190,13 @@ groups:
           runbook: Site network controller is down
 
       - alert: StratoAgentRegistrationFailing
-        expr: sum by (reason) (increase(strato_agent_registration_failures_total[10m])) > 3
+        expr: |
+          (sum by (reason) (increase(strato_agent_registration_failures_total[10m])) > 3)
+          or
+          sum by (reason) (
+            strato_agent_registration_failures_total
+            unless present_over_time(strato_agent_registration_failures_total[6h] offset 10m)
+          ) > 3
         labels:
           severity: warning
         annotations:
@@ -185,7 +208,7 @@ groups:
         expr: |
           time() - max by (agent) (strato_agent_desired_state_last_full_refetch_timestamp_seconds) > 600
           and on (agent)
-          max by (agent) (strato_agent_up) == 1
+          strato:agent_up:max == 1
         for: 2m
         labels:
           severity: warning
@@ -200,7 +223,7 @@ groups:
         expr: |
           max by (agent) (strato_agent_manifest_unreadable) > 0
           and on (agent)
-          max by (agent) (strato_agent_up) == 1
+          strato:agent_up:max == 1
         for: 5m
         labels:
           severity: critical
@@ -213,7 +236,7 @@ groups:
         expr: |
           max by (agent) (strato_agent_observed_inventory_refused) > 0
           and on (agent)
-          max by (agent) (strato_agent_up) == 1
+          strato:agent_up:max == 1
         for: 5m
         labels:
           severity: critical
@@ -226,7 +249,7 @@ groups:
         expr: |
           max by (agent, reason) (strato_workload_claims_held) > 0
           and on (agent)
-          max by (agent) (strato_agent_up) == 1
+          strato:agent_up:max == 1
         for: 5m
         labels:
           severity: critical
@@ -399,7 +422,13 @@ groups:
           runbook: Guest certificates are failing
 
       - alert: StratoGuestSignerFailing
-        expr: sum by (result) (rate(strato_guest_signer_requests_total{result!="ok"}[10m])) > 0
+        expr: |
+          (sum by (result) (rate(strato_guest_signer_requests_total{result!="ok"}[10m])) > 0)
+          or
+          sum by (result) (
+            strato_guest_signer_requests_total{result!="ok"}
+            unless present_over_time(strato_guest_signer_requests_total[6h] offset 10m)
+          )
         for: 5m
         labels:
           severity: warning

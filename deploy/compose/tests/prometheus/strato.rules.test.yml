@@ -19,6 +19,11 @@ tests:
         values: 0x7 _x30
       - series: strato_agent_up{agent="back", instance="new"}
         values: _x7 1x30
+      # The test starts at Unix time 0.
+      - series: strato_fleet_presence_read_timestamp_seconds{instance="old"}
+        values: 0+60x7 _x30
+      - series: strato_fleet_presence_read_timestamp_seconds{instance="new"}
+        values: _x7 480+60x30
     alert_rule_test:
       - eval_time: 9m
         alertname: StratoAgentDown
@@ -43,6 +48,42 @@ tests:
               description: Its VMs may still run, but nothing manages them.
               runbook: Agent disconnected too long
 
+  - name: A replica that lost the database doesn't hide what the others see
+    interval: 1m
+    input_series:
+      - series: strato_agent_up{agent="h1", instance="cut-off"}
+        values: 1x40
+      - series: strato_agent_up{agent="h1", instance="well"}
+        values: 1x10 0x30
+      - series: strato_site_network_controller_up{site="home", instance="cut-off"}
+        values: 1x40
+      - series: strato_site_network_controller_up{site="home", instance="well"}
+        values: 1x10 0x30
+      - series: strato_fleet_presence_read_timestamp_seconds{instance="cut-off"}
+        values: 0+60x10 600x30
+      - series: strato_fleet_presence_read_timestamp_seconds{instance="well"}
+        values: 0+60x40
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: StratoAgentDown
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: StratoAgentDown
+        exp_alerts:
+          - exp_labels: {severity: warning, agent: h1}
+            exp_annotations:
+              summary: Agent h1 is offline
+              description: Its VMs may still run, but nothing manages them.
+              runbook: Agent disconnected too long
+      - eval_time: 22m
+        alertname: StratoSiteNetworkControllerDown
+        exp_alerts:
+          - exp_labels: {severity: critical, site: home}
+            exp_annotations:
+              summary: Site home has no working network controller
+              description: No network change in this site takes effect, and new workloads with networking wait.
+              runbook: Site network controller is down
+
   - name: A site without a working network controller is critical
     interval: 1m
     input_series:
@@ -50,6 +91,8 @@ tests:
         values: 1x2 0x20
       - series: strato_site_network_controller_up{site="office", instance="a"}
         values: 1x22
+      - series: strato_fleet_presence_read_timestamp_seconds{instance="a"}
+        values: 0+60x22
     alert_rule_test:
       - eval_time: 10m
         alertname: StratoSiteNetworkControllerDown
@@ -187,7 +230,8 @@ tests:
         values: 1x30
       - series: strato_agent_observed_inventory_refused{agent="on", instance="a"}
         values: 1x30
-      # The test starts at Unix time 0.
+      - series: strato_fleet_presence_read_timestamp_seconds{instance="a"}
+        values: 0+60x30
       - series: strato_agent_desired_state_last_full_refetch_timestamp_seconds{agent="on", instance="a"}
         values: 60x30
       - series: strato_agent_desired_state_last_full_refetch_timestamp_seconds{agent="off", instance="a"}
@@ -229,8 +273,6 @@ tests:
     input_series:
       - series: control_plane_clock_offset_seconds{instance="a"}
         values: 0.01x10 _x40
-      - series: strato_dns_export_last_success_timestamp_seconds{instance="dns"}
-        values: 0+60x10 _x40
     alert_rule_test:
       - eval_time: 18m
         alertname: StratoMetricsMissing
@@ -245,7 +287,44 @@ tests:
                 Nothing has arrived for 10 minutes, so every other Strato alert is blind.
                 Either no control plane is running, or its metrics don't get here.
               runbook: No metrics from the control plane
-      - eval_time: 12m
+
+  - name: A DNS exporter that stopped is reported until nobody depends on it
+    interval: 1m
+    input_series:
+      - series: strato_dns_export_last_success_timestamp_seconds{instance="dns"}
+        values: 0+60x10 _x900
+      - series: strato_dns_inbound_zones{instance="a"}
+        values: 2x800 0x100
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: StratoDNSExportStale
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: StratoDNSExportStale
+        exp_alerts: &dnsStale
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Outside DNS clients are getting old answers
+              description: >-
+                2 zones are on for outside clients, but no DNS exporter has
+                heard from the control plane in the last 5 minutes.
+              runbook: DNS export is stale
+      - eval_time: 790m
+        alertname: StratoDNSExportStale
+        exp_alerts: *dnsStale
+      - eval_time: 810m
+        alertname: StratoDNSExportStale
+        exp_alerts: []
+
+  - name: A DNS exporter that runs but can't reach the control plane is reported
+    interval: 1m
+    input_series:
+      - series: strato_dns_export_last_success_timestamp_seconds{instance="dns"}
+        values: 0+60x10 600x30
+      - series: strato_dns_inbound_zones{instance="a"}
+        values: 1x40
+    alert_rule_test:
+      - eval_time: 14m
         alertname: StratoDNSExportStale
         exp_alerts: []
       - eval_time: 20m
@@ -254,8 +333,43 @@ tests:
           - exp_labels: {severity: warning}
             exp_annotations:
               summary: Outside DNS clients are getting old answers
-              description: The DNS exporter last heard from the control plane 10m 0s ago.
+              description: >-
+                1 zones are on for outside clients, but no DNS exporter has
+                heard from the control plane in the last 5 minutes.
               runbook: DNS export is stale
+
+  - name: A burst that is over before the first export still counts
+    interval: 1m
+    input_series:
+      - series: strato_agent_registration_failures_total{reason="unsupported_protocol", instance="a"}
+        values: _x20 5x40
+      - series: strato_agent_registration_failures_total{reason="register_error", instance="a"}
+        values: _x20 3x40
+      - series: strato_guest_signer_requests_total{result="key_service_error", organization_id="o", operation="sign", instance="a"}
+        values: _x20 1x40
+    alert_rule_test:
+      - eval_time: 27m
+        alertname: StratoAgentRegistrationFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, reason: unsupported_protocol}
+            exp_annotations:
+              summary: Agents are being refused (unsupported_protocol)
+              description: The control plane refused about 5 registrations in 10 minutes.
+              runbook: Registration failures spiking
+      - eval_time: 27m
+        alertname: StratoGuestSignerFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, result: key_service_error}
+            exp_annotations:
+              summary: Guest certificates can't be signed (key_service_error)
+              description: Existing certificates work until they expire.
+              runbook: Guest certificates are failing
+      - eval_time: 40m
+        alertname: StratoAgentRegistrationFailing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: StratoGuestSignerFailing
+        exp_alerts: []
 
   - name: The control plane's own trouble
     interval: 1m
@@ -276,8 +390,11 @@ tests:
         values: 0x20 2x20
       - series: strato_webhook_delivery_oldest_pending_age_seconds{instance="a"}
         values: 0+60x40
-      - series: strato_webhook_delivery_dropped{instance="a"}
-        values: 5x70 6x70
+      # The last drop was in minute 70. The other replica hasn't measured since.
+      - series: strato_webhook_delivery_last_dropped_timestamp_seconds{instance="a"}
+        values: -7200x70 4200x80
+      - series: strato_webhook_delivery_last_dropped_timestamp_seconds{instance="b"}
+        values: -7200x150
     alert_rule_test:
       - eval_time: 9m
         alertname: StratoControlPlaneNotReady
@@ -338,6 +455,9 @@ tests:
               summary: Webhook deliveries were dropped
               description: A subscription's queue was full, so its oldest deliveries were given up.
               runbook: Webhook outbox is falling behind
+      - eval_time: 135m
+        alertname: StratoWebhookDeliveriesDropped
+        exp_alerts: []
 
   - name: Guests without a certificate
     interval: 1m

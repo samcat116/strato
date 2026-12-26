@@ -452,6 +452,7 @@ Totals are gauges that start over with the agent.
 | Metric | Type | Labels | Meaning |
 |--------|------|--------|---------|
 | `strato_site_network_controller_up` | gauge | `site` | `1` while the site's designated network controller can author its topology, `0` while it is offline or unable to, or while a site with overlay-capable hosts has none (issue #833). Read from the database like `strato_agent_up`. Absent for a site without overlay networking. **Alert on `== 0`** — the highest-value alert in this area: one node going quiet stalls *every* new networked workload in its site, and this fires before an operator sees the first refusal |
+| `strato_fleet_presence_read_timestamp_seconds` | gauge | — | When this replica last read `strato_agent_up` and `strato_site_network_controller_up` from the database. A replica that loses the database keeps exporting its last values, so the alerts pass over one whose value here is more than 5 minutes old |
 | `strato_workload_tombstones_total` | counter | `kind` | A workload an agent holds was confirmed to have no control-plane row, so its teardown was authorized by tombstone. Expected near zero — ordinary deletes keep their rows until the agent confirms absence |
 | `strato_workload_teardowns_withheld_total` | counter | `reason` = `row_present_here` \| `row_on_other_agent` | An agent reported holding a workload a sync omitted while the row still exists, so teardown was refused. **Alert on it firing at all**: it means the control plane described a host incorrectly (before STR-98 the same condition destroyed the workloads instead of counting them) |
 | `strato_workload_claims_held` | gauge | `agent`, `reason` | Level-triggered companion to the counter above: how many workloads an agent currently holds that the control plane refused to tear down, recorded on every report including zero. Alert on `> 0` — the counter only fires at the transition, so it goes silent across a control-plane restart while the condition persists |
@@ -475,6 +476,7 @@ Totals are gauges that start over with the agent.
 | `strato_agent_poll_total` | counter | `mode` = `conditional` \| `unconditional`, `outcome` = `served` \| `not_modified` \| `assembly_budget_exhausted` \| `park_refused` | A desired-state poll resolved. `served` is a full `200` payload; the other outcomes are conditional polls that finish with `304` |
 | `strato_agent_desired_state_last_full_refetch_timestamp_seconds` | gauge | `agent` = agent name | Unix timestamp of the last full `200` payload served for a request without `If-None-Match`. Conditional requests and failed response assembly do not update it |
 | `strato_dns_export_last_success_timestamp_seconds` | gauge | — | Emitted by the `App dns-export` process, not the control plane. Unix timestamp of its last successful answer from the control plane, changed or not. The exporter asks again within about a minute, so alert when it is more than 5 minutes old: outside DNS clients are being answered from old zone files |
+| `strato_dns_inbound_zones` | gauge | — | DNS zones that are on for outside clients. While it is above 0, a DNS exporter has to be running |
 
 ### Coordination store
 
@@ -532,6 +534,7 @@ increments them. Sum their rates or increases across replicas. For example:
 max(strato_webhook_delivery_pending)
 max(strato_webhook_delivery_oldest_pending_age_seconds)
 max(strato_webhook_delivery_dropped)
+max(strato_webhook_delivery_last_dropped_timestamp_seconds)
 max by (subscription_id) (strato_webhook_delivery_subscription_pending)
 sum(rate(strato_webhook_delivery_attempts_total[5m]))
 sum by (result) (rate(strato_webhook_delivery_results_total[5m]))
@@ -548,6 +551,7 @@ clusters.
 | `strato_webhook_delivery_attempts_total` | counter | — | HTTP delivery attempts started. Its summed rate measures endpoint work, not terminal queue drain: retryable failures remain pending |
 | `strato_webhook_delivery_results_total` | counter | `result` = `succeeded` \| `failed` \| `dead` | Durable claimed-row verdicts. `failed` remains pending; `dead` includes exhausted attempts and rows parked because their subscription is disabled |
 | `strato_webhook_delivery_dropped` | gauge | — | Committed `dropped` rows still present in the seven-day delivery history. It can fall when history is pruned or a row is manually redelivered |
+| `strato_webhook_delivery_last_dropped_timestamp_seconds` | gauge | — | When the newest `dropped` row in the delivery history was dropped, or 0 without one. Alert on this and not on the count, which also falls when old rows are pruned |
 
 ### Audit and IAM decision-log completeness
 
@@ -800,10 +804,11 @@ starting points; tune to your fleet size and SLOs.
   `max(strato_webhook_delivery_oldest_pending_age_seconds)` exceeds the webhook
   delivery SLO for 5 minutes. Five minutes is a useful initial warning
   threshold; unlike `WEBHOOK_DELIVERY_INTERVAL_SECONDS`, it measures actual
-  queued delay under load. Also alert when `max(strato_webhook_delivery_dropped)`
-  is higher than an hour ago: committed delivery history shows that the queue
-  reached its fixed safety ceiling and intentionally shed rows. The gauge itself
-  stays above zero for the seven days that the history covers.
+  queued delay under load. Also alert for an hour after
+  `max(strato_webhook_delivery_last_dropped_timestamp_seconds)`: committed
+  delivery history shows that the queue reached its fixed safety ceiling and
+  intentionally shed rows. `strato_webhook_delivery_dropped` counts them for the
+  seven days that the history covers.
 - **Severity:** warning when age exceeds the SLO or a drop occurs. Page if age
   and total depth keep rising for 15 minutes, or drops continue across several
   windows.
@@ -826,8 +831,10 @@ starting points; tune to your fleet size and SLOs.
 ### Agent disconnected too long
 
 - **Alerts:** `StratoAgentDown`, `StratoAgentDownLong`.
-- **Condition:** `max by (agent) (strato_agent_up) == 0` for 5 minutes. The
-  `agent` label names the down node. The `max` matters after a control plane
+- **Condition:** `strato:agent_up:max == 0` for 5 minutes. The `agent` label names
+  the down node. The rules file computes this as the `max` of `strato_agent_up`
+  over the replicas that read the database in the last 5 minutes, because one that
+  lost it would go on saying `1`. The `max` matters after a control plane
   restart, when the old process's series lingers for 5 minutes. Use this gauge, **not** `strato_agent_heartbeat_staleness_seconds`:
   the staleness gauge stops updating once the 60s stale sweep removes the agent
   from memory, so it never climbs to a 5-minute threshold. `strato_agent_up` keeps
@@ -843,8 +850,8 @@ starting points; tune to your fleet size and SLOs.
 ### Site network controller is down
 
 - **Alert:** `StratoSiteNetworkControllerDown`.
-- **Condition:** `max by (site) (strato_site_network_controller_up) == 0` for 5
-  minutes.
+- **Condition:** `strato:site_network_controller_up:max == 0` for 5 minutes. It is
+  computed like `strato:agent_up:max` above.
 - **Severity:** critical. No network change in the site takes effect, and new
   workloads with networking wait. What is already running keeps its network.
 - **First checks:** open the site and look at its network controller. If that
@@ -906,7 +913,7 @@ starting points; tune to your fleet size and SLOs.
       )
   ) > 600
   and on (agent)
-  max by (agent) (strato_agent_up) == 1
+  strato:agent_up:max == 1
   ```
 
   The `max by (agent)` aggregation is intentional: different long polls can be
@@ -988,8 +995,8 @@ starting points; tune to your fleet size and SLOs.
 ### Registration failures spiking
 
 - **Alert:** `StratoAgentRegistrationFailing`.
-- **Condition:** `increase(strato_agent_registration_failures_total[10m])`
-  above 3 for one `reason`.
+- **Condition:** more than 3 failures for one `reason` in 10 minutes, counting
+  `strato_agent_registration_failures_total` from 0 where its series is new.
 - **Severity:** warning. A burst of `organization_scope_mismatch` /
   `missing_organization_scope` means a node's SPIFFE identity doesn't match
   the organization it is enrolled under (an enrollment or trust-domain
@@ -1049,12 +1056,13 @@ starting points; tune to your fleet size and SLOs.
 ### DNS export is stale
 
 - **Alert:** `StratoDNSExportStale`.
-- **Condition:** the DNS exporter last heard from the control plane more than 5
-  minutes ago. The rule remembers the time for 6 hours, so it also fires when the
-  exporter itself stopped.
+- **Condition:** `strato_dns_inbound_zones` is above 0, but no DNS exporter has
+  heard from the control plane in the last 5 minutes, or none is running. An
+  exporter that sends its metrics elsewhere looks the same.
 - **Severity:** warning. Clients outside get answers from old zone files.
 - **First checks:** whether `dns-exporter` runs, its log, and whether both sides
-  have the same `DNS_EXPORT_TOKEN`.
+  have the same `DNS_EXPORT_TOKEN`. If outside clients no longer need the zones,
+  turn them off with `strato dns zone inbound disable`, which ends the alert.
 
 ### Readiness probe failing
 

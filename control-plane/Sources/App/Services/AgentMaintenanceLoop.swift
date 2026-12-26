@@ -109,6 +109,8 @@ actor AgentMaintenanceLoop {
         await checkStaleAgents(at: instant)
         try checkTickPreconditions()
         await recordFleetPresence(at: instant, factory: metricsFactory)
+        try checkTickPreconditions()
+        await recordInboundDNSZones(factory: metricsFactory)
         await app.agentService.forgetQuietGuestIdentityReports()
         try checkTickPreconditions()
         await recordGuestTrustBundles()
@@ -215,8 +217,20 @@ actor AgentMaintenanceLoop {
                 Telemetry.removeSiteNetworkControllerUp(site: gone, factory: factory)
             }
             sitesWithControllerHealth = Set(controllerUp.keys)
+            Telemetry.recordFleetPresenceRead(at: instant.date, factory: factory)
         } catch {
             app.logger.warning("Could not read agents and sites for metrics: \(error)")
+        }
+    }
+
+    /// The DNS exporter is a process of its own and takes its metrics with it
+    /// when it stops. This is what says that somebody still depends on it.
+    func recordInboundDNSZones(factory: (any MetricsFactory)? = nil) async {
+        do {
+            let zones = try await DNSZone.query(on: app.db).filter(\.$inboundEnabled == true).count()
+            Telemetry.recordInboundDNSZones(count: zones, factory: factory)
+        } catch {
+            app.logger.warning("Could not count the DNS zones served outside for metrics: \(error)")
         }
     }
 

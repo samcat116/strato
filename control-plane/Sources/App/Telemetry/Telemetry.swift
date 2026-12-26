@@ -281,6 +281,7 @@ enum Telemetry {
         pendingCount: Int,
         oldestPendingAgeSeconds: Double?,
         droppedCount: Int,
+        lastDroppedAt: Date?,
         subscriptionIDs: [UUID],
         pendingBySubscription: [UUID: Int],
         factory: (any MetricsFactory)? = nil
@@ -299,6 +300,12 @@ enum Telemetry {
         recordGauge(
             label: "strato_webhook_delivery_dropped",
             value: Double(max(droppedCount, 0)),
+            factory: factory)
+        // The count can fall while deliveries are being dropped, because old
+        // rows leave the history. This only moves forward with a drop.
+        recordGauge(
+            label: "strato_webhook_delivery_last_dropped_timestamp_seconds",
+            value: lastDroppedAt?.timeIntervalSince1970 ?? 0,
             factory: factory)
 
         let observedSubscriptionIDs = Set(subscriptionIDs).union(pendingBySubscription.keys)
@@ -409,6 +416,16 @@ enum Telemetry {
 
     static func removeAgentUp(agentName: String, factory: (any MetricsFactory)? = nil) {
         destroyGauge(label: "strato_agent_up", dimensions: [("agent", agentName)], factory: factory)
+    }
+
+    /// When this replica last read `strato_agent_up` and
+    /// `strato_site_network_controller_up` from the database. A replica that
+    /// loses the database keeps exporting what it read last, so alerts pass
+    /// over a replica whose value here is old.
+    static func recordFleetPresenceRead(at date: Date, factory: (any MetricsFactory)? = nil) {
+        recordGauge(
+            label: "strato_fleet_presence_read_timestamp_seconds", value: date.timeIntervalSince1970,
+            factory: factory)
     }
 
     /// Seconds since an agent's last heartbeat, recorded per agent each monitoring
@@ -1445,6 +1462,11 @@ enum Telemetry {
         recordGauge(
             label: "strato_dns_export_last_success_timestamp_seconds", value: date.timeIntervalSince1970,
             factory: factory)
+    }
+
+    /// How many zones clients outside may resolve, and so depend on the exporter.
+    static func recordInboundDNSZones(count: Int, factory: (any MetricsFactory)? = nil) {
+        recordGauge(label: "strato_dns_inbound_zones", value: Double(count), factory: factory)
     }
 
     // MARK: - Metric construction
