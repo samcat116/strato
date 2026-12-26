@@ -20,7 +20,8 @@ import StratoShared
 ///   `since_seq` onward, forever; no further host input is expected.
 ///
 /// `connect_port` turns the connection into a byte stream to a server on one
-/// of the guest's ports, framed as in ``GuestStreamChunk``.
+/// of the guest's ports, framed as in ``GuestStreamChunk``. `write_files` and
+/// `read_files` do the same for files in the guest.
 ///
 /// `pong` and `status` echo the guest's identity (`sandbox_id` + `nonce`), and
 /// every response on the current Rust wire carries `nonce`, so the host can
@@ -305,6 +306,11 @@ public enum GuestControlProtocol {
         /// (STR-318). A guest from before this request answers `error`; every
         /// other one answers `port_connected` or `port_unavailable`.
         case connectPort(UInt16, sessionId: UUID?)
+        /// First line of a connection that carries files into the guest or out
+        /// of it (STR-314). A guest from before these requests answers `error`;
+        /// every other one answers `transfer_started`.
+        case writeFiles(path: String, archive: Bool, mode: UInt32?, sessionId: UUID?)
+        case readFiles(path: String, sessionId: UUID?)
         /// Set the guest's realtime clock (issue #426): a guest restored from
         /// a snapshot resumes with its wall clock frozen at checkpoint time,
         /// so the host pushes the current time right after a restore. Guests
@@ -341,6 +347,9 @@ public enum GuestControlProtocol {
             var enabled: Bool?
             var port: UInt16?
             var sessionId: String?
+            var path: String?
+            var format: String?
+            var mode: UInt32?
 
             enum CodingKeys: String, CodingKey {
                 case type
@@ -352,6 +361,9 @@ public enum GuestControlProtocol {
                 case enabled
                 case port
                 case sessionId = "session_id"
+                case path
+                case format
+                case mode
             }
         }
 
@@ -459,6 +471,16 @@ public enum GuestControlProtocol {
                 raw = RawRequest(type: "connect_port")
                 raw.port = port
                 raw.sessionId = sessionId?.uuidString
+            case .writeFiles(let path, let archive, let mode, let sessionId):
+                raw = RawRequest(type: "write_files")
+                raw.path = path
+                raw.format = archive ? "tar" : "file"
+                raw.mode = mode
+                raw.sessionId = sessionId?.uuidString
+            case .readFiles(let path, let sessionId):
+                raw = RawRequest(type: "read_files")
+                raw.path = path
+                raw.sessionId = sessionId?.uuidString
             case .syncClock(let unixNanos):
                 raw = RawRequest(type: "sync_clock")
                 raw.unixNanos = unixNanos
@@ -533,6 +555,9 @@ public enum GuestControlProtocol {
         /// The connection now carries a server's bytes (STR-318).
         case portConnected(nonce: String)
         case portUnavailable(nonce: String, reason: PortFailure, message: String)
+        /// The connection now carries files, and a `SandboxFileTransferReply`
+        /// about them (STR-314).
+        case transferStarted(nonce: String)
 
         /// The guest boot generation that produced this record. Every response
         /// carries one; exec bridges pin the first record's value and reject a
@@ -544,7 +569,8 @@ public enum GuestControlProtocol {
                 .output(let nonce, _, _), .execExit(let nonce, _),
                 .log(let nonce, _, _, _), .logEof(let nonce),
                 .clockSynced(let nonce), .launched(let nonce), .reidentified(let nonce),
-                .identityChannel(let nonce, _), .portConnected(let nonce), .portUnavailable(let nonce, _, _):
+                .identityChannel(let nonce, _), .portConnected(let nonce), .portUnavailable(let nonce, _, _),
+                .transferStarted(let nonce):
                 return nonce
             }
         }
@@ -624,6 +650,8 @@ public enum GuestControlProtocol {
                     nonce: try raw.requiredIdentity(\.nonce, field: "nonce"), enabled: enabled)
             case "port_connected":
                 return .portConnected(nonce: try raw.requiredIdentity(\.nonce, field: "nonce"))
+            case "transfer_started":
+                return .transferStarted(nonce: try raw.requiredIdentity(\.nonce, field: "nonce"))
             case "port_unavailable":
                 guard let reason = raw.reason.flatMap(PortFailure.init(rawValue:)) else {
                     throw GuestControlError.malformed(line)

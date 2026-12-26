@@ -2352,6 +2352,8 @@ extension Strato_Agent_V1_SandboxStreamTarget {
     public func validateProtocol() throws {
         switch kind {
         case .port(let value): try value.validateProtocol()
+        case .writeFiles(let value): try value.validateProtocol()
+        case .readFiles(let value): try value.validateProtocol()
         case nil: throw AgentProtocolDecodeError.missingBody
         }
     }
@@ -2361,6 +2363,12 @@ extension Strato_Agent_V1_SandboxStreamTarget {
         case .port(var value):
             try value.normalizeProtocolValues()
             self.kind = .port(value)
+        case .writeFiles(var value):
+            try value.normalizeProtocolValues()
+            self.kind = .writeFiles(value)
+        case .readFiles(var value):
+            try value.normalizeProtocolValues()
+            self.kind = .readFiles(value)
         case nil: break
         }
     }
@@ -2369,6 +2377,25 @@ extension Strato_Agent_V1_SandboxStreamTarget {
 extension Strato_Agent_V1_SandboxStreamPortTarget {
     public func validateProtocol() throws {
         try requireProtocolField(hasPort)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamWriteFilesTarget {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasPath)
+        try requireProtocolField(hasArchive)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamReadFilesTarget {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasPath)
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {

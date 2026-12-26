@@ -12,7 +12,7 @@ public enum AgentProtocolCompatibility {
         offer.major = major
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
-            bgpSite, vmGuestIdentity, sandboxStreams, cephImageBase, cephLiveClone, volumeRestore,
+            bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles, cephImageBase, cephLiveClone, volumeRestore,
             volumeSnapshotExport, cephCluster, cephObserver,
         ]
         return offer
@@ -66,6 +66,9 @@ public enum AgentProtocolCompatibility {
     /// to a port there (STR-318). An agent without this capability would reject
     /// the message.
     public static let sandboxStreams = "sandbox/streams-v1"
+
+    /// The agent also opens those streams to files in the sandbox (STR-314).
+    public static let sandboxFiles = "sandbox/files-v1"
 
     /// The agent clones a Ceph volume from `DesiredVolumeSource.image_base_volume_id`,
     /// and can delete a volume that has such clones (STR-160). The control plane

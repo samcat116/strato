@@ -79,7 +79,7 @@ actor SandboxStreamManager {
     /// Connects to `target` inside a running sandbox. Throws `SandboxStreamError`
     /// when the sandbox, its agent or the target cannot be reached.
     func open(sandboxID: UUID, target: SandboxStreamTarget) async throws -> SandboxStream {
-        let agentKey = try await agentKey(servingStreamsFor: sandboxID)
+        let agentKey = try await agentKey(serving: target, of: sandboxID)
         try await recordActivity(sandboxID, ifOlderThan: Self.activityInterval)
         return try await open(sandboxID: sandboxID, agentKey: agentKey, target: target)
     }
@@ -167,8 +167,8 @@ actor SandboxStreamManager {
     }
 
     /// Checks that the sandbox runs on an agent that is connected here and
-    /// knows streams.
-    private func agentKey(servingStreamsFor sandboxID: UUID) async throws -> String {
+    /// knows streams to such a target.
+    private func agentKey(serving target: SandboxStreamTarget, of sandboxID: UUID) async throws -> String {
         guard let sandbox = try await Sandbox.find(sandboxID, on: app.db) else {
             throw SandboxStreamError(.unavailable, "The sandbox no longer exists")
         }
@@ -185,9 +185,9 @@ actor SandboxStreamManager {
                 .unavailable, "Agent '\(agent.name)' is not connected to this control-plane replica")
         }
         let agreement = try await AgentProtocolSession.load(agentID: agentID, on: app.db).agreement
-        guard agreement.capabilities.contains(AgentProtocolCompatibility.sandboxStreams) else {
+        guard target.requiredCapabilities.allSatisfy(agreement.capabilities.contains) else {
             throw SandboxStreamError(
-                .unsupported, "Agent '\(agent.name)' needs an update before it can connect to sandbox ports")
+                .unsupported, "Agent '\(agent.name)' needs an update before it can do this")
         }
         return agent.identity.key
     }

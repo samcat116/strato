@@ -11,7 +11,8 @@
 //! * `stream_logs` — a dedicated workload-log follow stream (see
 //!   [`super::logs`]);
 //! * `connect_port` — bytes to and from a server on the guest's loopback
-//!   interface (see [`strato_sandbox_init::port_forwarder`]).
+//!   interface (see [`strato_sandbox_init::port_forwarder`]);
+//! * `write_files` / `read_files` — one file transfer (see [`super::files`]).
 //!
 //! Status is read from a shared [`SharedStatus`] the reaper updates, so a
 //! `get_status` after the workload has ended returns its exit code. The
@@ -36,10 +37,11 @@ use strato_sandbox_init::logbuf::LogBuffer;
 use strato_sandbox_init::port_forwarder::PortConnections;
 use strato_sandbox_init::protocol::{
     decode_base64, decode_request, encode_line, read_request_line, PortFailure, Request, Response,
-    WorkloadState, CONNECT_PORT_CAPABILITY, IDENTITY_PROTOCOL_VERSION,
+    WorkloadState, CONNECT_PORT_CAPABILITY, FILE_TRANSFER_CAPABILITY, IDENTITY_PROTOCOL_VERSION,
 };
 
 use super::exec::{self, ExecRequest, IdleAdmission};
+use super::files;
 use super::logs;
 use super::reaper::{ChildRegistry, SharedWorkloadPid};
 
@@ -227,6 +229,9 @@ fn handle_connection(conn: OwnedFd, state: &GuestState) -> std::io::Result<()> {
         Ok(Request::ConnectPort { port, session_id }) => {
             connect_port(reader, writer, port.get(), session_id, state)
         }
+        Ok(req @ (Request::WriteFiles { .. } | Request::ReadFiles { .. })) => {
+            files::run_transfer(reader, writer, req, state)
+        }
         Ok(_) => {
             let resp = Response::Error {
                 nonce: current_nonce(state),
@@ -410,7 +415,10 @@ fn control_response(request: Request, state: &GuestState) -> Response {
                 } else {
                     IDENTITY_PROTOCOL_VERSION
                 },
-                capabilities: vec![CONNECT_PORT_CAPABILITY.to_string()],
+                capabilities: vec![
+                    CONNECT_PORT_CAPABILITY.to_string(),
+                    FILE_TRANSFER_CAPABILITY.to_string(),
+                ],
             }
         }
     }
@@ -455,7 +463,7 @@ fn set_identity_channel(state: &GuestState, enabled: bool) -> Result<(), String>
     Ok(())
 }
 
-fn current_nonce(state: &GuestState) -> String {
+pub(super) fn current_nonce(state: &GuestState) -> String {
     state.status.lock().expect("status poisoned").nonce.clone()
 }
 

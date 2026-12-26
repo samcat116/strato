@@ -457,7 +457,7 @@ fn shutdown_connection(writer: &Mutex<File>) {
 /// Admission needs root-owned cgroup access; keep it and the credential drop
 /// in one callback so registration order cannot reverse them.
 /// `admit` must be async-signal-safe, like the remaining child operations.
-fn configure_child_pre_exec(
+pub(super) fn configure_child_pre_exec(
     cmd: &mut Command,
     tty: bool,
     uid: u32,
@@ -484,7 +484,7 @@ fn configure_child_pre_exec(
 pub(super) struct IdleAdmission {
     monitor: Arc<Mutex<strato_sandbox_init::idle::Monitor>>,
     id: Option<u64>,
-    spawned: bool,
+    pub(super) spawned: bool,
 }
 impl IdleAdmission {
     pub(super) fn new(state: &GuestState, session: Option<String>) -> Result<Self, String> {
@@ -500,7 +500,7 @@ impl IdleAdmission {
             spawned: false,
         })
     }
-    fn finish(&mut self) {
+    pub(super) fn finish(&mut self) {
         if let Some(id) = self.id.take() {
             self.monitor.lock().expect("idle poisoned").end_exec(id);
         }

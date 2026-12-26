@@ -7,6 +7,7 @@
 //! status over vsock.
 
 mod exec;
+pub mod files;
 mod logs;
 mod mounts;
 mod net;
