@@ -80,7 +80,9 @@ enum SparseFileDigest {
     }
 
     static func isZero(_ bytes: UnsafeRawBufferPointer) -> Bool {
-        guard let base = bytes.baseAddress, bytes[0] == 0 else { return bytes.isEmpty }
+        // An empty buffer can still have an address.
+        guard let base = bytes.baseAddress, !bytes.isEmpty else { return true }
+        guard bytes[0] == 0 else { return false }
         return memcmp(base, base.advanced(by: 1), bytes.count - 1) == 0
     }
 }
