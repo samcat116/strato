@@ -949,7 +949,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a sandbox
-         * @description Without suspend, suspends when the agent has reported a checkpoint estimate and the storage quota can hold it, and otherwise pauses. suspend=true requires suspension (409 without an estimate, 403 over quota); suspend=false always pauses. Suspension reserves internal checkpoint storage and converges to Suspended only after a verified durable checkpoint and VMM destruction. Start readmits compute.
+         * @description Without suspend, suspends when the agent has reported a checkpoint estimate, its host has room to verify the checkpoint and the storage quota can hold it, and otherwise pauses. suspend=true requires suspension (409 without an estimate, 403 over quota); suspend=false always pauses. Suspension reserves internal checkpoint storage and converges to Suspended only after a verified durable checkpoint and VMM destruction. Start readmits compute.
          */
         post: operations["stopSandbox"];
         delete?: never;

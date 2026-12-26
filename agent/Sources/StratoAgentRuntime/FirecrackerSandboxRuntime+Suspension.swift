@@ -385,9 +385,7 @@ extension FirecrackerSandboxRuntime {
         let lease = try jailUIDs.lease(for: proofId)
         activeValidationProofs.insert(proofId)
         defer { activeValidationProofs.remove(proofId) }
-        let reservation = HostReservation(
-            cpus: Int(managed.spec.cpus),
-            memoryBytes: WorkloadMemoryReservation.sandbox(memoryBytes: managed.spec.memoryBytes).effectiveBytes,
+        let reservation = SandboxHostReservation.checkpointValidation(
             diskBytes: checkpoint.artifacts.reduce(0) { total, artifact in
                 let (next, overflow) = total.addingReportingOverflow(artifact.sizeBytes)
                 return overflow ? Int64.max : next
@@ -429,9 +427,10 @@ extension FirecrackerSandboxRuntime {
             ] {
                 try chownPath(path, uid: plan.uid, gid: plan.gid)
             }
-            let options = try makeJailerOptions(
-                plan: plan, guestMemoryBytes: managed.spec.memoryBytes,
-                resourceClass: managed.spec.optionalResourceClass)
+            // No guest memory, and so no resource class either: the ceiling is
+            // the VMM allowance reserved above. Pages of the mapped memory file
+            // count toward it, but the kernel reclaims those at the limit.
+            let options = try makeJailerOptions(plan: plan, guestMemoryBytes: 0)
             let manager = try await client.restoreVM(
                 vmId: proofId, jail: options,
                 snapshot: SnapshotLoadConfig(

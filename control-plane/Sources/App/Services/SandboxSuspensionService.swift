@@ -18,13 +18,15 @@ enum SandboxSuspensionService {
     }
 
     /// The default stop's admission: suspend when the agent has reported a
-    /// checkpoint estimate and the project's storage quota can hold it, and
-    /// otherwise report `false` so the caller pauses instead. Only those two
-    /// refusals fall back; any other error still fails the stop.
+    /// checkpoint estimate, its host has room to verify the checkpoint, and the
+    /// project's storage quota can hold it. Otherwise report `false` so the
+    /// caller pauses instead. Only those refusals fall back; any other error
+    /// still fails the stop.
     static func admitSuspensionIfPossible(_ sandbox: Sandbox, on db: any Database) async throws -> Bool {
         guard sandbox.hypervisorId != nil, sandbox.observedGeneration > 0,
             let estimate = sandbox.suspensionStorageEstimateBytes, estimate > 0
         else { return false }
+        guard try await hostCanVerifyCheckpoint(of: sandbox, estimate: estimate, on: db) else { return false }
         do {
             try await admitSuspension(sandbox, on: db)
             return true
@@ -33,6 +35,20 @@ enum SandboxSuspensionService {
             // so nothing is left half-reserved in the enclosing transaction.
             return false
         }
+    }
+
+    /// Mirrors what the agent claims before it suspends: the allowance of the
+    /// VMM that verifies the checkpoint, and two copies of the checkpoint on
+    /// disk. The agent decides for itself again, and this uses its last report,
+    /// so a host that fills up in between can still refuse.
+    private static func hostCanVerifyCheckpoint(
+        of sandbox: Sandbox, estimate: Int64, on db: any Database
+    ) async throws -> Bool {
+        guard let hypervisorId = sandbox.hypervisorId, let agentID = UUID(uuidString: hypervisorId),
+            let agent = try await Agent.find(agentID, on: db)
+        else { return true }
+        return agent.availableMemory >= WorkloadMemoryReservation.firecrackerOverheadBytes
+            && agent.availableDisk / 2 >= estimate
     }
 
     static func admitWake(_ sandbox: Sandbox, on db: any Database) async throws {

@@ -2321,6 +2321,48 @@ final class SandboxTests {
         }
     }
 
+    /// The agent claims the check VMM's allowance and two checkpoint copies on
+    /// disk. A plain stop of a host without them pauses, rather than being
+    /// accepted and then refused by the agent.
+    @Test(
+        "A plain stop pauses when the host has no room to verify a checkpoint",
+        arguments: [
+            (
+                memory: Int64(128 << 20), disk: Int64(1024), suspend: Bool?.none,
+                expected: DesiredSandboxStatus.suspended
+            ),
+            (memory: (128 << 20) - 1, disk: 1024, suspend: nil, expected: .stopped),
+            (memory: 128 << 20, disk: 1023, suspend: nil, expected: .stopped),
+            (memory: 0, disk: 0, suspend: true, expected: .suspended),
+        ])
+    func plainStopOnFullHost(
+        memory: Int64, disk: Int64, suspend: Bool?, expected: DesiredSandboxStatus
+    ) async throws {
+        try await withSandboxTestApp { app, _, _, sandbox, token in
+            let agentID = try await self.registerAgent(app: app, sandbox: sandbox)
+            let agent = try #require(try await Agent.find(UUID(uuidString: agentID), on: app.db))
+            agent.availableMemory = memory
+            agent.availableDisk = disk
+            try await agent.save(on: app.db)
+            sandbox.status = .running
+            sandbox.desiredStatus = .running
+            sandbox.observedGeneration = 1
+            sandbox.generation = 1
+            sandbox.suspensionStorageEstimateBytes = 512
+            try await sandbox.save(on: app.db)
+            try await app.testing().test(
+                .POST, "/api/sandboxes/\(sandbox.id!)/stop",
+                beforeRequest: { req in
+                    req.headers.bearerAuthorization = .init(token: token)
+                    if let suspend { try req.content.encode(["suspend": suspend]) }
+                },
+                afterResponse: { response in #expect(response.status == .accepted) })
+            let reopened = try #require(try await Sandbox.find(sandbox.id, on: app.db))
+            #expect(reopened.desiredStatus == expected)
+            #expect(reopened.suspensionStorageBytes == (expected == .suspended ? 512 : 0))
+        }
+    }
+
     @Test("Explicit suspend refuses over quota and explicit pause never suspends")
     func explicitStopModes() async throws {
         try await withSandboxTestApp { app, _, project, sandbox, token in

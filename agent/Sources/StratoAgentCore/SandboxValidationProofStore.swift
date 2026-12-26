@@ -64,7 +64,7 @@ public struct SandboxValidationProofStore: Sendable {
             }
             let record = try JSONDecoder().decode(SandboxValidationProof.self, from: data)
             guard record.id == id, record.jailUID != 0, record.jailUID != UInt32.max,
-                record.cpuMicroUnits > 0, record.memoryBytes > 0, record.diskBytes > 0
+                record.cpuMicroUnits >= 0, record.memoryBytes > 0, record.diskBytes > 0
             else { throw SandboxSuspensionGuard.GateError.stale }
             return record
         }
