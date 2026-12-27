@@ -384,8 +384,8 @@ public actor Reconciler {
         let refusalChanged = applyTeardownGuard(
             to: &items, syncId: message.syncID, present: plan.population)
 
-        // Written as a typed closure because the same expression inside the metadata literal
-        // took about two seconds to type-check. It still runs only when debug logging is on.
+        // Kept out of the metadata literal, where it is slow to type-check. A closure, so it
+        // still runs only when debug logging is on.
         let presentSnapshotCount = { () -> Int in
             plan.population.filter { $0.key.isSnapshotArtifact }.values.reduce(0, +)
         }

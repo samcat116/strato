@@ -235,8 +235,8 @@ enum VMCreationWorkflow {
         // Create the VM instance from the image.
         // Pre-compute values to avoid complex expression
         let cpuValue = createRequest.cpu ?? image.defaultCpu ?? 1
-        // The fallbacks are typed constants: as inline `Int64(...)` literals in the `??`
-        // chains, the disk expression alone took about six seconds to type-check.
+        // Typed constants, because inline `Int64(...)` literals in these `??` chains are
+        // slow to type-check.
         let fallbackMemoryBytes: Int64 = 1024 * 1024 * 1024
         let fallbackDiskBytes: Int64 = 10 * 1024 * 1024 * 1024
         let memoryValue: Int64 = createRequest.memory ?? image.defaultMemory ?? fallbackMemoryBytes

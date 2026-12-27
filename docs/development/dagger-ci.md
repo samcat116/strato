@@ -182,8 +182,10 @@ and passes against stale code when it doesn't. Every Swift command that uses a
 cached `.build` therefore runs through `scripts/dagger-refresh-changed-inputs.sh`.
 The script hashes the inputs, gives a fresh time to each file whose content
 differs from the last successful run, and records the hashes in the cache volume
-once the command succeeds. Builds and the opt-in `swift-test` call use separate
-volumes (`swift-6.4-<package>` and `swift-6.4-test-<package>`), so each record
-describes the objects stored beside it.
+once the command succeeds. Builds, builds without debug info and the opt-in
+`swift-test` call use separate volumes (`swift-6.4-<package>`,
+`swift-6.4-nodebug-<package>` and `swift-6.4-test-<package>`), so each record
+describes the objects stored beside it, and branches that build with different
+flags do not rebuild each other's objects.
 
 See the official [checking guide](https://docs.dagger.io/using/checking/).
