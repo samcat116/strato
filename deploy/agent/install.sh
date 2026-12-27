@@ -1593,8 +1593,23 @@ add_agent_otlp_receiver() {
 has_agent_otlp_receiver() {
   [ -f "$1" ] || return 1
   awk '
-    comment { if (!sub(/^.*\*\//, "")) next; comment = 0 }
-    { gsub(/\/\*[^*]*\*\//, ""); sub(/\/\/.*/, ""); if (sub(/\/\*.*/, "")) comment = 1 }
+    # The line without its comments. "comment" is set inside a /* block */.
+    function code(line,    out, at) {
+      while (line != "") {
+        if (comment) {
+          if (!(at = index(line, "*/"))) return out
+          line = substr(line, at + 2)
+          comment = 0
+        }
+        if (!(at = match(line, /\/[\/*]/))) return out line
+        out = out substr(line, 1, at - 1)
+        if (substr(line, at, 2) == "//") return out
+        line = substr(line, at + 2)
+        comment = 1
+      }
+      return out
+    }
+    { $0 = code($0) }
     !depth && /^[[:space:]]*otelcol\.receiver\.otlp/ { receiver = 1 }
     !receiver { next }
     depth <= 1 && /(^|[[:space:]{])http[[:space:]]*[{]/ { http = 1; ok = 1 }
