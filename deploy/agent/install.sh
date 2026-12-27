@@ -1574,14 +1574,15 @@ EOF
 # re-running the installer on such a host would never turn the metrics on.
 #
 # Only to a file this script wrote that still sends metrics where the part
-# expects. One that names an OTLP receiver at all, even in a comment, was
-# decided on by the operator.
+# expects. One that names any OpenTelemetry component, even in a comment, was
+# decided on by the operator. Adding a second one of the same name would also
+# keep Alloy from starting, and with it the host's metrics and logs.
 add_agent_otlp_receiver() {
   local alloy_config="$1"
   [ "$INSTALL_TELEMETRY" -eq 1 ] || return 0
   grep -q '^// Written by install.sh' "$alloy_config" 2>/dev/null || return 0
   grep -q '^prometheus\.remote_write "strato"' "$alloy_config" || return 0
-  ! grep -q -e 'otelcol\.receiver\.otlp' -e ':4318' "$alloy_config" || return 0
+  ! grep -q -e 'otelcol\.' -e ':4318' "$alloy_config" || return 0
   log "Adding the receiver for the agent's metrics to $alloy_config (previous version: $alloy_config.before-agent-metrics)"
   cp -p "$alloy_config" "$alloy_config.before-agent-metrics"
   { echo; agent_otlp_receiver; } >> "$alloy_config"

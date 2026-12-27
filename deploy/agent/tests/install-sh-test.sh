@@ -603,6 +603,9 @@ check "and then the agent sends there" "http://127.0.0.1:4318" "$(agent_metrics 
 earlier_alloy
 echo '// otelcol.receiver.otlp "strato_agent" { }' >> "$WORK_DIR/earlier.alloy"
 check "not where the operator commented it out" 0 "$(receivers "$WORK_DIR/earlier.alloy" 1)"
+earlier_alloy
+echo 'otelcol.exporter.prometheus "strato_agent" { }' >> "$WORK_DIR/earlier.alloy"
+check "nor where only its exporter is left" 0 "$(receivers "$WORK_DIR/earlier.alloy" 1)"
 check "and not to a file of the operator's own" 0 "$(receivers "$WORK_DIR/old.alloy" 1)"
 
 # --- render_spire_guest_identity_config -------------------------------------

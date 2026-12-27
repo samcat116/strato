@@ -903,7 +903,7 @@ On a host installed before this existed, re-run the installer. It adds the
 receiver to the `config.alloy` it wrote back then and keeps the previous version
 as `config.alloy.before-agent-metrics`. To keep the metrics off, leave the
 receiver in the file commented out: the installer doesn't touch a file that
-mentions one.
+mentions an `otelcol` component.
 
 A `config.alloy` of your own needs this by hand, with `forward_to` naming your
 `prometheus.remote_write`. Then re-run the installer, which finds the receiver
