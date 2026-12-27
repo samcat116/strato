@@ -1,6 +1,8 @@
 import Foundation
 import Logging
 import StratoShared
+import Metrics
+import MetricsTestKit
 import Testing
 import StratoAgentTestSupport
 
@@ -168,6 +170,35 @@ struct SandboxImageServiceTests {
             clientConfiguration: configuration,
             imageBuilder: builder
         )
+    }
+
+    @Test("a pull is measured once, and finding the image in the cache not at all")
+    func measuresOnlyPulls() async throws {
+        let cacheRoot = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: cacheRoot) }
+        let fixture = try makeFixture()
+        let transport = MockOCITransport()
+        await transport.script(
+            "\(apiBase)/manifests/v1",
+            .init(
+                status: 200, headers: ["Content-Type": OCIMediaType.ociManifest], body: fixture.manifestData))
+        await scriptBlobs(fixture, on: transport)
+        let service = makeService(cacheRoot: cacheRoot, transport: transport, builder: RecordingImageBuilder())
+        let metrics = TestMetrics()
+
+        try await withMetricsFactory(metrics) {
+            _ = try await service.materializeRootfs(image: image)
+            // Asks the registry what the tag names now, and finds it here.
+            _ = try await service.materializeRootfs(image: image)
+            _ = try await service.materializeRootfs(image: image, imageDigest: fixture.manifestDigest)
+        }
+
+        let pull = try metrics.expectTimer(
+            AgentTelemetry.imageFetchDuration, [("source", "registry"), ("outcome", "ok")])
+        #expect(pull.values.count == 1)
+        let layerBytes = fixture.layerDigests.compactMap { fixture.blobs[$0]?.count }.reduce(0, +)
+        let bytes = try metrics.expectCounter(AgentTelemetry.imageDownloadedBytes, [("source", "registry")])
+        #expect(bytes.totalValue == Int64(layerBytes))
     }
 
     @Test("materializes a rootfs end to end and caches it by digest")

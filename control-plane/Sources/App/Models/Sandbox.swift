@@ -418,14 +418,14 @@ extension Sandbox {
     /// and needs a new generation; a status-only escalation does not. Does not
     /// persist.
     ///
-    /// `telemetryReason` is accepted and ignored: there is no sandbox
-    /// counterpart to `Telemetry.vmEnteredError` yet, and the parameter is here
-    /// so both workload kinds present one signature to `ConvergingResource`.
+    /// `telemetryReason` is the `reason` of `strato_sandbox_errors_total`. A
+    /// sandbox the caller already moved to `.error` was counted there.
     @discardableResult
     func resolveForStuckOperation(
         mutation: VMOperationKind, telemetryReason: String, at instant: ClusterInstant
     ) -> Bool {
         if status.isTransitional || (mutation == .create && observedGeneration == 0) {
+            if status != .error { Telemetry.sandboxEnteredError(reason: telemetryReason) }
             setStatus(.error, at: instant)
         }
         return revertDesiredToObserved()

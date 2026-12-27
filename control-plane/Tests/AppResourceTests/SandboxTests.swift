@@ -2,6 +2,8 @@ import Testing
 import Vapor
 import Fluent
 import SQLKit
+import Metrics
+import MetricsTestKit
 import VaporTesting
 import StratoShared
 import AppTestSupport
@@ -2050,6 +2052,54 @@ final class SandboxTests {
             #expect(degraded.sinceGeneration == generation)
             #expect(refreshed.desiredStatus == .stopped)
             #expect(refreshed.convergenceDeadline == nil)
+        }
+    }
+
+    @Test("A sandbox that goes into error is counted once, by what noticed it")
+    func enteringErrorIsCounted() async throws {
+        try await withSandboxTestApp { app, user, _, sandbox, _ in
+            let id = try sandbox.requireID()
+            let metrics = TestMetrics()
+            func errors(_ reason: String) -> Int64 {
+                (try? metrics.expectCounter("strato_sandbox_errors_total", [("reason", reason)]))?.totalValue ?? 0
+            }
+            // Called directly: a report travels through a queue that leaves
+            // this test's metrics behind.
+            let applier = ObservedStateApplier(app: app)
+
+            sandbox.setFixtureDesiredStatus(.running)
+            sandbox.extendConvergenceDeadline(by: 600)
+            try await sandbox.save(on: app.db)
+            _ = try await ResourceEvent.record(
+                .create, resourceKind: .sandbox, resourceID: id, actor: .user(user.id!), on: app.db)
+            let failure = ObservedSandboxState(
+                sandboxId: id, status: .unknown, observedGeneration: 0, lastError: "image pull failed",
+                failedGeneration: sandbox.generation)
+            try await withMetricsFactory(metrics) {
+                // The agent repeats itself with every report.
+                for _ in 0..<2 {
+                    try await applier.applyObservedSandboxState(
+                        sandbox: try #require(await Sandbox.find(id, on: app.db)), observed: failure,
+                        at: .testing(Date()), on: app.db)
+                }
+            }
+            #expect(try await Sandbox.find(id, on: app.db)?.status == .error)
+            #expect(errors("convergence_failed") == 1)
+
+            let recovered = try #require(await Sandbox.find(id, on: app.db))
+            recovered.setStatus(.running)
+            recovered.observedGeneration = recovered.generation
+            try await recovered.save(on: app.db)
+            try await withMetricsFactory(metrics) {
+                for _ in 0..<2 {
+                    try await applier.handleReportedSandboxAbsence(
+                        sandbox: try #require(await Sandbox.find(id, on: app.db)), agentId: UUID().uuidString,
+                        at: .testing(Date()), on: app.db)
+                }
+            }
+            #expect(try await Sandbox.find(id, on: app.db)?.status == .error)
+            #expect(errors("reconciliation") == 1)
+            #expect(errors("convergence_failed") == 1)
         }
     }
 

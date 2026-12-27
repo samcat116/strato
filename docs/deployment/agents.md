@@ -887,6 +887,52 @@ The client credential is the node's own SPIFFE identity
 writes from `agent/` identities. `/etc/alloy/config.alloy` is written
 once and then left alone on re-runs, so local edits stick.
 
+#### Agent metrics
+
+The agent also measures its own work: how long reconciling, libvirt, Firecracker
+and network calls and image downloads take, and how often they fail. The
+[metric catalog](observability.md#agent-work) lists them. It sends them over
+OTLP/HTTP to Alloy on the same host, which passes them on with the host metrics.
+
+A new installation needs no setup: the installer adds an OTLP receiver on
+`127.0.0.1:4318` to `config.alloy`, and points the agent at it in
+`/etc/systemd/system/strato-agent.service.d/50-telemetry.conf`.
+
+A host installed before this existed keeps its `config.alloy`. Add this to it,
+then re-run the installer, which finds the receiver and points the agent at it:
+
+```text
+otelcol.receiver.otlp "strato_agent" {
+  http {
+    endpoint = "127.0.0.1:4318"
+  }
+
+  output {
+    metrics = [otelcol.exporter.prometheus.strato_agent.input]
+  }
+}
+
+otelcol.exporter.prometheus "strato_agent" {
+  include_scope_labels = false
+  forward_to           = [prometheus.remote_write.strato.receiver]
+}
+```
+
+To send the metrics to another OTLP/HTTP receiver, or from a host without Alloy,
+name it in the agent's configuration and restart the agent:
+
+```toml
+[telemetry]
+otlp_endpoint = "http://collector.example.com:4318"
+# metrics = false
+```
+
+An agent from before this setting refuses to start on a section it doesn't know,
+so remove the section before you go back to an older version. The installer uses
+the `TELEMETRY_OTLP_ENDPOINT` environment variable instead, which older agents
+ignore. When both are set, the variable wins. With neither, the agent sends
+nothing.
+
 Revoking an unredeemed enrollment also removes the SPIRE entries, as
 does deregistering an agent; both operations fail closed when the SPIRE
 server is unreachable — or when SPIRE authentication is enabled without

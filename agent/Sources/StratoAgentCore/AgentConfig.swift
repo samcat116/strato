@@ -118,6 +118,8 @@ public struct AgentConfig {
     /// Simulation ("dummy agent") settings. Nil (or disabled) means a normal
     /// agent that drives real hypervisor/network/storage backends.
     public let simulation: SimulationConfig?
+    /// Where this agent sends its own metrics (STR-462). Nil exports nothing.
+    public let telemetry: AgentTelemetryConfig?
     /// Blast-radius guard (STR-98): the absolute number of confirmed teardowns
     /// one sync may perform before the percentage half of the guard applies at
     /// all. Default 3.
@@ -233,6 +235,7 @@ public struct AgentConfig {
         ovnUplink: OVNUplinkConfig? = nil,
         resolver: NetworkResolverConfig? = nil,
         simulation: SimulationConfig? = nil,
+        telemetry: AgentTelemetryConfig? = nil,
         reconcileTeardownMinimum: Int? = nil,
         reconcileTeardownPercent: Int? = nil,
         allowBulkTeardown: Bool? = nil,
@@ -287,6 +290,7 @@ public struct AgentConfig {
         self.ovnUplink = ovnUplink
         self.resolver = resolver
         self.simulation = simulation
+        self.telemetry = telemetry
         self.reconcileTeardownMinimum = reconcileTeardownMinimum
         self.reconcileTeardownPercent = reconcileTeardownPercent
         self.allowBulkTeardown = allowBulkTeardown

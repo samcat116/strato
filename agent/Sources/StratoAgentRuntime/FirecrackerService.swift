@@ -121,7 +121,8 @@ actor FirecrackerService: HypervisorService {
             firecrackerClient = FirecrackerClient(
                 firecrackerBinaryPath: firecrackerBinaryPath,
                 socketDirectory: socketDirectory,
-                logger: logger
+                logger: logger,
+                apiObserver: AgentTelemetry.recordFirecrackerCall
             )
         }
 
@@ -495,7 +496,8 @@ actor FirecrackerService: HypervisorService {
             firecrackerClient = FirecrackerClient(
                 firecrackerBinaryPath: firecrackerBinaryPath,
                 socketDirectory: socketDirectory,
-                logger: logger
+                logger: logger,
+                apiObserver: AgentTelemetry.recordFirecrackerCall
             )
         }
         guard let client = firecrackerClient else {

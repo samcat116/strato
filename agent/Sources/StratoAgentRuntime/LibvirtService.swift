@@ -351,6 +351,18 @@ actor LibvirtService: HypervisorService {
         seconds: Int = StageBudget.hypervisorControlSeconds,
         _ operation: @escaping @Sendable (LibvirtClient, NIODeadline) async throws -> T
     ) async throws -> T {
+        // Timed with the dial and the errors still libvirt's own (STR-462).
+        try await AgentTelemetry.timed(
+            .libvirt, operation: LibvirtFailure.callName(stage), classify: LibvirtFailure.callOutcome
+        ) {
+            try await callUntimed(stage, vmId: vmId, seconds: seconds, operation)
+        }
+    }
+
+    private func callUntimed<T: Sendable>(
+        _ stage: String, vmId: String, seconds: Int,
+        _ operation: @escaping @Sendable (LibvirtClient, NIODeadline) async throws -> T
+    ) async throws -> T {
         let client = try await connection()
         let deadline = NIODeadline.now() + .seconds(Int64(seconds))
         do {

@@ -179,6 +179,15 @@ struct NetworkReconcileOutcome: Sendable {
 
     static let noOpinion = NetworkReconcileOutcome(
         networks: nil, securityGroups: nil, portMemberships: nil)
+
+    /// Whether any object of this pass could not be brought to its desired
+    /// state. The pass itself never throws: it reports each failure on the
+    /// object it belongs to.
+    var hasFailure: Bool {
+        networks?.contains { $0.status == .error } == true
+            || securityGroups?.contains { $0.status == .error } == true
+            || portMemberships?.contains { $0.status == .error } == true
+    }
 }
 
 typealias NetworkDependencyHealth = NodeDependencyFunctionalHealth

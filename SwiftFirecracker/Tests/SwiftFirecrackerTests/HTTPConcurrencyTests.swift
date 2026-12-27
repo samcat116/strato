@@ -268,6 +268,37 @@ struct HTTPConcurrencyTests {
         }
     }
 
+    @Test("an observer hears of every call, without the IDs in its path")
+    func observerHearsOfEveryCall() async throws {
+        let dir = try makeSocketDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let socketPath = "\(dir)/api.sock"
+        let server = try EchoingAPIServer(socketPath: socketPath)
+        server.start()
+
+        let calls = NIOLockedValueBox<[FirecrackerAPICall]>([])
+        let client = UnixSocketHTTPClient(
+            socketPath: socketPath, logger: Logger(label: "test"), requestTimeout: 2,
+            observer: { call in calls.withLockedValue { $0.append(call) } })
+        try await client.connect()
+        _ = try await client.request(method: .PUT, path: "/drives/0c9f-root", body: Data("{}".utf8))
+        _ = try await client.request(method: .PUT, path: "/snapshot/create", body: Data("{}".utf8))
+        server.stop()
+        await #expect(throws: FirecrackerError.self) {
+            _ = try await client.request(method: .GET, path: "/")
+        }
+        await client.disconnect()
+
+        let heard = calls.withLockedValue { $0 }
+        #expect(heard.map(\.name) == ["PUT /drives", "PUT /snapshot/create", "GET /"])
+        guard case .succeeded = heard[0].outcome, case .succeeded = heard[1].outcome,
+            case .failed(.some) = heard[2].outcome
+        else {
+            Issue.record("unexpected outcomes: \(heard.map(\.outcome))")
+            return
+        }
+    }
+
     /// Firecracker broadcasts Pause before collecting per-vCPU replies, but
     /// keeps its instance state at Running unless every reply arrives. Recovery
     /// must therefore send Resumed even when the manager's mirror is not

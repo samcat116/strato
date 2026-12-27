@@ -310,6 +310,10 @@ private func launchAgent(options: AgentOptions) async throws {
         managesFRR: config.manageFRR ?? true
     )
 
+    // Before the agent, so that everything it builds records into the backend.
+    let metricsExporter = AgentMetricsExporter.start(
+        config.telemetry, agentID: finalAgentID, logger: Logger(label: "strato-agent.telemetry"))
+
     let agent = Agent(
         agentID: finalAgentID, webSocketURL: finalWebSocketURL,
         configuration: runtimeConfiguration, logger: logger)
@@ -361,6 +365,8 @@ private func launchAgent(options: AgentOptions) async throws {
         logger.error("Agent failed to start: \(error)")
         exitImmediately(1)
     }
+
+    await metricsExporter?.stop()
 
     // A successful self-update ends with a deliberate non-zero exit so a
     // supervisor with Restart=on-failure (what install.sh writes) starts the

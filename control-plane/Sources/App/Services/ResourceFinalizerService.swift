@@ -266,6 +266,11 @@ enum ResourceFinalizerService {
             on: tx)
 
         try await WebhookEvents.enqueueDeletionCompleted(terminal, requestID: request?.id, on: tx)
+        // Only a delete's own request: a resource can also be reaped with its
+        // parent, and its last request may then be a boot from weeks ago.
+        if let request, request.mutation == .delete || request.mutation == .snapshotDelete {
+            Telemetry.mutationSettled(request, succeeded: true)
+        }
     }
 
     /// Claims the right to reap `id` inside `tx`, returning false when another

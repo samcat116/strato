@@ -757,6 +757,85 @@ struct WebhookOutboxTests {
         }
     }
 
+    @Test("Every mutation is timed once, when its outcome is known")
+    func mutationsAreTimed() async throws {
+        try await withTestApp { app in
+            let fixture = try await makeFixture(app)
+            let builder = TestDataBuilder(db: app.db)
+            let metrics = TestMetrics()
+            func request(_ mutation: VMOperationKind, of vm: VM) async throws {
+                _ = try await ResourceEvent.record(
+                    mutation, resourceKind: .virtualMachine, resourceID: vm.requireID(),
+                    actor: .user(fixture.user.requireID()), on: app.db)
+            }
+
+            let booted = try await builder.createVM(name: "booted-vm", project: fixture.project)
+            booted.setFixtureDesiredStatus(.running)
+            booted.extendConvergenceDeadline(by: 180)
+            try await booted.save(on: app.db)
+            try await request(.boot, of: booted)
+            booted.observedGeneration = booted.generation
+            booted.setStatus(.running)
+
+            let failed = try await builder.createVM(name: "failed-vm", project: fixture.project)
+            failed.setFixtureDesiredStatus(.running)
+            try await failed.save(on: app.db)
+            try await request(.create, of: failed)
+
+            let deleted = try await builder.createVM(name: "deleted-vm", project: fixture.project)
+            try await ResourceFinalizerService.stampForDeletion(deleted, on: app.db)
+            deleted.setFixtureDesiredStatus(.absent)
+            try await deleted.save(on: app.db)
+            try await request(.delete, of: deleted)
+
+            // Reaped with its owner: the last request for it was not a delete.
+            let reaped = try await builder.createVM(name: "reaped-vm", project: fixture.project)
+            try await ResourceFinalizerService.stampForDeletion(reaped, on: app.db)
+            reaped.setFixtureDesiredStatus(.absent)
+            try await reaped.save(on: app.db)
+            try await request(.boot, of: reaped)
+
+            try await withMetricsFactory(metrics) {
+                // A repeated report finds nothing outstanding.
+                for _ in 0..<2 { _ = try await ResourceConvergence.recordSuccess(booted, on: app.db) }
+                _ = try await ResourceConvergence.recordFailure(
+                    failed, mutation: .create, reason: "no bootable device",
+                    telemetryReason: "convergence_failed", on: app.db)
+                for vm in [deleted, reaped] {
+                    try await ResourceFinalizerService.recordDeletionCompleted(vm, in: app.db)
+                }
+            }
+
+            let timed = metrics.timers.filter { $0.label == Telemetry.mutationDurationMetric }
+            #expect(timed.count == 3)
+            for (mutation, outcome) in [("boot", "succeeded"), ("create", "failed"), ("delete", "succeeded")] {
+                let timer = try metrics.expectTimer(
+                    Telemetry.mutationDurationMetric,
+                    [("kind", "vm"), ("mutation", mutation), ("outcome", outcome)])
+                #expect(timer.values.count == 1)
+            }
+        }
+    }
+
+    @Test("A mutation's time runs from the request, and never backwards")
+    func mutationDurationRunsFromTheRequest() throws {
+        let event = ResourceEvent()
+        event.resourceKind = .sandbox
+        event.mutation = .create
+        let requestedAt = Date(timeIntervalSince1970: 1_000)
+        event.createdAt = requestedAt
+        let metrics = TestMetrics()
+        withMetricsFactory(metrics) {
+            for offset in [2.5, -1] {
+                Telemetry.mutationSettled(event, succeeded: true, at: requestedAt.addingTimeInterval(offset))
+            }
+        }
+        let timer = try metrics.expectTimer(
+            Telemetry.mutationDurationMetric,
+            [("kind", "sandbox"), ("mutation", "create"), ("outcome", "succeeded")])
+        #expect(timer.values == [2_500_000_000, 0])
+    }
+
     @Test("The finalizer reap emits completion for a delete after the row is gone")
     func reapEnqueuesDeletionCompletion() async throws {
         try await withTestApp { app in

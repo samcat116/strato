@@ -55,6 +55,7 @@ actor UnixSocketHTTPClient {
     private let logger: Logger
     private let group: EventLoopGroup
     private let requestTimeout: TimeInterval
+    private let observer: FirecrackerAPICall.Observer?
     private var channel: Channel?
     private var roundTrip: HTTPRoundTripHandler?
     /// Whether this client has ever completed a `connect()`. Gates the
@@ -73,12 +74,14 @@ actor UnixSocketHTTPClient {
         socketPath: String,
         logger: Logger = Logger(label: "SwiftFirecracker.HTTPClient"),
         group: EventLoopGroup? = nil,
-        requestTimeout: TimeInterval = UnixSocketHTTPClient.defaultRequestTimeout
+        requestTimeout: TimeInterval = UnixSocketHTTPClient.defaultRequestTimeout,
+        observer: FirecrackerAPICall.Observer? = nil
     ) {
         self.socketPath = socketPath
         self.logger = logger
         self.group = group ?? UDSChannel.defaultGroup
         self.requestTimeout = requestTimeout
+        self.observer = observer
     }
 
     /// Connects to the Unix socket.
@@ -215,6 +218,30 @@ actor UnixSocketHTTPClient {
         path: String,
         body: Data? = nil,
         timeout: TimeInterval? = nil
+    ) async throws -> HTTPResponse {
+        guard let observer else {
+            return try await send(method: method, path: path, body: body, timeout: timeout)
+        }
+        let name = FirecrackerAPICall.name(method: method.rawValue, path: path)
+        let started = ContinuousClock.now
+        do {
+            let response = try await send(method: method, path: path, body: body, timeout: timeout)
+            observer(
+                FirecrackerAPICall(
+                    name: name,
+                    outcome: response.isSuccess ? .succeeded : .rejected(statusCode: response.statusCode),
+                    elapsed: .now - started))
+            return response
+        } catch {
+            observer(
+                FirecrackerAPICall(
+                    name: name, outcome: .failed(error as? FirecrackerError), elapsed: .now - started))
+            throw error
+        }
+    }
+
+    private func send(
+        method: HTTPMethod, path: String, body: Data?, timeout: TimeInterval?
     ) async throws -> HTTPResponse {
         try await ensureConnected()
         guard let channel, let roundTrip, channel.isActive else {

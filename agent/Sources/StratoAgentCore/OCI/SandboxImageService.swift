@@ -159,6 +159,28 @@ public actor SandboxImageService {
             }
         }
 
+        let started = ContinuousClock.now
+        do {
+            let (rootfs, downloadedBytes) = try await fetchRootfs(
+                ref: ref, credential: credential, architecture: architecture)
+            // A tag that turned out to name an image already held was only
+            // looked up, and would make fetches look faster than they are.
+            if let downloadedBytes {
+                AgentTelemetry.recordImageFetch(
+                    .registry, outcome: .ok, elapsed: .now - started, downloadedBytes: downloadedBytes)
+            }
+            return rootfs
+        } catch {
+            AgentTelemetry.recordImageFetch(.registry, outcome: .init(error), elapsed: .now - started)
+            throw error
+        }
+    }
+
+    /// Asks the registry what the reference names, then downloads and builds
+    /// it. `downloadedBytes` is nil when the answer was already in the cache.
+    private func fetchRootfs(
+        ref: OCIImageReference, credential: RegistryCredential?, architecture: CPUArchitecture
+    ) async throws -> (rootfs: MaterializedRootfs, downloadedBytes: Int64?) {
         let resolved = try await client.resolveManifest(
             for: ref, architecture: architecture, credential: credential)
         if let pinned = ref.digest, pinned != resolved.manifestDigest {
@@ -168,7 +190,7 @@ public actor SandboxImageService {
                 indexDigest: pinned, architecture: architecture, manifestDigest: resolved.manifestDigest)
         }
         if let hit = await cachedRootfs(manifestDigest: resolved.manifestDigest) {
-            return hit
+            return (hit, nil)
         }
 
         // Validate every layer before spending bandwidth on any of them.
@@ -258,12 +280,13 @@ public actor SandboxImageService {
         // Pulls retain their source-specific credentials and failures. Only
         // the digest-owned build/publication is shared across references.
         do {
-            return try await contentMaterializations.run(key: resolved.manifestDigest) { [self] in
+            let rootfs = try await contentMaterializations.run(key: resolved.manifestDigest) { [self] in
                 if let hit = await self.cachedRootfs(manifestDigest: resolved.manifestDigest) { return hit }
                 return try await self.publishRootfs(
                     treePath: treePath, guestConfig: guestConfig,
                     manifestDigest: resolved.manifestDigest)
             }
+            return (rootfs, compressedBytes)
         } catch {
             retainWork = SubprocessBudget.preserveStaging(after: error)
             throw error

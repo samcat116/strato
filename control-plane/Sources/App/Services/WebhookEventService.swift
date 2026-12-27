@@ -313,9 +313,12 @@ enum WebhookEvents {
     /// exactly once. Do not call it outside that transaction: committing the
     /// guard without the event loses the event permanently, because nothing
     /// re-enters.
+    ///
+    /// - Returns: The request this outcome answers, nil when none was recorded.
+    @discardableResult
     static func enqueueMutationOutcome<R: ConvergingResource>(
         for resource: R, succeeded: Bool, error: String?, on db: Database
-    ) async throws {
+    ) async throws -> ResourceEvent? {
         let resourceID = try resource.requireID()
         let mutation = try await ResourceEvent.latest(
             .requested, resourceKind: R.operationResourceKind, resourceID: resourceID, on: db)
@@ -329,7 +332,7 @@ enum WebhookEvents {
             context = try await resourceContext(
                 kind: R.operationResourceKind, id: resourceID, on: db)
         }
-        guard let context else { return }
+        guard let context else { return mutation }
 
         var data: [String: JSONValue] = [
             "operationId": .string(mutation?.id?.uuidString ?? ""),
@@ -348,6 +351,7 @@ enum WebhookEvents {
                 kind: R.operationResourceKind.rawValue, id: resourceID, name: context.resourceName),
             data: data)
         try await enqueue(event, on: db)
+        return mutation
     }
 
     /// The delete counterpart of `enqueueMutationOutcome`, for the one mutation

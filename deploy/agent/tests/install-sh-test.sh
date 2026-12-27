@@ -55,6 +55,7 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function check_uplink_flags
   extract_function write_host_uplink
   extract_function setup_frr
+  extract_function write_agent_telemetry
   extract_function install_unit
   extract_function installed_agent_name
   extract_function preflight_renewal
@@ -552,6 +553,30 @@ if (export SETUP_STATUS=1; PATH="$STUB_DIR:$PATH" setup_frr) >/dev/null; then re
 check "a failure doesn't stop the install" continues "$result"
 check "before the install waits for SPIRE, which FRR may have to connect" "write_config setup_frr setup_spire" \
   "$(grep -xE 'write_config|setup_frr|setup_spire' "$INSTALL_SH" | tr '\n' ' ' | sed 's/ $//')"
+
+# --- write_agent_telemetry ---------------------------------------------------
+
+echo "write_agent_telemetry: the agent sends metrics only where something receives them"
+# shellcheck disable=SC2034  # read by functions sourced from install.sh
+AGENT_OTLP_ADDRESS="$(sed -n 's/^AGENT_OTLP_ADDRESS="\(.*\)"$/\1/p' "$INSTALL_SH")"
+AGENT_TOML="$WORK_DIR/telemetry.toml"
+DROPIN="$WORK_DIR/strato-agent.service.d/50-telemetry.conf"
+printf '[spiffe]\nenabled = true\n' > "$AGENT_TOML"
+# The config.alloy that install.sh writes.
+sed -n '/cat > "$ALLOY_CONF_DIR\/config.alloy" << EOF/,/^EOF$/p' "$INSTALL_SH" > "$WORK_DIR/new.alloy"
+printf 'prometheus.exporter.unix "host" { }\n' > "$WORK_DIR/old.alloy"
+# agent_metrics <config.alloy> <INSTALL_TELEMETRY>: where the agent is told to send.
+agent_metrics() {
+  INSTALL_TELEMETRY="$2" write_agent_telemetry "$1" "$AGENT_TOML" "$DROPIN" >/dev/null
+  sed -n 's/^Environment=TELEMETRY_OTLP_ENDPOINT=//p' "$DROPIN" 2>/dev/null
+}
+check "to the Alloy that install.sh configures" "http://127.0.0.1:4318" "$(agent_metrics "$WORK_DIR/new.alloy" 1)"
+check "which listens on that address" 1 "$(grep -c 'endpoint = "${AGENT_OTLP_ADDRESS}"' "$WORK_DIR/new.alloy")"
+check "not to one from before agent metrics" "" "$(agent_metrics "$WORK_DIR/old.alloy" 1)"
+check "and what an earlier run set is taken back" missing "$([ -e "$DROPIN" ] && echo present || echo missing)"
+check "not with --no-telemetry" "" "$(agent_metrics "$WORK_DIR/new.alloy" 0)"
+printf '\n[telemetry]\notlp_endpoint = "http://collector:4318"\n' >> "$AGENT_TOML"
+check "and not over the operator's own section" "" "$(agent_metrics "$WORK_DIR/new.alloy" 1)"
 
 # --- render_spire_guest_identity_config -------------------------------------
 # Enabling this widens the node's trust boundary, so absence is as important as

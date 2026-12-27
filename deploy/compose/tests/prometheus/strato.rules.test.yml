@@ -127,6 +127,8 @@ tests:
         values: _x9 1x60
       - series: strato_vm_errors_total{reason="stuck_convergence", instance="a"}
         values: 4x39 5x30
+      - series: strato_sandbox_errors_total{reason="convergence_failed", instance="a"}
+        values: _x9 1x60
       # Lost records from before a gap in the metrics are not new ones.
       - series: strato_security_records_lost_total{stream="audit", cause="delivery_failure", destination="loki", instance="a"}
         values: 7x5 _x20 7x40
@@ -149,6 +151,17 @@ tests:
               summary: VMs went into error (stuck_convergence)
               description: About 4 in the last 15 minutes.
               runbook: Any VM in `.error`
+      - eval_time: 12m
+        alertname: StratoSandboxErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, reason: convergence_failed}
+            exp_annotations:
+              summary: Sandboxes went into error (convergence_failed)
+              description: About 1 in the last 15 minutes.
+              runbook: Any sandbox in `.error`
+      - eval_time: 45m
+        alertname: StratoSandboxErrors
+        exp_alerts: []
       - eval_time: 45m
         alertname: StratoVMErrors
         exp_alerts:

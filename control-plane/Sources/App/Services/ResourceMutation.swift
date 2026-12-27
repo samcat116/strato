@@ -645,7 +645,7 @@ enum ResourceConvergence {
         let desiredStateChanged = resource.resolveForStuckOperation(
             mutation: mutation, telemetryReason: telemetryReason, at: instant)
 
-        let outcome = try await db.transaction { tx -> WriteOutcome in
+        let (outcome, request) = try await db.transaction { tx -> (WriteOutcome, ResourceEvent?) in
             switch try await DesiredStateGenerationWriter.lockCurrent(
                 schema: R.schema,
                 id: try resource.requireID(),
@@ -653,9 +653,9 @@ enum ResourceConvergence {
                 on: tx)
             {
             case .missing:
-                return .missing
+                return (.missing, nil)
             case .superseded(let actualGeneration):
-                return .superseded(actualGeneration: actualGeneration)
+                return (.superseded(actualGeneration: actualGeneration), nil)
             case .applied:
                 break
             }
@@ -667,19 +667,20 @@ enum ResourceConvergence {
                 case .applied:
                     break
                 case .missing:
-                    return .missing
+                    return (.missing, nil)
                 case .superseded(let actualGeneration):
-                    return .superseded(actualGeneration: actualGeneration)
+                    return (.superseded(actualGeneration: actualGeneration), nil)
                 }
             }
             try await resource.save(on: tx)
             if let vm = resource as? VM {
                 try await VMGuestConfigMutation.recordOperationFailure(for: vm, at: expectedGeneration, on: tx)
             }
-            try await WebhookEvents.enqueueMutationOutcome(
+            let request = try await WebhookEvents.enqueueMutationOutcome(
                 for: resource, succeeded: false, error: reason, on: tx)
-            return .recorded
+            return (.recorded, request)
         }
+        if let request { Telemetry.mutationSettled(request, succeeded: false) }
         if case .superseded = outcome {
             Telemetry.desiredStateWriteConflict(
                 resourceKind: R.operationResourceKind.rawValue, writer: telemetryReason)
@@ -704,7 +705,7 @@ enum ResourceConvergence {
         let expectedGeneration = resource.generation
         let wasOutstanding = resource.convergenceDeadline != nil
         resource.convergenceDeadline = nil
-        let outcome = try await db.transaction { tx -> WriteOutcome in
+        let (outcome, request) = try await db.transaction { tx -> (WriteOutcome, ResourceEvent?) in
             switch try await DesiredStateGenerationWriter.lockCurrent(
                 schema: R.schema,
                 id: try resource.requireID(),
@@ -712,18 +713,19 @@ enum ResourceConvergence {
                 on: tx)
             {
             case .missing:
-                return .missing
+                return (.missing, nil)
             case .superseded(let actualGeneration):
-                return .superseded(actualGeneration: actualGeneration)
+                return (.superseded(actualGeneration: actualGeneration), nil)
             case .applied:
                 break
             }
             try await resource.save(on: tx)
-            guard wasOutstanding else { return .alreadyRecorded }
-            try await WebhookEvents.enqueueMutationOutcome(
+            guard wasOutstanding else { return (.alreadyRecorded, nil) }
+            let request = try await WebhookEvents.enqueueMutationOutcome(
                 for: resource, succeeded: true, error: nil, on: tx)
-            return .recorded
+            return (.recorded, request)
         }
+        if let request { Telemetry.mutationSettled(request, succeeded: true) }
         if case .superseded = outcome {
             Telemetry.desiredStateWriteConflict(
                 resourceKind: R.operationResourceKind.rawValue, writer: "observed_success")
