@@ -597,13 +597,18 @@ enum ResourceConvergence {
     ) async throws -> WriteOutcome {
         let expectedGeneration = resource.generation
         let recorded: Int64?
+        // Whether a mutation was still waiting for its outcome.
+        let wasOutstanding: Bool
         switch context {
         case .resourceState:
             recorded = resource.failedGeneration
+            wasOutstanding = resource.convergenceDeadline != nil
         case .observedReport(let previousFailureGeneration, let hadActiveDeadline):
             recorded = hadActiveDeadline ? nil : previousFailureGeneration
+            wasOutstanding = hadActiveDeadline
         case .expiredDeadline:
             recorded = nil
+            wasOutstanding = true
         }
         if recorded == expectedGeneration {
             let outcome = try await db.transaction { tx -> WriteOutcome in
@@ -683,9 +688,11 @@ enum ResourceConvergence {
         if case .recorded = outcome, !wasInError, resource.isInError {
             Telemetry.workloadEnteredError(R.operationResourceKind, reason: telemetryReason)
         }
-        // A delete is not settled by a failure. It stays wanted, and the reap
-        // settles it however long that takes.
-        if let request, request.mutation != .delete, request.mutation != .snapshotDelete {
+        // Without an outstanding mutation, the latest request succeeded long ago
+        // and this is a failure to keep what it asked for. A delete is not
+        // settled by a failure either: it stays wanted, and the reap settles it
+        // however long that takes.
+        if wasOutstanding, let request, request.mutation != .delete, request.mutation != .snapshotDelete {
             Telemetry.mutationSettled(request, succeeded: false)
         }
         if case .superseded = outcome {

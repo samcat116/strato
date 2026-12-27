@@ -779,8 +779,17 @@ struct WebhookOutboxTests {
 
             let failed = try await builder.createVM(name: "failed-vm", project: fixture.project)
             failed.setFixtureDesiredStatus(.running)
+            failed.extendConvergenceDeadline(by: 180)
             try await failed.save(on: app.db)
             try await request(.create, of: failed)
+
+            // Its boot succeeded earlier, so no deadline is left.
+            let broken = try await builder.createVM(name: "broken-vm", project: fixture.project)
+            broken.setFixtureDesiredStatus(.running)
+            broken.observedGeneration = broken.generation
+            broken.setStatus(.running)
+            try await broken.save(on: app.db)
+            try await request(.boot, of: broken)
 
             let deleted = try await builder.createVM(name: "deleted-vm", project: fixture.project)
             try await ResourceFinalizerService.stampForDeletion(deleted, on: app.db)
@@ -801,6 +810,11 @@ struct WebhookOutboxTests {
                 _ = try await ResourceConvergence.recordFailure(
                     failed, mutation: .create, reason: "no bootable device",
                     telemetryReason: "convergence_failed", on: app.db)
+                // Nobody waits for this one.
+                let steady = try await ResourceConvergence.recordFailure(
+                    broken, mutation: .boot, reason: "disk went away",
+                    telemetryReason: "convergence_failed", on: app.db)
+                #expect(steady == .recorded)
                 // A delete that misses its deadline is still under way.
                 _ = try await ResourceConvergence.recordFailure(
                     deleted, mutation: .delete, reason: "timed out",
