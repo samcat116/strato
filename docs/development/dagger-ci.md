@@ -165,6 +165,14 @@ The build checks run `swift build --quiet`, which prints errors and warnings but
 not one line per compile step. Those lines count toward the Dagger Cloud
 telemetry limit, and past the limit a trace loses its call tree.
 
+`agent-build` and `control-plane-build` also pass `-debug-info-format none`.
+Nothing runs or ships the binaries these checks produce, and on a 4-core machine
+leaving debug info out took a clean agent build from 240 to 133 seconds and a
+clean control-plane build from 380 to 230. Test builds, release builds and the
+cloud-session build cache (`scripts/swift-build-cache.sh`) keep debug info: a test
+crash needs line numbers, and the cache has to match the flags a plain
+`swift build` uses in a session.
+
 Workspace files reach the container with one fixed modification time, while
 the `.build` cache volume keeps whatever the previous run built, often from
 another branch. SwiftPM picks what to recompile by modification time, so on
