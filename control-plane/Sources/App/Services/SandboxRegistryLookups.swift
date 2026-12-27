@@ -49,7 +49,7 @@ actor SandboxRegistryLookups {
     /// The registry call is a large part of a sandbox's startup time, and a
     /// burst of creates usually names one image. The price is that a tag that
     /// moves can be picked up this much later.
-    static let tagLifetime: Duration = .seconds(60)
+    private let tagLifetime: Duration
 
     private struct Lookup {
         var request: Request
@@ -76,11 +76,12 @@ actor SandboxRegistryLookups {
     private var recentDigests: [Key: (digest: String, expires: ContinuousClock.Instant)] = [:]
 
     init(
-        backgroundTasks: BackgroundTaskRegistry, budget: Duration,
+        backgroundTasks: BackgroundTaskRegistry, budget: Duration, tagLifetime: Duration = .seconds(60),
         persistDigest: @escaping @Sendable (String, Set<UUID>) async -> Void
     ) {
         self.backgroundTasks = backgroundTasks
         self.budget = budget
+        self.tagLifetime = tagLifetime
         self.persistDigest = persistDigest
     }
 
@@ -148,7 +149,7 @@ actor SandboxRegistryLookups {
     private func run(_ key: Key, operation: @Sendable () async -> Material) async {
         // Counted from before the registry answers, when the tag surely still
         // named this digest.
-        let expires = ContinuousClock.now + Self.tagLifetime
+        let expires = ContinuousClock.now + tagLifetime
         let material = await operation()
         if let digest = material.imageDigest {
             let now = ContinuousClock.now

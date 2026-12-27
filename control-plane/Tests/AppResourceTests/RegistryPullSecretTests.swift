@@ -656,12 +656,15 @@ final class RegistryPullSecretTests {
             _ = try await app.desiredStateAssembler.assemble(agentId: agentId)
             #expect(scripted.resolveCallCount == 1)
 
-            let later = try await addSandbox(
-                named: "later", image: sandbox.image, project: project, agentID: agentId, app: app)
+            for name in ["later", "too"] {
+                _ = try await addSandbox(
+                    named: name, image: sandbox.image, project: project, agentID: agentId, app: app)
+            }
             let message = try await app.desiredStateAssembler.assemble(agentId: agentId)
             #expect(message.sandboxes.values.allSatisfy { $0.spec.imageDigest == sampleDigest })
             #expect(scripted.resolveCallCount == 1)
-            #expect(try await Sandbox.find(later.requireID(), on: app.db)?.imageDigest == sampleDigest)
+            let unpinned = try await Sandbox.query(on: app.db).filter(\.$imageDigest == nil).count()
+            #expect(unpinned == 0)
 
             try await RegistryPullSecret(
                 projectID: project.id!, registry: "ghcr.io", username: "acme-bot", secret: "ghp_supersecret"
@@ -670,6 +673,24 @@ final class RegistryPullSecretTests {
                 named: "private", image: sandbox.image, project: project, agentID: agentId, app: app)
             _ = try await app.desiredStateAssembler.assemble(agentId: agentId)
             #expect(scripted.resolveCredentials == [nil, "ghp_supersecret"])
+        }
+    }
+
+    @Test("A digest is reused only until the tag's lifetime ends")
+    func recentDigestExpires() async throws {
+        try await withPullSecretTestApp { app, _, _, _, _ in
+            let ref = try #require(OCIImageReference.parse("ghcr.io/acme/worker:v3"))
+            let key = SandboxRegistryLookups.Key(
+                registry: ref.registry, repository: ref.repository, tag: ref.tag, secret: nil, pinsDigest: true)
+            let request = SandboxRegistryLookups.Request(
+                sandboxIDs: [], operation: { [sampleDigest] in .init(imageDigest: sampleDigest) })
+            for (lifetime, expected) in [(Duration.seconds(60), sampleDigest), (.zero, nil)] {
+                let lookups = SandboxRegistryLookups(
+                    backgroundTasks: app.backgroundTasks, budget: .seconds(5), tagLifetime: lifetime
+                ) { _, _ in }
+                #expect(await lookups.material(for: [key: request])[key]?.imageDigest == sampleDigest)
+                #expect(await lookups.recentDigest(for: ref, secret: nil) == expected)
+            }
         }
     }
 

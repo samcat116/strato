@@ -36,6 +36,7 @@ extension DesiredStateAssembler {
     ) async -> [UUID: RegistryCredential] {
         var credentials: [UUID: RegistryCredential] = [:]
         var requests: [SandboxRegistryLookups.Key: SandboxRegistryLookups.Request] = [:]
+        var knownPins: [String: Set<UUID>] = [:]
         var waiting: [(sandbox: Sandbox, id: UUID, key: SandboxRegistryLookups.Key)] = []
 
         for sandbox in sandboxes {
@@ -53,19 +54,19 @@ extension DesiredStateAssembler {
                 continue
             }
 
-            // A reference that names its digest needs no registry to pin it.
-            if sandbox.imageDigest == nil, let digest = ref.digest {
-                sandbox.imageDigest = digest
-                await app.persistImageDigest(digest, for: [sandboxID])
-            }
-
             let secret = pullMaterial(
                 for: ref, secrets: secretsByProject[sandbox.$project.id] ?? [])
-            if sandbox.imageDigest == nil,
-                let digest = await app.sandboxRegistryLookups.recentDigest(for: ref, secret: secret?.cacheKey)
-            {
-                sandbox.imageDigest = digest
-                await app.persistImageDigest(digest, for: [sandboxID])
+            // A reference that names its digest needs no registry to pin it, nor
+            // does a tag that was just looked up.
+            if sandbox.imageDigest == nil {
+                var known = ref.digest
+                if known == nil {
+                    known = await app.sandboxRegistryLookups.recentDigest(for: ref, secret: secret?.cacheKey)
+                }
+                if let known {
+                    sandbox.imageDigest = known
+                    knownPins[known, default: []].insert(sandboxID)
+                }
             }
             // What the sync carries if the registry does not answer in time. The
             // same as when it cannot be reached: the agent resolves the tag
@@ -104,6 +105,10 @@ extension DesiredStateAssembler {
             } else {
                 requests[key]?.sandboxIDs.insert(sandboxID)
             }
+        }
+        // One update per image, however many sandboxes a burst created from it.
+        for (digest, sandboxIDs) in knownPins {
+            await app.persistImageDigest(digest, for: sandboxIDs)
         }
         guard !requests.isEmpty else { return credentials }
 
