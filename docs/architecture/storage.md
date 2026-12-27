@@ -760,7 +760,8 @@ What changes, uniformly:
   `converged` and a `degraded` naming the target generation are mutually
   exclusive. A delete's success is the artifact's absence, so it polls the
   operations façade with `mutationId` instead — the rule everywhere else in
-  ADR 0001.
+  ADR 0001. The façade also keeps a failure the `conditions` have since dropped
+  (STR-460).
 - **The row outlives the delete.** It goes only once the owning agent's
   full-list report omits the artifact, which is the only thing that confirms
   the bytes are gone. A delete against an agent that cannot confirm (offline,

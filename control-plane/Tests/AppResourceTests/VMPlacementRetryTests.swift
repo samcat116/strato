@@ -271,9 +271,14 @@ struct VMPlacementRetryTests {
                 try await VolumeReplica.query(on: app.db).filter(\.$volume.$id == boot.requireID()).count()
                     == (schedulingFails ? 0 : 1))
             #expect(
-                try await ResourceEvent.query(on: app.db).filter(\.$resourceID == id).count()
-                    == (schedulingFails ? 2 : 1))
+                try await requests(of: id, on: app.db) == (schedulingFails ? 2 : 1))
         }
+    }
+
+    /// Mutations asked for, apart from the outcome a failed one also records.
+    private func requests(of vmID: UUID, on db: any Database) async throws -> Int {
+        try await ResourceEvent.query(on: db)
+            .filter(\.$resourceID == vmID).filter(\.$phase == .requested).count()
     }
 
     @Test("A failed retry can retry again without replacing its resources")
@@ -298,7 +303,7 @@ struct VMPlacementRetryTests {
             #expect(try await Volume.find(boot.id, on: app.db)?.$vm.id == id)
             #expect(try await VMNetworkInterface.find(nic.id, on: app.db) != nil)
             #expect(try await Volume.query(on: app.db).count() == 1)
-            #expect(try await ResourceEvent.query(on: app.db).filter(\.$resourceID == id).count() == 2)
+            #expect(try await requests(of: id, on: app.db) == 2)
         }
     }
 

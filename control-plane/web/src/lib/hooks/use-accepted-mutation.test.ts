@@ -10,7 +10,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/stores/mutations-store", () => ({
   acceptedMutation: mocks.acceptedMutation,
-  acceptedSnapshotMutation: vi.fn((accepted) => accepted),
   useMutationsStore: (selector: (state: { watch: typeof mocks.watch }) => unknown) =>
     selector({ watch: mocks.watch }),
 }));

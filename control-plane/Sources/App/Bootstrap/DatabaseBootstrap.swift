@@ -339,6 +339,8 @@ extension Application {
         migrations.add(AddSweepPredicateIndexes())
         migrations.add(AddAgentGuestCertificateHealth())
         migrations.add(AddSandboxDisk())
+        // STR-460: why a mutation failed, kept after its resource settles.
+        migrations.add(AddResourceEventFailureReason())
         migrations.add(AddTraceToResourceEvents())
     }
 }

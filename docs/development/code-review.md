@@ -297,8 +297,9 @@ High-frequency, high-cost mistakes in this codebase. Check these by name.
   escalates the resource and reverts unachieved desired state
   (`revertDesiredToObserved`) — an intent left in place replays destructively.
 - New mutation endpoints return **202 Accepted** with
-  `{resource, targetGeneration, mutationId}`; clients read the resource's
-  `conditions`, and only a delete is followed through the operations façade.
+  `{resource, targetGeneration, mutationId}`. `conditions` say how the resource
+  is doing now. How one mutation ended comes from the operations façade: a
+  delete's success and a failure both leave the resource (STR-460).
 - Stamp the convergence deadline as `max(existing, now + budget)` — a short
   mutation must never shorten a long one's runway.
 
@@ -444,10 +445,10 @@ High-frequency, high-cost mistakes in this codebase. Check these by name.
 **Frontend**
 - Bun, not npm.
 - Regenerate `src/types/openapi.ts` whenever the spec changes, or CI fails.
-- Mutations are followed to a verdict: the frontend refetches the resource
-  until its `conditions` answer for the target generation (deletes poll the
-  operations façade instead). A new async endpoint needs the same treatment,
-  not an assumption of immediate success.
+- Mutations are followed to a verdict: the frontend polls
+  `GET /api/operations/{mutationId}` until it is terminal. A new async endpoint
+  needs the same treatment, not an assumption of immediate success, and not a
+  verdict read off `conditions`, which forget a failure (STR-460).
 
 ---
 

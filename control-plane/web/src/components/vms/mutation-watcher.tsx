@@ -4,15 +4,11 @@ import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { operationsApi } from "@/lib/api/operations";
-import { sandboxesApi } from "@/lib/api/sandboxes";
-import { vmsApi } from "@/lib/api/vms";
-import { volumesApi } from "@/lib/api/volumes";
 import {
   useMutationsStore,
   type WatchedMutation,
 } from "@/lib/stores/mutations-store";
-import type { OperationKind } from "@/types/api";
-import { mutationOutcome as outcome, type MutationOutcome as Outcome } from "@/lib/mutation-outcome";
+import type { Operation, OperationKind } from "@/types/api";
 
 const verbs: Record<OperationKind, { succeeded: string; infinitive: string }> = {
   create: { succeeded: "Created", infinitive: "create" },
@@ -65,9 +61,6 @@ const MAX_CONSECUTIVE_FAILURES = 5;
  * Mounted once
  * in the dashboard layout so this survives navigation away from the page that
  * started the mutation.
- *
- * How an entry settles is on the entry itself (`source`), not inferred here —
- * see the mutations store for which mutations take which path.
  */
 export function MutationWatcher() {
   const watched = useMutationsStore((state) => state.watched);
@@ -83,21 +76,6 @@ export function MutationWatcher() {
 
     let cancelled = false;
 
-    const settle = async (entry: WatchedMutation): Promise<Outcome> => {
-      if (entry.source === "operation") {
-        const operation = await operationsApi.get(entry.mutationId);
-        if (operation.status === "pending") return { done: false };
-        return { done: true, error: operation.error ?? undefined };
-      }
-      const resource =
-        entry.resourceKind === "virtual_machine"
-          ? await vmsApi.get(entry.resourceId)
-          : entry.resourceKind === "volume"
-            ? await volumesApi.get(entry.resourceId)
-            : await sandboxesApi.get(entry.resourceId);
-      return outcome(resource.conditions, entry.targetGeneration);
-    };
-
     // Consecutive read failures per mutation. A single 502 from the proxy or a
     // dropped connection must not silently kill the toast for a create the
     // user is waiting on, so give up only once a mutation has been unreadable
@@ -111,9 +89,9 @@ export function MutationWatcher() {
         const entry = useMutationsStore.getState().watched[id];
         if (!entry) continue;
 
-        let result: Outcome;
+        let operation: Operation;
         try {
-          result = await settle(entry);
+          operation = await operationsApi.get(entry.mutationId);
           failures.delete(id);
         } catch {
           if (cancelled) return;
@@ -125,7 +103,7 @@ export function MutationWatcher() {
           }
           continue;
         }
-        if (cancelled || !result.done) continue;
+        if (cancelled || operation.status === "pending") continue;
 
         unwatch(id);
         queryClient.invalidateQueries({
@@ -133,10 +111,9 @@ export function MutationWatcher() {
         });
 
         const verb = verbs[entry.kind];
-        if (result.error) {
-          toast.error(
-            `Failed to ${verb.infinitive} ${entry.resourceName}: ${result.error}`
-          );
+        if (operation.status === "failed") {
+          const reason = operation.error ? `: ${operation.error}` : "";
+          toast.error(`Failed to ${verb.infinitive} ${entry.resourceName}${reason}`);
         } else {
           toast.success(`${verb.succeeded} ${entry.resourceName}`);
         }

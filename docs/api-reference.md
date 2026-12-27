@@ -124,9 +124,10 @@ VM pause/resume/resize, volume attach/detach/resize, snapshot capture/delete/
 export, and restore) are **asynchronous**. Each persists its desired-state
 change plus an append-only audit record in one transaction and returns
 `202 Accepted` with `{resource, targetGeneration, mutationId}`. Refetch the
-resource and read its `conditions` (below); a **delete** is the one mutation the
-resource cannot answer for — its success is the row's absence — so poll
-`GET /api/operations/{mutationId}` for that one.
+resource and read its `conditions` (below), or poll
+`GET /api/operations/{mutationId}` for the verdict of that one mutation. Two
+verdicts are only there: a **delete**'s, whose success is the resource's absence,
+and a **failure** the resource has already recovered from.
 
 There is deliberately **no** "an operation is already pending" `409`: desired
 state is level-triggered, so overlapping mutations are safe and the last one
@@ -167,8 +168,13 @@ clears it. The block itself is derived on read from the resource's generation co
 progress its agent reports
 ([ADR 0001](/adr/0001-declarative-agent-protocol)).
 
-`GET /api/operations/{id}` survives as a compatibility façade, synthesizing the
-old operation shape from the audit record and these same conditions.
+A failure does not stay in `conditions`. The control plane gives up what the
+failed mutation asked for, at a new generation, and `degraded` disappears as soon
+as the agent has applied that, often within a second. The resource then reads as
+converged past the `targetGeneration` you were handed, which looks like a
+success. `GET /api/operations/{mutationId}` keeps answering `failed`, with the
+reason, so ask it when you need to know how a mutation ended. Every other
+operation is synthesized from the audit record and these same conditions.
 
 Image mutations are synchronous at the API layer: they return the resource
 immediately (often in a transitional status such as `pending` or `creating`)

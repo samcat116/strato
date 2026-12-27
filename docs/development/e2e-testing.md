@@ -147,6 +147,9 @@ Exactly one of the two ever holds: a failure recorded at the target generation
 makes `converged` false (STR-191). A `degraded` naming an *older* generation is
 a failure a newer mutation is already retrying, and it can stand alongside a
 converged resource — which is why the comparison is by generation, not presence.
+A failure leaves the conditions once the agent has applied the rollback, often
+within a second, so check for one with `GET /api/operations/{mutationId}`, which
+keeps it (STR-460).
 "Failed" here means an attempt was refused or failed, not necessarily that the
 agent stopped trying: a reported capacity or host-state block remains degraded
 while level-triggered syncs retry it, then clears to converged when the block

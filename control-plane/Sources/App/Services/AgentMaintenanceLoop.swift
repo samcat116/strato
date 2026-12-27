@@ -591,6 +591,7 @@ actor AgentMaintenanceLoop {
             let timeoutReason =
                 "Timed out: the agent did not converge to generation "
                 + "\(resource.generation) before the deadline"
+            let overdueGeneration = resource.generation
             let outcome = try await ResourceConvergence.recordExpiredDeadline(
                 resource, mutation: mutation,
                 at: instant, timeoutReason: timeoutReason, on: db)
@@ -616,6 +617,11 @@ actor AgentMaintenanceLoop {
                     "targetGeneration": .stringConvertible(resource.generation),
                     "observedGeneration": .stringConvertible(resource.observedGeneration),
                 ])
+            // The unachieved intent was abandoned at a new generation.
+            guard resource.generation != overdueGeneration else { continue }
+            for agentID in try await resource.placementAgentIDs(on: db) {
+                await app.agentService.syncDesiredState(agentId: agentID)
+            }
         }
     }
 

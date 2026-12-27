@@ -98,12 +98,13 @@ enum OperationResourceKind: String, Codable, CaseIterable, Sendable, Hashable {
 /// 0001 stage 4, STR-147; the row itself retired in stage 11, STR-152).
 ///
 /// What a mutation writes is a `resource_events` row and a desired-state
-/// change. Everything an operation used to report is recoverable from those
-/// two — the id and kind from the event, the verdict from the resource's
-/// `conditions` — so `GET /api/operations/{id}` and the per-resource lists keep
-/// answering for clients that poll them, which is still how a **delete**'s
-/// outcome is read: its success is the resource's absence, which no resource
-/// can report about itself.
+/// change, and what a failure adds is a second event. Everything an operation
+/// used to report is recoverable from those — the id and kind from the request,
+/// the verdict from its failure or the resource's `conditions` — so
+/// `GET /api/operations/{id}` and the per-resource lists keep answering for
+/// clients that poll them, which is still how a **delete**'s outcome is read:
+/// its success is the resource's absence, which no resource can report about
+/// itself.
 ///
 /// This is a *view*, not a store: it holds no state, and every value it returns
 /// is derived at read time.
@@ -125,7 +126,14 @@ enum OperationFacade {
         /// The newest terminal event, if the deletion has been recorded.
         let terminal: ResourceEvent?
         var guestConfiguration: GuestConfigurationVerdict? = nil
-        var guestOutcomes: [Int64: Verdict] = [:]
+        /// The outcomes recorded for the mutations being judged: failures, and
+        /// guest configuration's completions.
+        var outcomes: [OutcomeKey: Verdict] = [:]
+    }
+
+    struct OutcomeKey: Hashable {
+        let mutation: VMOperationKind
+        let generation: Int64
     }
 
     struct GuestConfigurationVerdict {
@@ -136,7 +144,7 @@ enum OperationFacade {
     }
 
     static func view(
-        of kind: OperationResourceKind, id: UUID, guestTargets: [Int64] = [], on db: any Database
+        of kind: OperationResourceKind, id: UUID, targets: [Int64], on db: any Database
     ) async throws -> ResourceView {
         let conditions: ResourceConditions?
         var guestConfiguration: GuestConfigurationVerdict?
@@ -183,22 +191,25 @@ enum OperationFacade {
             conditions == nil
             ? try await ResourceEvent.latest(.completed, resourceKind: kind, resourceID: id, on: db)
             : nil
-        var outcomes: [Int64: Verdict] = [:]
-        if kind == .virtualMachine, !guestTargets.isEmpty {
+        var outcomes: [OutcomeKey: Verdict] = [:]
+        if !targets.isEmpty {
             let rows = try await ResourceEvent.query(on: db)
                 .filter(\.$resourceKind == kind).filter(\.$resourceID == id)
-                .filter(\.$mutation == .guestConfig).filter(\.$targetGeneration ~~ guestTargets)
+                .filter(\.$mutation != .delete).filter(\.$targetGeneration ~~ targets)
                 .filter(\.$phase != .requested).all()
             for row in rows {
-                guard let target = row.targetGeneration, outcomes[target]?.status != .failed else { continue }
-                outcomes[target] = Verdict(
+                guard let target = row.targetGeneration else { continue }
+                let key = OutcomeKey(mutation: row.mutation, generation: target)
+                guard outcomes[key]?.status != .failed else { continue }
+                outcomes[key] = Verdict(
                     status: row.phase == .failed ? .failed : .succeeded,
-                    error: row.phase == .failed ? VMGuestConfigPresentation.operationFailure : nil,
+                    error: row.phase == .failed
+                        ? row.failureReason ?? VMGuestConfigPresentation.operationFailure : nil,
                     completedAt: row.createdAt)
             }
         }
         return ResourceView(
-            conditions: conditions, terminal: terminal, guestConfiguration: guestConfiguration, guestOutcomes: outcomes)
+            conditions: conditions, terminal: terminal, guestConfiguration: guestConfiguration, outcomes: outcomes)
     }
 
     /// Synthesizes the operation view of one recorded mutation.
@@ -208,7 +219,7 @@ enum OperationFacade {
     static func response(for event: ResourceEvent, on db: any Database) async throws -> OperationResponse {
         let view = try await view(
             of: event.resourceKind, id: event.resourceID,
-            guestTargets: event.mutation == .guestConfig ? event.targetGeneration.map { [$0] } ?? [] : [], on: db)
+            targets: event.targetGeneration.map { [$0] } ?? [], on: db)
         return response(for: event, in: view)
     }
 
@@ -245,7 +256,12 @@ enum OperationFacade {
     /// the *resource* (where an operator can see why it is slow) and never the
     /// delete's own verdict.
     ///
-    /// Every other mutation is judged from the resource:
+    /// Every other mutation with a recorded outcome keeps it, whatever the
+    /// resource did next. A failed mutation's intent is abandoned at a new
+    /// generation, so once the agent applies that one, nothing on the resource
+    /// tells the failure from a success (STR-460).
+    ///
+    /// The rest are judged from the resource:
     ///
     /// * `degraded` naming the target, or a newer failure while this target
     ///   was never observed → `failed`;
@@ -255,11 +271,6 @@ enum OperationFacade {
     /// * a resource that vanished under a non-delete → `failed`;
     /// * anything else → `pending`.
     static func verdict(for event: ResourceEvent, in view: ResourceView) -> Verdict {
-        if event.mutation == .guestConfig, let target = event.targetGeneration,
-            let outcome = view.guestOutcomes[target]
-        {
-            return outcome
-        }
         if event.mutation == .delete {
             if let terminal = view.terminal, isAfter(terminal, event) {
                 return Verdict(status: .succeeded, error: nil, completedAt: terminal.createdAt)
@@ -268,6 +279,11 @@ enum OperationFacade {
                 return Verdict(status: .succeeded, error: nil, completedAt: nil)
             }
             return Verdict(status: .pending, error: nil, completedAt: nil)
+        }
+        if let target = event.targetGeneration,
+            let outcome = view.outcomes[OutcomeKey(mutation: event.mutation, generation: target)]
+        {
+            return outcome
         }
 
         guard let conditions = view.conditions else {
@@ -352,7 +368,7 @@ enum OperationFacade {
         if !events.isEmpty {
             let view = try await view(
                 of: resourceKind, id: resourceID,
-                guestTargets: events.filter { $0.mutation == .guestConfig }.compactMap(\.targetGeneration), on: db)
+                targets: events.compactMap(\.targetGeneration), on: db)
             responses.append(contentsOf: events.map { response(for: $0, in: view) })
         }
 

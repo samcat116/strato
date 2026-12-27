@@ -77,7 +77,9 @@ use in code, tests, docs, and review. Architecture-level maps live in
   the org/project it happened in. Written in the mutation's own transaction,
   never updated, never swept, no retention — the immutability enforced by a
   trigger, not just by convention. It is the durable attribution record, and
-  since STR-152 the only one.
+  since STR-152 the only one. A delete's completion and any mutation's failure
+  append a second row, the outcome, because the resource can't report the first
+  and soon forgets the second.
 
 - **Actor** — who performed a mutation, as a *principal type plus id*
   (`user` / `service_account` / `workload` / `system`). `system` is the control
@@ -86,8 +88,9 @@ use in code, tests, docs, and review. Architecture-level maps live in
 
 - **Operations façade** — `GET /api/operations/:id` and the per-resource
   history lists, synthesized on read from `resource_events` plus the resource's
-  conditions (`OperationFacade`). Kept because a **delete**'s outcome is the one
-  a resource cannot report about itself.
+  conditions (`OperationFacade`). It answers how *one mutation* ended, where the
+  conditions say how the resource is doing now: a **delete**'s success and a
+  settled **failure** are both gone from the resource.
 
 - **Creator reference** — `created_by_id` (`images.uploaded_by_id`): the
   convenience join a list view renders, *attribution rather than ownership*.
@@ -133,11 +136,12 @@ use in code, tests, docs, and review. Architecture-level maps live in
   *converged* / *targetGeneration* / *observedGeneration* / *phase* /
   *degraded*. Derived on read, never stored, and never written by a mutation —
   it restates the reconciliation loop's own state, and refetching a resource
-  until `converged` is how a client follows a mutation. *Converged* and
-  *degraded* are mutually exclusive at the target generation, so a client
-  always has exactly one verdict.
+  until `converged` is how a client waits for the state it asked for.
+  *Converged* and *degraded* are mutually exclusive at the target generation, so
+  a client always has exactly one answer.
 - **Degraded** — the last convergence attempt that failed (its error and the
-  generation that produced it), carried until something converges. Deliberately
+  generation that produced it), carried until something converges, which after a
+  failed mutation is its own rollback. Deliberately
   independent of `targetGeneration`: a degraded condition naming an older
   generation is a failure a newer mutation is already retrying, and it stands
   alongside a converged resource. Naming the *current* generation is the other

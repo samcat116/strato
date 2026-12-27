@@ -164,10 +164,43 @@ final class ResourceMutationTests {
         }
     }
 
+    @Test("a dispatch failure that abandons the intent nudges the agent and keeps the operation failed")
+    func dispatchFailureSyncsTheRollback() async throws {
+        try await withVM { app, vm in
+            let fake = FakeAgentDispatch(online: true)
+            vm.hypervisorId = "agent-1"
+            vm.setStatus(.shutdown)
+            try await vm.save(on: app.db)
+            let vmID = try vm.requireID()
+
+            let accepted = try await self.mutation(app, fake).accept(
+                .boot, on: vm, actor: .user(UUID()),
+                dispatch: .placement { _ in throw ResourceMutation.WorkError("no agent has capacity") },
+                on: app.db, app: app
+            ) { _ in vm.setDesiredStatus(.running) }
+            await app.backgroundTasks.drain(timeout: .seconds(10))
+
+            let rolledBack = try #require(try await VM.find(vmID, on: app.db))
+            #expect(rolledBack.desiredStatus == .shutdown)
+            #expect(rolledBack.generation == accepted.targetGeneration + 1)
+            #expect(await fake.syncedAgentIds == ["agent-1"])
+
+            let failure = try #require(
+                await ResourceEvent.latest(
+                    .failed, resourceKind: .virtualMachine, resourceID: vmID, on: app.db))
+            #expect(failure.mutation == .boot)
+            #expect(failure.targetGeneration == accepted.targetGeneration)
+            #expect(failure.failureReason == "no agent has capacity")
+        }
+    }
+
     @Test("accept(.placement) degrades the resource when the placement work throws")
     func placementFailureDegrades() async throws {
         try await withVM { app, vm in
             let fake = FakeAgentDispatch(online: true)
+            // As the create workflow leaves it: outstanding until its deadline.
+            vm.extendConvergenceDeadline(by: 600)
+            try await vm.save(on: app.db)
             let vmID = try vm.requireID()
 
             self.mutation(app, fake).dispatch(
@@ -181,6 +214,45 @@ final class ResourceMutationTests {
 
             let reloaded = try #require(try await VM.find(vmID, on: app.db))
             #expect(reloaded.conditions.degraded?.reason.contains("no agent has capacity") == true)
+        }
+    }
+
+    @Test("a dispatch failure cannot fail a mutation the agent confirms at the same moment")
+    func confirmedMutationOutlivesItsDispatchFailure() async throws {
+        try await withVM { app, vm in
+            let gate = DispatchFailureGate()
+            vm.hypervisorId = "agent-1"
+            vm.setStatus(.shutdown)
+            try await vm.save(on: app.db)
+            let vmID = try vm.requireID()
+
+            let accepted = try await self.mutation(app, FakeAgentDispatch(online: true)).accept(
+                .boot, on: vm, actor: .user(UUID()),
+                dispatch: .placement { _ in
+                    await gate.wait()
+                    throw ResourceMutation.WorkError("the agent went away")
+                }, on: app.db, app: app
+            ) { _ in vm.setDesiredStatus(.running) }
+            await gate.waitUntilEntered()
+
+            // The confirming report holds the row while the failure loads it, so
+            // the failure first sees a mutation that is still outstanding.
+            try await app.db.transaction { tx in
+                let confirmed = try #require(try await VM.find(vmID, on: tx))
+                #expect(try await confirmed.lockAndRefresh(on: tx))
+                await gate.release()
+                try await Task.sleep(for: .milliseconds(300))
+                confirmed.setStatus(.running)
+                confirmed.observedGeneration = accepted.targetGeneration
+                #expect(try await ResourceConvergence.recordSuccess(confirmed, on: tx) == .recorded)
+            }
+            await app.backgroundTasks.drain(timeout: .seconds(10))
+
+            let reloaded = try #require(try await VM.find(vmID, on: app.db))
+            #expect(reloaded.generation == accepted.targetGeneration)
+            #expect(reloaded.conditions.converged)
+            let event = try #require(try await ResourceEvent.find(accepted.mutationID, on: app.db))
+            #expect(try await OperationFacade.response(for: event, on: app.db).status == .succeeded)
         }
     }
 
