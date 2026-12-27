@@ -55,6 +55,8 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function check_uplink_flags
   extract_function write_host_uplink
   extract_function setup_frr
+  extract_function agent_otlp_receiver
+  extract_function add_agent_otlp_receiver
   extract_function write_agent_telemetry
   extract_function install_unit
   extract_function installed_agent_name
@@ -562,8 +564,7 @@ AGENT_OTLP_ADDRESS="$(sed -n 's/^AGENT_OTLP_ADDRESS="\(.*\)"$/\1/p' "$INSTALL_SH
 AGENT_TOML="$WORK_DIR/telemetry.toml"
 DROPIN="$WORK_DIR/strato-agent.service.d/50-telemetry.conf"
 printf '[spiffe]\nenabled = true\n' > "$AGENT_TOML"
-# The config.alloy that install.sh writes.
-sed -n '/cat > "$ALLOY_CONF_DIR\/config.alloy" << EOF/,/^EOF$/p' "$INSTALL_SH" > "$WORK_DIR/new.alloy"
+agent_otlp_receiver > "$WORK_DIR/new.alloy"
 printf 'prometheus.exporter.unix "host" { }\n' > "$WORK_DIR/old.alloy"
 # agent_metrics <config.alloy> <INSTALL_TELEMETRY>: where the agent is told to send.
 agent_metrics() {
@@ -571,12 +572,38 @@ agent_metrics() {
   sed -n 's/^Environment=TELEMETRY_OTLP_ENDPOINT=//p' "$DROPIN" 2>/dev/null
 }
 check "to the Alloy that install.sh configures" "http://127.0.0.1:4318" "$(agent_metrics "$WORK_DIR/new.alloy" 1)"
-check "which listens on that address" 1 "$(grep -c 'endpoint = "${AGENT_OTLP_ADDRESS}"' "$WORK_DIR/new.alloy")"
+check "which listens on that address" 1 "$(grep -c 'endpoint = "127.0.0.1:4318"' "$WORK_DIR/new.alloy")"
+check "and which a new config.alloy has" 1 \
+  "$(sed -n '/cat > "$ALLOY_CONF_DIR\/config.alloy" << EOF/,/^EOF$/p' "$INSTALL_SH" | grep -cx '$(agent_otlp_receiver)')"
 check "not to one from before agent metrics" "" "$(agent_metrics "$WORK_DIR/old.alloy" 1)"
 check "and what an earlier run set is taken back" missing "$([ -e "$DROPIN" ] && echo present || echo missing)"
 check "not with --no-telemetry" "" "$(agent_metrics "$WORK_DIR/new.alloy" 0)"
 printf '\n[telemetry]\notlp_endpoint = "http://collector:4318"\n' >> "$AGENT_TOML"
 check "and not over the operator's own section" "" "$(agent_metrics "$WORK_DIR/new.alloy" 1)"
+
+echo "add_agent_otlp_receiver: a re-run turns the metrics on, and leaves an operator's choice alone"
+# receivers <config.alloy> <INSTALL_TELEMETRY>: how many it has after two runs.
+receivers() {
+  for _ in 1 2; do INSTALL_TELEMETRY="$2" add_agent_otlp_receiver "$1" >/dev/null; done
+  grep -c '^otelcol.receiver.otlp "strato_agent"' "$1"
+}
+earlier_alloy() {
+  printf '%s\n' '// Written by install.sh; edit freely — re-runs leave this file in place.' \
+    'prometheus.remote_write "strato" {' '}' '// the operator was here' > "$WORK_DIR/earlier.alloy"
+}
+printf '[spiffe]\nenabled = true\n' > "$AGENT_TOML"
+earlier_alloy
+cp "$WORK_DIR/earlier.alloy" "$WORK_DIR/earlier.copy"
+check "not with --no-telemetry" 0 "$(receivers "$WORK_DIR/earlier.alloy" 0)"
+check "added once to an earlier installer's file" 1 "$(receivers "$WORK_DIR/earlier.alloy" 1)"
+check "which keeps its other lines" 1 "$(grep -c 'the operator was here' "$WORK_DIR/earlier.alloy")"
+check "with the previous version beside it" same \
+  "$(cmp -s "$WORK_DIR/earlier.copy" "$WORK_DIR/earlier.alloy.before-agent-metrics" && echo same || echo different)"
+check "and then the agent sends there" "http://127.0.0.1:4318" "$(agent_metrics "$WORK_DIR/earlier.alloy" 1)"
+earlier_alloy
+echo '// otelcol.receiver.otlp "strato_agent" { }' >> "$WORK_DIR/earlier.alloy"
+check "not where the operator commented it out" 0 "$(receivers "$WORK_DIR/earlier.alloy" 1)"
+check "and not to a file of the operator's own" 0 "$(receivers "$WORK_DIR/old.alloy" 1)"
 
 # --- render_spire_guest_identity_config -------------------------------------
 # Enabling this widens the node's trust boundary, so absence is as important as

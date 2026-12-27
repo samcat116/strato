@@ -2103,6 +2103,36 @@ final class SandboxTests {
         }
     }
 
+    @Test("An error that newer desired state overtook is not counted")
+    func overtakenErrorIsNotCounted() async throws {
+        try await withSandboxTestApp { app, _, _, sandbox, _ in
+            sandbox.setFixtureDesiredStatus(.running)
+            try await sandbox.save(on: app.db)
+            let stale = try #require(await Sandbox.find(sandbox.id, on: app.db))
+            sandbox.generation += 1
+            try await sandbox.save(on: app.db)
+
+            let metrics = TestMetrics()
+            func errors() -> Int64 {
+                (try? metrics.expectCounter("strato_sandbox_errors_total", [("reason", "mutation_failed")]))?
+                    .totalValue ?? 0
+            }
+            try await withMetricsFactory(metrics) {
+                let overtaken = try await ResourceConvergence.recordFailure(
+                    stale, mutation: .create, reason: "no agent took it", telemetryReason: "mutation_failed",
+                    on: app.db)
+                #expect(overtaken == .superseded(actualGeneration: sandbox.generation))
+                #expect(errors() == 0)
+
+                let current = try await ResourceConvergence.recordFailure(
+                    sandbox, mutation: .create, reason: "no agent took it", telemetryReason: "mutation_failed",
+                    on: app.db)
+                #expect(current == .recorded)
+                #expect(errors() == 1)
+            }
+        }
+    }
+
     @Test("Absence from the report confirms a pending deletion and removes the row")
     func absenceConfirmsDeletion() async throws {
         try await withSandboxTestApp { app, user, _, sandbox, _ in

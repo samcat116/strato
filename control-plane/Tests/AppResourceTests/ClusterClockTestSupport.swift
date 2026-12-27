@@ -10,11 +10,8 @@ extension ConvergingResource {
         extendConvergenceDeadline(by: budget, from: .testing(date))
     }
 
-    func resolveForStuckOperation(
-        mutation: VMOperationKind, telemetryReason: String
-    ) -> Bool {
-        resolveForStuckOperation(
-            mutation: mutation, telemetryReason: telemetryReason, at: .testing(Date()))
+    func resolveForStuckOperation(mutation: VMOperationKind) -> Bool {
+        resolveForStuckOperation(mutation: mutation, at: .testing(Date()))
     }
 }
 

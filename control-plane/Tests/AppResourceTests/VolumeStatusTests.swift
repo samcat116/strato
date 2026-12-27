@@ -156,7 +156,7 @@ struct VolumeStatusTests {
         let attaching = volume(attachedTo: UUID(), status: .available, generation: 4)
         attaching.deviceName = "disk1"
         attaching.readonly = true
-        #expect(attaching.resolveForStuckOperation(mutation: .attach, telemetryReason: "t"))
+        #expect(attaching.resolveForStuckOperation(mutation: .attach))
         #expect(attaching.$vm.id == nil)
         #expect(attaching.deviceName == nil)
         #expect(attaching.readonly == false)
@@ -164,7 +164,7 @@ struct VolumeStatusTests {
 
         let resizing = volume(generation: 4)
         resizing.size = 20 << 30
-        #expect(resizing.resolveForStuckOperation(mutation: .resize, telemetryReason: "t") == false)
+        #expect(resizing.resolveForStuckOperation(mutation: .resize) == false)
         #expect(resizing.size == 20 << 30)
         #expect(resizing.generation == 4)
     }
@@ -176,7 +176,7 @@ struct VolumeStatusTests {
     @Test("A stuck delete is never reverted")
     func stuckDeleteKeepsItsIntent() {
         let deleting = volume(desired: .absent, generation: 4)
-        #expect(deleting.resolveForStuckOperation(mutation: .delete, telemetryReason: "t") == false)
+        #expect(deleting.resolveForStuckOperation(mutation: .delete) == false)
         #expect(deleting.desiredStatus == .absent)
     }
 }

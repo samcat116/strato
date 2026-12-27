@@ -642,8 +642,8 @@ enum ResourceConvergence {
             }
         }
         resource.convergenceDeadline = nil
-        let desiredStateChanged = resource.resolveForStuckOperation(
-            mutation: mutation, telemetryReason: telemetryReason, at: instant)
+        let wasInError = resource.isInError
+        let desiredStateChanged = resource.resolveForStuckOperation(mutation: mutation, at: instant)
 
         let (outcome, request) = try await db.transaction { tx -> (WriteOutcome, ResourceEvent?) in
             switch try await DesiredStateGenerationWriter.lockCurrent(
@@ -680,7 +680,14 @@ enum ResourceConvergence {
                 for: resource, succeeded: false, error: reason, on: tx)
             return (.recorded, request)
         }
-        if let request { Telemetry.mutationSettled(request, succeeded: false) }
+        if case .recorded = outcome, !wasInError, resource.isInError {
+            Telemetry.workloadEnteredError(R.operationResourceKind, reason: telemetryReason)
+        }
+        // A delete is not settled by a failure. It stays wanted, and the reap
+        // settles it however long that takes.
+        if let request, request.mutation != .delete, request.mutation != .snapshotDelete {
+            Telemetry.mutationSettled(request, succeeded: false)
+        }
         if case .superseded = outcome {
             Telemetry.desiredStateWriteConflict(
                 resourceKind: R.operationResourceKind.rawValue, writer: telemetryReason)

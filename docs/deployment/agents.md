@@ -885,7 +885,8 @@ The installer also sets up host telemetry (skip with `--no-telemetry`):
 The client credential is the node's own SPIFFE identity
 (`spiffe://<trust-domain>/agent/<name>`) — Envoy only accepts telemetry
 writes from `agent/` identities. `/etc/alloy/config.alloy` is written
-once and then left alone on re-runs, so local edits stick.
+once, and re-runs keep your edits. They only add the receiver for the agent's
+metrics, described next, to a file from an installer that didn't have it.
 
 #### Agent metrics
 
@@ -898,8 +899,15 @@ A new installation needs no setup: the installer adds an OTLP receiver on
 `127.0.0.1:4318` to `config.alloy`, and points the agent at it in
 `/etc/systemd/system/strato-agent.service.d/50-telemetry.conf`.
 
-A host installed before this existed keeps its `config.alloy`. Add this to it,
-then re-run the installer, which finds the receiver and points the agent at it:
+On a host installed before this existed, re-run the installer. It adds the
+receiver to the `config.alloy` it wrote back then and keeps the previous version
+as `config.alloy.before-agent-metrics`. To keep the metrics off, leave the
+receiver in the file commented out: the installer doesn't touch a file that
+mentions one.
+
+A `config.alloy` of your own needs this by hand, with `forward_to` naming your
+`prometheus.remote_write`. Then re-run the installer, which finds the receiver
+and points the agent at it:
 
 ```text
 otelcol.receiver.otlp "strato_agent" {

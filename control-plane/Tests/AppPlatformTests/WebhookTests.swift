@@ -801,6 +801,10 @@ struct WebhookOutboxTests {
                 _ = try await ResourceConvergence.recordFailure(
                     failed, mutation: .create, reason: "no bootable device",
                     telemetryReason: "convergence_failed", on: app.db)
+                // A delete that misses its deadline is still under way.
+                _ = try await ResourceConvergence.recordFailure(
+                    deleted, mutation: .delete, reason: "timed out",
+                    telemetryReason: "stuck_convergence", on: app.db)
                 for vm in [deleted, reaped] {
                     try await ResourceFinalizerService.recordDeletionCompleted(vm, in: app.db)
                 }

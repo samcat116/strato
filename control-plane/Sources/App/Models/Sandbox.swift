@@ -416,20 +416,18 @@ extension Sandbox {
     /// the stuck-convergence sweep. Takes the mutation kind rather than an
     /// operation row, for the reason the VM's does (STR-147). Returns whether desired state changed
     /// and needs a new generation; a status-only escalation does not. Does not
-    /// persist.
-    ///
-    /// `telemetryReason` is the `reason` of `strato_sandbox_errors_total`. A
-    /// sandbox the caller already moved to `.error` was counted there.
+    /// persist, so the caller counts the error once the write went through.
     @discardableResult
     func resolveForStuckOperation(
-        mutation: VMOperationKind, telemetryReason: String, at instant: ClusterInstant
+        mutation: VMOperationKind, at instant: ClusterInstant
     ) -> Bool {
         if status.isTransitional || (mutation == .create && observedGeneration == 0) {
-            if status != .error { Telemetry.sandboxEnteredError(reason: telemetryReason) }
             setStatus(.error, at: instant)
         }
         return revertDesiredToObserved()
     }
+
+    var isInError: Bool { status == .error }
 
     /// The wire spec for this sandbox, assembled fresh at every sync. `network`
     /// is the sandbox's single NIC spec (issue #416), built by the caller from

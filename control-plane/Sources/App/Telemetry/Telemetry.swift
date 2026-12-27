@@ -609,6 +609,16 @@ enum Telemetry {
         Counter(label: "strato_sandbox_errors_total", dimensions: [("reason", reason)]).increment()
     }
 
+    /// ``vmEnteredError(reason:)`` or ``sandboxEnteredError(reason:)``. The
+    /// other kinds have no error state to count.
+    static func workloadEnteredError(_ kind: OperationResourceKind, reason: String) {
+        switch kind {
+        case .virtualMachine: vmEnteredError(reason: reason)
+        case .sandbox: sandboxEnteredError(reason: reason)
+        case .volume, .volumeSnapshot, .vmCheckpoint, .sandboxSnapshot: break
+        }
+    }
+
     /// A VM's observed state changed with no operation in flight (issue #260):
     /// agent reality moved out of band — a guest powered itself off, someone
     /// paused it over QMP, etc. The reconcile loop converges it back; this
