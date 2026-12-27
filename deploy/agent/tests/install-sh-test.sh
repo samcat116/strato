@@ -57,6 +57,7 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function setup_frr
   extract_function agent_otlp_receiver
   extract_function add_agent_otlp_receiver
+  extract_function has_agent_otlp_receiver
   extract_function write_agent_telemetry
   extract_function install_unit
   extract_function installed_agent_name
@@ -578,6 +579,13 @@ check "and which a new config.alloy has" 1 \
 check "not to one from before agent metrics" "" "$(agent_metrics "$WORK_DIR/old.alloy" 1)"
 sed 's/:4318/:14318/' "$WORK_DIR/new.alloy" > "$WORK_DIR/other-port.alloy"
 check "nor to one that listens on another port" "" "$(agent_metrics "$WORK_DIR/other-port.alloy" 1)"
+grep -v 'endpoint = ' "$WORK_DIR/new.alloy" > "$WORK_DIR/default-port.alloy"
+check "but to one that leaves the port to Alloy's default" "http://127.0.0.1:4318" \
+  "$(agent_metrics "$WORK_DIR/default-port.alloy" 1)"
+printf 'otelcol.receiver.otlp "mine" {\n  http { }\n}\n' > "$WORK_DIR/one-line.alloy"
+check "also written on one line" "http://127.0.0.1:4318" "$(agent_metrics "$WORK_DIR/one-line.alloy" 1)"
+printf 'otelcol.receiver.otlp "mine" {\n  grpc { }\n}\n' > "$WORK_DIR/grpc.alloy"
+check "and not to one that takes only gRPC" "" "$(agent_metrics "$WORK_DIR/grpc.alloy" 1)"
 check "and what an earlier run set is taken back" missing "$([ -e "$DROPIN" ] && echo present || echo missing)"
 check "not with --no-telemetry" "" "$(agent_metrics "$WORK_DIR/new.alloy" 0)"
 printf '\n[telemetry]\notlp_endpoint = "http://collector:4318"\n' >> "$AGENT_TOML"
