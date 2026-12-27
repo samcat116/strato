@@ -1550,6 +1550,36 @@ message DesiredStateMessage {
   // (STR-158). Sent only to an agent that agreed to `storage/ceph-observer-v1`.
   // Optional:
   DesiredCephObserver ceph_observer = 19;
+  // The traces of the requests behind what this agent has still to converge
+  // (STR-463), so that its work shows up in the trace of the request that asked
+  // for it. Never load-bearing: without a matching entry, the work only starts
+  // a trace of its own.
+  //
+  // Absence means the control plane records no traces, or none of the workloads
+  // is waiting for this agent.
+  // Optional:
+  DesiredStateMessageRequestTracesSection request_traces = 20;
+}
+
+message DesiredStateMessageRequestTracesSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated WorkloadRequestTrace values = 1;
+}
+
+// The trace of the request that gave a workload its current generation.
+message WorkloadRequestTrace {
+  // Required:
+  optional WorkloadKind kind = 1;
+  // Required:
+  // Format: uuid.
+  optional string workload_id = 2;
+  // The generation that the request asked for. Work on any other generation is
+  // not part of this trace.
+  // Required:
+  optional int64 generation = 3;
+  // W3C Trace Context `traceparent` of the request.
+  // Required:
+  optional string traceparent = 4;
 }
 
 // How a site's hosts reach the outside network (ADR 0017).

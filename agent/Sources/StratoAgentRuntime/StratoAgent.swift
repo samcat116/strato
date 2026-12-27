@@ -212,7 +212,8 @@ private func launchAgent(options: AgentOptions) async throws {
     // dependency logger created after this point receives the same threshold.
     let logHandlerFactory = AgentLogHandlerFactory(
         logLevel: finalLogLevel,
-        metadataProvider: processLoggingMetadata.provider)
+        metadataProvider: AgentTelemetryExporter.loggingMetadata(
+            processLoggingMetadata.provider, telemetry: config.telemetry))
     logHandlerFactory.bootstrap()
     logger = Logger(label: "strato-agent")
 
@@ -311,7 +312,7 @@ private func launchAgent(options: AgentOptions) async throws {
     )
 
     // Before the agent, so that everything it builds records into the backend.
-    let metricsExporter = AgentMetricsExporter.start(
+    let telemetryExporter = AgentTelemetryExporter.start(
         config.telemetry, agentID: finalAgentID, logger: Logger(label: "strato-agent.telemetry"))
 
     let agent = Agent(
@@ -366,7 +367,7 @@ private func launchAgent(options: AgentOptions) async throws {
         exitImmediately(1)
     }
 
-    await metricsExporter?.stop()
+    await telemetryExporter?.stop()
 
     // A successful self-update ends with a deliberate non-zero exit so a
     // supervisor with Restart=on-failure (what install.sh writes) starts the

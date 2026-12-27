@@ -129,6 +129,11 @@ final class ResourceEvent: Model, @unchecked Sendable {
     @OptionalField(key: "project_id")
     var projectID: UUID?
 
+    /// The trace of the request, for the agent's work and the outcome to join
+    /// (STR-463). Only on `requested` rows, and nil for an untraced request.
+    @OptionalField(key: "traceparent")
+    var traceparent: String?
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -288,6 +293,7 @@ extension ResourceEvent {
         event.targetGeneration = resolved.generation
         event.organizationID = resolved.organizationID
         event.projectID = resolved.projectID
+        event.traceparent = phase == .requested ? TraceContext.current : nil
         try await event.save(on: db)
         return event
     }

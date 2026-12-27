@@ -443,6 +443,23 @@ extension Strato_Agent_V1_DesiredVolumeState {
 
 }
 
+// MARK: - Request traces
+
+/// The trace of the request that gave a workload its current generation
+/// (STR-463), which the agent's work on that generation joins.
+public typealias WorkloadRequestTrace = Strato_Agent_V1_WorkloadRequestTrace
+extension Strato_Agent_V1_WorkloadRequestTrace {
+
+    /// - Parameter traceparent: The request's W3C Trace Context `traceparent`.
+    public init(kind: WorkloadKind, workloadId: UUID, generation: Int64, traceparent: String) {
+        self.init()
+        self.kind = kind
+        self.workloadID = workloadId.uuidString
+        self.generation = generation
+        self.traceparent = traceparent
+    }
+}
+
 // MARK: - Workload tombstones
 
 /// The control plane's explicit instruction to remove a workload an agent

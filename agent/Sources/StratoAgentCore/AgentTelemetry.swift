@@ -1,12 +1,15 @@
 import Metrics
 import StratoShared
+import Tracing
 
 /// What the agent measures about its own work (STR-462): how long convergence,
-/// hypervisor and network calls and image fetches take, and how they end.
+/// hypervisor and network calls and image fetches take, and how they end. The
+/// calls and fetches also become spans of the trace they belong to (STR-463).
 ///
-/// Everything goes through the process-wide swift-metrics facade. Until
-/// ``AgentMetricsExporter`` installs a backend, which happens only when the
-/// `[telemetry]` section names an endpoint, each call here is a no-op.
+/// Everything goes through the process-wide swift-metrics and
+/// swift-distributed-tracing facades. Until ``AgentTelemetryExporter`` installs
+/// a backend, which happens only when the `[telemetry]` section names an
+/// endpoint, each call here is a no-op.
 ///
 /// Labels are closed sets. A workload, network or image ID never belongs in
 /// one: every new ID would start a new series that Prometheus keeps.
@@ -52,6 +55,13 @@ public enum AgentTelemetry {
                 case .blocked: .blocked
                 case .waitingOnDependency: .waiting
                 }
+        }
+
+        var isFailure: Bool {
+            switch self {
+            case .ok, .waiting: false
+            case .transient, .permanent, .blocked: true
+            }
         }
     }
 
@@ -140,6 +150,7 @@ public enum AgentTelemetry {
         record(
             backendCallDuration, elapsed,
             [("backend", backend.rawValue), ("operation", operation), ("outcome", outcome.rawValue)])
+        recordSpan("\(backend.rawValue) \(operation)", outcome: outcome, elapsed: elapsed)
     }
 
     /// Times one backend call, whichever way it ends.
@@ -180,10 +191,34 @@ public enum AgentTelemetry {
         record(
             imageFetchDuration, elapsed,
             [("source", source.rawValue), ("outcome", outcome.rawValue)])
+        recordSpan("image fetch \(source.rawValue)", outcome: outcome, elapsed: elapsed) { span in
+            span.attributes["strato.image.downloaded_bytes"] = downloadedBytes
+        }
         if downloadedBytes > 0 {
             Counter(label: imageDownloadedBytes, dimensions: [("source", source.rawValue)])
                 .increment(by: downloadedBytes)
         }
+    }
+
+    /// Adds a span for something that has just finished, below the current one.
+    ///
+    /// Without a current one there is nothing to add it to. The agent asks
+    /// libvirt for statistics every few seconds, and each of those calls would
+    /// otherwise be a trace of its own.
+    private static func recordSpan(
+        _ name: String, outcome: CallOutcome, elapsed: Duration,
+        describe: (any Span) -> Void = { _ in }
+    ) {
+        guard let context = ServiceContext.current else { return }
+        let end = DefaultTracerClock.now
+        let nanoseconds = UInt64(max(0, elapsed / .nanoseconds(1)))
+        let start = DefaultTracerClock.Timestamp(
+            nanosecondsSinceEpoch: end.nanosecondsSinceEpoch - min(nanoseconds, end.nanosecondsSinceEpoch))
+        let span = startSpan(name, context: context, ofKind: .client, at: start)
+        span.attributes["strato.outcome"] = outcome.rawValue
+        describe(span)
+        if outcome == .error || outcome == .timeout { span.setStatus(.init(code: .error)) }
+        span.end(at: end)
     }
 
     private static func record(_ label: String, _ elapsed: Duration, _ dimensions: [(String, String)]) {

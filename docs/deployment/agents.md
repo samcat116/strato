@@ -941,6 +941,24 @@ the `TELEMETRY_OTLP_ENDPOINT` environment variable instead, which older agents
 ignore. When both are set, the variable wins. With neither, the agent sends
 nothing.
 
+#### Agent traces
+
+The agent can also trace its work on each request, as a part of the
+[request's trace](observability.md#into-the-agent) in the control plane. This is
+off by default, because Strato includes nothing that stores traces. Turn it on by
+naming an OTLP/HTTP receiver, and restart the agent:
+
+```toml
+[telemetry]
+traces_endpoint = "http://tempo.example.com:4318"
+```
+
+The environment variable is `TELEMETRY_TRACES_ENDPOINT`. The Alloy that the
+installer sets up is no such receiver: it takes only metrics, and the control
+plane has no ingest route for traces. The receiver has to be reachable from the
+host. Spans name workloads by ID and carry no credentials, but the agent doesn't
+authenticate to the receiver, so use one on the same host or on a trusted network.
+
 Revoking an unredeemed enrollment also removes the SPIRE entries, as
 does deregistering an agent; both operations fail closed when the SPIRE
 server is unreachable — or when SPIRE authentication is enabled without

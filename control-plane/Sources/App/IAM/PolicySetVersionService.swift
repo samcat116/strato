@@ -209,7 +209,7 @@ extension Application {
                 // fired since; bail before touching the database (see
                 // `Application.liveDB`).
                 guard let db = liveDB else { return }
-                await policySetVersion.refresh(on: db)
+                await withBackgroundSpan("policy set refresh") { await policySetVersion.refresh(on: db) }
             }
         }
     }

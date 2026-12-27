@@ -1454,6 +1454,7 @@ extension Strato_Agent_V1_DesiredStateMessage {
         if hasSiteUplink { try siteUplink.validateProtocol() }
         if hasCephCluster { try cephCluster.validateProtocol() }
         if hasCephObserver { try cephObserver.validateProtocol() }
+        if hasRequestTraces { try requestTraces.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1471,6 +1472,32 @@ extension Strato_Agent_V1_DesiredStateMessage {
         if hasSiteUplink { try siteUplink.normalizeProtocolValues() }
         if hasCephCluster { try cephCluster.normalizeProtocolValues() }
         if hasCephObserver { try cephObserver.normalizeProtocolValues() }
+        if hasRequestTraces { try requestTraces.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_DesiredStateMessageRequestTracesSection {
+    public func validateProtocol() throws {
+        for item in values { try item.validateProtocol() }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        for index in values.indices { try values[index].normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_WorkloadRequestTrace {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasKind)
+        try kind.validateProtocol()
+        try requireProtocolField(hasWorkloadID)
+        try requireProtocolField(UUID(uuidString: workloadID) != nil)
+        try requireProtocolField(hasGeneration)
+        try requireProtocolField(hasTraceparent)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasWorkloadID { workloadID = try UUID(protocolString: workloadID).uuidString }
     }
 }
 

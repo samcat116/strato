@@ -599,7 +599,7 @@ final class IAMDecisionRecorder: Sendable {
             guard task == nil else { return }
             task = Task { [weak self] in
                 while !Task.isCancelled {
-                    await self?.sweepExpiredEntries()
+                    await withBackgroundSpan("iam decision retention") { await self?.sweepExpiredEntries() }
                     do {
                         try await Task.sleep(for: .seconds(Self.retentionSweepIntervalSeconds))
                     } catch {

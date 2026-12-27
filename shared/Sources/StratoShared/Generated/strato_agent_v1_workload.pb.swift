@@ -7534,11 +7534,101 @@ public nonisolated struct Strato_Agent_V1_DesiredStateMessage: @unchecked Sendab
   /// Clears the value of `cephObserver`. Subsequent reads from it will return its default value.
   public mutating func clearCephObserver() {_uniqueStorage()._cephObserver = nil}
 
+  /// The traces of the requests behind what this agent has still to converge
+  /// (STR-463), so that its work shows up in the trace of the request that asked
+  /// for it. Never load-bearing: without a matching entry, the work only starts
+  /// a trace of its own.
+  ///
+  /// Absence means the control plane records no traces, or none of the workloads
+  /// is waiting for this agent.
+  /// Optional:
+  public var requestTraces: Strato_Agent_V1_DesiredStateMessageRequestTracesSection {
+    get {_storage._requestTraces ?? Strato_Agent_V1_DesiredStateMessageRequestTracesSection()}
+    set {_uniqueStorage()._requestTraces = newValue}
+  }
+  /// Returns true if `requestTraces` has been explicitly set.
+  public var hasRequestTraces: Bool {_storage._requestTraces != nil}
+  /// Clears the value of `requestTraces`. Subsequent reads from it will return its default value.
+  public mutating func clearRequestTraces() {_uniqueStorage()._requestTraces = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+public nonisolated struct Strato_Agent_V1_DesiredStateMessageRequestTracesSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_WorkloadRequestTrace] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// The trace of the request that gave a workload its current generation.
+public nonisolated struct Strato_Agent_V1_WorkloadRequestTrace: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  public var kind: Strato_Agent_V1_WorkloadKind {
+    get {_kind ?? .unspecified}
+    set {_kind = newValue}
+  }
+  /// Returns true if `kind` has been explicitly set.
+  public var hasKind: Bool {self._kind != nil}
+  /// Clears the value of `kind`. Subsequent reads from it will return its default value.
+  public mutating func clearKind() {self._kind = nil}
+
+  /// Required:
+  /// Format: uuid.
+  public var workloadID: String {
+    get {_workloadID ?? String()}
+    set {_workloadID = newValue}
+  }
+  /// Returns true if `workloadID` has been explicitly set.
+  public var hasWorkloadID: Bool {self._workloadID != nil}
+  /// Clears the value of `workloadID`. Subsequent reads from it will return its default value.
+  public mutating func clearWorkloadID() {self._workloadID = nil}
+
+  /// The generation that the request asked for. Work on any other generation is
+  /// not part of this trace.
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  /// W3C Trace Context `traceparent` of the request.
+  /// Required:
+  public var traceparent: String {
+    get {_traceparent ?? String()}
+    set {_traceparent = newValue}
+  }
+  /// Returns true if `traceparent` has been explicitly set.
+  public var hasTraceparent: Bool {self._traceparent != nil}
+  /// Clears the value of `traceparent`. Subsequent reads from it will return its default value.
+  public mutating func clearTraceparent() {self._traceparent = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _kind: Strato_Agent_V1_WorkloadKind? = nil
+  fileprivate var _workloadID: String? = nil
+  fileprivate var _generation: Int64? = nil
+  fileprivate var _traceparent: String? = nil
 }
 
 /// What all hosts of a site must agree on. What differs between hosts (network
@@ -24906,7 +24996,7 @@ nonisolated extension Strato_Agent_V1_DesiredSnapshotState: SwiftProtobuf.Messag
 
 nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredStateMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}sync_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}networks\0\u{3}networks_authoritative\0\u{3}desired_agent_update\0\u{3}security_groups\0\u{1}tombstones\0\u{1}volumes\0\u{1}snapshots\0\u{3}ceph_credential_revocations\0\u{3}dns_zones\0\u{3}network_controller_epoch\0\u{1}migrations\0\u{3}site_uplink\0\u{3}ceph_cluster\0\u{3}ceph_observer\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}sync_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}networks\0\u{3}networks_authoritative\0\u{3}desired_agent_update\0\u{3}security_groups\0\u{1}tombstones\0\u{1}volumes\0\u{1}snapshots\0\u{3}ceph_credential_revocations\0\u{3}dns_zones\0\u{3}network_controller_epoch\0\u{1}migrations\0\u{3}site_uplink\0\u{3}ceph_cluster\0\u{3}ceph_observer\0\u{3}request_traces\0")
 
   fileprivate class _StorageClass {
     var _requestID: String? = nil
@@ -24928,6 +25018,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
     var _siteUplink: Strato_Agent_V1_DesiredSiteUplink? = nil
     var _cephCluster: Strato_Agent_V1_DesiredCephCluster? = nil
     var _cephObserver: Strato_Agent_V1_DesiredCephObserver? = nil
+    var _requestTraces: Strato_Agent_V1_DesiredStateMessageRequestTracesSection? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -24957,6 +25048,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
       _siteUplink = source._siteUplink
       _cephCluster = source._cephCluster
       _cephObserver = source._cephObserver
+      _requestTraces = source._requestTraces
     }
   }
 
@@ -24994,6 +25086,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
         case 17: try { try decoder.decodeSingularMessageField(value: &_storage._siteUplink) }()
         case 18: try { try decoder.decodeSingularMessageField(value: &_storage._cephCluster) }()
         case 19: try { try decoder.decodeSingularMessageField(value: &_storage._cephObserver) }()
+        case 20: try { try decoder.decodeSingularMessageField(value: &_storage._requestTraces) }()
         default: break
         }
       }
@@ -25063,6 +25156,9 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
       try { if let v = _storage._cephObserver {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 19)
       } }()
+      try { if let v = _storage._requestTraces {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 20)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -25091,10 +25187,90 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
         if _storage._siteUplink != rhs_storage._siteUplink {return false}
         if _storage._cephCluster != rhs_storage._cephCluster {return false}
         if _storage._cephObserver != rhs_storage._cephObserver {return false}
+        if _storage._requestTraces != rhs_storage._requestTraces {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredStateMessageRequestTracesSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredStateMessageRequestTracesSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredStateMessageRequestTracesSection, rhs: Strato_Agent_V1_DesiredStateMessageRequestTracesSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_WorkloadRequestTrace: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".WorkloadRequestTrace"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{3}workload_id\0\u{1}generation\0\u{1}traceparent\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularEnumField(value: &self._kind) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._workloadID) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self._traceparent) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._kind {
+      try visitor.visitSingularEnumField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._workloadID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._traceparent {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 4)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_WorkloadRequestTrace, rhs: Strato_Agent_V1_WorkloadRequestTrace) -> Bool {
+    if lhs._kind != rhs._kind {return false}
+    if lhs._workloadID != rhs._workloadID {return false}
+    if lhs._generation != rhs._generation {return false}
+    if lhs._traceparent != rhs._traceparent {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -391,7 +391,7 @@ actor SSFService {
                     } catch {
                         break  // cancelled
                     }
-                    await self.sweepPollStreams()
+                    await withBackgroundSpan("ssf poll") { await self.sweepPollStreams() }
                 }
             }
         }

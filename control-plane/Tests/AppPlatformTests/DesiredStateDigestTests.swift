@@ -96,6 +96,21 @@ struct DesiredStateDigestTests {
         #expect(try DesiredStateDigest.digest(of: before) == DesiredStateDigest.digest(of: after))
     }
 
+    /// It goes away once the agent has converged. A new ETag then would wake
+    /// every agent after each change for a payload with no news.
+    @Test("The trace of a pending request does not change the digest")
+    func requestTracesExcluded() throws {
+        let untraced = message(vms: [vm()])
+        var traced = untraced
+        traced.requestTraces.values = [
+            WorkloadRequestTrace(
+                kind: .vm, workloadId: Self.vmID, generation: 1,
+                traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+        ]
+
+        #expect(try DesiredStateDigest.digest(of: untraced) == DesiredStateDigest.digest(of: traced))
+    }
+
     // MARK: Sensitivity
 
     @Test("A generation bump changes the digest")

@@ -1599,8 +1599,14 @@ write_agent_telemetry() {
   # An earlier run's answer may no longer hold.
   rm -f "$dropin"
   [ "$INSTALL_TELEMETRY" -eq 1 ] || return 0
-  if grep -q '^[[:space:]]*\[telemetry\]' "$agent_config" 2>/dev/null; then
-    log "$agent_config has a [telemetry] section; leaving the agent's metrics to it"
+  # A section that sets only something else, such as traces_endpoint, names no
+  # place for the metrics.
+  if awk '
+    /^[[:space:]]*\[/ { telemetry = /^[[:space:]]*\[telemetry\]/ }
+    telemetry && /^[[:space:]]*(otlp_endpoint|metrics)[[:space:]]*=/ { found = 1 }
+    END { exit !found }
+  ' "$agent_config" 2>/dev/null; then
+    log "$agent_config says where the agent's metrics go; leaving them to it"
     return 0
   fi
   if ! grep -q '^[[:space:]]*otelcol\.receiver\.otlp' "$alloy_config" 2>/dev/null; then
@@ -1611,7 +1617,8 @@ write_agent_telemetry() {
   cat > "$dropin" << EOF
 # Written by install.sh: sends the agent's own metrics to Alloy on this host.
 # A setting here wins over [telemetry] in the agent's config. To use that
-# section instead, add it and re-run the installer, or remove this file.
+# section's otlp_endpoint instead, set it and re-run the installer, or remove
+# this file.
 [Service]
 Environment=TELEMETRY_OTLP_ENDPOINT=http://${AGENT_OTLP_ADDRESS}
 EOF

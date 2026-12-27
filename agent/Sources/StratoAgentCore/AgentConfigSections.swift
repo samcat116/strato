@@ -72,33 +72,40 @@ public struct SimulationConfig: Sendable, Equatable {
     }
 }
 
-/// The `[telemetry]` section: where the agent sends the measurements it takes
-/// of its own work (STR-462).
+/// The `[telemetry]` section: where the agent sends the measurements (STR-462)
+/// and traces (STR-463) of its own work.
 public struct AgentTelemetryConfig: Sendable, Equatable {
-    /// Base URL of an OTLP/HTTP receiver, normally Grafana Alloy on this host.
-    /// The signal's path, such as `/v1/metrics`, is added to it.
-    public let otlpEndpoint: String
-    /// False keeps the endpoint configured but sends no metrics.
-    public let metricsEnabled: Bool
+    /// The full URL that receives metrics, nil to send none.
+    public let metricsURL: String?
+    /// The full URL that receives traces, nil to record none.
+    public let tracesURL: String?
 
-    /// - Throws: `AgentConfigError.invalidConfiguration` unless the endpoint is
+    /// - Parameters:
+    ///   - otlpEndpoint: Base URL of the OTLP/HTTP receiver for metrics,
+    ///     normally Grafana Alloy on this host.
+    ///   - metricsEnabled: False sends no metrics to `otlpEndpoint`.
+    ///   - tracesEndpoint: Base URL of the OTLP/HTTP receiver for traces. A
+    ///     setting of its own because the Alloy that the installer sets up
+    ///     refuses traces: Strato stores none.
+    /// - Throws: `AgentConfigError.invalidConfiguration` unless each endpoint is
     ///   an http or https URL. A typo would otherwise show up only as missing
     ///   series, which is what a healthy idle host looks like too.
-    public init(otlpEndpoint: String, metricsEnabled: Bool = true) throws {
-        guard let url = URL(string: otlpEndpoint), ["http", "https"].contains(url.scheme),
+    public init(otlpEndpoint: String?, metricsEnabled: Bool = true, tracesEndpoint: String? = nil) throws {
+        let metricsURL = try otlpEndpoint.map { try Self.url($0, setting: "otlp_endpoint", signal: "metrics") }
+        self.metricsURL = metricsEnabled ? metricsURL : nil
+        self.tracesURL = try tracesEndpoint.map { try Self.url($0, setting: "traces_endpoint", signal: "traces") }
+    }
+
+    /// Adds the signal's path, because the OTLP exporter uses an endpoint that is
+    /// set in code exactly as it is given.
+    private static func url(_ endpoint: String, setting: String, signal: String) throws -> String {
+        guard let url = URL(string: endpoint), ["http", "https"].contains(url.scheme),
             url.host?.isEmpty == false, url.query == nil, url.fragment == nil
         else {
             throw AgentConfigError.invalidConfiguration(
-                "[telemetry] otlp_endpoint must be a URL such as http://127.0.0.1:4318, got '\(otlpEndpoint)'")
+                "[telemetry] \(setting) must be a URL such as http://127.0.0.1:4318, got '\(endpoint)'")
         }
-        self.otlpEndpoint = otlpEndpoint
-        self.metricsEnabled = metricsEnabled
-    }
-
-    /// The full URL for one signal, because the OTLP exporter uses an endpoint
-    /// that is set in code exactly as it is given.
-    public func endpoint(forSignal signal: String) -> String {
-        var base = otlpEndpoint[...]
+        var base = endpoint[...]
         while base.hasSuffix("/") { base = base.dropLast() }
         return "\(base)/v1/\(signal)"
     }

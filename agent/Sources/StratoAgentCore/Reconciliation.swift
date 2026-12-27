@@ -1,6 +1,7 @@
 import Foundation
 import Logging
 import StratoShared
+import Tracing
 
 // Reconciliation phase 2 (issue #260): the agent-side reconcile loop.
 //
@@ -143,6 +144,8 @@ public actor Reconciler {
     /// (STR-385). Nil until the first sync, and after one that arrived while
     /// the host could not enumerate its own workloads.
     private var latestSync: DesiredStateMessage?
+    /// The traces that came with `latestSync`.
+    private var requestTraces: RequestTraces?
     /// Workloads whose last pass stopped at `waitingOnDependency`. Tombstones
     /// are left out: every teardown is admitted through the blast-radius
     /// guard, which judges a whole sync.
@@ -369,6 +372,7 @@ public actor Reconciler {
         }
 
         latestSync = message
+        requestTraces = RequestTraces(message)
         await actuator.prepareManagedVolumeInventory(
             from: message.vms.values, desiredVolumes: message.volumes.values)
 
@@ -619,9 +623,11 @@ public actor Reconciler {
             inFlight[ref] = item.generation
             currentPhase[ref] = Self.queuedPhase
             let queuedAt = ContinuousClock.now
+            let trace = requestTraces?.context(for: item) ?? .topLevel
             await queue.enqueue(keys: item.laneKeys) { [weak self] in
-                AgentTelemetry.recordReconcileQueueWait(kind: item.kind, elapsed: .now - queuedAt)
-                await self?.execute(item)
+                let queued = ContinuousClock.now - queuedAt
+                AgentTelemetry.recordReconcileQueueWait(kind: item.kind, elapsed: queued)
+                await self?.execute(item, trace: trace, queued: queued)
             }
         }
         publishItemCounts()
@@ -923,10 +929,21 @@ public actor Reconciler {
         }
     }
 
-    /// Runs one pass over `item` and measures it (STR-462).
-    private func execute(_ item: ReconcileWorkItem) async {
+    /// Runs one pass over `item`, measures it (STR-462) and traces it (STR-463).
+    private func execute(_ item: ReconcileWorkItem, trace: ServiceContext, queued: Duration) async {
         let started = ContinuousClock.now
-        let outcome = await converge(item)
+        let outcome = await withSpan(
+            "reconcile \(item.kind.protocolValue)", context: trace, ofKind: .consumer
+        ) { span in
+            span.attributes["strato.workload.kind"] = item.kind.protocolValue
+            span.attributes["strato.workload.id"] = item.id
+            span.attributes["strato.workload.generation"] = item.generation
+            span.attributes["strato.reconcile.queued_seconds"] = queued / .seconds(1)
+            let outcome = await converge(item)
+            span.attributes["strato.outcome"] = outcome.rawValue
+            if outcome.isFailure { span.setStatus(.init(code: .error)) }
+            return outcome
+        }
         AgentTelemetry.recordReconcile(kind: item.kind, outcome: outcome, elapsed: .now - started)
         publishItemCounts()
     }
@@ -1274,7 +1291,9 @@ public actor Reconciler {
         defer { watchdog.cancel() }
         let started = ContinuousClock.now
         do {
-            let value = try await operation()
+            let value = try await withSpan("\(item.kind.protocolValue) \(step.metricLabel)") { _ in
+                try await operation()
+            }
             AgentTelemetry.recordReconcileStep(
                 kind: item.kind, step: step, outcome: .ok, elapsed: .now - started)
             return value

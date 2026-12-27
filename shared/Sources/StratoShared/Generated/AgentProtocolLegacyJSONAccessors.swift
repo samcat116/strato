@@ -1930,6 +1930,16 @@ extension Strato_Agent_V1_DesiredStateMessage {
             }
         }
     }
+    var _jsonRequestTraces: [Strato_Agent_V1_WorkloadRequestTrace]? {
+        get { hasRequestTraces ? (requestTraces.values) : nil }
+        set {
+            if let value = newValue {
+                self.requestTraces = Strato_Agent_V1_DesiredStateMessageRequestTracesSection.with { $0.values = value }
+            } else {
+                clearRequestTraces()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {

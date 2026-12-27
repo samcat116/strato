@@ -203,6 +203,10 @@ opentelemetry:
 Anything that speaks OTLP works — Tempo, Jaeger (`:4317` with its OTLP receiver
 enabled), or an upstream collector that fans out further.
 
+Agents send their spans to a receiver that you name on each host, see
+[Agent traces](agents.md#agent-traces). Point both at the same backend, or each
+trace ends where the host's work begins.
+
 | Value | Default | Notes |
 |-------|---------|-------|
 | `traces.exporter.otlp.endpoint` | `""` | `host:port`. Empty leaves the pipeline on `debug` |
@@ -679,6 +683,15 @@ Note that enabling the pillar only gets spans as far as the collector — see
   `scheduler.outcome`.
 - **Desired-state polls** — `GET /agent/desired-state` is covered by the normal
   per-request server span, including its database assembly work.
+- **`converge <kind> <mutation>`**, such as `converge vm boot` — from an accepted
+  request to its verdict, in the trace of that request, with `strato.workload.id`
+  and `strato.outcome`. The same wait that `strato_mutation_duration_seconds`
+  times. It ends long after the request's server span, which covers only the time
+  until the `202`.
+- **The agent's work** on a request — see [Into the agent](#into-the-agent).
+- **Background work** — one root span per round of the agent maintenance loop,
+  webhook and SSF delivery, audit, IAM and session upkeep, and per message that an
+  agent sends (`agent heartbeat`, `agent observed state`, …).
 - **`fluent.query`** — one client span per database query, with
   `fluent.query.operation` (`read`/`update`/…), `fluent.query.collection` (the
   table), `fluent.query.namespace`, and a combined `fluent.query.summary`. No
@@ -699,6 +712,31 @@ Spans go through the swift-distributed-tracing facade, which installs a no-op
 tracer unless OpenTelemetry bootstraps a real one — so the `withSpan` call sites
 cost nothing when tracing is disabled, and are safe under `.testing` (where OTel
 is never bootstrapped).
+
+### Into the agent
+
+A `202` answers before any host has done anything. The agent's part joins the
+same trace, however much later and through whichever replica it happens:
+
+1. The control plane stores the request's W3C `traceparent` beside the change, in
+   its `resource_events` row.
+2. The desired state for an agent lists the `traceparent` of each workload whose
+   newest request it has not converged yet (`request_traces`). The entry goes away
+   once it has. It does not count for the ETag.
+3. The agent opens `reconcile <kind>` below that request, with a child span for
+   each step (`vm create`), and below those one for each libvirt, Firecracker, OVN
+   and Open vSwitch call and each image fetch.
+
+The trace is stored with the change rather than carried by the Valkey doorbell,
+because a doorbell can be lost, wake another replica, or not be needed at all.
+Retries of the same request join its trace too. Work that no pending request asked
+for, such as correcting drift, is a trace of its own, and so is work for a control
+plane that has tracing off.
+
+An agent records traces only when its own configuration names a receiver, with
+[`traces_endpoint`](agents.md#agent-traces). With it, the lines the agent logs
+while it works on a request carry `trace_id` and `span_id`, like
+[those of the control plane](#correlating-traces-with-logs).
 
 ### Bootstrap ordering (why client spans can silently vanish)
 
@@ -758,9 +796,15 @@ issued **inside** a `GET /api/vms` landing in its own trace. Nothing about
 valkey-swift's connection pool was involved: it resolves the parent from
 `ServiceContext.current` like everything else, and there was no parent to find.
 
-Spans genuinely started outside a request still appear as roots, and should:
-the agent heartbeat monitor, the audit-retention sweep, webhook delivery, and
-SSF poll delivery are all timer-driven, with no enclosing span to attach to.
+Fluent's `transaction` breaks it the same way: it runs its closure in a task
+started from the event loop. The control plane declares a `transaction` of its own
+on `Database`, in `Telemetry/TraceContext.swift`, that carries the context over.
+It hides FluentKit's inside the `App` module, so call sites need nothing special.
+
+Timer-driven work and messages from an agent have no request to attach to. They
+run in `withBackgroundSpan`, which starts a trace per round. Use it for a new
+background loop. Without it, each of the loop's database queries and Valkey
+commands is a trace by itself.
 
 ### Correlating traces with logs
 
@@ -784,10 +828,11 @@ before OTel bootstraps and every deployment running with tracing off.
 
 ### Not yet traced
 
-The agent does not continue a desired-state poll's HTTP trace through local
-reconciliation. Doorbells forwarded over Valkey pub/sub likewise do not
-propagate trace context, so the replica that wakes and answers a poll has no
-trace link back to the mutation that rang it.
+A desired-state poll and the doorbell that woke it are not linked to the request
+that caused them. One poll can deliver many changes, so it is a trace of its own.
+The [agent's work](#into-the-agent) is linked to the request directly.
+
+The guest sides (the sandbox guest and the VM identity daemon) make no spans.
 
 ## Alert runbook
 

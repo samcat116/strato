@@ -99,7 +99,7 @@ final class WebhookDeliveryService: Sendable {
                 let interval = self.sweepIntervalSeconds
                 while !Task.isCancelled {
                     if self.sweepEnabled {
-                        let disposition = await self.sweepOnce()
+                        let disposition = await withBackgroundSpan("webhook delivery") { await self.sweepOnce() }
                         if disposition == .budgetExhausted {
                             await Task.yield()
                             continue
@@ -108,7 +108,7 @@ final class WebhookDeliveryService: Sendable {
                         // Delivery can be disabled deliberately during an incident.
                         // Keep reporting the durable backlog so that state is visible
                         // instead of turning off the operator's only queue signal too.
-                        await self.recordQueueTelemetry(on: db)
+                        await withBackgroundSpan("webhook queue") { await self.recordQueueTelemetry(on: db) }
                     }
                     do {
                         try await Task.sleep(for: .seconds(interval))

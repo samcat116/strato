@@ -400,7 +400,7 @@ public actor SPIREService {
             while !Task.isCancelled {
                 do {
                     try await Task.sleep(for: .seconds(config.bundleRefreshInterval))
-                    try await refreshTrustBundle()
+                    try await withBackgroundSpan("trust bundle refresh") { try await refreshTrustBundle() }
                 } catch {
                     if !Task.isCancelled {
                         logger.error("Failed to refresh trust bundle: \(error)")

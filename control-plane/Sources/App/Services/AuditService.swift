@@ -1059,7 +1059,7 @@ final class AuditService: Sendable {
                 "Audit retention enabled; events older than \(days) day(s) will be pruned")
             task = Task { [weak self] in
                 while !Task.isCancelled {
-                    await self?.sweepExpiredEvents()
+                    await withBackgroundSpan("audit retention") { await self?.sweepExpiredEvents() }
                     do {
                         try await Task.sleep(for: .seconds(Self.retentionSweepIntervalSeconds))
                     } catch {

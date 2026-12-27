@@ -339,5 +339,6 @@ extension Application {
         migrations.add(AddSweepPredicateIndexes())
         migrations.add(AddAgentGuestCertificateHealth())
         migrations.add(AddSandboxDisk())
+        migrations.add(AddTraceToResourceEvents())
     }
 }

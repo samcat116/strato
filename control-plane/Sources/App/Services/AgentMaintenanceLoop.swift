@@ -71,7 +71,7 @@ actor AgentMaintenanceLoop {
                     // app.db or app storage, which is a process-killing fatal
                     // error (not a throw) after core teardown.
                     try self.checkTickPreconditions()
-                    try await runTick(number: tick)
+                    try await withBackgroundSpan("maintenance") { try await runTick(number: tick) }
                 } catch {
                     if !Task.isCancelled {
                         app.logger.error("Error in heartbeat monitoring task: \(error)")
