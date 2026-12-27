@@ -1447,6 +1447,84 @@ final class SandboxTests {
         }
     }
 
+    @Test("POST /api/sandboxes with start creates a sandbox that is meant to run")
+    func createAndStart() async throws {
+        try await withSandboxTestApp { app, _, project, _, token in
+            struct Body: Content {
+                let name: String
+                let image: String
+                let projectId: UUID
+                let start: Bool
+            }
+            var accepted: AcceptedSandbox?
+            try await app.test(.POST, "/api/sandboxes") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode(
+                    Body(name: "worker", image: "ghcr.io/acme/worker:v3", projectId: project.id!, start: true))
+            } afterResponse: { res in
+                #expect(res.status == .accepted)
+                accepted = try res.content.decode(AcceptedSandbox.self)
+            }
+
+            let body = try #require(accepted)
+            // One generation covers both, so the client waits only once.
+            #expect(body.targetGeneration == 1)
+            let sandbox = try #require(await Sandbox.find(body.resource.id!, on: app.db))
+            #expect(sandbox.desiredStatus == .running)
+            #expect(sandbox.generation == 1)
+        }
+    }
+
+    @Test("Starting a sandbox while creating it needs the start permission")
+    func createAndStartNeedsStartPermission() async throws {
+        try await withSandboxTestApp { app, owner, project, _, ownerToken in
+            let builder = TestDataBuilder(db: app.db)
+            let organizationID = try #require(owner.currentOrganizationId)
+            let organization = try #require(await Organization.find(organizationID, on: app.db))
+            let creator = try await builder.createUser(username: "creator", email: "creator@example.com")
+            try await builder.addUserToOrganization(user: creator, organization: organization)
+            creator.currentOrganizationId = organizationID
+            try await creator.save(on: app.db)
+            // Through the API, which also compiles the role into the policy set.
+            var createdRole: RoleController.RoleDTO?
+            try await app.test(.POST, "/api/iam/roles") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: ownerToken)
+                try req.content.encode(
+                    RoleController.CreateRoleRequest(
+                        name: "sandbox-creator", description: nil, ownerType: .project, ownerId: project.id!,
+                        actions: ["project:read", "sandbox:create"], cedarText: nil, id: nil))
+            } afterResponse: { res in
+                #expect(res.status == .created)
+                createdRole = try res.content.decode(RoleController.RoleDTO.self)
+            }
+            let roleID = try #require(createdRole).id
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: creator.requireID(), roleID: roleID,
+                nodeType: .project, nodeID: project.requireID(), createdBy: nil, on: app.db)
+            let token = try await creator.generateAPIKey(on: app.db)
+
+            struct Body: Content {
+                let name: String
+                let image: String
+                let projectId: UUID
+                let start: Bool
+            }
+            for (start, expected) in [(true, HTTPStatus.forbidden), (false, .accepted)] {
+                try await app.test(.POST, "/api/sandboxes") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(
+                        Body(
+                            name: "worker-\(start)", image: "ghcr.io/acme/worker:v3", projectId: project.id!,
+                            start: start))
+                } afterResponse: { res in
+                    #expect(res.status == expected)
+                }
+            }
+            let created = try await Sandbox.query(on: app.db).filter(\.$name ~~ ["worker-true", "worker-false"]).all()
+            #expect(created.map(\.name) == ["worker-false"])
+        }
+    }
+
     @Test("POST /api/sandboxes/:id/start is denied (403) when no binding grants start")
     func startDeniedWhenNoPermission() async throws {
         try await withSandboxTestApp { app, _, _, sandbox, _ in

@@ -1000,6 +1000,15 @@ root and read-only. Each jail gets a hard link. The rules:
 A sandbox that is suspended and started again loads its own checkpoint, so it no
 longer shares.
 
+### Create and start in one request
+
+`POST /api/sandboxes` with `start: true` writes the new sandbox as desired
+running, so its agent creates and boots it in one pass. A separate `start` has
+to wait until the create converged, and then for another desired-state sync with
+its own network pass. It needs `sandbox:start` on the project besides
+`sandbox:create`. Without `start` the sandbox is created stopped. The CLI's flag
+is `strato sandbox create --start`.
+
 ### Fork into a new sandbox
 
 `POST /api/sandboxes` accepts `restoreFrom: <snapshot UUID>` instead of an

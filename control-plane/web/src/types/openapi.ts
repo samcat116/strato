@@ -7274,6 +7274,8 @@ export interface components {
             networkName?: string;
             /** @description Security groups for the sandbox's NIC. Omitting them attaches the project's default group — never "no groups" — except on a fork in the source's project, which keeps the source's groups. Supplying them without a network is a 400, since there would be no NIC to attach them to. See `securityGroupsEnforced` on the sandbox for whether they filter anything yet. */
             securityGroupIds?: string[];
+            /** @description Start the sandbox as part of creating it, which is faster than a separate `start` request. Needs `sandbox:start` on the project. Omitted means the sandbox is created stopped, except for a fork, which always starts; `false` is refused there. */
+            start?: boolean;
         };
         /**
          * @description Browser-facing output framing. Raw sends agent output bytes unchanged. Multiplexed prefixes each binary frame with 0x01 for stdout or 0x02 for stderr. Omission selects raw for compatibility with browser terminals.
