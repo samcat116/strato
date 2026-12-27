@@ -1205,8 +1205,21 @@ struct AgentConfigTests {
                 """)
 
         let telemetry = try #require(config.telemetry)
-        #expect(telemetry.metricsEnabled)
-        #expect(telemetry.endpoint(forSignal: "metrics") == "http://127.0.0.1:4318/v1/metrics")
+        #expect(telemetry.metricsURL == "http://127.0.0.1:4318/v1/metrics")
+        #expect(telemetry.tracesURL == nil)
+    }
+
+    @Test("Traces go to a receiver of their own, with or without metrics")
+    func traceEndpoint() async throws {
+        let config = try await loadConfig(
+            toml: """
+                control_plane_url = "ws://toml:8080/agent/ws"
+
+                [telemetry]
+                traces_endpoint = "https://collector.example.com:4318"
+                """)
+        #expect(config.telemetry?.tracesURL == "https://collector.example.com:4318/v1/traces")
+        #expect(config.telemetry?.metricsURL == nil)
     }
 
     @Test("The installer's environment variable turns the export on without a config section")
@@ -1217,7 +1230,7 @@ struct AgentConfigTests {
                 "CONTROL_PLANE_URL": "ws://environment:8080/agent/ws",
                 "TELEMETRY_OTLP_ENDPOINT": "http://127.0.0.1:4318",
             ])
-        #expect(config.telemetry?.otlpEndpoint == "http://127.0.0.1:4318")
+        #expect(config.telemetry?.metricsURL == "http://127.0.0.1:4318/v1/metrics")
     }
 
     @Test("An agent without a collector, or with its metrics off, exports nothing")
@@ -1233,14 +1246,14 @@ struct AgentConfigTests {
                 otlp_endpoint = "http://127.0.0.1:4318"
                 metrics = false
                 """)
-        #expect(off.telemetry?.metricsEnabled == false)
+        #expect(off.telemetry?.metricsURL == nil)
     }
 
     @Test(
         "A [telemetry] section that could never export is refused",
         arguments: [
             "otlp_endpoint = \"127.0.0.1:4318\"", "otlp_endpoint = \"grpc://127.0.0.1:4317\"",
-            "otlp_endpoint = \"http://\"", "metrics = true",
+            "otlp_endpoint = \"http://\"", "metrics = true", "traces_endpoint = \"127.0.0.1:4318\"",
         ])
     func invalidTelemetry(setting: String) async throws {
         await #expect(throws: AgentConfigError.self) {

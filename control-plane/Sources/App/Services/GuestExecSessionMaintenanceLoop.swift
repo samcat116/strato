@@ -30,7 +30,7 @@ actor GuestExecSessionMaintenanceLoop {
             while !Task.isCancelled, !isShutDown, !app.didShutdown {
                 do { try await clock.sleep(until: deadline) } catch { return }
                 guard !Task.isCancelled, !isShutDown, !app.didShutdown else { return }
-                await maintain()
+                await withBackgroundSpan("guest exec maintenance") { await maintain() }
                 deadline = max(deadline.advanced(by: interval), clock.now)
             }
         }

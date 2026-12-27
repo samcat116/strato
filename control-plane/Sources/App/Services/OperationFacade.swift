@@ -26,6 +26,18 @@ enum OperationResourceKind: String, Codable, CaseIterable, Sendable, Hashable {
     case vmCheckpoint = "vm_checkpoint"
     case sandboxSnapshot = "sandbox_snapshot"
 
+    /// The table that holds this kind.
+    var schema: String {
+        switch self {
+        case .virtualMachine: VM.schema
+        case .sandbox: Sandbox.schema
+        case .volume: Volume.schema
+        case .volumeSnapshot: VolumeSnapshot.schema
+        case .vmCheckpoint: VMSnapshot.schema
+        case .sandboxSnapshot: SandboxSnapshot.schema
+        }
+    }
+
     /// Short noun for client-facing messages ("This VM no longer exists").
     var displayName: String {
         switch self {

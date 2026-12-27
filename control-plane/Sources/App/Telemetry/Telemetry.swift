@@ -1,6 +1,7 @@
 import Foundation
 import Metrics
 import StratoShared
+import Tracing
 
 /// Central definitions for the operational metrics surfaced for production
 /// observability and alerting. Routing all emission through these helpers keeps
@@ -589,6 +590,17 @@ enum Telemetry {
                 // The request may have been stamped by a replica whose clock runs
                 // slightly ahead of this one.
                 elapsed: .seconds(max(0, instant.timeIntervalSince(requestedAt))), factory: nil)
+            // The same wait as a span of the request's trace. It ends well after the
+            // request's own span, which covers only the time until the 202.
+            guard let context = TraceContext.context(of: request.traceparent) else { return }
+            let span = startSpan(
+                "converge \(kind) \(request.mutation.rawValue)", context: context, ofKind: .internal,
+                at: DefaultTracerClock.Timestamp(requestedAt))
+            span.attributes["strato.workload.kind"] = kind
+            span.attributes["strato.workload.id"] = request.resourceID.uuidString
+            span.attributes["strato.outcome"] = succeeded ? "succeeded" : "failed"
+            if !succeeded { span.setStatus(.init(code: .error)) }
+            span.end(at: DefaultTracerClock.Timestamp(max(instant, requestedAt)))
         }
     }
 

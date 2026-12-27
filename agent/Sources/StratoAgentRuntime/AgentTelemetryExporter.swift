@@ -5,53 +5,74 @@ import ServiceLifecycle
 import StratoAgentCore
 import StratoShared
 import SwiftFirecracker
+import Tracing
 
-/// Sends what ``AgentTelemetry`` records to the collector named in `[telemetry]`
-/// (STR-462).
+/// Sends what ``AgentTelemetry`` records to the collectors named in
+/// `[telemetry]`: metrics (STR-462) and traces (STR-463).
 ///
 /// Measuring is never a reason for the agent not to run: a backend that cannot
 /// be built, a collector that is down and one that never comes up all leave the
 /// agent working, with a line in its log.
-struct AgentMetricsExporter: Sendable {
+struct AgentTelemetryExporter: Sendable {
     /// How long a stopping agent waits for its last measurements to leave.
     static let flushSeconds = 3
 
     private let group: ServiceGroup
     private let running: Task<Void, Never>
 
-    /// Installs the process-wide metrics backend and starts exporting. Call it
-    /// once, before anything records.
+    /// Installs the process-wide backends and starts exporting. Call it once,
+    /// before anything records, and before any HTTP client is built: a client
+    /// keeps the tracer that it finds then.
     ///
-    /// - Returns: Nil when the configuration asks for no metrics, or when no
+    /// - Returns: Nil when the configuration asks for nothing, or when no
     ///   backend could be built.
     static func start(
         _ telemetry: AgentTelemetryConfig?, agentID: String, logger: Logger
-    ) -> AgentMetricsExporter? {
-        guard let telemetry, telemetry.metricsEnabled else { return nil }
-        do {
-            let backend = try OTel.makeMetricsBackend(
-                configuration: configuration(telemetry, agentID: agentID, logger: logger))
-            MetricsSystem.bootstrap(backend.factory)
-            logger.info(
-                "Exporting agent metrics",
-                metadata: ["endpoint": .string(telemetry.endpoint(forSignal: "metrics"))])
-            return AgentMetricsExporter(service: backend.service, logger: logger)
-        } catch {
-            logger.error(
-                "Agent metrics are not exported; the agent continues without them",
-                metadata: ["error": .string("\(error)")])
-            return nil
+    ) -> AgentTelemetryExporter? {
+        guard let telemetry else { return nil }
+        let configuration = configuration(telemetry, agentID: agentID, logger: logger)
+        var services: [any Service] = []
+        func install(_ signal: String, _ url: String?, _ bootstrap: () throws -> any Service) {
+            guard let url else { return }
+            do {
+                services.append(try bootstrap())
+                logger.info("Exporting agent \(signal)", metadata: ["endpoint": .string(url)])
+            } catch {
+                logger.error(
+                    "Agent \(signal) are not exported; the agent continues without them",
+                    metadata: ["error": .string("\(error)")])
+            }
         }
+        install("metrics", telemetry.metricsURL) {
+            let backend = try OTel.makeMetricsBackend(configuration: configuration)
+            MetricsSystem.bootstrap(backend.factory)
+            return backend.service
+        }
+        install("traces", telemetry.tracesURL) {
+            let backend = try OTel.makeTracingBackend(configuration: configuration)
+            InstrumentationSystem.bootstrap(backend.factory)
+            return backend.service
+        }
+        return services.isEmpty ? nil : AgentTelemetryExporter(services: services, logger: logger)
     }
 
-    init(service: any Service, logger: Logger) {
-        let group = ServiceGroup(services: [service], logger: logger)
+    /// Adds `trace_id` and `span_id` to every line logged while a span is open,
+    /// next to what `base` adds.
+    static func loggingMetadata(
+        _ base: Logger.MetadataProvider, telemetry: AgentTelemetryConfig?
+    ) -> Logger.MetadataProvider {
+        guard telemetry?.tracesURL != nil else { return base }
+        return .multiplex([base, OTel.makeLoggingMetadataProvider()]) ?? base
+    }
+
+    init(services: [any Service], logger: Logger) {
+        let group = ServiceGroup(services: services, logger: logger)
         self.group = group
         running = Task {
             do {
                 try await group.run()
             } catch {
-                logger.error("Agent metrics export stopped", metadata: ["error": .string("\(error)")])
+                logger.error("Agent telemetry export stopped", metadata: ["error": .string("\(error)")])
             }
         }
     }
@@ -86,10 +107,11 @@ struct AgentMetricsExporter: Sendable {
         }
         configuration.diagnosticLogger = .custom(logger)
         configuration.logs.enabled = false
-        configuration.traces.enabled = false
         configuration.metrics.durationHistogramBuckets = AgentTelemetry.histogramBuckets
         configuration.metrics.otlpExporter.protocol = .httpProtobuf
-        configuration.metrics.otlpExporter.endpoint = telemetry.endpoint(forSignal: "metrics")
+        configuration.traces.otlpExporter.protocol = .httpProtobuf
+        if let url = telemetry.metricsURL { configuration.metrics.otlpExporter.endpoint = url }
+        if let url = telemetry.tracesURL { configuration.traces.otlpExporter.endpoint = url }
         return configuration
     }
 }

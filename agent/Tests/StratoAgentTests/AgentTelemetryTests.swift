@@ -6,6 +6,7 @@ import StratoAgentTestSupport
 import StratoShared
 import Synchronization
 import Testing
+import Tracing
 
 @testable import StratoAgentCore
 
@@ -40,24 +41,29 @@ struct AgentTelemetryTests {
 
         func perform(_ step: ReconcileStep, item: ReconcileWorkItem) throws {
             if let failure, failure.step == step { throw failure.error }
+            AgentTelemetry.recordBackendCall(
+                .libvirt, operation: "define", outcome: .ok, elapsed: .milliseconds(250))
             vms[item.id] = .managed(step == .boot ? .running : .created)
         }
     }
 
     /// Applies one sync that asks for a running VM and returns what was
     /// measured once the pass has been published.
-    private func measureOnePass(_ host: Host) async throws -> TestMetrics {
+    @discardableResult
+    private func measureOnePass(
+        _ host: Host, vmID: UUID = UUID(), trace: WorkloadRequestTrace? = nil
+    ) async throws -> TestMetrics {
         let metrics = TestMetrics()
         let reconciler = Reconciler(
             actuator: host, queue: SerialTaskQueue(), logger: Logger(label: "test"),
             metadataStore: MetadataStore())
         let vm = DesiredVMState(
-            vmId: UUID(), hypervisorType: .qemu,
+            vmId: vmID, hypervisorType: .qemu,
             spec: VMSpec(cpus: 1, memoryBytes: 1 << 30, boot: .disk(firmware: nil)),
             desiredStatus: .running, generation: 1)
-        await withMetricsFactory(metrics) {
-            await reconciler.apply(DesiredStateMessage(vms: [vm]))
-        }
+        var message = DesiredStateMessage(vms: [vm])
+        if let trace { message.requestTraces.values = [trace] }
+        await withMetricsFactory(metrics) { await reconciler.apply(message) }
         for _ in 0..<1_000 where !metrics.timers.contains(where: { $0.label == AgentTelemetry.reconcileDuration }) {
             try await Task.sleep(for: .milliseconds(5))
         }
@@ -149,6 +155,81 @@ struct AgentTelemetryTests {
         _ = try metrics.expectTimer(
             AgentTelemetry.backendCallDuration,
             [("backend", "network"), ("operation", "attach"), ("outcome", outcome)])
+    }
+
+    // MARK: - Traces (STR-463)
+
+    private func trace(of vmID: UUID, generation: Int64, traceID: String) -> WorkloadRequestTrace {
+        WorkloadRequestTrace(
+            kind: .vm, workloadId: vmID, generation: generation,
+            traceparent: "00-\(traceID)-00f067aa0ba902b7-01")
+    }
+
+    private func makeTraceID() -> String { UUID().uuidString.replacing("-", with: "").lowercased() }
+
+    @Test("What the agent does for a request is in the trace of that request")
+    func workJoinsTheRequest() async throws {
+        let tracer = TestTracer.shared
+        let vmID = UUID()
+        let traceID = makeTraceID()
+        try await measureOnePass(Host(), vmID: vmID, trace: trace(of: vmID, generation: 1, traceID: traceID))
+
+        let spans = tracer.spans(inTrace: traceID)
+        let pass = try #require(spans.first { $0.operationName == "reconcile vm" })
+        #expect(pass.spanContext.parentSpanID == "00f067aa0ba902b7")
+        #expect(pass.attributes["strato.workload.id"]?.toSpanAttribute() == .string(vmID.uuidString))
+        #expect(pass.attributes["strato.outcome"]?.toSpanAttribute() == .string("ok"))
+        for name in ["vm create", "vm boot"] {
+            let step = try #require(spans.first { $0.operationName == name })
+            #expect(step.spanContext.parentSpanID == pass.spanContext.spanID)
+            // The call was timed where it ended, and still has its real length.
+            let call = try #require(spans.first { $0.spanContext.parentSpanID == step.spanContext.spanID })
+            #expect(call.operationName == "libvirt define")
+            #expect(
+                call.endInstant.nanosecondsSinceEpoch - call.startInstant.nanosecondsSinceEpoch == 250_000_000)
+        }
+        #expect(spans.count == 5)
+    }
+
+    @Test("Work that no request is waiting for starts a trace of its own")
+    func otherWorkStaysApart() async throws {
+        let tracer = TestTracer.shared
+        let vmID = UUID()
+        let traceID = makeTraceID()
+        // The request behind an older generation is not what this work is for.
+        try await measureOnePass(Host(), vmID: vmID, trace: trace(of: vmID, generation: 0, traceID: traceID))
+
+        #expect(tracer.spans(inTrace: traceID).isEmpty)
+        let pass = try #require(
+            tracer.spans(named: "reconcile vm").first {
+                $0.attributes["strato.workload.id"]?.toSpanAttribute() == .string(vmID.uuidString)
+            })
+        #expect(pass.spanContext.parentSpanID == nil)
+        #expect(tracer.spans(inTrace: pass.spanContext.traceID).count == 5)
+    }
+
+    @Test("A step that fails is marked as failed in the trace")
+    func failureIsVisible() async throws {
+        struct Broken: Error {}
+        let vmID = UUID()
+        let traceID = makeTraceID()
+        let tracer = TestTracer.shared
+        try await measureOnePass(
+            Host(failing: .boot, with: Broken()), vmID: vmID,
+            trace: trace(of: vmID, generation: 1, traceID: traceID))
+
+        let spans = tracer.spans(inTrace: traceID)
+        #expect(spans.first { $0.operationName == "reconcile vm" }?.status?.code == .error)
+        #expect(spans.first { $0.operationName == "vm boot" }?.errors.count == 1)
+        #expect(spans.first { $0.operationName == "vm create" }?.status == nil)
+    }
+
+    @Test("A backend call outside of any traced work starts no trace")
+    func pollingIsNotTraced() {
+        let tracer = TestTracer.shared
+        let operation = "stats-\(UUID().uuidString)"
+        AgentTelemetry.recordBackendCall(.libvirt, operation: operation, outcome: .ok, elapsed: .zero)
+        #expect(tracer.spans(named: "libvirt \(operation)").isEmpty)
     }
 
     @Test("What libvirt answers is told apart from what libvirt fails at")

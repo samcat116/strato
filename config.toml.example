@@ -527,6 +527,10 @@ workload_api_socket_path = "/var/run/spire/sockets/workload.sock"
 # # Base URL of an OTLP/HTTP receiver; /v1/metrics is added to it.
 # otlp_endpoint = "http://127.0.0.1:4318"
 # metrics = true
+# # Base URL of an OTLP/HTTP receiver for traces of the agent's work on each
+# # request; /v1/traces is added to it. Not the installer's Alloy: it takes only
+# # metrics. Also TELEMETRY_TRACES_ENDPOINT.
+# traces_endpoint = "http://tempo.example.com:4318"
 
 # ---------------------------------------------------------------------------
 # Simulation ("dummy agent") mode — for scale-testing a control plane.

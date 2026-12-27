@@ -79,7 +79,9 @@ final class ResourceEventTests {
                 #expect(res.status == .accepted)
             }
 
-            let recorded = try await self.events(for: vmID, on: app.db)
+            // No agent runs the VM, so the dispatch fails in the background and
+            // may already have appended its `failed` event.
+            let recorded = try await self.events(for: vmID, on: app.db).filter { $0.phase == .requested }
             #expect(recorded.count == 1)
             let event = try #require(recorded.first)
             #expect(event.mutation == .boot)

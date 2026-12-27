@@ -292,8 +292,10 @@ struct AgentWebSocketController: RouteCollection {
                     // Site and organization scope come from the agent's
                     // enrollment row, resolved inside registerAgent: an SVID
                     // authenticates the node's identity but carries neither.
-                    let agentUUID = try await req.agentService.registerAgent(
-                        message, identity: agent.identity, inventorySessionID: inventorySessionID)
+                    let agentUUID = try await withBackgroundSpan("agent register") {
+                        try await req.agentService.registerAgent(
+                            message, identity: agent.identity, inventorySessionID: inventorySessionID)
+                    }
 
                     // Send registration response with the assigned UUID
                     let response = AgentRegisterResponseMessage(
@@ -349,8 +351,10 @@ struct AgentWebSocketController: RouteCollection {
                 // late heartbeat from a superseded session a no-op.
                 req.application.backgroundTasks.spawn {
                     do {
-                        try await req.agentService.updateAgentHeartbeat(
-                            message, fromAgentKey: agentKey, inventorySession: inventorySessionID)
+                        try await withBackgroundSpan("agent heartbeat") {
+                            try await req.agentService.updateAgentHeartbeat(
+                                message, fromAgentKey: agentKey, inventorySession: inventorySessionID)
+                        }
                         self.sendSuccessResponse(
                             ws: ws, requestId: message.requestID, message: "Heartbeat acknowledged",
                             logger: req.logger)
@@ -369,7 +373,9 @@ struct AgentWebSocketController: RouteCollection {
                 // Off the serial frame lane for the same reason as heartbeats.
                 req.application.backgroundTasks.spawn {
                     do {
-                        try await req.agentService.unregisterAgent(message.agentID, fromAgentKey: agentKey)
+                        try await withBackgroundSpan("agent unregister") {
+                            try await req.agentService.unregisterAgent(message.agentID, fromAgentKey: agentKey)
+                        }
                         self.sendSuccessResponse(
                             ws: ws, requestId: message.requestID, message: "Agent unregistered successfully",
                             logger: req.logger)
@@ -482,8 +488,10 @@ struct AgentWebSocketController: RouteCollection {
 
             case .guestExecRecordedState:
                 let message = try envelope.decode(as: GuestExecRecordedStateMessage.self)
-                _ = await req.vmCommandExecutionService.handleRecordedState(
-                    message, fromAgentKey: agentKey)
+                await withBackgroundSpan("agent recorded command") {
+                    _ = await req.vmCommandExecutionService.handleRecordedState(
+                        message, fromAgentKey: agentKey)
+                }
 
             case .guestExecRecordedAck:
                 // Acknowledgements flow control plane -> agent only. Treat an
@@ -661,7 +669,9 @@ struct AgentWebSocketController: RouteCollection {
                     do {
                         try await Task.sleep(for: .seconds(20))
                         guard !Task.isCancelled else { return }
-                        try await WorkloadRegistry.requireAgentRegistration(identity: agent.identity, on: req.db)
+                        try await withBackgroundSpan("agent registration check") {
+                            try await WorkloadRegistry.requireAgentRegistration(identity: agent.identity, on: req.db)
+                        }
                         guard !Task.isCancelled else { return }
                         if let spire = req.application.spireService,
                             let identity = SPIFFEIdentity(uri: agent.identity.key)

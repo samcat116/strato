@@ -4,6 +4,7 @@ import NIOCore
 import NIOPosix
 import NIOSSL
 import StratoShared
+import Tracing
 import StratoAgentCore
 import StratoAgentSPIFFE
 
@@ -134,13 +135,15 @@ extension Agent {
                     for: await networkService?.acceptedUplink(
                         message.optionalSiteUplink, networks: message.networks.values,
                         authoritative: message.networksAuthoritative) ?? message.optionalSiteUplink)
-                do {
-                    // DNS zones (STR-39): nil means this agent is not the
-                    // topology authority — leave every managed `DNS` row
-                    // alone. Only an explicit list is an instruction.
-                    let dnsZones = message.optionalDnsZones?.values
+                // DNS zones (STR-39): nil means this agent is not the
+                // topology authority — leave every managed `DNS` row
+                // alone. Only an explicit list is an instruction.
+                let dnsZones = message.optionalDnsZones?.values
+                // A trace of its own (STR-463): one pass serves every network of
+                // the sync, whichever requests changed them.
+                observedNetworkFabric = await withSpan("reconcile networks", context: .topLevel) { span in
                     let started = ContinuousClock.now
-                    observedNetworkFabric =
+                    let fabric =
                         await networkService?.reconcileNetworks(
                             message.networks.values, authoritative: message.networksAuthoritative,
                             networkControllerEpoch: message.optionalNetworkControllerEpoch,
@@ -151,10 +154,12 @@ extension Agent {
                             dnsZones: dnsZones, siteUplink: message.optionalSiteUplink) ?? .noOpinion
                     if networkService != nil {
                         AgentTelemetry.recordBackendCall(
-                            .network, operation: "reconcile",
-                            outcome: observedNetworkFabric.hasFailure ? .error : .ok,
+                            .network, operation: "reconcile", outcome: fabric.hasFailure ? .error : .ok,
                             elapsed: .now - started)
                     }
+                    span.attributes["strato.networks"] = message.networks.values.count
+                    if fabric.hasFailure { span.setStatus(.init(code: .error)) }
+                    return fabric
                 }
                 // One belt survives the version gates' retirement inside
                 // `apply`: a nil `volumes` field skips the volume half

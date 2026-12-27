@@ -84,6 +84,7 @@ extension AgentConfig {
         ["simulation", "sandbox_exit_after_seconds"],
         ["telemetry", "otlp_endpoint"],
         ["telemetry", "metrics"],
+        ["telemetry", "traces_endpoint"],
         ["reconcile_teardown_minimum"],
         ["reconcile_teardown_percent"],
         ["allow_bulk_teardown"],
@@ -490,7 +491,7 @@ extension AgentConfig {
             simulationConfig = nil
         }
 
-        // Parse where the agent sends its own metrics (STR-462).
+        // Parse where the agent sends its own metrics (STR-462) and traces (STR-463).
         let telemetryValues = values.scoped(to: "telemetry")
         let telemetryEndpoint = try await telemetryValues.string("otlp_endpoint")
         let telemetryMetrics = try await telemetryValues.bool("metrics")
@@ -498,9 +499,13 @@ extension AgentConfig {
             throw AgentConfigError.invalidConfiguration(
                 "[telemetry] otlp_endpoint is required when metrics = true")
         }
-        let telemetry = try telemetryEndpoint.map {
-            try AgentTelemetryConfig(otlpEndpoint: $0, metricsEnabled: telemetryMetrics ?? true)
-        }
+        let telemetryTraces = try await telemetryValues.string("traces_endpoint")
+        let telemetry: AgentTelemetryConfig? =
+            telemetryEndpoint == nil && telemetryTraces == nil
+            ? nil
+            : try AgentTelemetryConfig(
+                otlpEndpoint: telemetryEndpoint, metricsEnabled: telemetryMetrics ?? true,
+                tracesEndpoint: telemetryTraces)
 
         // Validate platform-specific settings
         #if os(macOS)

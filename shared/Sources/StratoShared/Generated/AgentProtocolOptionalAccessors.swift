@@ -1940,6 +1940,44 @@ extension Strato_Agent_V1_DesiredStateMessage {
             if let newValue { cephObserver = newValue } else { clearCephObserver() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRequestTraces: Strato_Agent_V1_DesiredStateMessageRequestTracesSection? {
+        get { hasRequestTraces ? requestTraces : nil }
+        set {
+            if let newValue { requestTraces = newValue } else { clearRequestTraces() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_WorkloadRequestTrace {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalKind: Strato_Agent_V1_WorkloadKind? {
+        get { hasKind ? kind : nil }
+        set {
+            if let newValue { kind = newValue } else { clearKind() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalWorkloadID: String? {
+        get { hasWorkloadID ? workloadID : nil }
+        set {
+            if let newValue { workloadID = newValue } else { clearWorkloadID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGeneration: Int64? {
+        get { hasGeneration ? generation : nil }
+        set {
+            if let newValue { generation = newValue } else { clearGeneration() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalTraceparent: String? {
+        get { hasTraceparent ? traceparent : nil }
+        set {
+            if let newValue { traceparent = newValue } else { clearTraceparent() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredSiteUplink {

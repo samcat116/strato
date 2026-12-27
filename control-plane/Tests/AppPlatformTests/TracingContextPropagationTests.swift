@@ -103,8 +103,8 @@ struct TracingContextPropagationTests {
     /// the router, the context `TracingMiddleware` opened must still be bound,
     /// or every `fluent.query` / `iam.authorize` / Valkey span below it starts
     /// its own trace. Tests never bootstrap OpenTelemetry, so the context here
-    /// is the no-op tracer's — empty, but bound, which is exactly the
-    /// distinction that matters.
+    /// is the no-op tracer's (or `TestTracer`'s, once a test installed that).
+    /// Either way it is bound, which is exactly the distinction that matters.
     @Test("the configured stack keeps the request context bound to the router")
     func configuredStackKeepsContextBound() async throws {
         let app = try await Application.makeForTesting()

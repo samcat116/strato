@@ -91,7 +91,9 @@ struct CurrentSchemaBaselineTests {
             // and snapshot exports, the STR-413 CPU type, the STR-157 managed Ceph
             // clusters, the STR-158 members of theirs, the STR-159 operations, the
             // sweep predicate indexes, the certificate health of hosts, the size of a
-            // sandbox's disk and the STR-460 failure reasons.
+            // sandbox's disk, the STR-460 failure reasons and the STR-463 traces.
+            let requestTraces = AddTraceToResourceEvents()
+            try await requestTraces.revert(on: app.db)
             let failureReason = AddResourceEventFailureReason()
             try await failureReason.revert(on: app.db)
             let sandboxDisk = AddSandboxDisk()
@@ -186,6 +188,7 @@ struct CurrentSchemaBaselineTests {
             try await certificateHealth.prepare(on: app.db)
             try await sandboxDisk.prepare(on: app.db)
             try await failureReason.prepare(on: app.db)
+            try await requestTraces.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -234,8 +237,9 @@ struct CurrentSchemaBaselineTests {
             // convergence_deadline, three on snapshot expires_at and two for
             // resting divergence.
             // The certificate health of hosts adds one agents column.
+            // STR-460 and STR-463 add one resource_events column each.
             #expect(upgradedCounts.tables == 93)
-            #expect(upgradedCounts.columns == 1241)
+            #expect(upgradedCounts.columns == 1242)
             #expect(upgradedCounts.constraints == 435)
             #expect(upgradedCounts.indexes == 298)
             #expect(upgradedCounts.enums == baselineCounts.enums)
@@ -255,6 +259,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddTraceToResourceEvents().revert(on: app.db)
             try await AddResourceEventFailureReason().revert(on: app.db)
             try await AddSandboxDisk().revert(on: app.db)
             try await AddAgentGuestCertificateHealth().revert(on: app.db)
@@ -333,6 +338,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await AddTraceToResourceEvents().revert(on: app.db)
             try await AddResourceEventFailureReason().revert(on: app.db)
             try await AddSandboxDisk().revert(on: app.db)
             try await AddAgentGuestCertificateHealth().revert(on: app.db)

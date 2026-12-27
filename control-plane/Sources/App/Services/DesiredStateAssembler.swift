@@ -565,7 +565,65 @@ struct DesiredStateAssembler {
             cephCluster: await cephCluster(for: agent, on: db),
             cephObserver: await cephObserver(for: agent, on: db))
         message.migrations.values = liveMigrations
+        let traces = await requestTraces(for: message, on: db)
+        if !traces.isEmpty { message.requestTraces.values = traces }
         return message
+    }
+
+    /// The traces of the requests behind what the agent has still to converge
+    /// (STR-463). Read from the durable record of each request rather than
+    /// carried by the doorbell, because the poll that delivers the change may be
+    /// served by another replica, or happen without the doorbell.
+    ///
+    /// Never fails the assembly: without a trace the agent does the same work.
+    private func requestTraces(
+        for message: DesiredStateMessage, on db: any Database
+    ) async -> [WorkloadRequestTrace] {
+        guard app.controlPlaneConfiguration.bool(.otelTracesEnabled), let sql = db as? any SQLDatabase else {
+            return []
+        }
+        var ids: [OperationResourceKind: [String]] = [
+            .virtualMachine: message.vms.values.map(\.vmID),
+            .sandbox: message.sandboxes.values.map(\.sandboxID),
+            .volume: message.volumes.values.map(\.volumeID),
+        ]
+        for snapshot in message.snapshots.values {
+            ids[snapshot.kind.workloadKind.resourceKind, default: []].append(snapshot.snapshotID)
+        }
+        ids = ids.filter { !$0.value.isEmpty }
+        guard !ids.isEmpty else { return [] }
+
+        // One index lookup per workload that is behind; an idle host has none.
+        let families: [SQLQueryString] = ids.map { kind, workloadIDs in
+            """
+            SELECT e.resource_kind, e.resource_id, e.target_generation, e.traceparent, e.created_at
+            FROM \(ident: kind.schema) r
+            JOIN resource_events e
+              ON e.resource_kind = \(bind: kind.rawValue) AND e.resource_id = r.id
+             AND e.target_generation = r.generation AND e.phase = 'requested' AND e.traceparent IS NOT NULL
+            WHERE r.id = ANY(\(bind: workloadIDs.compactMap(UUID.init(uuidString:)))) AND r.observed_generation < r.generation
+            """
+        }
+        struct Row: Decodable {
+            let resource_kind: OperationResourceKind
+            let resource_id: UUID
+            let target_generation: Int64
+            let traceparent: String
+        }
+        do {
+            return try await sql.raw("\(families.joined(separator: " UNION ALL ")) ORDER BY created_at")
+                .all(decoding: Row.self)
+                .map {
+                    WorkloadRequestTrace(
+                        kind: $0.resource_kind.workloadKind, workloadId: $0.resource_id,
+                        generation: $0.target_generation, traceparent: $0.traceparent)
+                }
+        } catch {
+            app.logger.warning(
+                "Cannot read request traces; the agent's work will not join them",
+                metadata: ["error": .string("\(error)")])
+            return []
+        }
     }
 
     /// Without it, the host leaves its part of the cluster as it is. That is

@@ -404,7 +404,7 @@ struct ResourceMutation {
             // Judged under the row lock: a report can confirm the mutation
             // while its dispatch is failing, and a recorded failure is final.
             // Without a deadline, only an unconfirmed generation is unfinished.
-            let outcome = try await db.transaction { tx -> ResourceConvergence.WriteOutcome in
+            let outcome = try await db.measuredTransaction { tx -> ResourceConvergence.WriteOutcome in
                 guard try await resource.lockAndRefresh(on: tx) else { return .missing }
                 guard resource.generation == expectedGeneration else {
                     return .superseded(actualGeneration: resource.generation)
@@ -522,7 +522,7 @@ enum ResourceConvergence {
         on db: any Database
     ) async throws -> WriteOutcome {
         let expectedGeneration = resource.generation
-        return try await db.transaction { tx -> WriteOutcome in
+        return try await db.measuredTransaction { tx -> WriteOutcome in
             guard try await resource.lockAndRefresh(on: tx) else { return .missing }
             guard resource.generation == expectedGeneration else {
                 return .superseded(actualGeneration: resource.generation)
@@ -605,18 +605,13 @@ enum ResourceConvergence {
     ) async throws -> WriteOutcome {
         let expectedGeneration = resource.generation
         let recorded: Int64?
-        // Whether a mutation was still waiting for its outcome.
-        let wasOutstanding: Bool
         switch context {
         case .resourceState:
             recorded = resource.failedGeneration
-            wasOutstanding = resource.convergenceDeadline != nil
         case .observedReport(let previousFailureGeneration, let hadActiveDeadline):
             recorded = hadActiveDeadline ? nil : previousFailureGeneration
-            wasOutstanding = hadActiveDeadline
         case .expiredDeadline:
             recorded = nil
-            wasOutstanding = true
         }
         if recorded == expectedGeneration {
             let outcome = try await db.transaction { tx -> WriteOutcome in

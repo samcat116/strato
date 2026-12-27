@@ -33,7 +33,9 @@ extension AgentService {
         _ envelope: MessageEnvelope, fromAgentKey agentKey: String, inventorySession session: UUID?
     ) -> Task<Void, Never> {
         return enqueueInventoryOperation(for: agentKey) { [weak self] in
-            await self?.applyQueuedObservedStateReport(envelope, fromAgentKey: agentKey, inventorySession: session)
+            await withBackgroundSpan("agent observed state") {
+                await self?.applyQueuedObservedStateReport(envelope, fromAgentKey: agentKey, inventorySession: session)
+            }
         }
     }
 

@@ -65,6 +65,9 @@ enum DesiredStateDigest {
         // a URL would, and `targetVersion` stays, so a real retarget is still a
         // change.
         ["desiredAgentUpdate", "artifactUrl"],
+        // Traces of the requests the agent has still to converge (STR-463). An
+        // entry goes away once the agent has converged, which is no news to it.
+        ["requestTraces"],
     ]
 
     /// The ETag for `message`, as an opaque quoted token. Agents never compute
