@@ -530,10 +530,16 @@ struct WarmSandboxSnapshotCacheTests {
         while hashed.withLock({ $0.isEmpty }) { try await Task.sleep(for: .milliseconds(10)) }
         // Returns only because the hash in progress isn't holding the lookups.
         #expect(await cache.lookup(other) != nil)
+        // A lookup of the new entry joins the hash in progress.
+        let lookup = Task { await cache.lookup(new) }
+        while await cache.verificationsAhead.waiterCount(key: new.directoryName) < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await cache.lookup(other) != nil)
         finishHashing.signal()
         await ahead.value
 
-        #expect(await cache.lookup(new) != nil)
+        #expect(await lookup.value != nil)
         #expect(hashed.withLock { $0 }.count { $0.hasPrefix(newDirectory + "/") } == 1)
     }
 

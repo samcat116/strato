@@ -65,9 +65,11 @@ final class VerifiedFiles: Sendable {
 
         guard (try? hash(path)) == sha256 else { return false }
         if let proof, proof.settled {
+            // Evicted entries never come back under the same identity.
+            let evicted = proofs.withLockedValue({ Array($0.keys) })
+                .filter { !FileManager.default.fileExists(atPath: $0) }
             proofs.withLockedValue { proofs in
-                // Evicted entries never come back under the same identity.
-                proofs = proofs.filter { FileManager.default.fileExists(atPath: $0.key) }
+                for path in evicted { proofs[path] = nil }
                 proofs[path] = proof.value
             }
         }
