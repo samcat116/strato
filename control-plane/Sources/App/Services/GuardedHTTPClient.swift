@@ -1,5 +1,6 @@
 import AsyncHTTPClient
 import Foundation
+import NIOConcurrencyHelpers
 import NIOCore
 import NIOHTTP1
 import NIOPosix
@@ -197,6 +198,7 @@ final class GuardedHTTPClient: Sendable {
         /// Lowercased host — the `dnsOverride` key, matched against the host
         /// AsyncHTTPClient parses out of `requestURL`.
         let host: String
+        let port: Int
         /// Addresses the guard approved, in resolution order.
         let approvedAddresses: [String]
         /// Whether the host is already an IP literal.
@@ -270,6 +272,7 @@ final class GuardedHTTPClient: Sendable {
         return Target(
             requestURL: normalized.absoluteString,
             host: lowercasedHost,
+            port: normalized.port ?? (normalized.scheme?.lowercased() == "http" ? 80 : 443),
             approvedAddresses: approvedAddresses,
             hostIsIPLiteral: hostIsIPLiteral)
     }
@@ -311,7 +314,8 @@ final class GuardedHTTPClient: Sendable {
         _ body: (HTTPClient) async throws -> T
     ) async throws -> T {
         var lastError: Error?
-        for (index, address) in target.approvedAddresses.enumerated() {
+        let approvedAddresses = try await addressesWithReachableFirst(target)
+        for (index, address) in approvedAddresses.enumerated() {
             var configuration = HTTPClient.Configuration()
             // A transient client must not reintroduce redirect-following, which
             // would defeat the validation of the final destination.
@@ -333,7 +337,7 @@ final class GuardedHTTPClient: Sendable {
                 return value
             } catch {
                 await shutdown(client, host: target.host)
-                let hasAnotherAddress = index + 1 < target.approvedAddresses.count
+                let hasAnotherAddress = index + 1 < approvedAddresses.count
                 guard hasAnotherAddress, Self.isConnectionFailure(error) else { throw error }
                 app.logger.debug(
                     "Guarded fetch could not connect to an approved address; trying the next",
@@ -348,6 +352,151 @@ final class GuardedHTTPClient: Sendable {
         throw lastError
             ?? SSRFGuard.BlockedHostError(
                 reason: "No approved address for host '\(target.host)'")
+    }
+
+    /// The approved addresses, led by one that accepts connections, for a host
+    /// that has both IPv4 and IPv6 addresses.
+    ///
+    /// The resolver lists one family before the other, so on a network where
+    /// only the second works, trying them in order costs `connectTimeout` for
+    /// each address of the first. Race them instead, as NIO does for a client
+    /// that is not pinned (RFC 8305), over the approved addresses only.
+    ///
+    /// When every address refuses, as during a restart of the host, race again
+    /// for up to `connectTimeout`, as a client's pool does. Addresses that never
+    /// answered had their time in the race, and are not tried again.
+    private func addressesWithReachableFirst(_ target: Target) async throws -> [String] {
+        let addresses = target.approvedAddresses
+        guard let resolver = ApprovedAddressResolver(addresses, port: target.port, on: app.eventLoopGroup.next()),
+            !resolver.ipv4.isEmpty, !resolver.ipv6.isEmpty
+        else { return addresses }
+
+        let lastStart = ContinuousClock.now + .nanoseconds(Self.connectTimeout.nanoseconds)
+        var backoff = Duration.milliseconds(100)
+        var connected: (any Channel)?
+        while connected == nil {
+            do {
+                connected = try await race(resolver, target)
+            } catch {
+                guard !(error is CancellationError), ContinuousClock.now + backoff < lastStart else { throw error }
+                try await Task.sleep(for: backoff)
+                backoff *= 2
+            }
+        }
+        guard let channel = connected else { return addresses }
+        let winner = channel.remoteAddress?.ipAddress
+        channel.close(promise: nil)
+        guard let winner,
+            let index = addresses.firstIndex(where: {
+                (try? SocketAddress(ipAddress: $0, port: 0))?.ipAddress == winner
+            })
+        else { return addresses }
+        return [addresses[index]] + addresses[..<index] + addresses[(index + 1)...]
+    }
+
+    /// Connects to whichever approved address answers first. NIO's timeout covers
+    /// the whole race, and it starts an attempt every 250 ms, so the last
+    /// address needs that much more to get its full `connectTimeout`.
+    private func race(_ resolver: ApprovedAddressResolver, _ target: Target) async throws -> any Channel {
+        let startingAll = TimeAmount.milliseconds(250) * (target.approvedAddresses.count - 1)
+        let race = ConnectionRace()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard race.begin(continuation) else { return }
+                ClientBootstrap(group: resolver.eventLoop)
+                    .resolver(resolver)
+                    .connectTimeout(Self.connectTimeout + startingAll)
+                    .channelInitializer { race.admit($0) }
+                    .connect(host: target.host, port: target.port)
+                    .whenComplete { race.finish($0) }
+            }
+        } onCancel: {
+            race.cancel()
+        }
+    }
+
+    /// Makes one NIO connect cancellable. NIO has no way to stop its attempts, so
+    /// this closes the open ones and refuses the rest, which ends the connect.
+    final class ConnectionRace: Sendable {
+        private enum State {
+            case idle
+            case waiting(CheckedContinuation<any Channel, any Error>, attempts: [any Channel])
+            case finished
+        }
+
+        private let state = NIOLockedValueBox(State.idle)
+
+        /// False when the race was cancelled before it began. The continuation
+        /// has been resumed then.
+        func begin(_ continuation: CheckedContinuation<any Channel, any Error>) -> Bool {
+            let begun = state.withLockedValue { state in
+                guard case .idle = state else { return false }
+                state = .waiting(continuation, attempts: [])
+                return true
+            }
+            if !begun { continuation.resume(throwing: CancellationError()) }
+            return begun
+        }
+
+        /// Called for each attempt before it connects.
+        func admit(_ channel: any Channel) -> EventLoopFuture<Void> {
+            let admitted = state.withLockedValue { state in
+                guard case .waiting(let continuation, let attempts) = state else { return false }
+                state = .waiting(continuation, attempts: attempts + [channel])
+                return true
+            }
+            return admitted
+                ? channel.eventLoop.makeSucceededVoidFuture()
+                : channel.eventLoop.makeFailedFuture(CancellationError())
+        }
+
+        func finish(_ result: Result<any Channel, any Error>) {
+            if let (waiter, _) = end() {
+                waiter.resume(with: result)
+            } else if case .success(let channel) = result {
+                channel.close(promise: nil)
+            }
+        }
+
+        func cancel() {
+            guard let (waiter, attempts) = end() else { return }
+            for channel in attempts { channel.close(promise: nil) }
+            waiter.resume(throwing: CancellationError())
+        }
+
+        private func end() -> (CheckedContinuation<any Channel, any Error>, [any Channel])? {
+            state.withLockedValue { state in
+                defer { state = .finished }
+                guard case .waiting(let continuation, let attempts) = state else { return nil }
+                return (continuation, attempts)
+            }
+        }
+    }
+
+    /// Answers NIO's address lookups from the addresses the guard approved, so
+    /// that racing them never resolves the name a second time.
+    private struct ApprovedAddressResolver: Resolver, Sendable {
+        let ipv4: [SocketAddress]
+        let ipv6: [SocketAddress]
+        let eventLoop: any EventLoop
+
+        /// Nil when an address does not parse.
+        init?(_ addresses: [String], port: Int, on eventLoop: any EventLoop) {
+            guard let parsed = try? addresses.map({ try SocketAddress(ipAddress: $0, port: port) }) else { return nil }
+            ipv4 = parsed.filter { $0.protocol == .inet }
+            ipv6 = parsed.filter { $0.protocol == .inet6 }
+            self.eventLoop = eventLoop
+        }
+
+        func initiateAQuery(host: String, port: Int) -> EventLoopFuture<[SocketAddress]> {
+            eventLoop.makeSucceededFuture(ipv4)
+        }
+
+        func initiateAAAAQuery(host: String, port: Int) -> EventLoopFuture<[SocketAddress]> {
+            eventLoop.makeSucceededFuture(ipv6)
+        }
+
+        func cancelQueries() {}
     }
 
     /// Shuts a transient client down, logging rather than discarding the

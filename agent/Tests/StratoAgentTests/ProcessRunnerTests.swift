@@ -102,6 +102,65 @@ struct ProcessRunnerTests {
         #expect(stdout == "ok")
     }
 
+    @Test("A bounded wait wakes on the exit signal instead of at the next poll")
+    func boundedWaitWakesOnSignal() async {
+        // Each command with a timeout ends in one of these waits, and attaching
+        // one sandbox NIC runs about twenty of them in a row.
+        let rounds = 50
+        let elapsed = await ContinuousClock().measure {
+            for _ in 0..<rounds {
+                let latch = ProcessRunner.ExitLatch()
+                let signaler = Task {
+                    try? await Task.sleep(for: .milliseconds(1))
+                    latch.signal()
+                }
+                #expect(await latch.wait(upTo: .seconds(60)))
+                await signaler.value
+            }
+        }
+        // Polling every 50 ms would need at least 2.5 s.
+        #expect(elapsed < .seconds(2))
+    }
+
+    @Test("A bounded wait reports a signal that never comes, and one that already came")
+    func boundedWaitReportsTheSignal() async {
+        let latch = ProcessRunner.ExitLatch()
+        #expect(await latch.wait(upTo: .zero) == false)
+        #expect(await latch.wait(upTo: .milliseconds(20)) == false)
+        latch.signal()
+        #expect(await latch.wait(upTo: .zero))
+        #expect(await latch.wait(upTo: .seconds(60)))
+        await latch.wait()
+    }
+
+    @Test("One signal wakes every waiter", .timeLimit(.minutes(1)))
+    func signalWakesEveryWaiter() async {
+        let latch = ProcessRunner.ExitLatch()
+        await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<8 { group.addTask { await latch.wait(upTo: .seconds(300)) } }
+            group.addTask {
+                await latch.wait()
+                return true
+            }
+            group.addTask {
+                try? await Task.sleep(for: .milliseconds(20))
+                latch.signal()
+                return true
+            }
+            for await signaled in group { #expect(signaled) }
+        }
+    }
+
+    @Test("A cancelled caller keeps the whole budget of a bounded wait")
+    func cancelledBoundedWaitKeepsItsBudget() async {
+        let latch = ProcessRunner.ExitLatch()
+        let waiter = Task { await latch.wait(upTo: .seconds(60)) }
+        waiter.cancel()
+        try? await Task.sleep(for: .milliseconds(20))
+        latch.signal()
+        #expect(await waiter.value)
+    }
+
     @Test("Quiet subprocess pipes do not starve another command's watchdog")
     func quietPipesDoNotStarveWatchdog() async throws {
         let started = ContinuousClock.now

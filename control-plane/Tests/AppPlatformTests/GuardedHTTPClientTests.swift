@@ -1,5 +1,6 @@
 import NIOConcurrencyHelpers
 import NIOCore
+import NIOPosix
 import Testing
 import Vapor
 
@@ -21,9 +22,17 @@ import Vapor
 /// the same port is refused rather than silently succeeding.
 @Suite("Guarded HTTP Client", .serialized)
 struct GuardedHTTPClientTests {
-    /// An origin server on `127.0.0.1` that counts the requests that actually
+    private static func hasIPv6Loopback() async -> Bool {
+        let bootstrap = ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+        guard let channel = try? await bootstrap.bind(host: "::1", port: 0).get() else { return false }
+        try? await channel.close()
+        return true
+    }
+
+    /// An origin server on `address` that counts the requests that actually
     /// reached it, plus a second bare application to host the client under test.
     private func withOrigin(
+        on address: String = "127.0.0.1",
         _ test: (Application, Int, NIOLockedValueBox<Int>) async throws -> Void
     ) async throws {
         var env = Environment.testing
@@ -36,7 +45,7 @@ struct GuardedHTTPClientTests {
             hits.withLockedValue { $0 += 1 }
             return "pong"
         }
-        try await origin.server.start(address: .hostname("127.0.0.1", port: 0))
+        try await origin.server.start(address: .hostname(address, port: 0))
 
         let app = try await Application.make(env)
         app.logger.logLevel = .error
@@ -118,6 +127,162 @@ struct GuardedHTTPClientTests {
             #expect(response.status == .ok)
             #expect(response.body.map { String(buffer: $0) } == "pong")
             #expect(hits.withLockedValue { $0 } == 1)
+        }
+    }
+
+    /// A network without IPv4 drops packets instead of refusing them, and the
+    /// resolver lists every IPv4 address before the first IPv6 one. Trying them
+    /// in that order takes five seconds each, longer than a caller waits for a
+    /// registry. `192.0.2.0/24` is reserved for documentation, so nothing
+    /// answers there.
+    @Test(
+        "Unreachable IPv4 addresses do not delay a host that also has IPv6",
+        .enabled("needs an IPv6 loopback address") { await GuardedHTTPClientTests.hasIPv6Loopback() })
+    func racesAddressFamilies() async throws {
+        try await withOrigin(on: "::1") { app, port, hits in
+            app.guardedHTTPClient = GuardedHTTPClient(
+                app: app, validator: { _ in ["192.0.2.1", "192.0.2.2", "192.0.2.3", "::1"] })
+
+            var response: ClientResponse?
+            let elapsed = try await ContinuousClock().measure {
+                response = try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping"))
+            }
+
+            #expect(response?.status == .ok)
+            #expect(hits.withLockedValue { $0 } == 1)
+            #expect(elapsed < .seconds(4))
+        }
+    }
+
+    /// Every attempt starts 250 ms after the one before, so the 21st starts when
+    /// the first has used up its five seconds. It must still get its own.
+    @Test(
+        "The last of many addresses is reached when all others are dead",
+        .enabled("needs an IPv6 loopback address") { await GuardedHTTPClientTests.hasIPv6Loopback() })
+    func reachesTheLastAddress() async throws {
+        try await withOrigin(on: "::1") { app, port, hits in
+            let dead = (1...24).map { "2001:db8::\($0)" }
+            app.guardedHTTPClient = GuardedHTTPClient(
+                app: app, validator: { _ in ["192.0.2.1"] + dead + ["::1"] })
+
+            let response = try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping"))
+
+            #expect(response.status == .ok)
+            #expect(hits.withLockedValue { $0 } == 1)
+        }
+    }
+
+    /// A service that restarts refuses connections on all its addresses for a
+    /// moment. A pinned client's pool rides that out, so the race must too.
+    @Test("A host that refuses for a moment is tried again")
+    func retriesWhileEveryAddressRefuses() async throws {
+        try await withOrigin { app, port, _ in
+            // The origin only lends its port number: it listens on another address.
+            var env = Environment.testing
+            env.arguments = ["vapor"]
+            let late = try await Application.make(env)
+            late.logger.logLevel = .error
+            late.get("ping") { _ in "back" }
+            app.guardedHTTPClient = GuardedHTTPClient(app: app, validator: { _ in ["127.0.0.3", "::1"] })
+
+            let fetch = Task { try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping")) }
+            try await Task.sleep(for: .milliseconds(500))
+            try await late.server.start(address: .hostname("127.0.0.3", port: port))
+            let result = await fetch.result
+            await late.server.shutdown()
+            try await late.asyncShutdown()
+
+            #expect(try result.get().body.map { String(buffer: $0) } == "back")
+        }
+    }
+
+    /// Nothing answers in either documentation range, so the race lasts its
+    /// whole budget, just under six seconds. Trying the four addresses again one
+    /// by one would take twenty more, and a caller such as a webhook delivery
+    /// holds its slot for all of it.
+    @Test("A host that no address reaches fails after one race")
+    func unreachableHostFailsAfterOneRace() async throws {
+        try await withOrigin { app, port, _ in
+            app.guardedHTTPClient = GuardedHTTPClient(
+                app: app, validator: { _ in ["192.0.2.1", "192.0.2.2", "2001:db8::1", "2001:db8::2"] })
+
+            let elapsed = await ContinuousClock().measure {
+                await #expect(throws: (any Error).self) {
+                    try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping"))
+                }
+            }
+            #expect(elapsed < .seconds(9))
+        }
+    }
+
+    @Test("Cancelling a fetch ends the race at once")
+    func cancellationEndsTheRace() async throws {
+        try await withOrigin { app, port, _ in
+            app.guardedHTTPClient = GuardedHTTPClient(
+                app: app, validator: { _ in ["192.0.2.1", "2001:db8::1"] })
+
+            let elapsed = await ContinuousClock().measure {
+                let fetch = Task { try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping")) }
+                try? await Task.sleep(for: .milliseconds(100))
+                fetch.cancel()
+                await #expect(throws: (any Error).self) { try await fetch.value }
+            }
+            #expect(elapsed < .seconds(3))
+        }
+    }
+
+    /// A host can have any number of addresses, so attempts that outlive their
+    /// fetch would pile up open sockets.
+    @Test("Cancelling a race closes its open attempts and starts no more")
+    func cancellationClosesAttempts() async throws {
+        let race = GuardedHTTPClient.ConnectionRace()
+        func makeChannel() async throws -> any Channel {
+            try await DatagramBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+                .bind(host: "127.0.0.1", port: 0).get()
+        }
+        let open = try await makeChannel()
+        let late = try await makeChannel()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await withCheckedThrowingContinuation { continuation in
+                #expect(race.begin(continuation))
+                _ = race.admit(open)
+                race.cancel()
+            }
+        }
+        try await open.closeFuture.get()
+        await #expect(throws: CancellationError.self) { try await race.admit(late).get() }
+        try await late.close()
+    }
+
+    @Test("Cancelling a fetch from a host with a thousand addresses ends at once")
+    func cancellationWithManyAddresses() async throws {
+        try await withOrigin { app, port, _ in
+            let dead = (1...1000).map { "2001:db8::\($0)" }
+            app.guardedHTTPClient = GuardedHTTPClient(app: app, validator: { _ in ["192.0.2.1"] + dead })
+
+            let elapsed = await ContinuousClock().measure {
+                let fetch = Task { try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping")) }
+                try? await Task.sleep(for: .milliseconds(600))
+                fetch.cancel()
+                await #expect(throws: (any Error).self) { try await fetch.value }
+            }
+            #expect(elapsed < .seconds(3))
+        }
+    }
+
+    /// Racing must not widen the pin: with both families approved and neither
+    /// listening, the fetch fails instead of finding the origin by name.
+    @Test("Racing only connects to approved addresses")
+    func racingStaysOnApprovedAddresses() async throws {
+        try await withOrigin { app, port, hits in
+            app.guardedHTTPClient = GuardedHTTPClient(
+                app: app, validator: { _ in ["127.0.0.2", "::1"] })
+
+            await #expect(throws: (any Error).self) {
+                try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping"))
+            }
+            #expect(hits.withLockedValue { $0 } == 0)
         }
     }
 
