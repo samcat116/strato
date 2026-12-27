@@ -182,6 +182,9 @@ extension FirecrackerSandboxRuntime {
             let budget = warmCacheBudgetBytes
             let sweepLogger = logger
             Task.detached(priority: .utility) {
+                // Checks the new entry now, so the first sandbox that starts
+                // from it doesn't wait for that.
+                _ = await cache.lookup(key)
                 await cache.sweep(budgetBytes: budget, logger: sweepLogger)
                 let regraceDelay = DiskCacheLRU.defaultGraceInterval + 60
                 try? await Task.sleep(nanoseconds: UInt64(regraceDelay * 1_000_000_000))

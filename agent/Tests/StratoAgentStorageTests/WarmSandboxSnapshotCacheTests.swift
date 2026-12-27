@@ -462,7 +462,9 @@ struct WarmSandboxSnapshotCacheTests {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let key = makeKey()
-        _ = try await publishEntry(WarmSandboxSnapshotCache(rootPath: root), key: key)
+        let published = try await publishEntry(WarmSandboxSnapshotCache(rootPath: root), key: key)
+        // A proof is only kept for a file that didn't change a moment ago.
+        try await Task.sleep(for: .milliseconds(200))
 
         let hashes = Mutex(0)
         let finishHashing = DispatchSemaphore(value: 0)
@@ -490,9 +492,13 @@ struct WarmSandboxSnapshotCacheTests {
         for create in creates { #expect(await create.value != nil) }
         #expect(hashes.withLock { $0 } == 1)
 
-        // The proof is not remembered: the next lookup reads the bytes again.
-        finishHashing.signal()
+        // The proof is remembered, until the file changes.
         #expect(await runtime.create(key) != nil)
+        #expect(hashes.withLock { $0 } == 1)
+        let damaged = try Data(contentsOf: URL(fileURLWithPath: published.rootfsPath)).map { ~$0 }
+        try Data(damaged).write(to: URL(fileURLWithPath: published.rootfsPath))
+        finishHashing.signal()
+        #expect(await runtime.create(key) == nil)
         #expect(hashes.withLock { $0 } == 2)
     }
 

@@ -156,7 +156,9 @@ public struct WarmSnapshotEntry: Sendable, Equatable {
 ///   published again, and each build has its own identity in `meta.json`. A
 ///   restore therefore stages its copies and then asks ``isCurrent(_:)``: if the
 ///   entry was replaced meanwhile, the copies may mix two builds.
-/// - A proof is shared only by lookups that overlap. A later lookup hashes again.
+/// - Overlapping lookups share one check, and later ones reuse its proof while the
+///   rootfs is unchanged (``VerifiedFiles``). So each entry is hashed once per
+///   agent run.
 public struct WarmSandboxSnapshotCache: Sendable {
     /// One abandoned staging path housekeeping could not inspect or remove.
     /// Staging debris consumes disk but cannot identify or authorize a live
@@ -175,6 +177,7 @@ public struct WarmSandboxSnapshotCache: Sendable {
     private let publicationQueue = DispatchQueue(label: "strato.warm-snapshot-cache.publication")
     let verifications = SingleFlight<WarmSnapshotEntry?>()
     private let rootfsHasher: @Sendable (String) throws -> String
+    private let verifiedFiles = VerifiedFiles()
 
     public init(rootPath: String) {
         self.init(
@@ -295,8 +298,7 @@ public struct WarmSandboxSnapshotCache: Sendable {
             fileSize(at: entry.memoryPath) == integrity.memorySizeBytes,
             fileSize(at: entry.vmstatePath) == integrity.vmstateSizeBytes,
             fileSize(at: entry.rootfsPath) == integrity.rootfsSizeBytes,
-            let rootfsSHA256 = try? rootfsHasher(entry.rootfsPath),
-            rootfsSHA256 == integrity.rootfsSHA256
+            verifiedFiles.verify(entry.rootfsPath, sha256: integrity.rootfsSHA256, hash: rootfsHasher)
         else {
             removeEntry(atPath: entryDirectory)
             return nil
