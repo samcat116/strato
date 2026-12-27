@@ -594,14 +594,14 @@ struct DesiredStateAssembler {
         guard !ids.isEmpty else { return [] }
 
         // One index lookup per workload that is behind; an idle host has none.
-        let families: [SQLQueryString] = ids.map { kind, ids in
+        let families: [SQLQueryString] = ids.map { kind, workloadIDs in
             """
             SELECT e.resource_kind, e.resource_id, e.target_generation, e.traceparent, e.created_at
             FROM \(ident: kind.schema) r
             JOIN resource_events e
               ON e.resource_kind = \(bind: kind.rawValue) AND e.resource_id = r.id
              AND e.target_generation = r.generation AND e.phase = 'requested' AND e.traceparent IS NOT NULL
-            WHERE r.id = ANY(\(bind: ids.compactMap(UUID.init(uuidString:)))) AND r.observed_generation < r.generation
+            WHERE r.id = ANY(\(bind: workloadIDs.compactMap(UUID.init(uuidString:)))) AND r.observed_generation < r.generation
             """
         }
         struct Row: Decodable {

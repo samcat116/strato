@@ -127,7 +127,7 @@ struct RequestTraceTests {
         }
     }
 
-    @Test("Every table that can have a pending request can be asked for its trace")
+    @Test("The table of every kind has the generations that the trace query compares")
     func everyKindHasGenerations() async throws {
         try await withTestApp { app in
             let sql = try #require(app.db as? any SQLDatabase)
@@ -148,8 +148,12 @@ struct RequestTraceTests {
                 try await FolderTreeService.create(
                     name: "Traced", description: "", organizationID: organizationID, parentID: nil, on: app.db)
             }
-            let queries = tracer.spans(inTrace: caller.traceID)
-            #expect(queries.contains { $0.operationName.contains("fluent") })
+            // The insert happens only inside the transaction.
+            let insert = tracer.spans(inTrace: caller.traceID).first {
+                $0.attributes["fluent.query.collection"]?.toSpanAttribute() == .string(OrganizationalUnit.schema)
+                    && $0.attributes["fluent.query.operation"]?.toSpanAttribute() == .string("create")
+            }
+            #expect(insert != nil)
         }
     }
 
