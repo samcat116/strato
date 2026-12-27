@@ -231,6 +231,46 @@ struct GuardedHTTPClientTests {
         }
     }
 
+    /// A host can have any number of addresses, so attempts that outlive their
+    /// fetch would pile up open sockets.
+    @Test("Cancelling a race closes its open attempts and starts no more")
+    func cancellationClosesAttempts() async throws {
+        let race = GuardedHTTPClient.ConnectionRace()
+        func makeChannel() async throws -> any Channel {
+            try await DatagramBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+                .bind(host: "127.0.0.1", port: 0).get()
+        }
+        let open = try await makeChannel()
+        let late = try await makeChannel()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await withCheckedThrowingContinuation { continuation in
+                #expect(race.begin(continuation))
+                _ = race.admit(open)
+                race.cancel()
+            }
+        }
+        try await open.closeFuture.get()
+        await #expect(throws: CancellationError.self) { try await race.admit(late).get() }
+        try await late.close()
+    }
+
+    @Test("Cancelling a fetch from a host with a thousand addresses ends at once")
+    func cancellationWithManyAddresses() async throws {
+        try await withOrigin { app, port, _ in
+            let dead = (1...1000).map { "2001:db8::\($0)" }
+            app.guardedHTTPClient = GuardedHTTPClient(app: app, validator: { _ in ["192.0.2.1"] + dead })
+
+            let elapsed = await ContinuousClock().measure {
+                let fetch = Task { try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping")) }
+                try? await Task.sleep(for: .milliseconds(600))
+                fetch.cancel()
+                await #expect(throws: (any Error).self) { try await fetch.value }
+            }
+            #expect(elapsed < .seconds(3))
+        }
+    }
+
     /// Racing must not widen the pin: with both families approved and neither
     /// listening, the fetch fails instead of finding the origin by name.
     @Test("Racing only connects to approved addresses")

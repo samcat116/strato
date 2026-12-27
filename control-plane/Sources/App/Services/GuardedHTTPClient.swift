@@ -406,21 +406,21 @@ final class GuardedHTTPClient: Sendable {
                 ClientBootstrap(group: resolver.eventLoop)
                     .resolver(resolver)
                     .connectTimeout(Self.connectTimeout + startingAll)
+                    .channelInitializer { race.admit($0) }
                     .connect(host: target.host, port: target.port)
                     .whenComplete { race.finish($0) }
             }
         } onCancel: {
-            race.finish(.failure(CancellationError()))
+            race.cancel()
         }
     }
 
-    /// Hands the first result of a connect to its waiter. NIO's connect cannot
-    /// be cancelled, so a cancelled caller stops waiting for it, and a
-    /// connection that arrives afterwards is closed.
-    private final class ConnectionRace: Sendable {
+    /// Makes one NIO connect cancellable. NIO has no way to stop its attempts, so
+    /// this closes the open ones and refuses the rest, which ends the connect.
+    final class ConnectionRace: Sendable {
         private enum State {
             case idle
-            case waiting(CheckedContinuation<any Channel, any Error>)
+            case waiting(CheckedContinuation<any Channel, any Error>, attempts: [any Channel])
             case finished
         }
 
@@ -431,23 +431,44 @@ final class GuardedHTTPClient: Sendable {
         func begin(_ continuation: CheckedContinuation<any Channel, any Error>) -> Bool {
             let begun = state.withLockedValue { state in
                 guard case .idle = state else { return false }
-                state = .waiting(continuation)
+                state = .waiting(continuation, attempts: [])
                 return true
             }
             if !begun { continuation.resume(throwing: CancellationError()) }
             return begun
         }
 
-        func finish(_ result: Result<any Channel, any Error>) {
-            let waiter = state.withLockedValue { state -> CheckedContinuation<any Channel, any Error>? in
-                defer { state = .finished }
-                guard case .waiting(let continuation) = state else { return nil }
-                return continuation
+        /// Called for each attempt before it connects.
+        func admit(_ channel: any Channel) -> EventLoopFuture<Void> {
+            let admitted = state.withLockedValue { state in
+                guard case .waiting(let continuation, let attempts) = state else { return false }
+                state = .waiting(continuation, attempts: attempts + [channel])
+                return true
             }
-            if let waiter {
+            return admitted
+                ? channel.eventLoop.makeSucceededVoidFuture()
+                : channel.eventLoop.makeFailedFuture(CancellationError())
+        }
+
+        func finish(_ result: Result<any Channel, any Error>) {
+            if let (waiter, _) = end() {
                 waiter.resume(with: result)
             } else if case .success(let channel) = result {
                 channel.close(promise: nil)
+            }
+        }
+
+        func cancel() {
+            guard let (waiter, attempts) = end() else { return }
+            for channel in attempts { channel.close(promise: nil) }
+            waiter.resume(throwing: CancellationError())
+        }
+
+        private func end() -> (CheckedContinuation<any Channel, any Error>, [any Channel])? {
+            state.withLockedValue { state in
+                defer { state = .finished }
+                guard case .waiting(let continuation, let attempts) = state else { return nil }
+                return (continuation, attempts)
             }
         }
     }
