@@ -1603,8 +1603,10 @@ write_agent_telemetry() {
     log "$agent_config has a [telemetry] section; leaving the agent's metrics to it"
     return 0
   fi
-  if ! grep -q '^[[:space:]]*otelcol\.receiver\.otlp' "$alloy_config" 2>/dev/null; then
-    warn "$alloy_config has no OTLP receiver, so the agent's own metrics are not sent. To add one, see \"Agent metrics\" in docs/deployment/agents.md"
+  # The address too: an operator's receiver can listen on another port.
+  if ! grep -q '^[[:space:]]*otelcol\.receiver\.otlp' "$alloy_config" 2>/dev/null ||
+    ! grep -Eq '^[[:space:]]*endpoint[[:space:]]*=[[:space:]]*"(127\.0\.0\.1|0\.0\.0\.0|localhost|\[::\])?:4318"' "$alloy_config"; then
+    warn "$alloy_config has no OTLP receiver with endpoint = \"$AGENT_OTLP_ADDRESS\", so the agent's own metrics are not sent. To add one, see \"Agent metrics\" in docs/deployment/agents.md"
     return 0
   fi
   mkdir -p "$(dirname "$dropin")"

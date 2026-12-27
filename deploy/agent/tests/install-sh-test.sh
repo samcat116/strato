@@ -576,6 +576,8 @@ check "which listens on that address" 1 "$(grep -c 'endpoint = "127.0.0.1:4318"'
 check "and which a new config.alloy has" 1 \
   "$(sed -n '/cat > "$ALLOY_CONF_DIR\/config.alloy" << EOF/,/^EOF$/p' "$INSTALL_SH" | grep -cx '$(agent_otlp_receiver)')"
 check "not to one from before agent metrics" "" "$(agent_metrics "$WORK_DIR/old.alloy" 1)"
+sed 's/:4318/:14318/' "$WORK_DIR/new.alloy" > "$WORK_DIR/other-port.alloy"
+check "nor to one that listens on another port" "" "$(agent_metrics "$WORK_DIR/other-port.alloy" 1)"
 check "and what an earlier run set is taken back" missing "$([ -e "$DROPIN" ] && echo present || echo missing)"
 check "not with --no-telemetry" "" "$(agent_metrics "$WORK_DIR/new.alloy" 0)"
 printf '\n[telemetry]\notlp_endpoint = "http://collector:4318"\n' >> "$AGENT_TOML"
