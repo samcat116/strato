@@ -724,14 +724,18 @@ same trace, however much later and through whichever replica it happens:
    newest request it has not converged yet (`request_traces`). The entry goes away
    once it has. It does not count for the ETag.
 3. The agent opens `reconcile <kind>` below that request, with a child span for
-   each step (`vm create`), and below those one for each libvirt, Firecracker, OVN
-   and Open vSwitch call and each image fetch.
+   each step (`vm create`), and below those one for each libvirt and Firecracker
+   call, each attached or detached network interface and each image fetch.
 
 The trace is stored with the change rather than carried by the Valkey doorbell,
 because a doorbell can be lost, wake another replica, or not be needed at all.
 Retries of the same request join its trace too. Work that no pending request asked
 for, such as correcting drift, is a trace of its own, and so is work for a control
 plane that has tracing off.
+
+`reconcile networks`, the pass over all switches, routers and firewall rules that
+comes before the workloads, is a trace of its own too: one pass serves every
+request that a sync delivers.
 
 An agent records traces only when its own configuration names a receiver, with
 [`traces_endpoint`](agents.md#agent-traces). With it, the lines the agent logs
