@@ -311,6 +311,7 @@ final class VMInstanceIdentityTests {
                     .filter(\.$resourceKind == .virtualMachine)
                     .filter(\.$resourceID == vmID)
                     .filter(\.$mutation == .create)
+                    .filter(\.$phase == .requested)
                     .count() == 1)
 
             let storedQuota = try #require(try await ResourceQuota.find(quota.id, on: app.db))

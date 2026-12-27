@@ -73,7 +73,8 @@ the state change that produced the event:
   outcome goes through — in the same transaction as the write that closes the
   transition. Committing the guard without the event would lose it permanently,
   since nothing re-enters; committing the event without the guard would fire it
-  twice. A **delete** is the exception, because its success is the resource's
+  twice. The same transaction records the failure for `GET /api/operations/{id}`,
+  so the two agree on it. A **delete** is the exception, because its success is the resource's
   absence: the finalizer reap enqueues `operation.completed` from the terminal
   `resource_events` row, which is the only place the delivery context still
   exists. (Both replaced `ResourceOperation.completeIfPending`, which was the

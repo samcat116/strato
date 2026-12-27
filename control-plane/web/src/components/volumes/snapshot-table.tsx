@@ -88,7 +88,7 @@ export function SnapshotTable({
     await run({
       intentKey: JSON.stringify(["POST", `/api/volumes/${volumeId}/snapshots/${id}/export`, null]),
       request: (idempotencyKey) => volumesApi.exportSnapshot(volumeId, id, idempotencyKey),
-      watch: { snapshot: true, kind: "snapshot_export", resourceKind: "volume_snapshot", resourceName: name },
+      watch: { kind: "snapshot_export", resourceKind: "volume_snapshot", resourceName: name },
       errorMessage: "Failed to export snapshot",
       successMessage: `Copying ${name} to object storage`,
       onSuccess: () => onRefresh?.(),
@@ -119,7 +119,6 @@ export function SnapshotTable({
       request: (idempotencyKey) =>
         volumesApi.deleteSnapshot(volumeId, id, idempotencyKey),
       watch: {
-        snapshot: true,
         kind: "delete",
         resourceKind: "volume_snapshot",
         resourceName: name,

@@ -15,7 +15,6 @@ vi.mock("@/lib/api/vms", () => ({ vmsApi: { guestConfiguration: mocks.read, repl
 vi.mock("@/lib/stores/mutations-store", () => ({
   useMutationsStore: (selector: (value: { watch: typeof mocks.watch }) => unknown) => selector({ watch: mocks.watch }),
   acceptedMutation: (value: unknown) => value,
-  acceptedSnapshotMutation: (value: unknown) => value,
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 

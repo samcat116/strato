@@ -150,8 +150,9 @@ struct ObservedStateApplier {
         /// A teardown was newly authorized (or its generation advanced), so
         /// the agent should get a sync now rather than at the next period.
         var authorizedTeardown = false
-        /// Applying an observation normalized desired state, so the reporting
-        /// agent needs a fresh sync instead of waiting for the periodic one.
+        /// Applying an observation changed desired state, by normalizing it or
+        /// by abandoning what a failed mutation asked for, so the reporting agent
+        /// needs a fresh sync instead of waiting for the periodic one.
         var desiredStateChanged = false
         /// Other agents whose desired state changed with it (STR-13), or whose
         /// volumes may have waited for this report (STR-160).
@@ -408,9 +409,11 @@ struct ObservedStateApplier {
                         volume, reportedBy: report.agentID, on: db
                     ) {
                         volume, tx in
-                        return try await applyObservedVolumeState(
+                        let generation = volume.generation
+                        let normalized = try await applyObservedVolumeState(
                             volume: volume, observed: observed, agentId: report.agentID,
                             at: instant, on: tx)
+                        return normalized || volume.generation != generation
                     }
                     unrecognizedOutcome.desiredStateChanged =
                         unrecognizedOutcome.desiredStateChanged || desiredStateChanged == true
@@ -461,12 +464,17 @@ struct ObservedStateApplier {
             guard let vmID = vm.id else { continue }
             if let observed = reported[vmID] {
                 let interfaces = interfacesByVMID[vmID] ?? []
-                try await withLockedCurrent(vm, reportedBy: report.agentID, on: db) { vm, tx in
+                let desiredStateChanged = try await withLockedCurrent(
+                    vm, reportedBy: report.agentID, on: db
+                ) { vm, tx in
+                    let generation = vm.generation
                     try await applyObservedVMState(
                         vm: vm, observed: observed, interfaces: interfaces,
                         bootVolumes: !report.hasVolumes ? nil : bootVolumesByVMID[vmID] ?? [],
                         at: instant, on: tx)
+                    return vm.generation != generation
                 }
+                if desiredStateChanged == true { unrecognizedOutcome.desiredStateChanged = true }
             } else {
                 try await withLockedCurrent(vm, reportedBy: report.agentID, on: db) { vm, tx in
                     try await handleReportedAbsence(
@@ -478,11 +486,15 @@ struct ObservedStateApplier {
         for sandbox in dbSandboxes {
             guard let sandboxID = sandbox.id else { continue }
             if let observed = reportedSandboxes[sandboxID] {
-                try await withLockedCurrent(sandbox, reportedBy: report.agentID, on: db) {
-                    sandbox, tx in
+                let desiredStateChanged = try await withLockedCurrent(
+                    sandbox, reportedBy: report.agentID, on: db
+                ) { sandbox, tx in
+                    let generation = sandbox.generation
                     try await applyObservedSandboxState(
                         sandbox: sandbox, observed: observed, at: instant, on: tx)
+                    return sandbox.generation != generation
                 }
+                if desiredStateChanged == true { unrecognizedOutcome.desiredStateChanged = true }
             } else {
                 try await withLockedCurrent(sandbox, reportedBy: report.agentID, on: db) {
                     sandbox, tx in

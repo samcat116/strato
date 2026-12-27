@@ -35,8 +35,9 @@ wakes cannot exceed the same quota. Stale reports cannot undo a newer reservatio
 
 A wake that fails is not retried. As for any failed operation, the control plane
 sends an `operation.failed` webhook event and sets the desired state back to what
-it observes, here suspended, at a new generation. The error stays on the sandbox
-only until the agent has applied that generation. The agent restores the runtime's
+it observes, here suspended, at a new generation, which the agent is sent at once.
+The error stays on the sandbox only until the agent has applied that generation;
+the wake's operation keeps it (STR-460). The agent restores the runtime's
 own record in its manifest, which frees the guest memory it had reserved for the
 wake, and reports the retained checkpoint's evidence for the new generation. The
 sandbox is then converged as suspended again, its compute is released, and the
@@ -44,8 +45,9 @@ next start or exec tries another wake.
 
 Exec on a suspended sandbox returns the existing `202` accepted wake mutation;
 no exec session is minted during restore. Retry after convergence. The frontend
-waits at most 30 seconds, refusing superseded/degraded generations before making
-the session request. The runtime separately guards pending handshakes before
+and the CLI wait at most 30 seconds, refusing superseded/degraded generations before
+making the session request. When the target generation has moved, they ask the
+wake's operation whether it failed or another change replaced it. The runtime separately guards pending handshakes before
 awaiting and established sessions through their lifetime.
 
 Retained checkpoint evidence and restore duration are exposed in sandbox detail.

@@ -90,7 +90,10 @@ Clients refetch the resource and read its `conditions` block: done once the
 owning agent has confirmed `targetGeneration` and the desired state is
 satisfied, failed when a `degraded` reason names that same generation. The two
 are mutually exclusive — a failure at the target generation is also what makes
-`converged` false — so exactly one of them answers. A
+`converged` false — so exactly one of them answers. That failure soon leaves the
+resource, because the control plane abandons the failed intent at a new
+generation and syncs the agent at once; `GET /api/operations/:id` with the
+`mutationId` keeps the verdict and its reason. A
 **stuck-convergence sweep** degrades a resource that misses the deadline the
 mutation stamped, and runs lock-free on every replica.
 
@@ -103,7 +106,9 @@ never swept, with a database trigger enforcing it. It is where mutation
 attribution lives (ADR 0001), and, for a **delete**, where completion is
 recorded: a delete succeeds by its resource ceasing to exist, which the
 resource itself cannot report, so the reap appends a terminal event and
-clients poll `GET /api/operations/:id` with the `mutationId`.
+clients poll `GET /api/operations/:id` with the `mutationId`. A failure appends
+one too, with its reason, because the resource forgets it once it settles
+(STR-460).
 
 **Nothing is an imperative agent command any more.** Snapshots and checkpoints
 converted in STR-150 — an artifact's *existence* is a state even though

@@ -4,7 +4,6 @@ import { ApiError } from "@/lib/api/client";
 import { errorMessage } from "@/lib/errors";
 import {
   acceptedMutation,
-  acceptedSnapshotMutation,
   useMutationsStore,
 } from "@/lib/stores/mutations-store";
 import type {
@@ -23,14 +22,6 @@ export interface AcceptedMutationWatch {
    * defaults to the id on the 202's resource.
    */
   resourceId?: string;
-  /**
-   * Watch through the operations façade (`acceptedSnapshotMutation`, backend
-   * STR-150) rather than by refetching the resource — for snapshot artifacts,
-   * which are listed under their parent and have no single-resource GET.
-   */
-  snapshot?: boolean;
-  /** Use a specialized mutation verdict rather than host lifecycle conditions. */
-  operation?: boolean;
 }
 
 export interface RunAcceptedMutationOptions<Resource extends { id?: string }> {
@@ -134,12 +125,7 @@ export function useAcceptedMutation() {
           return;
         }
         const accepted = result as AcceptedMutation<Resource>;
-        const { snapshot, operation, ...watchOptions } = options.watch;
-        watch(
-          snapshot || operation
-            ? acceptedSnapshotMutation(accepted, watchOptions)
-            : acceptedMutation(accepted, watchOptions)
-        );
+        watch(acceptedMutation(accepted, options.watch));
         if (options.successMessage) {
           toast.success(options.successMessage);
         }

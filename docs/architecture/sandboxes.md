@@ -62,7 +62,8 @@ A sandbox is described by `SandboxSpec`
   return **202 Accepted** with `{resource, targetGeneration, mutationId}`; the
   client refetches the sandbox and reads its `conditions` (ADR 0001 stage 4,
   STR-147), where `converged` and a `degraded` naming the target generation are
-  mutually exclusive, so exactly one answers. Restart is expressed as a fresh desired-`running` generation (there
+  mutually exclusive, so exactly one answers. A failure leaves the `conditions`
+  once the sandbox settles; the operation keeps it (STR-460). Restart is expressed as a fresh desired-`running` generation (there
   is no sandbox reboot nonce — unlike a VM's, whose reboot became one in
   STR-151); the runtime (#421) interprets it agent-side.
 - `sandbox` is an IAM node type of its own: the same action families as

@@ -195,17 +195,17 @@ public struct GuestExecSessionClient: Sendable {
             outputMode: invocation.outputMode.schemaValue
         )
 
-        var wakeGeneration: Int64?
+        var wake: (generation: Int64, mutationID: String)?
         while true {
             try Task.checkCancellation()
-            if wakeGeneration != nil, now() >= deadline {
+            if wake != nil, now() >= deadline {
                 throw CLIError.timedOut("Sandbox did not become ready for guest exec within thirty seconds.")
             }
             do {
                 let response: Components.Schemas.GuestExecSession
                 switch invocation.resource {
                 case .sandbox(let id):
-                    if let generation = wakeGeneration {
+                    if let (generation, mutationID) = wake {
                         let sandbox = try await client.getSandbox(path: .init(sandboxID: id)).ok.body.json
                         try Task.checkCancellation()
                         guard now() < deadline else {
@@ -214,6 +214,15 @@ public struct GuestExecSessionClient: Sendable {
                         }
                         let conditions = sandbox.conditions
                         guard conditions.targetGeneration <= generation else {
+                            // A failed wake is rolled back at a newer generation,
+                            // so only the operation tells a failure from another
+                            // caller's change.
+                            let operation = try await client.getOperation(path: .init(operationID: mutationID))
+                                .ok.body.json
+                            if operation.status == .failed {
+                                throw CLIError.operationFailed(
+                                    kind: "sandbox wake", message: operation.error ?? "unknown error")
+                            }
                             throw CLIError.guestExec("Sandbox wake was superseded by a newer mutation.")
                         }
                         if let degraded = conditions.degraded?.value1, degraded.sinceGeneration == generation {
@@ -225,19 +234,19 @@ public struct GuestExecSessionClient: Sendable {
                             try await sleep(Self.retryDelay)
                             continue
                         }
-                        wakeGeneration = nil
+                        wake = nil
                     }
                     let result = try await client.createSandboxExecSession(
                         path: .init(sandboxID: id), body: .json(request))
                     try Task.checkCancellation()
                     if case .accepted(let accepted) = result {
-                        let generation = try accepted.body.json.targetGeneration
-                        guard generation > 0 else {
+                        let mutation = try accepted.body.json
+                        guard mutation.targetGeneration > 0 else {
                             throw CLIError.unexpectedResponse("Sandbox wake returned an invalid target generation.")
                         }
                         // Follow this accepted intent without creating another
                         // boot mutation while its restore is still in flight.
-                        wakeGeneration = generation
+                        wake = (mutation.targetGeneration, mutation.mutationId)
                         continue
                     }
                     response = try result.created.body.json
@@ -254,7 +263,7 @@ public struct GuestExecSessionClient: Sendable {
             } catch {
                 guard let cliError = CLIError.from(error) else { throw error }
                 if case .api(let status, _) = cliError, status == 503,
-                    wakeGeneration != nil, now() >= deadline
+                    wake != nil, now() >= deadline
                 {
                     throw CLIError.timedOut("Sandbox did not become ready for guest exec within thirty seconds.")
                 }

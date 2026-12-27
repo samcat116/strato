@@ -73,7 +73,6 @@ export function CreateSnapshotDialog({
       request: (idempotencyKey) =>
         volumesApi.snapshot(targetId, payload, idempotencyKey),
       watch: {
-        snapshot: true,
         kind: "create",
         resourceKind: "volume_snapshot",
         resourceName: trimmedName,

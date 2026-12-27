@@ -60,14 +60,28 @@ describe("sandbox exec wake", () => {
   });
 
   it("does not start the command when a different generation supersedes wake", async () => {
-    post.mockResolvedValueOnce({ targetGeneration: 4 });
+    post.mockResolvedValueOnce({ targetGeneration: 4, mutationId: "wake" });
     get.mockResolvedValueOnce({
       status: "Running",
       conditions: { targetGeneration: 5, converged: true, degraded: { sinceGeneration: 3 } },
-    });
+    }).mockResolvedValueOnce({ status: "succeeded" });
     const result = expect(sandboxesApi.exec("sandbox", { command: ["true"] })).rejects.toThrow("superseded");
     await vi.advanceTimersByTimeAsync(100);
     await result;
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failed wake after the sandbox has settled as suspended again", async () => {
+    post.mockResolvedValueOnce({ targetGeneration: 4, mutationId: "wake" });
+    get.mockResolvedValueOnce({
+      status: "Suspended",
+      conditions: { targetGeneration: 5, observedGeneration: 5, converged: true },
+    }).mockResolvedValueOnce({ status: "failed", error: "restore failed" });
+    const result = expect(sandboxesApi.exec("sandbox", { command: ["true"] }))
+      .rejects.toThrow("Sandbox restore failed");
+    await vi.advanceTimersByTimeAsync(100);
+    await result;
+    expect(get).toHaveBeenLastCalledWith("/api/operations/wake");
     expect(post).toHaveBeenCalledTimes(1);
   });
 
