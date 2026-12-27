@@ -82,6 +82,8 @@ extension AgentConfig {
         ["simulation", "disk_gb"],
         ["simulation", "sandbox_log_interval_ms"],
         ["simulation", "sandbox_exit_after_seconds"],
+        ["telemetry", "otlp_endpoint"],
+        ["telemetry", "metrics"],
         ["reconcile_teardown_minimum"],
         ["reconcile_teardown_percent"],
         ["allow_bulk_teardown"],
@@ -100,6 +102,7 @@ extension AgentConfig {
         ["ovn_uplink"],
         ["resolver"],
         ["simulation"],
+        ["telemetry"],
     ]
 
     /// Loads the agent configuration from process environment variables layered
@@ -487,6 +490,18 @@ extension AgentConfig {
             simulationConfig = nil
         }
 
+        // Parse where the agent sends its own metrics (STR-462).
+        let telemetryValues = values.scoped(to: "telemetry")
+        let telemetryEndpoint = try await telemetryValues.string("otlp_endpoint")
+        let telemetryMetrics = try await telemetryValues.bool("metrics")
+        if telemetryEndpoint == nil, telemetryMetrics == true {
+            throw AgentConfigError.invalidConfiguration(
+                "[telemetry] otlp_endpoint is required when metrics = true")
+        }
+        let telemetry = try telemetryEndpoint.map {
+            try AgentTelemetryConfig(otlpEndpoint: $0, metricsEnabled: telemetryMetrics ?? true)
+        }
+
         // Validate platform-specific settings
         #if os(macOS)
         if enableKVM == true {
@@ -540,6 +555,7 @@ extension AgentConfig {
             ovnUplink: ovnUplink,
             resolver: resolver,
             simulation: simulationConfig,
+            telemetry: telemetry,
             reconcileTeardownMinimum: reconcileTeardownMinimum,
             reconcileTeardownPercent: reconcileTeardownPercent,
             allowBulkTeardown: allowBulkTeardown,

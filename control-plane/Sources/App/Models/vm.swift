@@ -603,25 +603,25 @@ extension VM {
     /// unachieved intent does not linger and replay on a later sync. A stuck
     /// *delete* is exempt from that realignment — see
     /// `revertDesiredToObserved` — so a timed-out delete cannot resurrect the
-    /// VM. Shared by reported-failure handling and the stuck-convergence sweep;
-    /// `telemetryReason` keeps a reported failure (`operation_failed`) distinct
-    /// from a swept timeout (`stuck_convergence`) in the error metric. Returns
-    /// whether desired state changed and needs a new generation; a status-only
-    /// escalation does not. Does not persist.
+    /// VM. Shared by reported-failure handling and the stuck-convergence sweep.
+    /// Returns whether desired state changed and needs a new generation; a
+    /// status-only escalation does not. Does not persist, so it doesn't count
+    /// the error either: the caller does, once the write went through.
     ///
     /// Takes the mutation kind rather than an operation row: lifecycle
     /// mutations no longer write one (STR-147), and `.create` is the only thing
     /// this ever read off it.
     @discardableResult
     func resolveForStuckOperation(
-        mutation: VMOperationKind, telemetryReason: String, at instant: ClusterInstant
+        mutation: VMOperationKind, at instant: ClusterInstant
     ) -> Bool {
         if status.isTransitional || (mutation == .create && status == .created) {
             setStatus(.error, at: instant)
-            Telemetry.vmEnteredError(reason: telemetryReason)
         }
         return revertDesiredToObserved()
     }
+
+    var isInError: Bool { status == .error }
 
     var canPause: Bool {
         return status == .running

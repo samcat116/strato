@@ -1545,6 +1545,121 @@ EOF
 # materializes the SVID as rotating PEM files that Alloy re-reads on each TLS
 # handshake.
 
+# Where Alloy listens for the agent's own metrics, on the loopback address only.
+AGENT_OTLP_ADDRESS="127.0.0.1:4318"
+
+# The part of config.alloy that receives the agent's own metrics.
+agent_otlp_receiver() {
+  cat << EOF
+// The agent's own measurements: how long its work takes and how often it fails.
+// The agent sends them here, on this host only, and needs no credentials for it.
+otelcol.receiver.otlp "strato_agent" {
+  http {
+    endpoint = "${AGENT_OTLP_ADDRESS}"
+  }
+
+  output {
+    metrics = [otelcol.exporter.prometheus.strato_agent.input]
+  }
+}
+
+otelcol.exporter.prometheus "strato_agent" {
+  include_scope_labels = false
+  forward_to           = [prometheus.remote_write.strato.receiver]
+}
+EOF
+}
+
+# Adds that part to a config.alloy from before it existed (STR-462). Without it,
+# re-running the installer on such a host would never turn the metrics on.
+#
+# Only to a file this script wrote that still sends metrics where the part
+# expects. One that names any OpenTelemetry component, even in a comment, was
+# decided on by the operator. Adding a second one of the same name would also
+# keep Alloy from starting, and with it the host's metrics and logs.
+add_agent_otlp_receiver() {
+  local alloy_config="$1"
+  [ "$INSTALL_TELEMETRY" -eq 1 ] || return 0
+  grep -q '^// Written by install.sh' "$alloy_config" 2>/dev/null || return 0
+  grep -q '^prometheus\.remote_write "strato"' "$alloy_config" || return 0
+  ! grep -q -e 'otelcol\.' -e ':4318' "$alloy_config" || return 0
+  log "Adding the receiver for the agent's metrics to $alloy_config (previous version: $alloy_config.before-agent-metrics)"
+  cp -p "$alloy_config" "$alloy_config.before-agent-metrics"
+  { echo; agent_otlp_receiver; } >> "$alloy_config"
+}
+
+# Whether an OTLP receiver in this config.alloy listens for HTTP where the agent
+# sends. An operator's own can use another port, or none: Alloy's default is 4318.
+has_agent_otlp_receiver() {
+  [ -f "$1" ] || return 1
+  awk '
+    # The line without its comments. "comment" is set inside a /* block */.
+    function code(line,    out, at) {
+      while (line != "") {
+        if (comment) {
+          if (!(at = index(line, "*/"))) return out
+          line = substr(line, at + 2)
+          comment = 0
+        }
+        if (!(at = match(line, /\/[\/*]/))) return out line
+        out = out substr(line, 1, at - 1)
+        if (substr(line, at, 2) == "//") return out
+        line = substr(line, at + 2)
+        comment = 1
+      }
+      return out
+    }
+    { $0 = code($0) }
+    !depth && /^[[:space:]]*otelcol\.receiver\.otlp/ { receiver = 1 }
+    !receiver { next }
+    depth <= 1 && /(^|[[:space:]{])http[[:space:]]*[{]/ { http = 1; ok = 1 }
+    # An address that is not written out here, such as sys.env(...), is unknown.
+    http && /(^|[[:space:]{])endpoint[[:space:]]*=/ {
+      ok = /endpoint[[:space:]]*=[[:space:]]*"(127\.0\.0\.1|0\.0\.0\.0|localhost|\[::\])?:4318"/
+    }
+    {
+      line = $0
+      depth += gsub(/[{]/, "", line) - gsub(/[}]/, "", line)
+      if (http && depth <= 1) { if (ok) found = 1; http = 0 }
+      if (depth <= 0) { receiver = 0; depth = 0 }
+    }
+    END { exit !found }
+  ' "$1"
+}
+
+# Tells the agent to send its metrics to Alloy, if Alloy listens for them.
+#
+# An environment variable in a drop-in rather than a section in config.toml: an
+# agent from before STR-462 ignores the variable, but refuses to start on a
+# section it does not know. That agent can be one this script was asked to
+# install, or one that an update went back to.
+write_agent_telemetry() {
+  local alloy_config="$1" agent_config="$2" dropin="$3"
+  # An earlier run's answer may no longer hold.
+  rm -f "$dropin"
+  [ "$INSTALL_TELEMETRY" -eq 1 ] || return 0
+  if grep -q '^[[:space:]]*\[telemetry\]' "$agent_config" 2>/dev/null; then
+    log "$agent_config has a [telemetry] section; leaving the agent's metrics to it"
+    return 0
+  fi
+  if grep -qs '^[[:space:]]*Environment=.*TELEMETRY_OTLP_ENDPOINT=' "$(dirname "$dropin")"/*.conf; then
+    log "A drop-in in $(dirname "$dropin") says where the agent's metrics go; leaving them to it"
+    return 0
+  fi
+  if ! has_agent_otlp_receiver "$alloy_config"; then
+    warn "$alloy_config has no OTLP/HTTP receiver on $AGENT_OTLP_ADDRESS, so the agent's own metrics are not sent. To add one, see \"Agent metrics\" in docs/deployment/agents.md"
+    return 0
+  fi
+  mkdir -p "$(dirname "$dropin")"
+  cat > "$dropin" << EOF
+# Written by install.sh: sends the agent's own metrics to Alloy on this host.
+# A setting here wins over [telemetry] in the agent's config. To use that
+# section instead, add it and re-run the installer, or remove this file.
+[Service]
+Environment=TELEMETRY_OTLP_ENDPOINT=http://${AGENT_OTLP_ADDRESS}
+EOF
+}
+
 write_telemetry_config() {
   [ "$INSTALL_TELEMETRY" -eq 1 ] || return 0
 
@@ -1589,11 +1704,12 @@ EOF
   chmod 600 "$HELPER_CONF_DIR/helper.conf"
 
   if [ -f "$ALLOY_CONF_DIR/config.alloy" ]; then
-    log "$ALLOY_CONF_DIR/config.alloy already exists; leaving it in place"
+    log "$ALLOY_CONF_DIR/config.alloy already exists; keeping it"
+    add_agent_otlp_receiver "$ALLOY_CONF_DIR/config.alloy"
   else
     log "Writing $ALLOY_CONF_DIR/config.alloy (ingest: $ingest, agent: $agent_name)"
     cat > "$ALLOY_CONF_DIR/config.alloy" << EOF
-// Written by install.sh; edit freely — re-runs leave this file in place.
+// Written by install.sh; edit freely — re-runs keep your changes.
 //
 // Host telemetry for the Strato control plane. Authentication is SPIFFE mTLS:
 // the cert files below are this node's SVID, kept fresh by spiffe-helper and
@@ -1606,6 +1722,8 @@ prometheus.scrape "host" {
   forward_to      = [prometheus.remote_write.strato.receiver]
   scrape_interval = "15s"
 }
+
+$(agent_otlp_receiver)
 
 prometheus.remote_write "strato" {
   endpoint {
@@ -1866,6 +1984,11 @@ setup_frr
 # and setup_spire waits for this node to attest.
 setup_spire
 write_telemetry_config
+if [ "$USE_SYSTEMD" -eq 1 ]; then
+  write_agent_telemetry "$ALLOY_CONF_DIR/config.alloy" "$CONFIG_FILE" \
+    /etc/systemd/system/strato-agent.service.d/50-telemetry.conf
+  systemctl daemon-reload
+fi
 
 # With no unit to read it from, a later credential renewal checks this.
 if [ -w "$STRATO_STATE_DIR" ]; then

@@ -566,6 +566,32 @@ enum Telemetry {
         Counter(label: "strato_agent_auto_update_parked_total").increment()
     }
 
+    // MARK: - Mutations
+
+    static let mutationDurationMetric = "strato_mutation_duration_seconds"
+
+    /// An accepted mutation reached its verdict: the time a user waited, from
+    /// the request to the state it asked for. For a VM or sandbox that is asked
+    /// to run, `create` is request to running.
+    ///
+    /// Both dimensions beside `outcome` are closed enums. `kind` says `vm`, like
+    /// the agent's own metrics, rather than the ledger's `virtual_machine`.
+    static func mutationSettled(_ request: ResourceEvent, succeeded: Bool, at instant: Date = Date()) {
+        guard let requestedAt = request.createdAt else { return }
+        let kind = request.resourceKind == .virtualMachine ? "vm" : request.resourceKind.rawValue
+        CommittedTelemetry.record {
+            recordTimer(
+                label: mutationDurationMetric,
+                dimensions: [
+                    ("kind", kind), ("mutation", request.mutation.rawValue),
+                    ("outcome", succeeded ? "succeeded" : "failed"),
+                ],
+                // The request may have been stamped by a replica whose clock runs
+                // slightly ahead of this one.
+                elapsed: .seconds(max(0, instant.timeIntervalSince(requestedAt))), factory: nil)
+        }
+    }
+
     // MARK: - VM health
 
     /// A VM transitioned into the `.error` state. `reason` records which mechanism
@@ -576,7 +602,27 @@ enum Telemetry {
     /// threw). `stuck_transition` and `stuck_operation` went with the
     /// stuck-operation sweep in STR-152.
     static func vmEnteredError(reason: String) {
-        Counter(label: "strato_vm_errors_total", dimensions: [("reason", reason)]).increment()
+        CommittedTelemetry.record {
+            Counter(label: "strato_vm_errors_total", dimensions: [("reason", reason)]).increment()
+        }
+    }
+
+    /// The sandbox counterpart of ``vmEnteredError(reason:)``, with the same
+    /// reasons.
+    static func sandboxEnteredError(reason: String) {
+        CommittedTelemetry.record {
+            Counter(label: "strato_sandbox_errors_total", dimensions: [("reason", reason)]).increment()
+        }
+    }
+
+    /// ``vmEnteredError(reason:)`` or ``sandboxEnteredError(reason:)``. The
+    /// other kinds have no error state to count.
+    static func workloadEnteredError(_ kind: OperationResourceKind, reason: String) {
+        switch kind {
+        case .virtualMachine: vmEnteredError(reason: reason)
+        case .sandbox: sandboxEnteredError(reason: reason)
+        case .volume, .volumeSnapshot, .vmCheckpoint, .sandboxSnapshot: break
+        }
     }
 
     /// A VM's observed state changed with no operation in flight (issue #260):

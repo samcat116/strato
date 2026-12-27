@@ -18,7 +18,15 @@ check() {
 
 extract_function() {
   local name="$1" body
-  body="$(sed -n "/^${name}()/,/^}/p" "${FUNCTION_SOURCE:?}")"
+  # Up to its closing brace. A brace inside a here-document closes nothing.
+  body="$(awk -v start="${name}()" '
+    !inside && index($0, start) == 1 { inside = 1 }
+    !inside { next }
+    { print }
+    heredoc { if ($0 == "EOF") heredoc = 0; next }
+    / << EOF$/ { heredoc = 1; next }
+    /^}/ { exit }
+  ' "${FUNCTION_SOURCE:?}")"
   case "$body" in
     "") echo "error: could not extract ${name}() from $FUNCTION_SOURCE" >&2; exit 1 ;;
     *$'\n}') ;;

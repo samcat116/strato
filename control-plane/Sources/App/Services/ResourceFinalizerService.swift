@@ -201,7 +201,7 @@ enum ResourceFinalizerService {
     static func abandonOfflineVM(
         vmID: UUID, on db: any Database, app: Application
     ) async throws -> ClearOutcome {
-        try await db.transaction { tx in
+        try await db.measuredTransaction { tx in
             try await abandonBootVolumeForOfflineVM(vmID: vmID, on: tx, app: app)
             guard let vm = try await VM.find(vmID, on: tx) else { return .alreadyGone }
             return try await clear(.agentAbsent, from: vm, on: tx, app: app)
@@ -245,9 +245,12 @@ enum ResourceFinalizerService {
     /// recorded a request (a pre-STR-147 delete mid-flight across a deploy)
     /// still gets a terminal event, just without the scope, which is strictly
     /// better than none.
+    ///
+    /// Returns the delete's request, for ``settleDeletion(_:)`` once the
+    /// transaction has committed.
     static func recordDeletionCompleted<R: FinalizableResource>(
         _ resource: R, in tx: any Database
-    ) async throws {
+    ) async throws -> ResourceEvent? {
         let id = try resource.requireID()
         let request = try await ResourceEvent.latest(
             .requested, resourceKind: R.operationResourceKind, resourceID: id, on: tx)
@@ -266,6 +269,16 @@ enum ResourceFinalizerService {
             on: tx)
 
         try await WebhookEvents.enqueueDeletionCompleted(terminal, requestID: request?.id, on: tx)
+        return request
+    }
+
+    /// Measures a delete that has gone through. Call it after the reap's
+    /// transaction: one that rolls back is tried again, and would count twice.
+    static func settleDeletion(_ request: ResourceEvent?) {
+        // Only a delete's own request: a resource can also be reaped with its
+        // parent, and its last request may then be a boot from weeks ago.
+        guard let request, request.mutation == .delete || request.mutation == .snapshotDelete else { return }
+        Telemetry.mutationSettled(request, succeeded: true)
     }
 
     /// Claims the right to reap `id` inside `tx`, returning false when another
@@ -312,7 +325,8 @@ extension VM: FinalizableResource {
     static func reap(_ vm: VM, on db: any Database, app: Application) async throws -> Bool {
         let vmID = try vm.requireID()
 
-        let (reaped, certified) = try await db.transaction { tx -> (Bool, GuestIdentityAudit.Subject?) in
+        let (reaped, certified, request) = try await db.transaction {
+            tx -> (Bool, GuestIdentityAudit.Subject?, ResourceEvent?) in
             // Attached data volumes are released, not deleted: they outlive
             // the VM. The canonical boot volume has already been reaped — its
             // finalizer is what allowed this VM to reach the claim. Necessary
@@ -339,7 +353,7 @@ extension VM: FinalizableResource {
             }
 
             guard try await ResourceFinalizerService.reapClaim(VM.self, id: vmID, in: tx) else {
-                return (false, nil)
+                return (false, nil, nil)
             }
             // Before the row goes, which takes the registration with it.
             let certified = try await GuestIdentityAudit.Subject.certified(.init(vm), on: tx)
@@ -349,13 +363,14 @@ extension VM: FinalizableResource {
             try await ResourceBindingCleanup.revokeBindings(forDeletedVM: vmID, on: tx)
             // Before the row goes: the terminal event reads the delete request's
             // scope, and after the delete there is nothing left to read.
-            try await ResourceFinalizerService.recordDeletionCompleted(vm, in: tx)
+            let request = try await ResourceFinalizerService.recordDeletionCompleted(vm, in: tx)
             try await vm.delete(on: tx)
             try await QuotaEnforcementService.release(for: vm, on: tx)
-            return (true, certified)
+            return (true, certified, request)
         }
 
         guard reaped else { return false }
+        ResourceFinalizerService.settleDeletion(request)
         if let certified {
             await GuestIdentityAudit.invalidated(certified, because: .deleted, app: app)
         }
@@ -395,22 +410,24 @@ extension Sandbox: FinalizableResource {
         // no-op, which is what makes that safe.
         await SandboxController.cleanUpExportedSnapshotObjects(for: sandboxID, app: app)
 
-        let (reaped, certified) = try await db.transaction { tx -> (Bool, GuestIdentityAudit.Subject?) in
+        let (reaped, certified, request) = try await db.transaction {
+            tx -> (Bool, GuestIdentityAudit.Subject?, ResourceEvent?) in
             guard try await ResourceFinalizerService.reapClaim(Sandbox.self, id: sandboxID, in: tx) else {
-                return (false, nil)
+                return (false, nil, nil)
             }
             let certified = try await GuestIdentityAudit.Subject.certified(.init(sandbox), on: tx)
             // Bindings first, for the same reason the exported objects go
             // first: the revoke reads the snapshot rows the delete cascades
             // away (STR-112).
             try await ResourceBindingCleanup.revokeBindings(forDeletedSandbox: sandboxID, on: tx)
-            try await ResourceFinalizerService.recordDeletionCompleted(sandbox, in: tx)
+            let request = try await ResourceFinalizerService.recordDeletionCompleted(sandbox, in: tx)
             try await sandbox.delete(on: tx)
             try await QuotaEnforcementService.release(for: sandbox, on: tx)
-            return (true, certified)
+            return (true, certified, request)
         }
 
         guard reaped else { return false }
+        ResourceFinalizerService.settleDeletion(request)
         if let certified {
             await GuestIdentityAudit.invalidated(certified, because: .deleted, app: app)
         }
@@ -433,15 +450,15 @@ extension Volume: FinalizableResource {
         let volumeID = try volume.requireID()
         let parentVMID = volume.volumeType == .boot ? volume.$vm.id : nil
 
-        let reaped = try await db.transaction { tx in
+        let (reaped, request) = try await db.transaction { tx -> (Bool, ResourceEvent?) in
             guard try await ResourceFinalizerService.reapClaim(Volume.self, id: volumeID, in: tx) else {
-                return false
+                return (false, nil)
             }
             // Bindings first, for the same reason as VMs and sandboxes: the
             // revoke reads the volume's snapshot rows, which the delete below
             // cascades away.
             try await ResourceBindingCleanup.revokeBindings(forDeletedVolume: volumeID, on: tx)
-            try await ResourceFinalizerService.recordDeletionCompleted(volume, in: tx)
+            let request = try await ResourceFinalizerService.recordDeletionCompleted(volume, in: tx)
             try await volume.delete(on: tx)
             if let parentVMID {
                 guard let sql = tx as? any SQLDatabase else {
@@ -465,9 +482,10 @@ extension Volume: FinalizableResource {
             // One call covers its snapshots too: their rows cascade with the one
             // above, and release recomputes rather than decrements.
             try await QuotaEnforcementService.release(for: volume, on: tx)
-            return true
+            return (true, request)
         }
         guard reaped else { return false }
+        ResourceFinalizerService.settleDeletion(request)
 
         if let parentVMID, let parent = try await VM.find(parentVMID, on: db) {
             _ = try await ResourceFinalizerService.clear(
@@ -501,20 +519,22 @@ enum SnapshotArtifactReap {
         // no-op, which is what makes that safe (the `Sandbox.reap` precedent).
         await externalCleanup(artifact, app)
 
-        return try await db.transaction { tx in
+        let (reaped, request) = try await db.transaction { tx -> (Bool, ResourceEvent?) in
             guard try await ResourceFinalizerService.reapClaim(A.self, id: artifactID, in: tx) else {
-                return false
+                return (false, nil)
             }
             // Bindings first, like every other reap.
             try await RoleBindingService.revokeAll(
                 nodeType: A.iamNodeType, nodeID: artifactID, on: tx)
             // Before the row goes: the terminal event reads the delete
             // request's scope, and after the delete there is nothing to read.
-            try await ResourceFinalizerService.recordDeletionCompleted(artifact, in: tx)
+            let request = try await ResourceFinalizerService.recordDeletionCompleted(artifact, in: tx)
             try await artifact.delete(on: tx)
             try await releaseQuota(artifact, tx)
-            return true
+            return (true, request)
         }
+        ResourceFinalizerService.settleDeletion(request)
+        return reaped
     }
 }
 

@@ -153,6 +153,11 @@ enum ObservabilityBootstrap {
             [5, 10, 25, 50, 75, 100, 250, 500, 750, 1000, 2500, 5000, 7500, 10000, 30000, 60000]
             .map { Duration.milliseconds($0) }
 
+        // A mutation lasts as long as its slowest step: a second for a small
+        // sandbox, many minutes for a disk image that has to be downloaded.
+        configuration.metrics.durationHistogramBuckets[Telemetry.mutationDurationMetric] =
+            [0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600, 1_800].map { Duration.seconds($0) }
+
         // Resource attributes stamped on every metric/log/trace so signals
         // are queryable per build, per deployment, and per replica. Combined
         // with anything supplied via OTEL_RESOURCE_ATTRIBUTES. The same

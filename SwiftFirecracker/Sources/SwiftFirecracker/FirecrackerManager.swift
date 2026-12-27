@@ -15,10 +15,11 @@ public actor FirecrackerManager {
     init(
         socketPath: String,
         logger: Logger = Logger(label: "SwiftFirecracker.Manager"),
-        requestTimeout: TimeInterval = UnixSocketHTTPClient.defaultRequestTimeout
+        requestTimeout: TimeInterval = UnixSocketHTTPClient.defaultRequestTimeout,
+        observer: FirecrackerAPICall.Observer? = nil
     ) {
         self.httpClient = UnixSocketHTTPClient(
-            socketPath: socketPath, logger: logger, requestTimeout: requestTimeout)
+            socketPath: socketPath, logger: logger, requestTimeout: requestTimeout, observer: observer)
         self.logger = logger
         self.encoder = JSONEncoder()
         self.decoder = JSONDecoder()

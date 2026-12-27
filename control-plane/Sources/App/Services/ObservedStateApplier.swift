@@ -177,7 +177,7 @@ struct ObservedStateApplier {
         on db: any Database,
         applying body: @escaping @Sendable (R, any Database) async throws -> Result
     ) async throws -> Result? {
-        try await db.transaction { tx -> Result? in
+        try await db.measuredTransaction { tx -> Result? in
             guard try await resource.lockAndRefresh(on: tx) else { return nil }
             let resourceID = try resource.requireID()
             let placementAgentIDs = try await resource.placementAgentIDs(on: tx)

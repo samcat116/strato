@@ -53,6 +53,7 @@ public actor FirecrackerClient {
     private let firecrackerBinaryPath: String
     private let socketDirectory: String
     private let logger: Logger
+    private let apiObserver: FirecrackerAPICall.Observer?
 
     private var runningVMs: [String: RunningVM] = [:]
     /// VM ids held across teardown's suspension points. Without this gate,
@@ -202,11 +203,15 @@ public actor FirecrackerClient {
     ///   - firecrackerBinaryPath: Path to the firecracker binary
     ///   - socketDirectory: Directory where Unix sockets will be created
     ///   - logger: Logger for debug output
+    ///   - apiObserver: Told about every finished API call of every VM. Called
+    ///     on the manager's actor, so it must return quickly.
     public init(
         firecrackerBinaryPath: String = "/usr/bin/firecracker",
         socketDirectory: String = "/tmp/firecracker",
-        logger: Logger = Logger(label: "SwiftFirecracker.Client")
+        logger: Logger = Logger(label: "SwiftFirecracker.Client"),
+        apiObserver: FirecrackerAPICall.Observer? = nil
     ) {
+        self.apiObserver = apiObserver
         self.firecrackerBinaryPath = firecrackerBinaryPath
         self.socketDirectory = socketDirectory
         self.logger = logger
@@ -369,7 +374,7 @@ public actor FirecrackerClient {
         // connect *is* the readiness test: the socket file appearing does not
         // mean Firecracker is listening yet, which is why this used to poll for
         // the file and then sleep a flat 100ms hoping the race had settled.
-        let manager = FirecrackerManager(socketPath: socketPath, logger: logger)
+        let manager = FirecrackerManager(socketPath: socketPath, logger: logger, observer: apiObserver)
         do {
             try await Self.connectWithRetry(manager: manager, socketPath: socketPath, timeout: .seconds(5))
         } catch {
@@ -527,7 +532,8 @@ public actor FirecrackerClient {
     /// connects to nothing, and provides no observation or health evidence.
     /// The caller must restore before using it for a guest operation.
     public func disconnectedManager(vmId: String, jail: JailerOptions?) -> FirecrackerManager {
-        FirecrackerManager(socketPath: self.socketPath(vmId: vmId, jail: jail), logger: logger)
+        FirecrackerManager(
+            socketPath: self.socketPath(vmId: vmId, jail: jail), logger: logger, observer: apiObserver)
     }
 
     /// Jail-aware re-adoption (issue #425): pass the same `JailerOptions` the
@@ -555,7 +561,7 @@ public actor FirecrackerClient {
         // connect() opens the Unix socket and a real GET proves a live
         // Firecracker is answering; a stale socket from a dead process refuses
         // the connection and surfaces as connectionFailed.
-        let manager = FirecrackerManager(socketPath: socketPath, logger: logger)
+        let manager = FirecrackerManager(socketPath: socketPath, logger: logger, observer: apiObserver)
         try await manager.connect()
         let info = try await manager.getInstanceInfo()
 

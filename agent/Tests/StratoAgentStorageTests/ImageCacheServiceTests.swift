@@ -1,6 +1,8 @@
 import Crypto
 import Foundation
 import Logging
+import Metrics
+import MetricsTestKit
 import StratoShared
 import Testing
 
@@ -68,6 +70,55 @@ struct ImageCacheServiceTests {
             try bytes.write(to: tempURL)
             return tempURL
         }
+    }
+
+    // MARK: - Telemetry
+
+    @Test("A download is measured once, and a cached image not at all")
+    func measuresOnlyDownloads() async throws {
+        let cachePath = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: cachePath) }
+        let recorder = FetchRecorder()
+        await recorder.release()
+        let service = ImageCacheService(
+            logger: Logger(label: "test"), cachePath: cachePath,
+            controlPlaneURL: "https://control-plane.example", fetch: recordingFetcher(recorder: recorder))
+        let imageInfo = makeImageInfo()
+        let metrics = TestMetrics()
+
+        try await withMetricsFactory(metrics) {
+            for _ in 0..<2 { _ = try await service.getArtifactPath(imageInfo: imageInfo, kind: .diskImage) }
+        }
+
+        let fetch = try metrics.expectTimer(
+            AgentTelemetry.imageFetchDuration, [("source", "control_plane"), ("outcome", "ok")])
+        #expect(fetch.values.count == 1)
+        let bytes = try metrics.expectCounter(
+            AgentTelemetry.imageDownloadedBytes, [("source", "control_plane")])
+        #expect(bytes.totalValue == Int64(Self.imageBytes.count))
+    }
+
+    @Test("A download with the wrong content is measured as an error")
+    func measuresFailedDownloads() async throws {
+        let cachePath = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: cachePath) }
+        let recorder = FetchRecorder()
+        await recorder.release()
+        let service = ImageCacheService(
+            logger: Logger(label: "test"), cachePath: cachePath,
+            controlPlaneURL: "https://control-plane.example",
+            fetch: recordingFetcher(recorder: recorder, bytes: Data("not the image".utf8)))
+        let metrics = TestMetrics()
+
+        await withMetricsFactory(metrics) {
+            await #expect(throws: ImageCacheError.self) {
+                _ = try await service.getArtifactPath(imageInfo: makeImageInfo(), kind: .diskImage)
+            }
+        }
+
+        _ = try metrics.expectTimer(
+            AgentTelemetry.imageFetchDuration, [("source", "control_plane"), ("outcome", "error")])
+        #expect(metrics.counters.isEmpty)
     }
 
     // MARK: - Concurrency

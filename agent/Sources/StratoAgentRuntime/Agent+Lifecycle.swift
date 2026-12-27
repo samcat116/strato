@@ -276,7 +276,8 @@ extension Agent {
             let firecrackerClient = FirecrackerClient(
                 firecrackerBinaryPath: configuration.firecrackerBinaryPath,
                 socketDirectory: configuration.firecrackerSocketDir,
-                logger: logger
+                logger: logger,
+                apiObserver: AgentTelemetry.recordFirecrackerCall
             )
             hypervisorServices[.firecracker] = FirecrackerService(
                 logger: logger,

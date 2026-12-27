@@ -617,11 +617,14 @@ public actor Reconciler {
             }
 
             inFlight[ref] = item.generation
-            currentPhase[ref] = "queued"
+            currentPhase[ref] = Self.queuedPhase
+            let queuedAt = ContinuousClock.now
             await queue.enqueue(keys: item.laneKeys) { [weak self] in
+                AgentTelemetry.recordReconcileQueueWait(kind: item.kind, elapsed: .now - queuedAt)
                 await self?.execute(item)
             }
         }
+        publishItemCounts()
         return advancedWithoutWork
     }
 
@@ -920,7 +923,26 @@ public actor Reconciler {
         }
     }
 
+    /// Runs one pass over `item` and measures it (STR-462).
     private func execute(_ item: ReconcileWorkItem) async {
+        let started = ContinuousClock.now
+        let outcome = await converge(item)
+        AgentTelemetry.recordReconcile(kind: item.kind, outcome: outcome, elapsed: .now - started)
+        publishItemCounts()
+    }
+
+    private func publishItemCounts() {
+        var counts: [AgentTelemetry.ReconcileItemState: [WorkloadKind: Int]] = [:]
+        for ref in inFlight.keys {
+            let state: AgentTelemetry.ReconcileItemState = currentPhase[ref] == Self.queuedPhase ? .queued : .running
+            counts[state, default: [:]][ref.kind, default: 0] += 1
+        }
+        for ref in waiting { counts[.waiting, default: [:]][ref.kind, default: 0] += 1 }
+        for ref in failures.keys { counts[.failing, default: [:]][ref.kind, default: 0] += 1 }
+        AgentTelemetry.recordReconcileItems(counts)
+    }
+
+    private func converge(_ item: ReconcileWorkItem) async -> AgentTelemetry.ReconcileOutcome {
         let ref = WorkloadRef(item)
         waiting.remove(ref)
         let epochAtStart = dependencyEpoch
@@ -930,6 +952,7 @@ public actor Reconciler {
         await actuator.retireGuestConfigObservation(item)
         await actuator.resourceEnforcementWillConverge(item)
         var executingStep: ReconcileStep?
+        let outcome: AgentTelemetry.ReconcileOutcome
         // The durable edge record as this item starts (STR-366). Read here, on
         // the workload's lane, rather than at plan time: an earlier item on the
         // same lane may have performed and checkpointed an edge since this one
@@ -946,6 +969,7 @@ public actor Reconciler {
                 executingStep = step
                 let phase = phaseDescription(step, kind: item.kind)
                 currentPhase[ref] = phase
+                if index == 0 { publishItemCounts() }
                 let edgeAdvance: AppliedEdgeNonces? =
                     if let final = item.appliedEdges, let current = edgeRecord {
                         Self.edgeRecord(after: step, from: current, toward: final)
@@ -981,7 +1005,7 @@ public actor Reconciler {
                         }
                     }
                     do {
-                        try await watched(phase, item) {
+                        try await watched(phase, step, item) {
                             try await self.actuator.perform(step, item: item)
                         }
                     } catch {
@@ -1001,7 +1025,7 @@ public actor Reconciler {
                 } else if step == .adopt {
                     steps =
                         Array(steps[...index])
-                        + (try await watched(phase, item) {
+                        + (try await watched(phase, step, item) {
                             try await self.adoptAndReplan(item)
                         })
                 } else {
@@ -1012,7 +1036,7 @@ public actor Reconciler {
                     {
                         throw GuestConfigurationFailure.failed(reason: GuestConfigurationFailure.safeReason(nil))
                     }
-                    try await watched(phase, item) {
+                    try await watched(phase, step, item) {
                         try await self.actuator.perform(step, item: item)
                     }
                 }
@@ -1054,12 +1078,9 @@ public actor Reconciler {
                     "workloadId": .string(item.id),
                     "generation": .stringConvertible(item.generation),
                 ])
+            outcome = .ok
         } catch {
-            let category = (error as? ClassifiableError)?.failureClassification ?? .transient
-            let guestFailed =
-                executingStep == .convergeGuestConfig && category != .waitingOnDependency
-                && category != .blocked
-            let classification: FailureClassification = guestFailed ? .permanent : category
+            let (classification, guestFailed) = Self.classify(error, at: executingStep)
 
             // Waiting on another component (e.g. the site network controller
             // hasn't realized this workload's switch in the shared NB yet) is
@@ -1090,7 +1111,7 @@ public actor Reconciler {
                     await retryWaitingWork()
                 }
                 await actuator.convergenceDidChange()
-                return
+                return .waiting
             }
 
             var failure =
@@ -1159,6 +1180,7 @@ public actor Reconciler {
             } else {
                 logger.error(message, metadata: metadata)
             }
+            outcome = AgentTelemetry.ReconcileOutcome(classification)
         }
         // Only clear the marker this item owns: a newer-generation item may
         // already be queued behind this one (shouldExecute admits it and
@@ -1171,7 +1193,23 @@ public actor Reconciler {
         }
         await dependencyMayHaveLanded()
         await actuator.convergenceDidChange()
+        return outcome
     }
+
+    /// What `error` means for the item that hit it at `step`. A guest that
+    /// refused its configuration is final, whatever the error calls itself:
+    /// retrying would replay work inside the guest.
+    private static func classify(
+        _ error: any Error, at step: ReconcileStep?
+    ) -> (classification: FailureClassification, guestFailed: Bool) {
+        let category = (error as? ClassifiableError)?.failureClassification ?? .transient
+        let guestFailed =
+            step == .convergeGuestConfig && category != .waitingOnDependency && category != .blocked
+        return (guestFailed ? .permanent : category, guestFailed)
+    }
+
+    /// The phase of an item that is on its lane but has not started.
+    private static let queuedPhase = "queued"
 
     /// How many repeats of an unchanged `blocked` reason pass between error
     /// lines. Roughly a quarter-hour at the full-refetch floor, sooner when
@@ -1207,6 +1245,7 @@ public actor Reconciler {
     /// in the log instead of requiring a thread dump to infer.
     private func watched<T: Sendable>(
         _ phase: String,
+        _ step: ReconcileStep,
         _ item: ReconcileWorkItem,
         _ operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
@@ -1233,7 +1272,18 @@ public actor Reconciler {
             }
         }
         defer { watchdog.cancel() }
-        return try await operation()
+        let started = ContinuousClock.now
+        do {
+            let value = try await operation()
+            AgentTelemetry.recordReconcileStep(
+                kind: item.kind, step: step, outcome: .ok, elapsed: .now - started)
+            return value
+        } catch {
+            AgentTelemetry.recordReconcileStep(
+                kind: item.kind, step: step,
+                outcome: .init(Self.classify(error, at: step).classification), elapsed: .now - started)
+            throw error
+        }
     }
 
     private func phaseDescription(_ step: ReconcileStep, kind: WorkloadKind) -> String {

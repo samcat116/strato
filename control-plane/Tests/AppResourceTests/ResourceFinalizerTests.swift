@@ -1,5 +1,7 @@
 import AppTestSupport
 import Fluent
+import Metrics
+import MetricsTestKit
 import SQLKit
 import StratoShared
 import Testing
@@ -307,6 +309,74 @@ final class ResourceFinalizerTests {
             #expect(outcome == .reaped)
             #expect(try await VM.find(vmID, on: app.db) == nil)
             #expect(try await Volume.find(bootID, on: app.db) == nil)
+        }
+    }
+
+    @Test("An abandonment that rolls back is timed only when its retry goes through")
+    func rolledBackAbandonmentIsNotTimed() async throws {
+        try await withFinalizerApp { app, user, project, vm, _ in
+            let sql = try #require(app.db as? any SQLDatabase)
+            let vmID = try vm.requireID()
+            vm.hypervisorId = UUID().uuidString
+            vm.finalizers = [
+                ResourceFinalizer.agentAbsent.rawValue,
+                ResourceFinalizer.bootVolumeAbsent.rawValue,
+            ]
+            vm.setFixtureDesiredStatus(.absent)
+            try await vm.save(on: app.db)
+            let boot = Volume(
+                name: "rolled-back-boot", description: "", projectID: try project.requireID(),
+                environment: vm.environment, size: vm.disk, format: .qcow2,
+                volumeType: .boot, status: .attached, createdByID: try user.requireID())
+            boot.$vm.id = vmID
+            boot.deviceName = VolumeDeviceName.disk(0).rawValue
+            boot.bootOrder = 0
+            boot.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
+            boot.setDesiredStatus(.absent)
+            try await boot.save(on: app.db)
+            let bootID = try boot.requireID()
+            for (kind, id) in [(OperationResourceKind.virtualMachine, vmID), (.volume, bootID)] {
+                _ = try await ResourceEvent.record(
+                    .delete, resourceKind: kind, resourceID: id, actor: .system,
+                    scope: try await ResourceEvent.scope(of: kind, id: id, on: app.db), on: app.db)
+            }
+
+            // The volume is reaped first, so this fails after its delete.
+            try await sql.raw(
+                """
+                CREATE FUNCTION refuse_vm_delete() RETURNS trigger LANGUAGE plpgsql
+                AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$
+                """
+            ).run()
+            try await sql.raw(
+                """
+                CREATE TRIGGER refuse_vm_delete BEFORE DELETE ON vms
+                FOR EACH ROW EXECUTE FUNCTION refuse_vm_delete()
+                """
+            ).run()
+
+            let metrics = TestMetrics()
+            func timedDeletes() -> [String] {
+                metrics.timers
+                    .filter { $0.label == Telemetry.mutationDurationMetric }
+                    .flatMap { timer in
+                        timer.values.map { _ in timer.dimensions.first { $0.0 == "kind" }?.1 ?? "" }
+                    }
+                    .sorted()
+            }
+            try await withMetricsFactory(metrics) {
+                await #expect(throws: (any Error).self) {
+                    try await ResourceFinalizerService.abandonOfflineVM(vmID: vmID, on: app.db, app: app)
+                }
+                #expect(try await Volume.find(bootID, on: app.db) != nil)
+                #expect(timedDeletes().isEmpty)
+
+                try await sql.raw("DROP TRIGGER refuse_vm_delete ON vms").run()
+                let outcome = try await ResourceFinalizerService.abandonOfflineVM(
+                    vmID: vmID, on: app.db, app: app)
+                #expect(outcome == .reaped)
+            }
+            #expect(timedDeletes() == ["vm", "volume"])
         }
     }
 

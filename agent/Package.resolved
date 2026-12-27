@@ -1,5 +1,5 @@
 {
-  "originHash" : "5a67bd736c4558b2efb53410571d8824bc819c6cca5ffd5faaf6d63dffc6ea0f",
+  "originHash" : "2f2d353203a79af1e2faa75d3c233c9f38a6df78116623f21b67cd1bb5ff5355",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -164,6 +164,15 @@
       }
     },
     {
+      "identity" : "swift-metrics",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-metrics.git",
+      "state" : {
+        "revision" : "5da0b6ea2a89dcce222eec559289e298d357d0a5",
+        "version" : "2.13.1"
+      }
+    },
+    {
       "identity" : "swift-nio",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-nio.git",
@@ -218,6 +227,15 @@
       }
     },
     {
+      "identity" : "swift-otel",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swift-otel/swift-otel.git",
+      "state" : {
+        "revision" : "b601415382e24c929ca72a6d04f5816b6cd2f1c9",
+        "version" : "1.5.1"
+      }
+    },
+    {
       "identity" : "swift-ovn",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/samcat116/swift-ovn.git",
@@ -267,6 +285,15 @@
       "location" : "https://github.com/samcat116/swift-toml.git",
       "state" : {
         "revision" : "10094db34a4eade03c0fc0b1a60ea90df76af93e"
+      }
+    },
+    {
+      "identity" : "swift-w3c-trace-context",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swift-otel/swift-w3c-trace-context.git",
+      "state" : {
+        "revision" : "5da9b143ba6046734de3fa51dafea28290174e4e",
+        "version" : "1.0.0-beta.5"
       }
     },
     {

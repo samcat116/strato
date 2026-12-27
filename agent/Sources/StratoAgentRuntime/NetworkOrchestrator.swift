@@ -131,8 +131,10 @@ struct NetworkOrchestrator: Sendable {
             metadataEnabled: spec.metadataEnabled,
             resolverAddresses: spec.resolverEnabled == true ? spec.resolverAddresses.values : []
         )
-        let info = try await networkService.createVMNetwork(
-            vmId: vmId, nicIndex: slot, config: config, placement: placement)
+        let info = try await AgentTelemetry.timed(.network, operation: "attach") {
+            try await networkService.createVMNetwork(
+                vmId: vmId, nicIndex: slot, config: config, placement: placement)
+        }
         let dhcpRealized = spec.dhcpEnabled && info.attachment.isTap
         let metadataRealized = spec.metadataEnabled && info.attachment.isTap
         if spec.metadataEnabled && !metadataRealized {
@@ -216,10 +218,12 @@ struct NetworkOrchestrator: Sendable {
         placement: NICPlacement = .hostNamespace
     ) async throws {
         guard let networkService else { return }
-        try await networkService.detachVMFromNetwork(
-            vmId: vmId,
-            nicIndex: nicSlot(for: spec, fallbackIndex: fallbackIndex),
-            placement: placement)
+        try await AgentTelemetry.timed(.network, operation: "detach") {
+            try await networkService.detachVMFromNetwork(
+                vmId: vmId,
+                nicIndex: nicSlot(for: spec, fallbackIndex: fallbackIndex),
+                placement: placement)
+        }
     }
 
     // MARK: - Live migration (STR-13)

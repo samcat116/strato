@@ -133,7 +133,7 @@ extension SnapshotArtifactResource {
     /// the retention sweep would only ask again).
     @discardableResult
     func resolveForStuckOperation(
-        mutation: VMOperationKind, telemetryReason: String, at instant: ClusterInstant
+        mutation: VMOperationKind, at instant: ClusterInstant
     ) -> Bool {
         false
     }

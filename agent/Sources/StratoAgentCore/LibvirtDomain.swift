@@ -515,6 +515,31 @@ public enum LibvirtFailure {
         return message.lowercased().contains("no more available pci slots")
     }
 
+    /// How a failed libvirt call counts in the agent's metrics (STR-462). An
+    /// answer the caller asks for in order to act on it is `refused`, so the
+    /// error series holds only what went wrong.
+    public static func callOutcome(_ error: any Error) -> AgentTelemetry.CallOutcome {
+        if isDomainMissing(error) || isSnapshotMissing(error) || isOperationInvalid(error)
+            || isGuestAgentUnavailable(error)
+        {
+            return .refused
+        }
+        if case .timeout = error as? HypervisorServiceError { return .timeout }
+        switch (error as? LibvirtClientError)?.code {
+        case .deadlineExceeded: return .timeout
+        case .cancelled: return .cancelled
+        default: break
+        }
+        if (error as? LibvirtError)?.code == .operationTimeout { return .timeout }
+        return AgentTelemetry.CallOutcome(error)
+    }
+
+    /// The metric label for a call's stage name, whose `libvirt-` prefix only
+    /// repeats the backend.
+    public static func callName(_ stage: String) -> String {
+        stage.hasPrefix("libvirt-") ? String(stage.dropFirst("libvirt-".count)) : stage
+    }
+
     /// Whether the *connection* is what failed, rather than the command.
     ///
     /// `LibvirtClient` never reconnects by design — once the channel is gone

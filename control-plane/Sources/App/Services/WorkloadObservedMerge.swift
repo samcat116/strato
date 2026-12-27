@@ -774,9 +774,9 @@ extension ObservedStateApplier {
             defaultMutation: .boot,
             at: instant,
             prepareFailure: { sandbox in
-                if failedBefore != sandbox.generation, observed.status == .unknown {
-                    sandbox.setStatus(.error, at: instant)
-                }
+                guard failedBefore != sandbox.generation, observed.status == .unknown else { return }
+                if sandbox.status != .error { Telemetry.sandboxEnteredError(reason: "convergence_failed") }
+                sandbox.setStatus(.error, at: instant)
             },
             on: db)
     }
@@ -823,6 +823,7 @@ extension ObservedStateApplier {
         let previous = sandbox.status
         sandbox.setStatus(.error, at: instant)
         try await sandbox.save(on: db)
+        Telemetry.sandboxEnteredError(reason: "reconciliation")
         app.logger.warning(
             "Sandbox missing from agent observed-state report; marking as error until re-converged",
             metadata: [

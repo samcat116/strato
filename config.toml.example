@@ -519,6 +519,15 @@ workload_api_socket_path = "/var/run/spire/sockets/workload.sock"
 # plane's Envoy a different SVID.
 # control_plane_spiffe_id = "spiffe://strato.local/control-plane"
 
+# Where the agent sends its own metrics: how long reconciling, hypervisor and
+# network calls and image downloads take, and how often they fail. The installer
+# sets this through TELEMETRY_OTLP_ENDPOINT when it sets up Grafana Alloy, and
+# that variable wins over this section. Without an endpoint nothing is sent.
+# [telemetry]
+# # Base URL of an OTLP/HTTP receiver; /v1/metrics is added to it.
+# otlp_endpoint = "http://127.0.0.1:4318"
+# metrics = true
+
 # ---------------------------------------------------------------------------
 # Simulation ("dummy agent") mode — for scale-testing a control plane.
 #

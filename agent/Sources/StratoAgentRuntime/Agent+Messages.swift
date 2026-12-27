@@ -139,6 +139,7 @@ extension Agent {
                     // topology authority — leave every managed `DNS` row
                     // alone. Only an explicit list is an instruction.
                     let dnsZones = message.optionalDnsZones?.values
+                    let started = ContinuousClock.now
                     observedNetworkFabric =
                         await networkService?.reconcileNetworks(
                             message.networks.values, authoritative: message.networksAuthoritative,
@@ -148,6 +149,12 @@ extension Agent {
                             metadataNetworks: derivations.metadataNetworkIDs,
                             resolverNetworks: derivations.resolverNetworks,
                             dnsZones: dnsZones, siteUplink: message.optionalSiteUplink) ?? .noOpinion
+                    if networkService != nil {
+                        AgentTelemetry.recordBackendCall(
+                            .network, operation: "reconcile",
+                            outcome: observedNetworkFabric.hasFailure ? .error : .ok,
+                            elapsed: .now - started)
+                    }
                 }
                 // One belt survives the version gates' retirement inside
                 // `apply`: a nil `volumes` field skips the volume half

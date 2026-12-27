@@ -290,8 +290,16 @@ public actor ImageCacheService {
         kind: ArtifactKind,
         to localPath: String
     ) async throws {
-        try await fetchVerifiedFile(
-            from: downloadURL, checksum: checksum, sizeBytes: sizeBytes, to: localPath)
+        let started = ContinuousClock.now
+        do {
+            try await fetchVerifiedFile(
+                from: downloadURL, checksum: checksum, sizeBytes: sizeBytes, to: localPath)
+        } catch {
+            AgentTelemetry.recordImageFetch(.controlPlane, outcome: .init(error), elapsed: .now - started)
+            throw error
+        }
+        AgentTelemetry.recordImageFetch(
+            .controlPlane, outcome: .ok, elapsed: .now - started, downloadedBytes: sizeBytes)
 
         logger.info(
             "Artifact downloaded and verified",

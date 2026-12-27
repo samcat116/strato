@@ -1192,6 +1192,63 @@ struct AgentConfigTests {
         }
     }
 
+    // MARK: - Telemetry (STR-462)
+
+    @Test("[telemetry] names the collector that receives the agent's metrics")
+    func telemetrySection() async throws {
+        let config = try await loadConfig(
+            toml: """
+                control_plane_url = "ws://toml:8080/agent/ws"
+
+                [telemetry]
+                otlp_endpoint = "http://127.0.0.1:4318/"
+                """)
+
+        let telemetry = try #require(config.telemetry)
+        #expect(telemetry.metricsEnabled)
+        #expect(telemetry.endpoint(forSignal: "metrics") == "http://127.0.0.1:4318/v1/metrics")
+    }
+
+    @Test("The installer's environment variable turns the export on without a config section")
+    func telemetryFromEnvironment() async throws {
+        let config = try await AgentConfig.loadDefaultConfig(
+            searchPaths: [],
+            environmentVariables: [
+                "CONTROL_PLANE_URL": "ws://environment:8080/agent/ws",
+                "TELEMETRY_OTLP_ENDPOINT": "http://127.0.0.1:4318",
+            ])
+        #expect(config.telemetry?.otlpEndpoint == "http://127.0.0.1:4318")
+    }
+
+    @Test("An agent without a collector, or with its metrics off, exports nothing")
+    func telemetryIsOptional() async throws {
+        let absent = try await loadConfig(toml: "control_plane_url = \"ws://toml:8080/agent/ws\"")
+        #expect(absent.telemetry == nil)
+
+        let off = try await loadConfig(
+            toml: """
+                control_plane_url = "ws://toml:8080/agent/ws"
+
+                [telemetry]
+                otlp_endpoint = "http://127.0.0.1:4318"
+                metrics = false
+                """)
+        #expect(off.telemetry?.metricsEnabled == false)
+    }
+
+    @Test(
+        "A [telemetry] section that could never export is refused",
+        arguments: [
+            "otlp_endpoint = \"127.0.0.1:4318\"", "otlp_endpoint = \"grpc://127.0.0.1:4317\"",
+            "otlp_endpoint = \"http://\"", "metrics = true",
+        ])
+    func invalidTelemetry(setting: String) async throws {
+        await #expect(throws: AgentConfigError.self) {
+            _ = try await loadConfig(
+                toml: "control_plane_url = \"ws://toml:8080/agent/ws\"\n\n[telemetry]\n\(setting)\n")
+        }
+    }
+
     // MARK: - Host uplink (STR-433)
 
     @Test("[host_uplink] holds the network card, loopback and upstream links")

@@ -222,10 +222,10 @@ other port (or off-cluster) needs its own rule.
 
 ## Metric catalog
 
-Almost all metrics are defined in one place:
+Almost all metrics of the control plane are defined in one place:
 `control-plane/Sources/App/Telemetry/Telemetry.swift`. Emission goes through the
 swift-metrics facade, so every call site is a no-op unless `OTEL_METRICS_ENABLED`
-is on.
+is on. Agents send [metrics of their own](#agent-work) by another route.
 
 In Prometheus, `job` is the service name and `instance` is one control plane
 process, with a new value at every start. A timer is a histogram in seconds,
@@ -334,6 +334,7 @@ FROM hashed;
 | `strato_volume_io_applied_volumes` | gauge | `agent`, `dimension` = `iops` \| `bytes_per_second` | Number of placed volumes whose libvirt readback contains a ceiling in this dimension |
 | `strato_volume_io_observed_at_ceiling_volumes` | gauge | `agent`, `dimension` = `iops` \| `bytes_per_second` | Number of volumes currently at or above 90% of the applied ceiling |
 | `strato_vm_errors_total` | counter | `reason` = `reconciliation` \| `convergence_failed` \| `stuck_convergence` \| `mutation_failed` | A VM transitioned into `.error` |
+| `strato_sandbox_errors_total` | counter | `reason`, the same four | A sandbox transitioned into `.error` |
 | `strato_vm_drift_total` | counter | — | A VM's observed state changed out-of-band with no mutation in flight (issue #260) |
 | `strato_load_balancer_unauthorized_observations_total` | counter | — | Load-balancer observations rejected because the reporting agent does not author the logical network. Debug logs identify the reporter and resource; investigate stale or misconfigured controllers |
 | `strato_desired_state_assembly_failures_total` | counter | `kind` = `vm`, `reason` = `boot_volume_count` \| `non_canonical_boot_volume` \| `terminating_boot_volume` \| `missing_volume_identity` \| `invalid_volume_device_name` \| `unexpected` | One workload entry could not be assembled and was omitted while the rest of the host payload continued. Alert on any increase; inspect the named VM in the paired error log and its degraded condition |
@@ -473,10 +474,55 @@ Totals are gauges that start over with the agent.
 |--------|------|--------|---------|
 | `strato_scheduler_placements_total` | counter | `strategy`, `outcome` = `success` \| `no_candidate` \| `error` | A placement decision resolved |
 | `strato_scheduler_placement_duration_seconds` | timer | `strategy` | Placement selection latency |
+| `strato_mutation_duration_seconds` | timer | `kind` = `vm` \| `sandbox` \| `volume` \| …, `mutation` = `create` \| `boot` \| `delete` \| …, `outcome` = `succeeded` \| `failed` | From an accepted request to its verdict, as the user waits for it. A delete is only counted once the resource is gone, never as `failed`. For a VM or sandbox that is asked to run, `create` is the time from request to running. Buckets reach from 0.25 seconds to 30 minutes |
 | `strato_agent_poll_total` | counter | `mode` = `conditional` \| `unconditional`, `outcome` = `served` \| `not_modified` \| `assembly_budget_exhausted` \| `park_refused` | A desired-state poll resolved. `served` is a full `200` payload; the other outcomes are conditional polls that finish with `304` |
 | `strato_agent_desired_state_last_full_refetch_timestamp_seconds` | gauge | `agent` = agent name | Unix timestamp of the last full `200` payload served for a request without `If-None-Match`. Conditional requests and failed response assembly do not update it |
 | `strato_dns_export_last_success_timestamp_seconds` | gauge | — | Emitted by the `App dns-export` process, not the control plane. Unix timestamp of its last successful answer from the control plane, changed or not. The exporter asks again within about a minute, so alert when it is more than 5 minutes old: outside DNS clients are being answered from old zone files |
 | `strato_dns_inbound_zones` | gauge | — | DNS zones that are on for outside clients. While it is above 0, a DNS exporter has to be running |
+
+### Agent work
+
+What an agent measures about its own work. The names are in
+`agent/Sources/StratoAgentCore/AgentTelemetry.swift`. Agents send these through
+the Grafana Alloy that the installer sets up on each host, so they arrive like
+the host metrics do, not through `OTEL_EXPORTER_OTLP_ENDPOINT`. An agent without
+Alloy sends none. See [Agent metrics](agents.md#agent-metrics).
+
+`agent` is the agent's name, as in the control plane's metrics, `job` is
+`strato-agent` and `instance` is the agent's ID.
+
+| Metric | Type | Labels | Meaning |
+|--------|------|--------|---------|
+| `strato_agent_reconcile_duration_seconds` | timer | `kind`, `outcome` | One attempt to bring a workload to the state it should be in, all steps together |
+| `strato_agent_reconcile_step_duration_seconds` | timer | `kind`, `step` = `create` \| `boot` \| `delete` \| …, `outcome` | One step of such an attempt |
+| `strato_agent_reconcile_queue_duration_seconds` | timer | `kind` | How long an attempt waited for earlier work on the same workload |
+| `strato_agent_reconcile_items` | gauge | `kind`, `state` = `queued` \| `running` \| `waiting` \| `failing` | Workloads with work left on this host. `waiting` ones need something else first, such as a volume. `failing` ones failed the last time, and also count as `queued` or `running` during a retry |
+| `strato_agent_backend_call_duration_seconds` | timer | `backend` = `libvirt` \| `firecracker` \| `network`, `operation`, `outcome` = `ok` \| `refused` \| `timeout` \| `cancelled` \| `error` | One call to libvirt, to a microVM's Firecracker API, or to OVN and Open vSwitch through the agent's network service |
+| `strato_agent_image_fetch_duration_seconds` | timer | `source` = `control_plane` \| `registry`, `outcome` as above | Fetching an image that was not in the host's cache. `registry` includes unpacking a sandbox image into a disk |
+| `strato_agent_image_downloaded_bytes_total` | counter | `source` | Bytes that those downloads brought in |
+
+`kind` is `vm`, `sandbox`, `volume`, `volume_snapshot`, `vm_checkpoint` or
+`sandbox_snapshot`. The `outcome` of an attempt or step is `ok`, `transient` (the
+agent retries), `permanent` (it doesn't until something changes), `blocked` (a
+condition on the host has to change first) or `waiting` (for another component).
+Neither `waiting` nor a backend's `refused` is a fault: a call that asks about a
+VM that isn't there gets `refused`.
+
+Three useful queries:
+
+```text
+# Share of failed attempts per host and kind
+sum by (agent, kind) (rate(strato_agent_reconcile_duration_seconds_count{outcome=~"transient|permanent|blocked"}[15m]))
+  / sum by (agent, kind) (rate(strato_agent_reconcile_duration_seconds_count[15m]))
+
+# Slowest 5% of libvirt calls, per operation
+histogram_quantile(0.95, sum by (le, operation) (
+  rate(strato_agent_backend_call_duration_seconds_bucket{backend="libvirt"}[15m])))
+
+# From request to running for sandboxes, median
+histogram_quantile(0.5, sum by (le) (
+  rate(strato_mutation_duration_seconds_bucket{kind="sandbox", mutation="create", outcome="succeeded"}[1h])))
+```
 
 ### Coordination store
 
@@ -600,8 +646,8 @@ this is the allow/deny rate and evaluation latency for the entire API.
 - **`strato_agent_disconnections_total{reason}`** — `connection_closed` is the
   WebSocket close handler, `unregister` is a graceful agent shutdown, `stale` is
   the heartbeat monitor sweeping an agent that went quiet for >60s.
-- **`strato_vm_errors_total{reason}`** — `reconciliation`: a VM that should be on a
-  host is missing from that host's report. `convergence_failed`: the agent
+- **`strato_vm_errors_total{reason}`** and **`strato_sandbox_errors_total{reason}`** —
+  `reconciliation`: a VM or sandbox that should be on a host is missing from that host's report. `convergence_failed`: the agent
   reported that it could not carry out a change, such as a failed create or boot.
   `stuck_convergence`: a change passed its deadline without an answer.
   `mutation_failed`: the control plane itself could not complete the change.
@@ -948,6 +994,20 @@ starting points; tune to your fleet size and SLOs.
   agent never answered: it is offline, or busy with something that hangs.
   `mutation_failed` ⇒ the control plane's log.
 
+### Any sandbox in `.error`
+
+- **Alert:** `StratoSandboxErrors`.
+- **Condition:** `strato_sandbox_errors_total` rose in the last 15 minutes, or is
+  new, as for VMs above.
+- **Severity:** warning, page if many sandboxes flip at once.
+- **First checks:** `reason` means the same as for VMs. For `convergence_failed`,
+  look at the image first: a registry that refuses the pull, or an image that
+  doesn't fit the disk, fails every sandbox made from it.
+  `strato_agent_image_fetch_duration_seconds_count{source="registry",outcome="error"}`
+  shows which hosts it happens on, and
+  `strato_agent_backend_call_duration_seconds_count{backend="firecracker",outcome!="ok"}`
+  whether Firecracker refuses the microVM instead.
+
 ### Workload remains divergent
 
 - **Alert:** `StratoWorkloadsDiverged`.
@@ -1113,3 +1173,6 @@ emit availability `0` and no raw zero-valued gauge.
   `mode="unconditional"` without any ETag or agent-valued counter labels.
 - Trigger a VM failure → expect `strato_vm_errors_total` to increment with the
   matching `reason`.
+- Start a VM on a host with Alloy → within a minute, expect
+  `strato_agent_reconcile_duration_seconds_count{agent="…",kind="vm",outcome="ok"}`
+  to rise, and one more `strato_mutation_duration_seconds_count{kind="vm"}`.

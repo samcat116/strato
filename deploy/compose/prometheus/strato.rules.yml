@@ -382,6 +382,20 @@ groups:
           description: About {{ $value | humanize }} in the last 15 minutes.
           runbook: Any VM in `.error`
 
+      - alert: StratoSandboxErrors
+        expr: |
+          (sum by (reason) (increase(strato_sandbox_errors_total[15m])) > 0)
+          or
+          sum by (reason) (
+            strato_sandbox_errors_total unless present_over_time(strato_sandbox_errors_total[6h] offset 15m)
+          )
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sandboxes went into error ({{ $labels.reason }})"
+          description: About {{ $value | humanize }} in the last 15 minutes.
+          runbook: Any sandbox in `.error`
+
       - alert: StratoWorkloadsDiverged
         expr: max by (kind) (strato_diverged_workloads) > 0
         for: 2m

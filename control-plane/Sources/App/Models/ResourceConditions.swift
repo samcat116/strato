@@ -307,8 +307,12 @@ where IDValue == UUID {
     /// observed-status realignment does not count. Does not persist.
     @discardableResult
     func resolveForStuckOperation(
-        mutation: VMOperationKind, telemetryReason: String, at instant: ClusterInstant
+        mutation: VMOperationKind, at instant: ClusterInstant
     ) -> Bool
+
+    /// Whether the resource is in the error state that ``Telemetry`` counts
+    /// entries into. Always false for a kind that has no such count.
+    var isInError: Bool { get }
 
     /// Rows whose convergence deadline has passed — the stuck-convergence
     /// sweep's whole query. A protocol requirement rather than a generic
@@ -339,6 +343,10 @@ where IDValue == UUID {
     /// itself within seconds, so it is left out rather than growing this list
     /// with fields whose staleness has no lasting consequence.
     func adoptReconciliationState(from committed: Self)
+}
+
+extension ConvergingResource {
+    var isInError: Bool { false }
 }
 
 /// Shared convergence shape for network-fabric rows. Unlike workload
@@ -597,7 +605,7 @@ extension Volume: ConvergingResource {
     /// resurrect a volume the user deleted.
     @discardableResult
     func resolveForStuckOperation(
-        mutation: VMOperationKind, telemetryReason: String, at instant: ClusterInstant
+        mutation: VMOperationKind, at instant: ClusterInstant
     ) -> Bool {
         guard desiredStatus != .absent else { return false }
         guard mutation == .attach, $vm.id != nil else { return false }
