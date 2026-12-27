@@ -1593,7 +1593,8 @@ add_agent_otlp_receiver() {
 has_agent_otlp_receiver() {
   [ -f "$1" ] || return 1
   awk '
-    /^[[:space:]]*\/\// { next }
+    comment { if (!sub(/^.*\*\//, "")) next; comment = 0 }
+    { gsub(/\/\*[^*]*\*\//, ""); sub(/\/\/.*/, ""); if (sub(/\/\*.*/, "")) comment = 1 }
     !depth && /^[[:space:]]*otelcol\.receiver\.otlp/ { receiver = 1 }
     !receiver { next }
     depth <= 1 && /(^|[[:space:]{])http[[:space:]]*[{]/ { http = 1; ok = 1 }
@@ -1624,6 +1625,10 @@ write_agent_telemetry() {
   [ "$INSTALL_TELEMETRY" -eq 1 ] || return 0
   if grep -q '^[[:space:]]*\[telemetry\]' "$agent_config" 2>/dev/null; then
     log "$agent_config has a [telemetry] section; leaving the agent's metrics to it"
+    return 0
+  fi
+  if grep -qs '^[[:space:]]*Environment=.*TELEMETRY_OTLP_ENDPOINT=' "$(dirname "$dropin")"/*.conf; then
+    log "A drop-in in $(dirname "$dropin") says where the agent's metrics go; leaving them to it"
     return 0
   fi
   if ! has_agent_otlp_receiver "$alloy_config"; then
