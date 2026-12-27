@@ -835,6 +835,32 @@ struct WebhookOutboxTests {
         }
     }
 
+    @Test("What a transaction measures counts once the outermost one has committed")
+    func measurementsWaitForTheOutermostCommit() async throws {
+        struct Refused: Error {}
+        try await withTestApp { app in
+            let metrics = TestMetrics()
+            @Sendable func errors() -> Int64 {
+                (try? metrics.expectCounter("strato_vm_errors_total", [("reason", "test")]))?.totalValue ?? 0
+            }
+            try await withMetricsFactory(metrics) {
+                await #expect(throws: Refused.self) {
+                    try await app.db.measuredTransaction { tx in
+                        try await tx.measuredTransaction { _ in Telemetry.vmEnteredError(reason: "test") }
+                        throw Refused()
+                    }
+                }
+                #expect(errors() == 0)
+
+                try await app.db.measuredTransaction { tx in
+                    try await tx.measuredTransaction { _ in Telemetry.vmEnteredError(reason: "test") }
+                    #expect(errors() == 0)
+                }
+                #expect(errors() == 1)
+            }
+        }
+    }
+
     @Test("A mutation's time runs from the request, and never backwards")
     func mutationDurationRunsFromTheRequest() throws {
         let event = ResourceEvent()

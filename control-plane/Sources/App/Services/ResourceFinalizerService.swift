@@ -1,5 +1,4 @@
 import Fluent
-import NIOConcurrencyHelpers
 import SQLKit
 import Vapor
 
@@ -202,16 +201,11 @@ enum ResourceFinalizerService {
     static func abandonOfflineVM(
         vmID: UUID, on db: any Database, app: Application
     ) async throws -> ClearOutcome {
-        let reaped = NIOLockedValueBox<[ResourceEvent]>([])
-        let outcome = try await db.transaction { tx -> ClearOutcome in
-            try await $uncommittedDeletions.withValue(reaped) {
-                try await abandonBootVolumeForOfflineVM(vmID: vmID, on: tx, app: app)
-                guard let vm = try await VM.find(vmID, on: tx) else { return .alreadyGone }
-                return try await clear(.agentAbsent, from: vm, on: tx, app: app)
-            }
+        try await db.measuredTransaction { tx in
+            try await abandonBootVolumeForOfflineVM(vmID: vmID, on: tx, app: app)
+            guard let vm = try await VM.find(vmID, on: tx) else { return .alreadyGone }
+            return try await clear(.agentAbsent, from: vm, on: tx, app: app)
         }
-        for request in reaped.withLockedValue({ $0 }) { settleDeletion(request) }
-        return outcome
     }
 
     private static func abandonBootVolumeForOfflineVM(
@@ -278,20 +272,12 @@ enum ResourceFinalizerService {
         return request
     }
 
-    /// Collects the deletes reaped inside a transaction of the caller's, which
-    /// can still roll back. That caller settles them once it has committed.
-    @TaskLocal private static var uncommittedDeletions: NIOLockedValueBox<[ResourceEvent]>?
-
     /// Measures a delete that has gone through. Call it after the reap's
     /// transaction: one that rolls back is tried again, and would count twice.
     static func settleDeletion(_ request: ResourceEvent?) {
         // Only a delete's own request: a resource can also be reaped with its
         // parent, and its last request may then be a boot from weeks ago.
         guard let request, request.mutation == .delete || request.mutation == .snapshotDelete else { return }
-        if let uncommittedDeletions {
-            uncommittedDeletions.withLockedValue { $0.append(request) }
-            return
-        }
         Telemetry.mutationSettled(request, succeeded: true)
     }
 
