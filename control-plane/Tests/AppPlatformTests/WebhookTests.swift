@@ -820,7 +820,7 @@ struct WebhookOutboxTests {
                     deleted, mutation: .delete, reason: "timed out",
                     telemetryReason: "stuck_convergence", on: app.db)
                 for vm in [deleted, reaped] {
-                    try await ResourceFinalizerService.recordDeletionCompleted(vm, in: app.db)
+                    #expect(try await VM.reap(vm, on: app.db, app: app))
                 }
             }
 
