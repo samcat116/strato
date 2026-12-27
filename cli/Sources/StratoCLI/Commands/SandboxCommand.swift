@@ -119,6 +119,9 @@ struct SandboxCommand: AsyncParsableCommand {
         @Option(name: .long, help: "Lifetime budget in seconds (auto-delete).")
         var ttl: Int?
 
+        @Flag(name: .long, help: "Start the sandbox too. Faster than a separate `sandbox start`.")
+        var start = false
+
         @Flag(name: .long, help: "Return immediately instead of waiting for the operation.")
         var noWait = false
 
@@ -134,11 +137,12 @@ struct SandboxCommand: AsyncParsableCommand {
                             name: name, image: image,
                             projectId: try resolveProject(project, environment: env),
                             environment: environment, cpus: cpus, memory: memory, disk: disk,
-                            ttlSeconds: ttl))
+                            ttlSeconds: ttl, start: start ? true : nil))
                 ).accepted.body.json
                 try await handleMutation(
                     AcceptedMutation(id: accepted.mutationId), client: client, noWait: noWait,
-                    format: global.output, successMessage: "Sandbox '\(name)' created.")
+                    format: global.output,
+                    successMessage: "Sandbox '\(name)' \(start ? "created and started" : "created").")
             }
         }
     }

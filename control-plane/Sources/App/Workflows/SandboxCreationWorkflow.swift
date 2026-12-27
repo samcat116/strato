@@ -48,6 +48,9 @@ enum SandboxCreationWorkflow {
             /// Only meaningful alongside a network, since without one there is
             /// no NIC to attach them to.
             let securityGroupIds: [UUID]?
+            /// Start the sandbox as part of the create, so its agent boots it
+            /// in the pass that creates it instead of waiting for a `start`.
+            let start: Bool?
 
             mutating func validate() throws {
                 name = try Validate.name(name)
@@ -93,6 +96,11 @@ enum SandboxCreationWorkflow {
                         "'restoreFrom' cannot be combined with image, CPU, memory, disk, or process overrides other than 'env'; a fork preserves the checkpointed machine shape"
                 )
             }
+            guard createRequest.start != false else {
+                throw Abort(
+                    .badRequest,
+                    reason: "'start' cannot be false with 'restoreFrom'; a fork resumes the checkpointed guest")
+            }
             forkSource = try await resolveForkSource(
                 snapshotID: snapshotID,
                 namesNetwork: createRequest.networkId != nil || createRequest.networkName != nil,
@@ -117,6 +125,15 @@ enum SandboxCreationWorkflow {
             resourceKind: "sandboxes"
         )
         let projectId = try project.requireID()
+        // The creator's role on the new sandbox would allow a `start` call, but
+        // a credential or guardrail that refuses starts must refuse this too.
+        if forkSource == nil, createRequest.start == true {
+            guard try await req.can("sandbox:start", on: IAMNode(type: .project, id: projectId)) else {
+                throw Abort(
+                    .forbidden,
+                    reason: "You don't have permission to start sandboxes in this project. Create it without 'start'.")
+            }
+        }
         let resourceClass = try await WorkloadResourceClassService.resolve(
             createRequest.resourceClass, project: project, req: req)
 
@@ -179,7 +196,7 @@ enum SandboxCreationWorkflow {
 
         let accepted = try await admit(
             [sandbox], project: project, environment: environment, network: network,
-            restoreSnapshotID: forkSource?.snapshot.id, user: user, req: req
+            restoreSnapshotID: forkSource?.snapshot.id, start: createRequest.start ?? false, user: user, req: req
         ).accepted[0]
         return try await SandboxController.acceptedResponse(for: sandbox, accepted, on: req)
     }
@@ -338,13 +355,13 @@ enum SandboxCreationWorkflow {
     /// row but has to be handed the whole of a batch's.
     static func admit(
         _ sandboxes: [Sandbox], project: Project, environment: String, network: ResolvedNetwork,
-        restoreSnapshotID: UUID?, user: User, req: Request,
+        restoreSnapshotID: UUID?, start: Bool = false, user: User, req: Request,
         responseBody: (@Sendable ([ResourceMutation.Accepted], any Database) async throws -> Data)? = nil
     ) async throws -> (accepted: [ResourceMutation.Accepted], responseBody: Data?) {
         let userID = try user.requireID()
         let projectId = try project.requireID()
         let initialDesiredStatus: DesiredSandboxStatus =
-            restoreSnapshotID == nil ? .stopped : .running
+            restoreSnapshotID == nil && !start ? .stopped : .running
 
         // Quota admission check, the sandbox insert, its NIC + address rows, the
         // initial desired-state bump, and the create's attribution event commit
@@ -472,7 +489,7 @@ enum SandboxCreationWorkflow {
         try await sandbox.save(on: db)
         let sandboxID = try sandbox.requireID()
 
-        // A cold create starts stopped. A fork resumes the captured
+        // A create stays stopped unless it asked to start. A fork resumes the captured
         // guest during create and must be desired-running so the
         // reconciler does not immediately pause it again.
         // The bump to generation 1 distinguishes "never confirmed by

@@ -12800,6 +12800,13 @@ components:
           items:
             type: string
             format: uuid
+        start:
+          type: boolean
+          description: >-
+            Start the sandbox as part of creating it, which is faster than a
+            separate `start` request. Needs `sandbox:start` on the project.
+            Omitted means the sandbox is created stopped, except for a fork,
+            which always starts; `false` is refused there.
     GuestExecOutputMode:
       type: string
       enum: [raw, multiplexed]

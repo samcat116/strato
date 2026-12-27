@@ -368,6 +368,30 @@ struct SandboxForkBatchTests {
         }
     }
 
+    @Test("A fork can't be created stopped")
+    func forkRefusesToStayStopped() async throws {
+        struct Create: Content {
+            let name: String
+            let restoreFrom: UUID
+            let projectId: UUID
+            let start: Bool
+        }
+        try await withFixture { fixture in
+            for (start, expected) in [(false, HTTPStatus.badRequest), (true, .accepted)] {
+                try await fixture.app.test(.POST, "/api/sandboxes") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                    try req.content.encode(
+                        Create(
+                            name: "one", restoreFrom: fixture.snapshot.requireID(),
+                            projectId: fixture.project.requireID(), start: start))
+                } afterResponse: { response in
+                    #expect(response.status == expected)
+                }
+            }
+            #expect(try await fixture.storedForks().count == 1)
+        }
+    }
+
     /// The guest hands commands the environment held in the checkpoint, so a
     /// fork's variables travel with each command instead.
     @Test("Commands in a fork carry its variables, and the request's own win")
