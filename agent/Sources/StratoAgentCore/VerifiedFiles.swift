@@ -15,6 +15,11 @@ import Glibc
 /// that back. What goes unnoticed until the agent restarts is damage that never
 /// went through the filesystem, such as a failing disk.
 final class VerifiedFiles: Sendable {
+    /// How old a change time must be before a proof is kept, in seconds. Some
+    /// filesystems only store whole or even seconds, so two writes this close
+    /// together can leave the same time.
+    static let settlingTime: TimeInterval = 2
+
     private struct Identity: Equatable {
         let device: UInt64
         let inode: UInt64
@@ -37,11 +42,10 @@ final class VerifiedFiles: Sendable {
             changedNanoseconds = Int64(changed.tv_nsec)
         }
 
-        /// Change times advance in steps of a few milliseconds, so a write right
-        /// after this one could leave the same time behind.
+        /// Whether another write would leave a different change time behind.
         var isSettled: Bool {
             let changed = Double(changedSeconds) + Double(changedNanoseconds) / 1e9
-            return Date().timeIntervalSince1970 - changed > 0.1
+            return Date().timeIntervalSince1970 - changed > VerifiedFiles.settlingTime
         }
     }
 

@@ -251,7 +251,7 @@ struct OCIRootfsCacheTests {
         defer { try? FileManager.default.removeItem(atPath: root) }
         let published = try await stageAndPublish(makeCache(root), digest: digest)
         // A proof is only kept for a file that didn't change a moment ago.
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .seconds(VerifiedFiles.settlingTime + 0.1))
 
         for _ in 0..<2 {
             // A new cache is what a restarted agent has.

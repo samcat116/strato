@@ -245,8 +245,9 @@ first lookup after it starts, and again only when the file changed since
 (`VerifiedFiles` compares its inode, size and change time). The warm template
 cache does the same. Hashing on every lookup took about 0.35 s of a start from a
 warm template. In return, damage that never went through the filesystem, such as
-a failing disk's, goes unnoticed until the agent restarts. Invalidation or eviction during verification makes that lookup a
-miss rather than allowing it to serve or remove a replacement entry. The image
+a failing disk's, goes unnoticed until the agent restarts. Invalidation or
+eviction during verification makes that lookup a miss rather than allowing it to
+serve or remove a replacement entry. The image
 config's execution parameters (entrypoint/cmd/env/workdir/user) are staged as
 `config.json` beside `rootfs.ext4` — the rootfs stays a pristine container
 filesystem; the config travels into the guest on the config drive described

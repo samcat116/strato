@@ -276,6 +276,20 @@ public struct WarmSandboxSnapshotCache: Sendable {
         }
     }
 
+    /// Hashes a new entry ahead of its first lookup, which then doesn't have to.
+    /// Runs apart from `entryQueue`, so lookups of other entries don't wait for
+    /// it. Removes nothing: a damaged entry is left for its lookup to find.
+    public func verifyAhead(_ key: WarmSnapshotKey) async {
+        // A proof isn't kept for a file that changed a moment ago.
+        try? await Task.sleep(for: .seconds(VerifiedFiles.settlingTime + 0.1))
+        await Self.run(on: publicationQueue) {
+            let directory = entryDirectory(for: key)
+            guard let meta = loadMeta(entryDirectory: directory), let integrity = meta.artifactIntegrity else { return }
+            let entry = WarmSnapshotEntry(directory: directory, meta: meta)
+            _ = verifiedFiles.verify(entry.rootfsPath, sha256: integrity.rootfsSHA256, hash: rootfsHasher)
+        }
+    }
+
     /// Runs only on `entryQueue`.
     private func verify(entryDirectory: String) -> WarmSnapshotEntry? {
         // A publish can land at any time while nothing is here, so an absent
