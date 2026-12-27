@@ -156,7 +156,9 @@ public struct WarmSnapshotEntry: Sendable, Equatable {
 ///   published again, and each build has its own identity in `meta.json`. A
 ///   restore therefore stages its copies and then asks ``isCurrent(_:)``: if the
 ///   entry was replaced meanwhile, the copies may mix two builds.
-/// - A proof is shared only by lookups that overlap. A later lookup hashes again.
+/// - Overlapping lookups share one check, and later ones reuse its proof while the
+///   rootfs is unchanged (``VerifiedFiles``). So each entry is hashed once per
+///   agent run.
 public struct WarmSandboxSnapshotCache: Sendable {
     /// One abandoned staging path housekeeping could not inspect or remove.
     /// Staging debris consumes disk but cannot identify or authorize a live
@@ -173,8 +175,13 @@ public struct WarmSandboxSnapshotCache: Sendable {
     /// Apart from `entryQueue` because hashing and synchronizing a new build's
     /// guest memory can take seconds, and lookups need not wait for it.
     private let publicationQueue = DispatchQueue(label: "strato.warm-snapshot-cache.publication")
+    /// Concurrent, so a lookup that joins a hash ahead waits for that one only.
+    private let aheadQueue = DispatchQueue(label: "strato.warm-snapshot-cache.ahead", attributes: .concurrent)
     let verifications = SingleFlight<WarmSnapshotEntry?>()
+    /// Lookups join these, so an entry isn't hashed twice at the same time.
+    let verificationsAhead = SingleFlight<Void>()
     private let rootfsHasher: @Sendable (String) throws -> String
+    private let verifiedFiles = VerifiedFiles()
 
     public init(rootPath: String) {
         self.init(
@@ -269,7 +276,26 @@ public struct WarmSandboxSnapshotCache: Sendable {
     /// A hit refreshes the entry's LRU timestamp.
     public func lookup(_ key: WarmSnapshotKey) async -> WarmSnapshotEntry? {
         try? await verifications.run(key: key.directoryName) {
-            await Self.run(on: entryQueue) { verify(entryDirectory: entryDirectory(for: key)) }
+            // Waits here and not on `entryQueue`, which other entries need.
+            try await verificationsAhead.waitIfRunning(key: key.directoryName)
+            return await Self.run(on: entryQueue) { verify(entryDirectory: entryDirectory(for: key)) }
+        }
+    }
+
+    /// Hashes a new entry ahead of its first lookup, which then doesn't have to.
+    /// Runs apart from `entryQueue`, so lookups of other entries don't wait for
+    /// it. Removes nothing: a damaged entry is left for its lookup to find.
+    public func verifyAhead(_ key: WarmSnapshotKey) async {
+        // A proof isn't kept for a file that changed a moment ago.
+        try? await Task.sleep(for: .seconds(VerifiedFiles.settlingTime + 0.1))
+        try? await verificationsAhead.run(key: key.directoryName) {
+            await Self.run(on: aheadQueue) {
+                let directory = entryDirectory(for: key)
+                guard let meta = loadMeta(entryDirectory: directory), let integrity = meta.artifactIntegrity
+                else { return }
+                let entry = WarmSnapshotEntry(directory: directory, meta: meta)
+                _ = verifiedFiles.verify(entry.rootfsPath, sha256: integrity.rootfsSHA256, hash: rootfsHasher)
+            }
         }
     }
 
@@ -295,8 +321,7 @@ public struct WarmSandboxSnapshotCache: Sendable {
             fileSize(at: entry.memoryPath) == integrity.memorySizeBytes,
             fileSize(at: entry.vmstatePath) == integrity.vmstateSizeBytes,
             fileSize(at: entry.rootfsPath) == integrity.rootfsSizeBytes,
-            let rootfsSHA256 = try? rootfsHasher(entry.rootfsPath),
-            rootfsSHA256 == integrity.rootfsSHA256
+            verifiedFiles.verify(entry.rootfsPath, sha256: integrity.rootfsSHA256, hash: rootfsHasher)
         else {
             removeEntry(atPath: entryDirectory)
             return nil

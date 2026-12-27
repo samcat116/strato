@@ -161,6 +161,31 @@ struct ProcessRunnerTests {
         #expect(await waiter.value)
     }
 
+    @Test("Stopping a child returns when it exits, not after the whole grace period")
+    func terminateReturnsOnExit() async throws {
+        // Exits by itself, because a child can inherit a signal mask that blocks SIGTERM.
+        let child = try ProcessRunner.spawn(
+            executableURL: URL(fileURLWithPath: "/bin/sleep"), arguments: ["1"])
+        let clock = ContinuousClock()
+        let elapsed = await clock.measure { await child.terminate(grace: .seconds(20)) }
+        #expect(!child.isRunning)
+        #expect(elapsed < .seconds(10))
+    }
+
+    @Test("Stopping a child that ignores SIGTERM kills it after the grace period", .timeLimit(.minutes(1)))
+    func terminateEscalates() async throws {
+        let ready = NSTemporaryDirectory() + "process-runner-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: ready) }
+        let child = try ProcessRunner.spawn(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "trap '' TERM; : > \"$0\"; while :; do sleep 0.1; done", ready])
+        while !FileManager.default.fileExists(atPath: ready) { try await Task.sleep(for: .milliseconds(10)) }
+        let clock = ContinuousClock()
+        let elapsed = await clock.measure { await child.terminate(grace: .milliseconds(500)) }
+        #expect(elapsed >= .milliseconds(500))
+        while child.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
     @Test("Quiet subprocess pipes do not starve another command's watchdog")
     func quietPipesDoNotStarveWatchdog() async throws {
         let started = ContinuousClock.now

@@ -604,8 +604,9 @@ public enum ProcessRunner {
     }
 
     /// Sends SIGTERM and escalates to SIGKILL when the process is still alive
-    /// after the grace period. The liveness closure prevents signaling a
-    /// recycled pid when a caller has a stronger exit latch than `kill(pid, 0)`.
+    /// after the grace period. Returns as soon as the process has stopped. The
+    /// liveness closure prevents signaling a recycled pid when a caller has a
+    /// stronger exit latch than `kill(pid, 0)`.
     public static func terminateProcess(
         pid: Int32,
         grace: Duration = signalEscalationGrace,
@@ -613,7 +614,13 @@ public enum ProcessRunner {
     ) async {
         guard isStillRunning() else { return }
         kill(pid, SIGTERM)
-        try? await Task.sleep(for: grace)
+        // Callers such as the network pass hold up other work until this
+        // returns, so it ends when the process does, not after the whole grace.
+        let deadline = ContinuousClock.now + grace
+        while ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: min(.milliseconds(20), deadline - .now)) } catch { break }
+            guard isStillRunning() else { return }
+        }
         guard isStillRunning() else { return }
         kill(pid, SIGKILL)
     }

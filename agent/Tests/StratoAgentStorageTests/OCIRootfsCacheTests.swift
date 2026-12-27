@@ -245,6 +245,37 @@ struct OCIRootfsCacheTests {
         #expect(!FileManager.default.fileExists(atPath: entryDir))
     }
 
+    @Test("an image is hashed once per agent run, and again when its file changed")
+    func hashesOncePerRun() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let published = try await stageAndPublish(makeCache(root), digest: digest)
+        // A proof is only kept for a file that didn't change a moment ago.
+        try await Task.sleep(for: .seconds(VerifiedFiles.settlingTime + 0.1))
+
+        for _ in 0..<2 {
+            // A new cache is what a restarted agent has.
+            let hashes = Mutex(0)
+            let cache = OCIRootfsCache(
+                rootPath: root, logger: Logger(label: "test"),
+                hashFile: { path in
+                    hashes.withLock { $0 += 1 }
+                    return try FileHashing.sha256Hex(ofFileAt: path)
+                })
+            for _ in 0..<3 { #expect(await cache.lookup(manifestDigest: digest) != nil) }
+            #expect(hashes.withLock { $0 } == 1)
+        }
+
+        let cache = makeCache(root)
+        #expect(await cache.lookup(manifestDigest: digest) != nil)
+        let modified = try FileManager.default.attributesOfItem(atPath: published.rootfsPath)[.modificationDate]
+        try Data("wrong".utf8).write(to: URL(fileURLWithPath: published.rootfsPath))
+        // Putting the modification time back doesn't hide the change.
+        try FileManager.default.setAttributes(
+            [.modificationDate: try #require(modified as? Date)], ofItemAtPath: published.rootfsPath)
+        #expect(await cache.lookup(manifestDigest: digest) == nil)
+    }
+
     @Test("malformed digests never become filesystem paths")
     func malformedDigests() async throws {
         let root = try makeTempDir()

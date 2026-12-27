@@ -54,6 +54,16 @@ public actor SingleFlight<Value: Sendable> {
         }
     }
 
+    /// Waits for the execution in flight for `key`, if there is one, and ignores its result.
+    /// Throws only when the calling task is cancelled.
+    public func waitIfRunning(key: String) async throws {
+        do {
+            _ = try await park(key: key, waiterID: allocateID())
+        } catch is CancellationError where Task.isCancelled {
+            throw CancellationError()
+        } catch {}  // nothing in flight, or it failed
+    }
+
     /// Number of keys currently in flight. Exposed for tests.
     public var inFlightCount: Int { flights.count }
 

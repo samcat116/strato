@@ -61,6 +61,7 @@ public actor OCIRootfsCache {
     private let maxSizeBytes: Int64?
     private let logger: Logger
     private let hashFile: @Sendable (String) throws -> String
+    private let verifiedFiles = VerifiedFiles()
     private let lookups = SingleFlight<CachedSandboxRootfs?>()
     // File reads and SHA-256 must not occupy the cache actor or a cooperative
     // executor thread. A serial IO queue also bounds verification resource use.
@@ -101,8 +102,9 @@ public actor OCIRootfsCache {
     /// last-use time. Nil on miss (including structurally incomplete entries,
     /// which are removed).
     public func lookup(manifestDigest: String) async -> CachedSandboxRootfs? {
-        // Only overlapping readers share a proof. A subsequent lookup always
-        // hashes again, including after a same-size overwrite or silent damage.
+        // Overlapping readers share one check. Later ones reuse its proof while
+        // the file is unchanged, so only the first lookup after an agent start
+        // reads the whole image.
         try? await lookups.run(key: manifestDigest) { [self] in
             await self.verify(manifestDigest: manifestDigest)
         }
@@ -120,19 +122,23 @@ public actor OCIRootfsCache {
             if lookupTokens[manifestDigest] == token { lookupTokens.removeValue(forKey: manifestDigest) }
         }
         let hashFile = self.hashFile
+        let verifiedFiles = self.verifiedFiles
         let valid = await withCheckedContinuation { continuation in
             verificationQueue.async {
                 let completionData = FileManager.default.contents(atPath: completionPath)
                 let completion = completionData.flatMap { try? JSONDecoder().decode(Completion.self, from: $0) }
                 let size = (try? FileManager.default.attributesOfItem(atPath: rootfsPath)[.size]) as? NSNumber
-                let valid =
-                    FileManager.default.fileExists(atPath: configPath)
-                    && completion?.version == 1
-                    && (completion?.rootfsSizeBytes ?? -1) >= 0
-                    && completion?.rootfsSHA256.count == 64
-                    && completion?.rootfsSHA256.allSatisfy({ $0.isHexDigit }) == true
-                    && size?.int64Value == completion?.rootfsSizeBytes
-                    && (try? hashFile(rootfsPath)) == completion?.rootfsSHA256
+                var valid = false
+                if let completion {
+                    valid =
+                        FileManager.default.fileExists(atPath: configPath)
+                        && completion.version == 1
+                        && completion.rootfsSizeBytes >= 0
+                        && completion.rootfsSHA256.count == 64
+                        && completion.rootfsSHA256.allSatisfy({ $0.isHexDigit })
+                        && size?.int64Value == completion.rootfsSizeBytes
+                        && verifiedFiles.verify(rootfsPath, sha256: completion.rootfsSHA256, hash: hashFile)
+                }
                 continuation.resume(returning: valid)
             }
         }

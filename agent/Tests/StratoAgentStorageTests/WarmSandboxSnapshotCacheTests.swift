@@ -462,7 +462,9 @@ struct WarmSandboxSnapshotCacheTests {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let key = makeKey()
-        _ = try await publishEntry(WarmSandboxSnapshotCache(rootPath: root), key: key)
+        let published = try await publishEntry(WarmSandboxSnapshotCache(rootPath: root), key: key)
+        // A proof is only kept for a file that didn't change a moment ago.
+        try await Task.sleep(for: .seconds(VerifiedFiles.settlingTime + 0.1))
 
         let hashes = Mutex(0)
         let finishHashing = DispatchSemaphore(value: 0)
@@ -490,10 +492,55 @@ struct WarmSandboxSnapshotCacheTests {
         for create in creates { #expect(await create.value != nil) }
         #expect(hashes.withLock { $0 } == 1)
 
-        // The proof is not remembered: the next lookup reads the bytes again.
-        finishHashing.signal()
+        // The proof is remembered, until the file changes.
         #expect(await runtime.create(key) != nil)
+        #expect(hashes.withLock { $0 } == 1)
+        let damaged = try Data(contentsOf: URL(fileURLWithPath: published.rootfsPath)).map { ~$0 }
+        try Data(damaged).write(to: URL(fileURLWithPath: published.rootfsPath))
+        finishHashing.signal()
+        #expect(await runtime.create(key) == nil)
         #expect(hashes.withLock { $0 } == 2)
+    }
+
+    @Test(
+        "hashing a new entry ahead doesn't hold up other entries, and spares its first lookup",
+        .timeLimit(.minutes(1)))
+    func verifyingAheadIsIsolated() async throws {
+        let root = try makeTempRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let new = makeKey()
+        let other = makeKey(memoryMiB: 1024)
+        let publisher = WarmSandboxSnapshotCache(rootPath: root)
+        _ = try await publishEntry(publisher, key: new)
+        _ = try await publishEntry(publisher, key: other)
+
+        let hashed = Mutex<[String]>([])
+        let finishHashing = DispatchSemaphore(value: 0)
+        defer { finishHashing.signal() }
+        let newDirectory = publisher.entryDirectory(for: new)
+        let cache = WarmSandboxSnapshotCache(
+            rootPath: root,
+            rootfsHasher: { path in
+                hashed.withLock { $0.append(path) }
+                if path.hasPrefix(newDirectory + "/") { finishHashing.wait() }
+                return try SparseFileDigest.sha256Hex(ofFileAt: path)
+            })
+
+        let ahead = Task { await cache.verifyAhead(new) }
+        while hashed.withLock({ $0.isEmpty }) { try await Task.sleep(for: .milliseconds(10)) }
+        // Returns only because the hash in progress isn't holding the lookups.
+        #expect(await cache.lookup(other) != nil)
+        // A lookup of the new entry joins the hash in progress.
+        let lookup = Task { await cache.lookup(new) }
+        while await cache.verificationsAhead.waiterCount(key: new.directoryName) < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await cache.lookup(other) != nil)
+        finishHashing.signal()
+        await ahead.value
+
+        #expect(await lookup.value != nil)
+        #expect(hashed.withLock { $0 }.count { $0.hasPrefix(newDirectory + "/") } == 1)
     }
 
     @Test("damage is still rejected for every lookup sharing a verification")

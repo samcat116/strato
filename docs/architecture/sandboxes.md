@@ -241,10 +241,14 @@ when `sandbox_image_cache_max_size_gb` is set — least-recently-used entries
 beyond the size budget (recently used entries are grace-protected). Only
 flattened images are cached (no layer-level dedup/snapshotter). Overlapping
 lookups share one size/SHA-256 verification on a bounded IO queue, leaving the
-cache actor available for other work. Every subsequent lookup hashes again;
-verification is not memoized across reads, so same-size corruption is still
-detected. Invalidation or eviction during verification makes that lookup a
-miss rather than allowing it to serve or remove a replacement entry. The image
+cache actor available for other work. An agent hashes each image once, on the
+first lookup after it starts, and again only when the file changed since
+(`VerifiedFiles` compares its inode, size and change time). The warm template
+cache does the same. Hashing on every lookup took about 0.35 s of a start from a
+warm template. In return, damage that never went through the filesystem, such as
+a failing disk's, goes unnoticed until the agent restarts. Invalidation or
+eviction during verification makes that lookup a miss rather than allowing it to
+serve or remove a replacement entry. The image
 config's execution parameters (entrypoint/cmd/env/workdir/user) are staged as
 `config.json` beside `rootfs.ext4` — the rootfs stays a pristine container
 filesystem; the config travels into the guest on the config drive described

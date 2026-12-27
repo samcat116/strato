@@ -183,6 +183,7 @@ extension FirecrackerSandboxRuntime {
             let sweepLogger = logger
             Task.detached(priority: .utility) {
                 await cache.sweep(budgetBytes: budget, logger: sweepLogger)
+                await cache.verifyAhead(key)
                 let regraceDelay = DiskCacheLRU.defaultGraceInterval + 60
                 try? await Task.sleep(nanoseconds: UInt64(regraceDelay * 1_000_000_000))
                 await cache.sweep(budgetBytes: budget, logger: sweepLogger)
