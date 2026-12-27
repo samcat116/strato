@@ -580,26 +580,28 @@ enum Telemetry {
     static func mutationSettled(_ request: ResourceEvent, succeeded: Bool, at instant: Date = Date()) {
         guard let requestedAt = request.createdAt else { return }
         let kind = request.resourceKind == .virtualMachine ? "vm" : request.resourceKind.rawValue
-        recordTimer(
-            label: mutationDurationMetric,
-            dimensions: [
-                ("kind", kind), ("mutation", request.mutation.rawValue),
-                ("outcome", succeeded ? "succeeded" : "failed"),
-            ],
-            // The request may have been stamped by a replica whose clock runs
-            // slightly ahead of this one.
-            elapsed: .seconds(max(0, instant.timeIntervalSince(requestedAt))), factory: nil)
-        // The same wait as a span of the request's trace. It ends well after the
-        // request's own span, which covers only the time until the 202.
-        guard let context = TraceContext.context(of: request.traceparent) else { return }
-        let span = startSpan(
-            "converge \(kind) \(request.mutation.rawValue)", context: context, ofKind: .internal,
-            at: DefaultTracerClock.Timestamp(requestedAt))
-        span.attributes["strato.workload.kind"] = kind
-        span.attributes["strato.workload.id"] = request.resourceID.uuidString
-        span.attributes["strato.outcome"] = succeeded ? "succeeded" : "failed"
-        if !succeeded { span.setStatus(.init(code: .error)) }
-        span.end(at: DefaultTracerClock.Timestamp(max(instant, requestedAt)))
+        CommittedTelemetry.record {
+            recordTimer(
+                label: mutationDurationMetric,
+                dimensions: [
+                    ("kind", kind), ("mutation", request.mutation.rawValue),
+                    ("outcome", succeeded ? "succeeded" : "failed"),
+                ],
+                // The request may have been stamped by a replica whose clock runs
+                // slightly ahead of this one.
+                elapsed: .seconds(max(0, instant.timeIntervalSince(requestedAt))), factory: nil)
+            // The same wait as a span of the request's trace. It ends well after the
+            // request's own span, which covers only the time until the 202.
+            guard let context = TraceContext.context(of: request.traceparent) else { return }
+            let span = startSpan(
+                "converge \(kind) \(request.mutation.rawValue)", context: context, ofKind: .internal,
+                at: DefaultTracerClock.Timestamp(requestedAt))
+            span.attributes["strato.workload.kind"] = kind
+            span.attributes["strato.workload.id"] = request.resourceID.uuidString
+            span.attributes["strato.outcome"] = succeeded ? "succeeded" : "failed"
+            if !succeeded { span.setStatus(.init(code: .error)) }
+            span.end(at: DefaultTracerClock.Timestamp(max(instant, requestedAt)))
+        }
     }
 
     // MARK: - VM health
@@ -612,13 +614,17 @@ enum Telemetry {
     /// threw). `stuck_transition` and `stuck_operation` went with the
     /// stuck-operation sweep in STR-152.
     static func vmEnteredError(reason: String) {
-        Counter(label: "strato_vm_errors_total", dimensions: [("reason", reason)]).increment()
+        CommittedTelemetry.record {
+            Counter(label: "strato_vm_errors_total", dimensions: [("reason", reason)]).increment()
+        }
     }
 
     /// The sandbox counterpart of ``vmEnteredError(reason:)``, with the same
     /// reasons.
     static func sandboxEnteredError(reason: String) {
-        Counter(label: "strato_sandbox_errors_total", dimensions: [("reason", reason)]).increment()
+        CommittedTelemetry.record {
+            Counter(label: "strato_sandbox_errors_total", dimensions: [("reason", reason)]).increment()
+        }
     }
 
     /// ``vmEnteredError(reason:)`` or ``sandboxEnteredError(reason:)``. The

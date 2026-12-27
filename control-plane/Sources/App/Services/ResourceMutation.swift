@@ -360,7 +360,7 @@ struct ResourceMutation {
     ) async {
         guard let db = app.liveDB else { return }
         do {
-            try await db.transaction { tx in
+            try await db.measuredTransaction { tx in
                 guard let vm = try await VM.find(id, on: tx),
                     try await vm.lockAndRefresh(on: tx), vm.hypervisorId == nil,
                     vm.desiredStatus != .absent,
