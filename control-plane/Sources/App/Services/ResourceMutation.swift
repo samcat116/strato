@@ -401,7 +401,21 @@ struct ResourceMutation {
         guard let db = app.liveDB else { return }
         do {
             guard let resource = try await R.find(id, on: db) else { return }
-            guard resource.generation == expectedGeneration else {
+            // Judged under the row lock: a report can confirm the mutation
+            // while its dispatch is failing, and a recorded failure is final.
+            // Without a deadline, only an unconfirmed generation is unfinished.
+            let outcome = try await db.transaction { tx -> ResourceConvergence.WriteOutcome in
+                guard try await resource.lockAndRefresh(on: tx) else { return .missing }
+                guard resource.generation == expectedGeneration else {
+                    return .superseded(actualGeneration: resource.generation)
+                }
+                guard resource.convergenceDeadline != nil || resource.observedGeneration < expectedGeneration
+                else { return .alreadyRecorded }
+                return try await ResourceConvergence.recordFailure(
+                    resource, mutation: mutation, reason: reason,
+                    telemetryReason: "mutation_failed", at: try await ClusterClock.read(on: tx), on: tx)
+            }
+            if case .superseded(let actualGeneration) = outcome {
                 Telemetry.desiredStateWriteConflict(
                     resourceKind: R.operationResourceKind.rawValue, writer: "mutation_failed")
                 logger.warning(
@@ -410,20 +424,6 @@ struct ResourceMutation {
                         "resourceKind": .string(R.operationResourceKind.rawValue),
                         "resourceId": .string(id.uuidString),
                         "expectedGeneration": .stringConvertible(expectedGeneration),
-                        "actualGeneration": .stringConvertible(resource.generation),
-                    ])
-                return
-            }
-            let instant = try await ClusterClock.read(on: db)
-            let outcome = try await ResourceConvergence.recordFailure(
-                resource, mutation: mutation, reason: reason,
-                telemetryReason: "mutation_failed", at: instant, on: db)
-            if case .superseded(let actualGeneration) = outcome {
-                logger.warning(
-                    "Dropped a mutation failure after newer desired state superseded it",
-                    metadata: [
-                        "resourceKind": .string(R.operationResourceKind.rawValue),
-                        "resourceId": .string(id.uuidString),
                         "actualGeneration": .stringConvertible(actualGeneration),
                     ])
                 return
