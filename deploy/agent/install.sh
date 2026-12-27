@@ -1594,21 +1594,18 @@ has_agent_otlp_receiver() {
   [ -f "$1" ] || return 1
   awk '
     /^[[:space:]]*\/\// { next }
-    /^[[:space:]]*otelcol\.receiver\.otlp/ { receiver = 1; next }
-    /^[}]/ { receiver = 0; depth = 0 }
-    receiver && !depth && /^[[:space:]]*http[[:space:]]*[{]/ { http = 1; endpoint = "" }
-    receiver && http {
-      if (match($0, /endpoint[[:space:]]*=[[:space:]]*"[^"]*"/)) {
-        endpoint = substr($0, RSTART, RLENGTH)
-        gsub(/^[^"]*"|"$/, "", endpoint)
-      }
+    !depth && /^[[:space:]]*otelcol\.receiver\.otlp/ { receiver = 1 }
+    !receiver { next }
+    depth <= 1 && /(^|[[:space:]{])http[[:space:]]*[{]/ { http = 1; ok = 1 }
+    # An address that is not written out here, such as sys.env(...), is unknown.
+    http && /(^|[[:space:]{])endpoint[[:space:]]*=/ {
+      ok = /endpoint[[:space:]]*=[[:space:]]*"(127\.0\.0\.1|0\.0\.0\.0|localhost|\[::\])?:4318"/
+    }
+    {
       line = $0
       depth += gsub(/[{]/, "", line) - gsub(/[}]/, "", line)
-      if (depth <= 0) {
-        if (endpoint == "" || endpoint ~ /^(127\.0\.0\.1|0\.0\.0\.0|localhost|\[::\])?:4318$/) found = 1
-        http = 0
-        depth = 0
-      }
+      if (http && depth <= 1) { if (ok) found = 1; http = 0 }
+      if (depth <= 0) { receiver = 0; depth = 0 }
     }
     END { exit !found }
   ' "$1"
