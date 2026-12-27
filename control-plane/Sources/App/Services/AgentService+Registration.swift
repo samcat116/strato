@@ -213,7 +213,12 @@ extension AgentService {
         return agent?.identity.key
     }
 
-    func unregisterAgent(_ agentId: String, fromAgentKey connectionAgentKey: String) async throws {
+    /// `session` is the one the sending socket registered. The frame is handled
+    /// off the serial lane, so a restarted agent can register again before it
+    /// runs; it then belongs to a connection that is already gone.
+    func unregisterAgent(
+        _ agentId: String, fromAgentKey connectionAgentKey: String, inventorySession session: UUID
+    ) async throws {
         let db = app.db
 
         // Resolve the target and confirm it belongs to the authenticated
@@ -221,7 +226,7 @@ extension AgentService {
         // message body and force *that* agent offline (cross-tenant DoS) — the
         // same ownership guard the heartbeat/observed-state handlers enforce.
         guard let agentUUID = UUID(uuidString: agentId),
-            let agent = try await Agent.find(agentUUID, on: db)
+            let claimed = try await Agent.find(agentUUID, on: db)
         else {
             app.logger.warning(
                 "Unregister for unknown agent; ignoring",
@@ -229,20 +234,24 @@ extension AgentService {
             return
         }
 
-        guard agent.identity.key == connectionAgentKey else {
+        guard claimed.identity.key == connectionAgentKey else {
             app.logger.warning(
                 "Unregister claims an agentId not owned by the authenticated connection; ignoring",
                 metadata: [
                     "strato.agent.claimed.id": .string(agentId),
-                    "strato.agent.claimed.identity": .string(agent.identity.key),
+                    "strato.agent.claimed.identity": .string(claimed.identity.key),
                     "strato.agent.connection.identity": .string(connectionAgentKey),
                 ])
             return
         }
 
-        agent.status = .offline
-        try await agent.save(on: db)
-        let agentKey = agent.identity.key
+        let agentKey = connectionAgentKey
+        guard let agent = try await endConnection(session: session, for: agentKey, clearingPresence: true) else {
+            app.logger.info(
+                "Ignoring an unregister from a connection the agent has already replaced",
+                metadata: ["strato.agent.id": .string(agentId)])
+            return
+        }
 
         _ = app.websocketManager.closeConnection(agentKey: agentKey, code: .normalClosure)
         // The eventual socket close skips its cleanup once the connection is
@@ -256,11 +265,6 @@ extension AgentService {
         await app.guestExecSessionManager.closeAllSessions(
             forAgent: agentKey, reason: "agent unregistered")
         await app.sandboxStreams.closeAll(forAgent: agentKey, reason: "agent unregistered")
-        await endObservedInventorySession(for: agentKey)
-        presenceRefreshedAt.removeValue(forKey: agentKey)
-        routeRefreshedAt.removeValue(forKey: agentKey)
-        await app.coordination.clearAgentPresence(agentKey: agentKey)
-        await app.replicaBridge.clearRoute(agentKey: agentKey)
 
         Telemetry.agentDisconnected(reason: "unregister")
         Telemetry.recordDependenciesUnavailable(
@@ -347,73 +351,92 @@ extension AgentService {
         app.logger.info("Agent revoked", metadata: ["strato.agent.identity": .string(agentKey)])
     }
 
-    /// Socket-close cleanup. Only reached when this socket was still the
-    /// agent's current *local* connection — `removeClosedConnection(ifCurrent:)` in
-    /// the close handler already drops a delayed close superseded by a
-    /// same-replica reconnect.
+    /// Socket-close cleanup for the connection that registered `session`.
     ///
-    /// The delivery-only route restored for captured commands identifies the
-    /// socket-holding replica, but it is not durable liveness truth. A close
-    /// delayed past a reconnect on another replica can therefore still write
-    /// `offline` under a live connection until the holder's next frame writes
-    /// `.online` back — bounded by the agent's heartbeat interval, about 20
-    /// seconds. Compare-and-delete does ensure this cleanup cannot erase the
-    /// successor replica's route.
+    /// The close handler's `removeClosedConnection(ifCurrent:)` only drops a
+    /// close whose successor already holds the local socket map. The agent can
+    /// still reconnect after that check, here or on another replica, so this
+    /// changes nothing unless the agent's registered session is still `session`.
     ///
-    /// **That window is not cosmetic**, and it is worth being precise about the
-    /// cost: `status == .online` is an admission gate, not just a badge.
-    /// `SnapshotArtifactMutation.requireCaptureCapableAgent` refuses a capture
-    /// with `409 Agent is offline`, and `selectVolumeAgent` and the scheduler's
-    /// `filterEligibleAgents` both skip the host. So a capture aimed at that
-    /// agent is *rejected* rather than delayed, and new placements route around
-    /// a healthy node.
+    /// Presence and routes can't stand in for the session. Presence has no owner,
+    /// so this replica's own refresh would keep a dead agent online for a TTL,
+    /// and a route names a replica rather than a connection.
     ///
-    /// Presence is deliberately not used as a stand-in. `agent:{name}:presence`
-    /// is a single fleet-wide key with no owner attribution — this replica
-    /// refreshed it within the last half-TTL too — so "presence is live" cannot
-    /// distinguish another replica's claim from our own, and skipping the
-    /// offline mark whenever it is live would leave a genuinely dead agent
-    /// `online` for up to a full TTL on the single-replica deployments that are
-    /// the common case. That inverts the failure into the more damaging
-    /// direction: admitting placements onto a host that is gone, rather than
-    /// refusing them onto one that is live. Closing the window properly needs a
-    /// signal that says *which connection generation* is current; a replica id
-    /// alone is intentionally not treated as that authority.
-    func removeAgent(_ agentKey: String) async {
-        // For the same reason, do not fail captured commands from this close.
-        // A terminal frame may belong to a successor connection; the durable
-        // command deadline handles executions that are truly abandoned.
-        await endObservedInventorySession(for: agentKey)
-        presenceRefreshedAt.removeValue(forKey: agentKey)
-        routeRefreshedAt.removeValue(forKey: agentKey)
-        await app.replicaBridge.clearRoute(agentKey: agentKey)
-
+    /// A socket that closes before it registers never put the agent online, and
+    /// leaves its row alone. The stale-heartbeat sweep covers an agent whose
+    /// earlier connection died without a close.
+    func removeAgent(_ agentKey: String, inventorySession session: UUID) async {
         Telemetry.agentDisconnected(reason: "connection_closed")
 
-        // Update database status asynchronously
-        Task {
-            do {
-                let db = self.app.db
-                if let identity = AgentIdentity(key: agentKey),
-                    let agent = try await Agent.query(on: db)
-                        .filter(\.$trustDomain == identity.trustDomain)
-                        .filter(\.$name == identity.name)
-                        .first()
-                {
-                    agent.status = .offline
-                    Telemetry.recordDependenciesUnavailable(
-                        agentName: agent.name, observations: agent.dependencyObservations)
-                    if let agentID = agent.id?.uuidString {
-                        Telemetry.removeGuestIdentityHealth(agentID: agentID)
-                    }
-                    try await agent.save(on: db)
-                    await WebhookEvents.emitAgentPresence(
-                        agent: agent, connected: false, reason: "connection_closed",
-                        on: db, logger: self.app.logger)
-                }
-            } catch {
-                self.app.logger.error("Failed to update agent offline status in database: \(error)")
+        // Do not fail captured commands from this close. A terminal frame may
+        // belong to a successor connection; the durable command deadline
+        // handles executions that are truly abandoned.
+        do {
+            guard let agent = try await endConnection(session: session, for: agentKey, clearingPresence: false) else {
+                app.logger.debug(
+                    "Closed connection is not the agent's registered one; leaving its status alone",
+                    metadata: ["strato.agent.identity": .string(agentKey)])
+                return
             }
+            Telemetry.recordDependenciesUnavailable(
+                agentName: agent.name, observations: agent.dependencyObservations)
+            if let agentID = agent.id?.uuidString {
+                Telemetry.removeGuestIdentityHealth(agentID: agentID)
+            }
+            await WebhookEvents.emitAgentPresence(
+                agent: agent, connected: false, reason: "connection_closed", on: app.db, logger: app.logger)
+        } catch {
+            app.logger.error("Failed to update agent offline status in database: \(error)")
+        }
+    }
+
+    /// End the session one connection registered and mark its agent offline.
+    /// Returns nil, changing nothing durable, when the agent's registered
+    /// session is a different one or the agent is gone.
+    ///
+    /// Queued behind the agent's other inventory operations, registration
+    /// included, so the local cleanup can't touch a successor on this replica.
+    private func endConnection(
+        session: UUID, for agentKey: String, clearingPresence: Bool
+    ) async throws -> Agent? {
+        try await withCheckedThrowingContinuation { continuation in
+            enqueueInventoryOperation(for: agentKey) {
+                do {
+                    let agent = try await self.endQueuedConnection(
+                        session: session, for: agentKey, clearingPresence: clearingPresence)
+                    continuation.resume(returning: agent)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private func endQueuedConnection(
+        session: UUID, for agentKey: String, clearingPresence: Bool
+    ) async throws -> Agent? {
+        if observedInventorySessions[agentKey] == session {
+            observedInventorySessions.removeValue(forKey: agentKey)
+            acceptedInventorySections.removeValue(forKey: agentKey)
+            presenceRefreshedAt.removeValue(forKey: agentKey)
+            routeRefreshedAt.removeValue(forKey: agentKey)
+            await app.replicaBridge.clearRoute(agentKey: agentKey)
+        }
+        guard let id = await agentId(forKey: agentKey), let agentID = UUID(uuidString: id) else { return nil }
+        return try await InventorySessionFence.withLock(agentID: agentID, on: app.db, logger: app.logger) { db in
+            // Registration takes the same lock, so no successor can commit
+            // between this check and the write below.
+            guard try await InventorySessionFence.current(agentID: agentID, on: db) == session else { return nil }
+            let agent = try await db.transaction { tx -> Agent? in
+                guard let agent = try await Agent.find(agentID, on: tx) else { return nil }
+                try await InventorySessionFence.replace(UUID(), agentID: agentID, on: tx)
+                try await ResourceAdmissionService.invalidateSession(agentID: agentID, on: tx)
+                agent.status = .offline
+                try await agent.save(on: tx)
+                return agent
+            }
+            if clearingPresence { await self.app.coordination.clearAgentPresence(agentKey: agentKey) }
+            return agent
         }
     }
 

@@ -205,25 +205,93 @@ final class ReplicaRoutingAgentServiceTests {
         }
     }
 
-    /// Unconditionally, since STR-152: the close used to defer to a route key
-    /// naming another replica, and with no directory left it always writes.
-    /// A close delayed past a cross-replica reconnect therefore marks the agent
-    /// offline until the holding replica's next heartbeat writes `.online`.
+    /// The session the agent's current connection registered.
+    private func registeredSession(on app: Application) async throws -> UUID {
+        try #require(await app.agentService.observedInventorySessions[agentKey("routed-agent")])
+    }
+
+    private func expectOnline(_ agentId: String, session: UUID, on app: Application) async throws {
+        #expect(await app.agentService.getAgentInfo(agentId)?.status == .online)
+        #expect(await app.agentService.observedInventorySessions[agentKey("routed-agent")] == session)
+        let agentUUID = try #require(UUID(uuidString: agentId))
+        #expect(try await InventorySessionFence.current(agentID: agentUUID, on: app.db) == session)
+    }
+
     @Test("Socket close marks the agent offline")
     func closeMarksOffline() async throws {
         try await withApp { app, _, _ in
             let agentId = try await self.registerAgent(app: app)
+            let session = try await self.registeredSession(on: app)
 
-            await app.agentService.removeAgent(agentKey("routed-agent"))
+            await app.agentService.removeAgent(agentKey("routed-agent"), inventorySession: session)
 
-            // The offline write is async; poll for it.
-            var status: AgentStatus?
-            for _ in 0..<100 {
-                status = await app.agentService.getAgentInfo(agentId)?.status
-                if status == .offline { break }
-                try await Task.sleep(for: .milliseconds(20))
-            }
-            #expect(status == .offline)
+            #expect(await app.agentService.getAgentInfo(agentId)?.status == .offline)
+            #expect(await app.agentService.observedInventorySessions[agentKey("routed-agent")] == nil)
+        }
+    }
+
+    @Test("A late socket close leaves an agent that already reconnected online")
+    func lateCloseKeepsReconnectedAgentOnline() async throws {
+        try await withApp { app, _, _ in
+            let agentId = try await self.registerAgent(app: app)
+            let closed = try await self.registeredSession(on: app)
+            _ = try await self.registerAgent(app: app)
+            let current = try await self.registeredSession(on: app)
+
+            await app.agentService.removeAgent(agentKey("routed-agent"), inventorySession: closed)
+
+            try await self.expectOnline(agentId, session: current, on: app)
+        }
+    }
+
+    @Test("A late socket close leaves an agent that reconnected to another replica online")
+    func lateCloseKeepsAgentOnAnotherReplicaOnline() async throws {
+        try await withApp { app, _, _ in
+            let agentId = try await self.registerAgent(app: app)
+            let formerReplica = AgentService(app: app)
+            let closed = UUID()
+            try await formerReplica.beginObservedInventorySession(
+                for: agentKey("routed-agent"), sessionID: closed)
+            _ = try await self.registerAgent(app: app)
+            let current = try await self.registeredSession(on: app)
+
+            await formerReplica.removeAgent(agentKey("routed-agent"), inventorySession: closed)
+
+            #expect(await formerReplica.observedInventorySessions[agentKey("routed-agent")] == nil)
+            try await self.expectOnline(agentId, session: current, on: app)
+            await formerReplica.shutdown()
+        }
+    }
+
+    @Test("A socket that closes before it registers leaves the agent's status alone")
+    func unregisteredCloseKeepsAgentOnline() async throws {
+        try await withApp { app, _, _ in
+            let agentId = try await self.registerAgent(app: app)
+            let current = try await self.registeredSession(on: app)
+
+            await app.agentService.removeAgent(agentKey("routed-agent"), inventorySession: UUID())
+
+            try await self.expectOnline(agentId, session: current, on: app)
+        }
+    }
+
+    @Test("Unregistering marks the agent offline, unless it already reconnected")
+    func lateUnregisterKeepsReconnectedAgentOnline() async throws {
+        try await withApp { app, coordination, _ in
+            let agentId = try await self.registerAgent(app: app)
+            let closed = try await self.registeredSession(on: app)
+            _ = try await self.registerAgent(app: app)
+            let current = try await self.registeredSession(on: app)
+
+            try await app.agentService.unregisterAgent(
+                agentId, fromAgentKey: agentKey("routed-agent"), inventorySession: closed)
+            try await self.expectOnline(agentId, session: current, on: app)
+            #expect(await coordination.isAgentPresent(agentKey: agentKey("routed-agent")) == true)
+
+            try await app.agentService.unregisterAgent(
+                agentId, fromAgentKey: agentKey("routed-agent"), inventorySession: current)
+            #expect(await app.agentService.getAgentInfo(agentId)?.status == .offline)
+            #expect(await coordination.isAgentPresent(agentKey: agentKey("routed-agent")) == false)
         }
     }
 
