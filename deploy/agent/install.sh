@@ -1588,6 +1588,32 @@ add_agent_otlp_receiver() {
   { echo; agent_otlp_receiver; } >> "$alloy_config"
 }
 
+# Whether an OTLP receiver in this config.alloy listens for HTTP where the agent
+# sends. An operator's own can use another port, or none: Alloy's default is 4318.
+has_agent_otlp_receiver() {
+  [ -f "$1" ] || return 1
+  awk '
+    /^[[:space:]]*\/\// { next }
+    /^[[:space:]]*otelcol\.receiver\.otlp/ { receiver = 1; next }
+    /^[}]/ { receiver = 0; depth = 0 }
+    receiver && !depth && /^[[:space:]]*http[[:space:]]*[{]/ { http = 1; endpoint = "" }
+    receiver && http {
+      if (match($0, /endpoint[[:space:]]*=[[:space:]]*"[^"]*"/)) {
+        endpoint = substr($0, RSTART, RLENGTH)
+        gsub(/^[^"]*"|"$/, "", endpoint)
+      }
+      line = $0
+      depth += gsub(/[{]/, "", line) - gsub(/[}]/, "", line)
+      if (depth <= 0) {
+        if (endpoint == "" || endpoint ~ /^(127\.0\.0\.1|0\.0\.0\.0|localhost|\[::\])?:4318$/) found = 1
+        http = 0
+        depth = 0
+      }
+    }
+    END { exit !found }
+  ' "$1"
+}
+
 # Tells the agent to send its metrics to Alloy, if Alloy listens for them.
 #
 # An environment variable in a drop-in rather than a section in config.toml: an
@@ -1609,10 +1635,8 @@ write_agent_telemetry() {
     log "$agent_config says where the agent's metrics go; leaving them to it"
     return 0
   fi
-  # The address too: an operator's receiver can listen on another port.
-  if ! grep -q '^[[:space:]]*otelcol\.receiver\.otlp' "$alloy_config" 2>/dev/null ||
-    ! grep -Eq '^[[:space:]]*endpoint[[:space:]]*=[[:space:]]*"(127\.0\.0\.1|0\.0\.0\.0|localhost|\[::\])?:4318"' "$alloy_config"; then
-    warn "$alloy_config has no OTLP receiver with endpoint = \"$AGENT_OTLP_ADDRESS\", so the agent's own metrics are not sent. To add one, see \"Agent metrics\" in docs/deployment/agents.md"
+  if ! has_agent_otlp_receiver "$alloy_config"; then
+    warn "$alloy_config has no OTLP/HTTP receiver on $AGENT_OTLP_ADDRESS, so the agent's own metrics are not sent. To add one, see \"Agent metrics\" in docs/deployment/agents.md"
     return 0
   fi
   mkdir -p "$(dirname "$dropin")"
