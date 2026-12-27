@@ -106,35 +106,49 @@ final class GuestIdentityTests {
         }
     }
 
-    @Test("An org-less registration is external to every organization")
-    func orgLessRegistrationIsExternal() async throws {
+    @Test("A guest is external to every organization but its project's, whatever its registration says")
+    func guestBelongsWhereItsProjectIs() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "Gate Org")
+            let home = try await builder.createOrganization(name: "Gate Home Org")
+            let former = try await builder.createOrganization(name: "Gate Former Org")
             let project = try await builder.createProject(
-                name: "Gate Project", description: "d", organization: org)
-            let vm = try await builder.createVM(name: "orgless-vm", project: project)
+                name: "Gate Project", description: "d", organization: home)
+            // What a project transfer leaves behind, and a row that names no
+            // organization at all.
+            for (name, registered) in [("moved-vm", try former.requireID()), ("orgless-vm", nil)] {
+                let vm = try await builder.createVM(name: name, project: project)
+                let registration = try await GuestIdentity.register(
+                    vmID: try vm.requireID(), organizationID: registered, createdBy: nil, on: app.db)
+                #expect(registration.$organization.id == registered)
 
-            // The defensive shape, not a reachable one: `Project.validate()`
-            // refuses a project belonging to neither an organization nor a
-            // folder, and both create routes are nested under an organization,
-            // so `getRootOrganizationId` does not return nil in practice. It is
-            // typed `UUID?` though, and STR-55 writes whatever it returns — so
-            // pin what a NULL-org registration means before someone rediscovers
-            // it as a bug.
-            let registration = try await GuestIdentity.register(
-                vmID: try vm.requireID(), organizationID: nil, createdBy: nil, on: app.db)
-            #expect(registration.$organization.id == nil)
-
-            // External, so binding a role to it needs `iam:grantExternal` — the
-            // safe default, and the same answer any org-less workload row has
-            // always got: a principal that cannot be placed must not slip past
-            // the gate.
-            let external = try await CrossOrgBindingGate.isExternal(
-                principalType: .workload, principalID: try registration.requireID(),
-                organizationID: try org.requireID(), on: app.db)
-            #expect(external)
+                #expect(try await isExternal(registration, to: home, on: app.db) == false, "\(name)")
+                #expect(try await isExternal(registration, to: former, on: app.db), "\(name)")
+            }
         }
+    }
+
+    @Test("A workload that belongs to no organization is external to every one")
+    func unplaceableWorkloadIsExternal() async throws {
+        try await withApp { app in
+            let org = try await TestDataBuilder(db: app.db).createOrganization(name: "Gate Org")
+            // Registered directly, so there is no project to place it by.
+            let registration = WorkloadRegistration(
+                spiffeID: "spiffe://partner.example/sync", kind: .workload)
+            try await registration.save(on: app.db)
+
+            // Binding a role to it needs `iam:grantExternal`: a principal that
+            // cannot be placed must not slip past the gate.
+            #expect(try await isExternal(registration, to: org, on: app.db))
+        }
+    }
+
+    private func isExternal(
+        _ registration: WorkloadRegistration, to organization: Organization, on db: any Database
+    ) async throws -> Bool {
+        try await CrossOrgBindingGate.isExternal(
+            principalType: .workload, principalID: registration.requireID(),
+            organizationID: organization.requireID(), on: db)
     }
 
     @Test("A VM cannot hold two identities")

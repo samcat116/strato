@@ -889,13 +889,13 @@ A guest belongs to the organization its project is in now
 (`WorkloadRegistration.currentOrganizationID`). The row's `organization_id` is from
 when the guest was created, and a project transfer doesn't change it.
 
-A registration whose `organization_id` is NULL is **external to every
-organization**, so binding a role to it requires `iam:grantExternal`
-(`CrossOrgBindingGate.isExternal`). That is the long-standing answer for a
-principal that cannot be placed, and it stays reachable only defensively:
-`Project.validate()` refuses a project belonging to neither an organization nor a
-folder, and both project-create routes are nested under an organization, so a
-VM's registration resolves an org in practice.
+A workload that cannot be placed in an organization is **external to every
+one**, so binding a role to it requires `iam:grantExternal`
+(`CrossOrgBindingGate.isExternal`). That is a directly registered workload whose
+`organization_id` is NULL, or a guest whose project resolves to no organization. The
+second is only defensive: `Project.validate()` refuses a project belonging to neither
+an organization nor a folder, and both project-create routes are nested under an
+organization. A NULL on a guest's own row doesn't matter, since its project places it.
 
 In the Cedar schema, `Workload` and `ServiceAccount` are principal types
 alongside `User`: every role carries four `Grants` sets (users, groups,
@@ -956,9 +956,9 @@ Two surfaces stay user-only by design: the **self-scoped identity plane**
 a service account) and
 **the platform's own surfaces** (`requirePlatformAction`), since system
 administrator is a property of a user record. A machine principal's organization scope, for the collection-level
-"are you anyone in this org" checks, comes from where it was registered — a
-service account's project's organization, or a workload registration's
-organization — never from membership, which machine principals do not have.
+"are you anyone in this org" checks, comes from where it is — the
+organization of a service account's or a guest's project, or the one a directly
+registered workload was registered for — never from membership, which machine principals do not have.
 Those collection-level checks are *membership probes*: see "A substituted
 question does not carry the ceiling" above for why they do not carry a
 credential's restriction.
