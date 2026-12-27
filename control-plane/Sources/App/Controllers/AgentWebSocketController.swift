@@ -374,7 +374,8 @@ struct AgentWebSocketController: RouteCollection {
                 req.application.backgroundTasks.spawn {
                     do {
                         try await withBackgroundSpan("agent unregister") {
-                            try await req.agentService.unregisterAgent(message.agentID, fromAgentKey: agentKey)
+                            try await req.agentService.unregisterAgent(
+                                message.agentID, fromAgentKey: agentKey, inventorySession: inventorySessionID)
                         }
                         self.sendSuccessResponse(
                             ws: ws, requestId: message.requestID, message: "Agent unregistered successfully",
@@ -732,7 +733,7 @@ struct AgentWebSocketController: RouteCollection {
                         forAgent: agentKey, reason: "agent disconnected")
                     await req.application.sandboxStreams.closeAll(
                         forAgent: agentKey, reason: "agent disconnected")
-                    await req.agentService.removeAgent(agentKey)
+                    await req.agentService.removeAgent(agentKey, inventorySession: inventorySessionID)
                 }
             }
 
