@@ -61,6 +61,12 @@ extension DesiredStateAssembler {
 
             let secret = pullMaterial(
                 for: ref, secrets: secretsByProject[sandbox.$project.id] ?? [])
+            if sandbox.imageDigest == nil,
+                let digest = await app.sandboxRegistryLookups.recentDigest(for: ref, secret: secret?.cacheKey)
+            {
+                sandbox.imageDigest = digest
+                await app.persistImageDigest(digest, for: [sandboxID])
+            }
             // What the sync carries if the registry does not answer in time. The
             // same as when it cannot be reached: the agent resolves the tag
             // itself (accepting the mutability) and refuses, as this side does,

@@ -647,6 +647,32 @@ final class RegistryPullSecretTests {
         }
     }
 
+    @Test("A sandbox created soon after another with the same image needs no lookup, unless its credential differs")
+    func recentLookupIsReused() async throws {
+        try await withPullSecretTestApp { app, _, project, sandbox, _ in
+            let scripted = ScriptedRegistryClient(digest: sampleDigest, token: nil)
+            app.registryClient = scripted
+            let agentId = try await registerAgent(app: app, sandbox: sandbox)
+            _ = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            #expect(scripted.resolveCallCount == 1)
+
+            let later = try await addSandbox(
+                named: "later", image: sandbox.image, project: project, agentID: agentId, app: app)
+            let message = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            #expect(message.sandboxes.values.allSatisfy { $0.spec.imageDigest == sampleDigest })
+            #expect(scripted.resolveCallCount == 1)
+            #expect(try await Sandbox.find(later.requireID(), on: app.db)?.imageDigest == sampleDigest)
+
+            try await RegistryPullSecret(
+                projectID: project.id!, registry: "ghcr.io", username: "acme-bot", secret: "ghp_supersecret"
+            ).save(on: app.db)
+            _ = try await addSandbox(
+                named: "private", image: sandbox.image, project: project, agentID: agentId, app: app)
+            _ = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            #expect(scripted.resolveCredentials == [nil, "ghp_supersecret"])
+        }
+    }
+
     @Test("A slow token service leaves the stored credential in the sync, and the token follows")
     func slowMintFallsBackToStoredCredential() async throws {
         try await withPullSecretTestApp { app, _, project, sandbox, _ in

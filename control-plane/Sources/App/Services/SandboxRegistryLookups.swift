@@ -14,7 +14,8 @@ import Vapor
 /// `RegistryCredentialCache` for a token).
 ///
 /// Assemblies asking for the same image with the same credential share one
-/// lookup. Replica-local and lossy by design: a restart simply looks up again.
+/// lookup, and one that comes within `tagLifetime` reuses its digest. Replica-local
+/// and lossy by design: a restart simply looks up again.
 actor SandboxRegistryLookups {
     struct Key: Hashable, Sendable {
         let registry: String
@@ -44,6 +45,12 @@ actor SandboxRegistryLookups {
     /// would pay the budget.
     static let slowRegistryCooldown: Duration = .seconds(60)
 
+    /// How long a tag is taken to still name the digest it last resolved to.
+    /// The registry call is a large part of a sandbox's startup time, and a
+    /// burst of creates usually names one image. The price is that a tag that
+    /// moves can be picked up this much later.
+    static let tagLifetime: Duration = .seconds(60)
+
     private struct Lookup {
         var request: Request
         var batchIDs: Set<UUID> = []
@@ -66,6 +73,7 @@ actor SandboxRegistryLookups {
     private var runningCount: [String: Int] = [:]
     private var slowUntil: [String: ContinuousClock.Instant] = [:]
     private var batches: [UUID: Batch] = [:]
+    private var recentDigests: [Key: (digest: String, expires: ContinuousClock.Instant)] = [:]
 
     init(
         backgroundTasks: BackgroundTaskRegistry, budget: Duration,
@@ -74,6 +82,15 @@ actor SandboxRegistryLookups {
         self.backgroundTasks = backgroundTasks
         self.budget = budget
         self.persistDigest = persistDigest
+    }
+
+    /// The digest this image's tag resolved to within `tagLifetime`. Keyed on the
+    /// credential too, so a project never learns a digest it could not look up.
+    func recentDigest(for ref: OCIImageReference, secret: RegistryCredentialCache.Key?) -> String? {
+        let key = Key(
+            registry: ref.registry, repository: ref.repository, tag: ref.tag, secret: secret, pinsDigest: true)
+        guard let recent = recentDigests[key], ContinuousClock.now < recent.expires else { return nil }
+        return recent.digest
     }
 
     /// Start or join every lookup in `requests` and return the ones that finish
@@ -129,7 +146,15 @@ actor SandboxRegistryLookups {
     }
 
     private func run(_ key: Key, operation: @Sendable () async -> Material) async {
+        // Counted from before the registry answers, when the tag surely still
+        // named this digest.
+        let expires = ContinuousClock.now + Self.tagLifetime
         let material = await operation()
+        if let digest = material.imageDigest {
+            let now = ContinuousClock.now
+            recentDigests = recentDigests.filter { $0.value.expires > now }
+            recentDigests[key] = (digest, expires)
+        }
         // Taken before persisting, so a sandbox that arrives meanwhile starts a
         // lookup of its own instead of joining one that would miss its row.
         let lookup = lookups.removeValue(forKey: key)

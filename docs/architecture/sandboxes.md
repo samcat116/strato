@@ -138,7 +138,11 @@ stored credential in place of a minted token. The next sync carries the digest
 and token once they are known. `SandboxRegistryLookups` shares one lookup
 between sandboxes that use the same image and credential, runs at most four at
 a time against a registry, and does not wait again for a minute on a registry
-that used up the budget.
+that used up the budget. It also reuses a digest for sandboxes that name the same
+tag, with the same credential, within a minute (`tagLifetime`), so only the first
+of them pays for the registry call. A sandbox created right after a tag moved can
+therefore still get the image the tag named before. To get an exact image, name
+its digest.
 
 ### Protocol versioning and placement gating
 
