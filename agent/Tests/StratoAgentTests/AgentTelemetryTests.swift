@@ -61,7 +61,8 @@ struct AgentTelemetryTests {
         for _ in 0..<1_000 where !metrics.timers.contains(where: { $0.label == AgentTelemetry.reconcileDuration }) {
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(await host.finishedPasses == 1)
+        // A VM that waits is planned again at once, so there may be more already.
+        #expect(await host.finishedPasses >= 1)
         return metrics
     }
 
