@@ -3,22 +3,11 @@
 // globally mounted MutationWatcher follows each entry to a terminal state and
 // removes it. Everything held here is in flight by construction.
 //
-// Every mutation answers the same way now (STR-147, and STR-151 for the last
-// three verbs): 202 with `{resource, targetGeneration, mutationId}`, followed by
-// refetching the resource and reading its `conditions`. What still differs is
-// where the *terminal answer* comes from:
-//
-// * most mutations — the resource's own `conditions`;
-// * **deletes** — the operations endpoint, because success is the resource
-//   ceasing to exist and so cannot be read off it.
-//
-// Snapshot artifacts became generation-backed resources in ADR 0001 stage 8,
-// but they are watched through the operations endpoint anyway: there is no
-// single-snapshot GET to refetch, and the operations façade already answers
-// for every kind from the artifact's own conditions.
-//
-// `source` is what tells them apart, so the watcher never has to guess from
-// the verb.
+// Every mutation answers the same way (STR-147): 202 with `{resource,
+// targetGeneration, mutationId}`. The outcome of each is read from the
+// operations endpoint, by `mutationId`. The resource itself can't always answer:
+// after a delete it is gone, and after a failure it settles back into its old
+// state and forgets the failure (STR-460).
 
 import { create } from "zustand";
 import type {
@@ -33,12 +22,8 @@ export interface WatchedMutation {
    * 202 answered with, which is what `GET /api/operations/{id}` answers for.
    */
   mutationId: string;
-  /** Where the terminal answer comes from. */
-  source: "conditions" | "operation";
   resourceKind: OperationResourceKind;
   resourceId: string;
-  /** The generation `conditions.observedGeneration` must reach; 0 when unused. */
-  targetGeneration: number;
   /** Drives the terminal toast's verb, and the spinner on the matching button. */
   kind: OperationKind;
   /** Captured at watch time so terminal toasts can name a resource that is now deleted. */
@@ -65,13 +50,7 @@ export const useMutationsStore = create<MutationsState>((set) => ({
     }),
 }));
 
-/**
- * A watchable entry from a lifecycle mutation's 202.
- *
- * A delete is followed through the operations endpoint even though it is
- * generation-backed: once its row is gone there is nothing to refetch, and a
- * 404 on the resource means deleted, never-existed and not-authorized alike.
- */
+/** A watchable entry from a mutation's 202. */
 export function acceptedMutation(
   accepted: AcceptedMutation<{ id?: string }>,
   options: {
@@ -89,37 +68,8 @@ export function acceptedMutation(
 ): WatchedMutation {
   return {
     mutationId: accepted.mutationId,
-    source: options.kind === "delete" ? "operation" : "conditions",
     resourceKind: options.resourceKind,
     resourceId: options.resourceId ?? accepted.resource.id!,
-    targetGeneration: accepted.targetGeneration,
-    kind: options.kind,
-    resourceName: options.resourceName,
-  };
-}
-
-/**
- * A watchable entry from a snapshot mutation's 202 (STR-150).
- *
- * Followed through the operations façade rather than by refetching the
- * artifact: snapshots are listed under their parent and have no
- * single-resource GET, and the façade answers for a snapshot id from exactly
- * the conditions a refetch would have read.
- */
-export function acceptedSnapshotMutation(
-  accepted: AcceptedMutation<{ id?: string }>,
-  options: {
-    kind: OperationKind;
-    resourceKind: OperationResourceKind;
-    resourceName: string;
-  }
-): WatchedMutation {
-  return {
-    mutationId: accepted.mutationId,
-    source: "operation",
-    resourceKind: options.resourceKind,
-    resourceId: accepted.resource.id!,
-    targetGeneration: accepted.targetGeneration,
     kind: options.kind,
     resourceName: options.resourceName,
   };

@@ -366,16 +366,36 @@ struct GuestExecSessionTests {
         }
     }
 
-    @Test("Sandbox wake rejects superseded and degraded generations", arguments: [false, true])
-    func acceptedWakeRejected(degraded: Bool) async throws {
+    @Test("Sandbox wake rejects superseded, degraded and rolled-back generations", arguments: RejectedWake.allCases)
+    func acceptedWakeRejected(_ rejection: RejectedWake) async throws {
         try await withTemporaryDirectoryAsync { directory in
-            let detail = Self.wakeDetail(
-                status: "Starting", target: degraded ? 2 : 3,
-                degraded: degraded ? #", "degraded":{"reason":"restore failed","sinceGeneration":2}"# : "")
-            let transport = MockTransport(responses: [
-                .init(statusCode: 202, json: Self.acceptedWakeJSON),
-                .init(statusCode: 200, json: detail),
-            ])
+            var responses: [MockTransport.ScriptedResponse] = [
+                .init(statusCode: 202, json: Self.acceptedWakeJSON)
+            ]
+            switch rejection {
+            case .degraded:
+                responses.append(
+                    .init(
+                        statusCode: 200,
+                        json: Self.wakeDetail(
+                            status: "Starting",
+                            degraded: #", "degraded":{"reason":"restore failed","sinceGeneration":2}"#)))
+            case .superseded:
+                responses.append(.init(statusCode: 200, json: Self.wakeDetail(status: "Starting", target: 3)))
+                responses.append(.init(statusCode: 200, json: Self.wakeOperationJSON(status: "succeeded")))
+            case .rolledBack:
+                // The rollback has settled, so the sandbox no longer mentions
+                // the failure.
+                responses.append(
+                    .init(
+                        statusCode: 200,
+                        json: Self.wakeDetail(status: "Suspended", target: 3, observed: 3, converged: true)))
+                responses.append(
+                    .init(
+                        statusCode: 200,
+                        json: Self.wakeOperationJSON(status: "failed", error: "restore failed")))
+            }
+            let transport = MockTransport(responses: responses)
             let authenticated = try makeAuthenticated(transport: transport, directory: directory)
             let connector = FakeGuestExecConnector(sockets: [])
             let session = GuestExecSessionClient(
@@ -389,16 +409,27 @@ struct GuestExecSessionTests {
                         tty: false, outputMode: .multiplexed), onOutput: { _ in })
             }
             switch failure {
-            case .operationFailed(let kind, let message) where degraded:
+            case .operationFailed(let kind, let message) where rejection != .superseded:
                 #expect(kind == "sandbox wake")
                 #expect(message == "restore failed")
-            case .guestExec(let message) where !degraded:
+            case .guestExec(let message) where rejection == .superseded:
                 #expect(message == "Sandbox wake was superseded by a newer mutation.")
             default: Issue.record("Unexpected terminal wake verdict: \(String(describing: failure))")
             }
-            #expect(transport.recordedRequests.map { $0.request.method } == [.post, .get])
+            let polls = ["/api/sandboxes/sandbox-1"]
+            let operation = ["/api/operations/00000000-0000-0000-0000-000000000001"]
+            #expect(
+                transport.recordedRequests.filter { $0.request.method == .get }.map(\.path)
+                    == (rejection == .degraded ? polls : polls + operation))
+            #expect(transport.recordedRequests.filter { $0.request.method == .post }.count == 1)
             #expect(await connector.calls().isEmpty)
         }
+    }
+
+    enum RejectedWake: CaseIterable, Sendable {
+        case superseded
+        case degraded
+        case rolledBack
     }
 
     @Test("Transient wake polling failures retry GET without repeating the boot mutation")
@@ -638,6 +669,14 @@ struct GuestExecSessionTests {
         "cpus":1,"memory":256,"env":{},"status":"Starting","conditions":{"converged":false,"targetGeneration":2,"observedGeneration":1}},
         "targetGeneration":2,"mutationId":"00000000-0000-0000-0000-000000000001"}
         """
+
+    private static func wakeOperationJSON(status: String, error: String? = nil) -> String {
+        let error = error.map { #", "error":"\#($0)""# } ?? ""
+        return """
+            {"id":"00000000-0000-0000-0000-000000000001","resourceKind":"sandbox",
+            "resourceId":"00000000-0000-0000-0000-000000000002","kind":"boot","status":"\(status)"\(error)}
+            """
+    }
 
     private static func sessionJSON(
         mode: String?, resource: GuestExecResource = .sandbox("sandbox-1")

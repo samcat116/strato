@@ -835,7 +835,7 @@ export interface paths {
         };
         /**
          * Get an operation
-         * @description Poll this until `status` is terminal (`succeeded` or `failed`). Answers for the `mutationId` any `202` returned.
+         * @description Poll this until `status` is terminal (`succeeded` or `failed`). Answers for the `mutationId` any `202` returned. A failure is recorded: it keeps its `error` after the resource has settled, or is gone.
          */
         get: operations["getOperation"];
         put?: never;
@@ -6719,7 +6719,7 @@ export interface components {
         /**
          * @description The operation view of one asynchronous resource lifecycle mutation. Poll it until `status` is terminal.
          *
-         *     Lifecycle operations are synthesized on read from the mutation's audit record and the resource's `conditions`. Captured VM commands use a dedicated status record and may include `result`; their invoked argv and potentially large output live in a separate payload table. `completedAt` is also reported for recorded command completion.
+         *     Lifecycle operations are synthesized on read from the mutation's audit record, the failure recorded for it if there is one, and the resource's `conditions`. Captured VM commands use a dedicated status record and may include `result`; their invoked argv and potentially large output live in a separate payload table. `completedAt` is also reported for recorded command completion and recorded failures.
          */
         ResourceOperation: {
             /** Format: uuid */
@@ -7146,7 +7146,7 @@ export interface components {
             /** Format: date-time */
             updatedAt?: string;
         };
-        /** @description How far a resource is from the state the API was last asked to put it in. Derived on read from the resource's own generation counters and the convergence progress its agent reports — polling this block is the supported alternative to polling the operation a mutation returned. */
+        /** @description How far a resource is from the state the API was last asked to put it in. Derived on read from the resource's own generation counters and the convergence progress its agent reports. It describes the resource now, not one mutation: a failure leaves it once the resource settles, and only the operation a mutation returned keeps it. */
         ResourceConditions: {
             /** @description Whether the owning agent has confirmed converging to `targetGeneration`, what it observes satisfies the desired state, and no attempt at that same generation is on record as having failed. False whenever `degraded.sinceGeneration` equals `targetGeneration` — the two are mutually exclusive, so a client always has exactly one verdict. Always false once a delete is in flight: a terminating resource is on its way out, not converging on anything, and it disappears when the last finalizer clears rather than settling. */
             converged: boolean;
@@ -7162,7 +7162,7 @@ export interface components {
             observedGeneration: number;
             /** @description The agent's human-readable current step (e.g. "downloading image"), present only while it is actively working toward `targetGeneration`. Absent does not mean idle — an unplaced resource, or one whose agent is offline, reports no phase either. */
             phase?: string;
-            /** @description The last convergence attempt that failed, or absent if the most recent attempt succeeded. Can be present alongside a newer `targetGeneration` while a retry is in flight. */
+            /** @description The last convergence attempt that failed, or absent if the most recent attempt succeeded, which includes applying the rollback of a failed mutation. Can be present alongside a newer `targetGeneration` while a retry is in flight. */
             degraded?: components["schemas"]["DegradedCondition"];
         };
         /** @description Why a resource is not converging, and since when. */

@@ -60,7 +60,6 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
       request: (idempotencyKey) =>
         vmsApi.createSnapshot(vm.id, payload, idempotencyKey),
       watch: {
-        snapshot: true,
         kind: "create",
         resourceKind: "vm_checkpoint",
         resourceName: trimmed || `${vm.name} checkpoint`,
@@ -108,7 +107,6 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
       request: (idempotencyKey) =>
         vmsApi.deleteSnapshot(vm.id, snapshot.id, idempotencyKey),
       watch: {
-        snapshot: true,
         kind: "delete",
         resourceKind: "vm_checkpoint",
         resourceName: snapshot.name,

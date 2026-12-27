@@ -44,10 +44,12 @@ struct MutationActor: Sendable, Equatable {
 ///
 /// The table is append-only, so a mutation that finishes does not update its
 /// request — it appends a second row. Deletes do this because their success
-/// disappears with the resource. Most other outcomes are readable off its
-/// `conditions`, while a delete's success is the resource *not being there*,
-/// which a client cannot tell from never-existed or not-authorized (STR-147).
-/// Guest configuration also records outcomes: terminal guest failures must
+/// disappears with the resource: a client cannot tell a resource *not being
+/// there* from never-existed or not-authorized (STR-147). Failures do it too,
+/// because the resource forgets them: once it settles at the generation that
+/// abandoned the failed intent, its `conditions` read as a success (STR-460).
+/// Every other success is readable off the `conditions`.
+/// Guest configuration records both outcomes: terminal guest failures must
 /// survive later enclosing VM goals. A failure at the same realized generation
 /// may append after completion; a later generation cannot rewrite it.
 enum ResourceEventPhase: String, Codable, CaseIterable, Sendable {
@@ -56,9 +58,11 @@ enum ResourceEventPhase: String, Codable, CaseIterable, Sendable {
     /// The mutation reached its goal. Appended by the finalizer reap for a
     /// delete, or after validated guest configuration and host convergence.
     case completed
-    /// A terminal guest configuration operation failure, including host dispatch
-    /// and convergence deadline failures. Its safe reason is projected
-    /// by the facade; arbitrary guest errors are never stored in this ledger.
+    /// The mutation failed: the agent refused it, it never reached an agent, or
+    /// its deadline passed. `failureReason` says why, in the words the
+    /// resource's `degraded` condition and the `operation.failed` webhook use.
+    /// Guest configuration failures carry no reason: the facade projects a safe
+    /// one, and arbitrary guest errors are never stored in this ledger.
     case failed
 }
 
@@ -122,6 +126,10 @@ final class ResourceEvent: Model, @unchecked Sendable {
     /// mutation was issued against.
     @OptionalField(key: "target_generation")
     var targetGeneration: Int64?
+
+    /// Why the mutation failed. Only on `failed` rows.
+    @OptionalField(key: "failure_reason")
+    var failureReason: String?
 
     @OptionalField(key: "organization_id")
     var organizationID: UUID?
@@ -267,6 +275,7 @@ extension ResourceEvent {
         resourceID: UUID,
         actor: MutationActor,
         phase: ResourceEventPhase = .requested,
+        failureReason: String? = nil,
         scope: Scope? = nil,
         on db: any Database
     ) async throws -> ResourceEvent {
@@ -286,10 +295,53 @@ extension ResourceEvent {
         event.mutation = mutation
         event.phase = phase
         event.targetGeneration = resolved.generation
+        event.failureReason = failureReason
         event.organizationID = resolved.organizationID
         event.projectID = resolved.projectID
         try await event.save(on: db)
         return event
+    }
+
+    /// Appends a `failed` event for every request that a failure at
+    /// `failedGeneration` settles, so its verdict outlives the resource's
+    /// `degraded` condition (STR-460).
+    ///
+    /// These are the requests `OperationFacade.verdict` reads that condition
+    /// as failing: the one that asked for `failedGeneration`, and any older one
+    /// the agent never confirmed. A request that already has its failure keeps
+    /// it.
+    ///
+    /// Call this in the transaction that records the failure, under the
+    /// resource's row lock. Deletes are left out because only the resource's
+    /// absence settles them, and guest configuration because
+    /// `VMGuestConfigMutation.recordOperationFailure` settles it.
+    static func recordFailures<R: ConvergingResource>(
+        of resource: R, at failedGeneration: Int64, reason: String, on db: any Database
+    ) async throws {
+        let resourceID = try resource.requireID()
+        let observedGeneration = resource.observedGeneration
+        let events = try await ResourceEvent.query(on: db)
+            .filter(\.$resourceKind == R.operationResourceKind)
+            .filter(\.$resourceID == resourceID)
+            .filter(\.$mutation !~ [.delete, .guestConfig])
+            .filter(\.$phase ~~ [.requested, .failed])
+            .filter(\.$targetGeneration <= failedGeneration)
+            .group(.or) { group in
+                group.filter(\.$targetGeneration == failedGeneration)
+                    .filter(\.$targetGeneration > observedGeneration)
+            }
+            .all()
+        let settled = Set(events.filter { $0.phase == .failed }.compactMap(\.targetGeneration))
+        for request in events where request.phase == .requested {
+            guard let target = request.targetGeneration, !settled.contains(target) else { continue }
+            try await record(
+                request.mutation, resourceKind: R.operationResourceKind, resourceID: resourceID,
+                actor: .system, phase: .failed, failureReason: reason,
+                scope: .init(
+                    organizationID: request.organizationID, projectID: request.projectID,
+                    resourceName: request.resourceName, generation: target),
+                on: db)
+        }
     }
 
     /// The newest event of `phase` for a resource, or nil if it has none.

@@ -62,7 +62,16 @@ info:
     `degraded.sinceGeneration == targetGeneration`, carrying the agent's
     reason. The two are **mutually exclusive** — a failure recorded at the
     target generation makes `converged` false — so exactly one of them ever
-    answers and you never have to break a tie. Overlapping mutations are accepted rather than refused — desired
+    answers and you never have to break a tie.
+
+    A failure does not stay in `conditions`. What the mutation asked for is
+    given up at a new generation, and `degraded` disappears once the agent has
+    applied that, often within a second; the resource then reads as converged
+    past your `targetGeneration`. `GET /api/operations/{operationID}` with the
+    `mutationId` keeps answering `failed`, with the reason, so ask it how a
+    mutation ended.
+
+    Overlapping mutations are accepted rather than refused — desired
     state is level-triggered, so the last write wins and the agent converges on
     it. They are serialized on the resource, so each one's change is applied on
     top of the last rather than overwriting it with a stale snapshot: if you
@@ -1309,7 +1318,8 @@ paths:
       summary: Get an operation
       description: >-
         Poll this until `status` is terminal (`succeeded` or `failed`). Answers
-        for the `mutationId` any `202` returned.
+        for the `mutationId` any `202` returned. A failure is recorded: it keeps
+        its `error` after the resource has settled, or is gone.
       tags: [Operations]
       responses:
         "200":
@@ -11622,10 +11632,12 @@ components:
 
 
         Lifecycle operations are synthesized on read from the mutation's audit
-        record and the resource's `conditions`. Captured VM commands use a
+        record, the failure recorded for it if there is one, and the resource's
+        `conditions`. Captured VM commands use a
         dedicated status record and may include `result`; their invoked argv
         and potentially large output live in a separate payload table.
-        `completedAt` is also reported for recorded command completion.
+        `completedAt` is also reported for recorded command completion and
+        recorded failures.
       required: [resourceKind, resourceId, kind, status]
       properties:
         id:
@@ -12540,8 +12552,9 @@ components:
       description: >-
         How far a resource is from the state the API was last asked to put it
         in. Derived on read from the resource's own generation counters and the
-        convergence progress its agent reports — polling this block is the
-        supported alternative to polling the operation a mutation returned.
+        convergence progress its agent reports. It describes the resource now,
+        not one mutation: a failure leaves it once the resource settles, and
+        only the operation a mutation returned keeps it.
       required: [converged, targetGeneration, observedGeneration]
       properties:
         converged:
@@ -12578,7 +12591,8 @@ components:
             - $ref: "#/components/schemas/DegradedCondition"
           description: >-
             The last convergence attempt that failed, or absent if the most
-            recent attempt succeeded. Can be present alongside a newer
+            recent attempt succeeded, which includes applying the rollback of a
+            failed mutation. Can be present alongside a newer
             `targetGeneration` while a retry is in flight.
     DegradedCondition:
       type: object

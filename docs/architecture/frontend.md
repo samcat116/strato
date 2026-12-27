@@ -68,36 +68,30 @@ resource under `lib/hooks/`:
   authorization API and caches them fail-closed — UI gating asks the backend
   rather than hardcoding roles.
 
-**Refetch until converged.** VM and sandbox lifecycle mutations answer
+**Follow a mutation to its verdict.** VM and sandbox lifecycle mutations answer
 **202 + `{resource, targetGeneration, mutationId}`** (see the
 async-mutations section of [overview](./overview.md)). The frontend flow:
 
 1. The mutating component passes what came back to
    `useMutationsStore().watch(acceptedMutation(...))`.
 2. `components/vms/mutation-watcher.tsx` — a singleton mounted in the
-   dashboard layout so it survives navigation — refetches the resource every
-   2s and reads its `conditions` against `targetGeneration`, then toasts the
+   dashboard layout so it survives navigation — polls
+   `operationsApi.get(mutationId)` every 2s, then toasts the
    outcome and invalidates the resource list for its `resourceKind`. The poll
    re-schedules itself rather than running on an interval, so passes over
    several watched mutations cannot pile up, and a mutation is given up on only
    after several consecutive read failures — one 502 from the proxy must not
    silently kill the toast for a create the user is waiting on.
 
-Snapshot mutations and deletes take a different observation path, and the
-watched entry says which (`source`) rather than the watcher guessing from the
-verb. They return the same accepted-mutation envelope as every other mutation;
-snapshot entries are adapted with `acceptedSnapshotMutation(...)` because
-snapshots have no single-resource GET, while deletes have no resource left to
-refetch after success. Both poll `operationsApi.get(mutationId)`, whose answer
-is derived from the resource event and conditions rather than an operation
-job.
-
-`degraded` is matched by generation, not presence: a failure can stand against
-an older generation while a newer mutation is in flight, and reporting that as
-*this* mutation's failure would be wrong. A failure matching the generation is
-that mutation's verdict, and the resource reads `converged: false` beside it —
-the watcher checks `degraded` first anyway, which is what kept it right while
-the two could both hold (STR-191).
+Every mutation takes that one path, snapshots and deletes included. The watcher
+does not read the verdict off the resource's `conditions`, because they forget a
+failure: the control plane abandons a failed intent at a new generation, and once
+the agent has applied it the resource reads as converged past the failed target.
+A 2s poll would usually miss the error and toast a success. The operation keeps
+the failure and its reason (STR-460), and it is also the only thing left to ask
+once a delete has removed the resource. The exec wake in `lib/api/sandboxes.ts`
+polls the sandbox to see when it runs, and asks the operation when the target
+generation moved, to tell a failed wake from another user's change.
 
 Volume Snapshot and Clone are the one place the UI must *not* gate on
 `conditions.converged`. Both mirror the backend's guards, and the backend asks

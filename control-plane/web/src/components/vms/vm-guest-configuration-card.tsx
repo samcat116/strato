@@ -63,7 +63,7 @@ export function VMGuestConfigurationCard({ vm }: { vm: VM }) {
     await mutation.run({
       intentKey: `PUT:/api/vms/${vm.id}/guest-config:${JSON.stringify(body)}`,
       request: (key) => vmsApi.replaceGuestConfiguration(vm.id, body, key),
-      watch: { kind: "guest_config", resourceKind: "virtual_machine", resourceName: vm.name, operation: true },
+      watch: { kind: "guest_config", resourceKind: "virtual_machine", resourceName: vm.name },
       errorMessage: "Unable to update guest configuration",
       onSuccess: refresh,
       onUnchanged: refresh,

@@ -3,6 +3,7 @@
 import { api, apiClient } from "./client";
 import { listAllPages } from "./pagination";
 import { buildLogQueryString } from "./logs";
+import { operationsApi } from "./operations";
 import type {
   Sandbox,
   CreateSandboxRequest,
@@ -22,8 +23,7 @@ import type {
 
 // Like VMs, sandbox lifecycle mutations are asynchronous: the server responds
 // 202 Accepted with the sandbox, the generation it has to converge on, and the
-// mutation's id (backend STR-147). MutationWatcher refetches the sandbox until
-// its `conditions` say it converged — or, for a delete, polls
+// mutation's id (backend STR-147), which MutationWatcher follows with
 // operationsApi.get(mutationId). Sandboxes have no pause/resume or console
 // endpoints; restart rides the desired-state sync, so unlike a VM's it is a
 // generation-backed mutation too.
@@ -191,10 +191,14 @@ export const sandboxesApi = {
     while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       const sandbox = await api.get<Sandbox>(`/api/sandboxes/${id}`);
+      const restoreFailed = "Sandbox restore failed; retry after recovery";
       if (sandbox.conditions.degraded?.sinceGeneration === result.targetGeneration) {
-        throw new Error("Sandbox restore failed; retry after recovery");
+        throw new Error(restoreFailed);
       }
       if (sandbox.conditions.targetGeneration !== result.targetGeneration) {
+        // A failed wake moves the target too, and the sandbox soon forgets why.
+        const wake = await operationsApi.get(result.mutationId);
+        if (wake.status === "failed") throw new Error(restoreFailed);
         throw new Error("Sandbox wake was superseded by another mutation");
       }
       if (sandbox.conditions.converged && sandbox.status === "Running") {

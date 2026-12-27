@@ -437,6 +437,13 @@ struct ResourceMutation {
                     "mutation": .string(mutation.rawValue),
                     "error": .string(reason),
                 ])
+            // The intent was abandoned at a new generation. An offline agent
+            // fetches it when it comes back.
+            guard resource.generation != expectedGeneration else { return }
+            for agentId in try await resource.placementAgentIDs(on: db)
+            where await agentDispatch.agentIsOnline(agentId: agentId) {
+                await agentDispatch.syncDesiredState(agentId: agentId)
+            }
         } catch {
             logger.error(
                 "Failed to record a convergence failure: \(error)",
@@ -533,20 +540,21 @@ enum ResourceConvergence {
                 return .alreadyRecorded
             }
 
-            let reason =
-                resource.failedGeneration == resource.generation
-                ? resource.lastError ?? timeoutReason
-                : timeoutReason
+            // The condition a client already sees, if there is one: it also
+            // covers a control-plane assembly failure, which `lastError` doesn't.
+            let degraded = resource.conditions.degraded
+            let reason = degraded?.sinceGeneration == resource.generation ? degraded?.reason : nil
             return try await recordFailure(
-                resource, mutation: mutation, reason: reason,
+                resource, mutation: mutation, reason: reason ?? timeoutReason,
                 telemetryReason: "stuck_convergence", context: .expiredDeadline,
                 at: instant, on: tx)
         }
     }
 
     /// Marks a resource degraded for `reason` and resolves the in-flight state
-    /// the failed mutation left, saving the row and enqueuing the
-    /// `operation.failed` webhook **in one transaction**.
+    /// the failed mutation left, saving the row, appending the `failed` event
+    /// of each request it settles, and enqueuing the `operation.failed` webhook
+    /// **in one transaction**.
     ///
     /// The transaction is load-bearing, not hygiene. The save is what flips the
     /// `failedGeneration == generation` guard below, and the enqueue is what
@@ -628,6 +636,10 @@ enum ResourceConvergence {
             return outcome
         }
 
+        // As in `recordSuccess`: a live deadline is what says a mutation was
+        // outstanding. Without one, the requests at this generation have had
+        // their verdict, and a later failure is not theirs.
+        let wasOutstanding = resource.convergenceDeadline != nil
         let failurePairChanged =
             resource.lastError != reason || resource.failedGeneration != resource.generation
         resource.convergencePhase = nil
@@ -673,6 +685,10 @@ enum ResourceConvergence {
                 }
             }
             try await resource.save(on: tx)
+            if wasOutstanding {
+                try await ResourceEvent.recordFailures(
+                    of: resource, at: expectedGeneration, reason: reason, on: tx)
+            }
             if let vm = resource as? VM {
                 try await VMGuestConfigMutation.recordOperationFailure(for: vm, at: expectedGeneration, on: tx)
             }

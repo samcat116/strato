@@ -300,6 +300,13 @@ when the error/generation pair changes and exposed as
 past its `targetGeneration`; failed is a `degraded` whose `sinceGeneration`
 equals it.
 
+That failure is visible on the resource only for a moment. `recordFailure`
+abandons what the mutation asked for at a new generation, and the agent is
+synced at once, so within about a second it has applied that generation and
+`degraded` is gone. From then on the resource reads as converged past the failed
+target. What lasts is the `failed` resource event, so a client that wants the
+verdict of one mutation asks `GET /api/operations/{mutationId}` (STR-460).
+
 That third clause is what makes the two answers **mutually exclusive**
 (STR-191). Without it both could hold at once whenever one work item applies a
 generation and a later item at the same generation fails. `converged` is
@@ -324,7 +331,7 @@ volume whose resize failed has nothing to clear its `failed_generation`.
 a transition is also the write that stops it being detected again —
 `convergence_deadline` going nil, or `failed_generation` reaching `generation`
 — so it has to commit with the `operation.completed`/`operation.failed` outbox
-row or not at all. Committing the guard alone would lose the event permanently,
+row, and a failure with its `failed` resource events, or not at all. Committing the guard alone would lose the event permanently,
 since nothing re-enters; on the failure side it is worse, because
 `resolveForStuckOperation` would never run and the unachieved intent would
 replay on every sync with the user told nothing. That is also why
@@ -345,7 +352,8 @@ intent it was repairing (STR-123).
 rather than a `lastMutationKind`, so a reboot issued during a slow create can
 never shorten the create's runway, and the sweep needs no kind lookup at all.
 Past the deadline the resource is marked `degraded` and its unachieved intent
-realigned with observed reality. Unlike the operation sweep it replaced, it
+realigned with observed reality, and the agent is synced if that made a new
+generation. Unlike the operation sweep it replaced, it
 runs **lock-free on every replica**: the write is idempotent and convergent,
 and clearing the deadline is a conditional `UPDATE` that exactly one pass wins,
 so the completion webhook still fires once.
@@ -431,7 +439,7 @@ of the old sweep, releasing volumes left attached to a VM that no longer exists
 **The operations API survives as a façade** (`Services/OperationFacade.swift`),
 and is now nothing else. `GET /api/operations/:id` resolves the
 `resource_events` row a mutation wrote and synthesizes the status from the
-resource's conditions. A client written against the old contract keeps working;
+outcome recorded for it, or else from the resource's conditions. A client written against the old contract keeps working;
 nothing about the wire shape says which source answered, which is the point.
 
 **Delete is the one mutation the resource cannot answer for.** Its success is
@@ -451,6 +459,19 @@ alternative is telling a user their delete failed moments before the resource
 disappears anyway. The deadline still degrades the *resource*, where an
 operator can see why it is slow.
 
+**A failure is recorded too, because the resource forgets it** (STR-460).
+`ResourceConvergence.recordFailure` appends a `failed` event with the reason, in
+the transaction that abandons the intent, for every request it settles: the one
+that asked for the failed generation, and any older one the agent never
+confirmed. It does so only while a convergence deadline is live, the same test
+`recordSuccess` uses, so a later fault cannot rewrite an operation that already
+finished. The façade reads a recorded outcome before the conditions, and a
+recorded failure is final: a later success at any generation belongs to another
+mutation or to the agent's own repair. This covers every `ConvergingResource`.
+Before it, a failed start read as `succeeded` as soon as the agent had applied
+the rollback, and syncing the agent right after a failure would have hidden the
+error even sooner.
+
 **Attribution outlives the resource** (ADR 0001 stage 2). Every mutation
 appends a `resource_events` row in its own transaction: the acting principal (type *and* id, so it is not restricted to
 users the way `resource_operations.user_id` is), the resource kind/id/name,
@@ -458,8 +479,9 @@ the mutation kind, the target generation, and the org/project it happened in.
 Rows are never updated and never swept — there is no retention policy, because
 an audit trail that admits edits is not one, and a `BEFORE UPDATE OR DELETE`
 trigger enforces that rather than trusting every future caller. A `phase`
-column splits the request from its outcome: `requested` on every row, and
-`completed` on the one the finalizer reap appends for a delete.
+column splits the request from its outcome: `requested` on the row a mutation
+writes, `completed` on the one the finalizer reap appends for a delete, and
+`failed`, with a `failure_reason`, on the one a failure appends.
 `ResourceMutation.accept` covers every mutation except VM and sandbox
 `create`, whose retrying transactions own their own inserts and so append
 their own events.

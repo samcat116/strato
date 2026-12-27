@@ -164,6 +164,36 @@ final class ResourceMutationTests {
         }
     }
 
+    @Test("a dispatch failure that abandons the intent nudges the agent and keeps the operation failed")
+    func dispatchFailureSyncsTheRollback() async throws {
+        try await withVM { app, vm in
+            let fake = FakeAgentDispatch(online: true)
+            vm.hypervisorId = "agent-1"
+            vm.setStatus(.shutdown)
+            try await vm.save(on: app.db)
+            let vmID = try vm.requireID()
+
+            let accepted = try await self.mutation(app, fake).accept(
+                .boot, on: vm, actor: .user(UUID()),
+                dispatch: .placement { _ in throw ResourceMutation.WorkError("no agent has capacity") },
+                on: app.db, app: app
+            ) { _ in vm.setDesiredStatus(.running) }
+            await app.backgroundTasks.drain(timeout: .seconds(10))
+
+            let rolledBack = try #require(try await VM.find(vmID, on: app.db))
+            #expect(rolledBack.desiredStatus == .shutdown)
+            #expect(rolledBack.generation == accepted.targetGeneration + 1)
+            #expect(await fake.syncedAgentIds == ["agent-1"])
+
+            let failure = try #require(
+                await ResourceEvent.latest(
+                    .failed, resourceKind: .virtualMachine, resourceID: vmID, on: app.db))
+            #expect(failure.mutation == .boot)
+            #expect(failure.targetGeneration == accepted.targetGeneration)
+            #expect(failure.failureReason == "no agent has capacity")
+        }
+    }
+
     @Test("accept(.placement) degrades the resource when the placement work throws")
     func placementFailureDegrades() async throws {
         try await withVM { app, vm in

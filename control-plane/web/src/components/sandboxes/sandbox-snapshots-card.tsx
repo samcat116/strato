@@ -131,7 +131,6 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
       request: (idempotencyKey) =>
         sandboxesApi.createSnapshot(sandbox.id, payload, idempotencyKey),
       watch: {
-        snapshot: true,
         kind: "create",
         resourceKind: "sandbox_snapshot",
         resourceName: trimmedName || `${sandbox.name} snapshot`,
@@ -167,7 +166,6 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
       request: (idempotencyKey) =>
         sandboxesApi.exportSnapshot(sandbox.id, snapshot.id, idempotencyKey),
       watch: {
-        snapshot: true,
         kind: "snapshot_export",
         resourceKind: "sandbox_snapshot",
         resourceName: `${snapshot.name} export`,
@@ -222,7 +220,6 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
       request: (idempotencyKey) =>
         sandboxesApi.deleteSnapshot(sandbox.id, snapshot.id, idempotencyKey),
       watch: {
-        snapshot: true,
         kind: "delete",
         resourceKind: "sandbox_snapshot",
         resourceName: snapshot.name,
