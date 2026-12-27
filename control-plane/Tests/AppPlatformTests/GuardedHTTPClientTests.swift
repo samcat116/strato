@@ -154,10 +154,52 @@ struct GuardedHTTPClientTests {
         }
     }
 
+    /// Every attempt starts 250 ms after the one before, so the 21st starts when
+    /// the first has used up its five seconds. It must still get its own.
+    @Test(
+        "The last of many addresses is reached when all others are dead",
+        .enabled("needs an IPv6 loopback address") { await GuardedHTTPClientTests.hasIPv6Loopback() })
+    func reachesTheLastAddress() async throws {
+        try await withOrigin(on: "::1") { app, port, hits in
+            let dead = (1...24).map { "2001:db8::\($0)" }
+            app.guardedHTTPClient = GuardedHTTPClient(
+                app: app, validator: { _ in ["192.0.2.1"] + dead + ["::1"] })
+
+            let response = try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping"))
+
+            #expect(response.status == .ok)
+            #expect(hits.withLockedValue { $0 } == 1)
+        }
+    }
+
+    /// A service that restarts refuses connections on all its addresses for a
+    /// moment. A pinned client's pool rides that out, so the race must too.
+    @Test("A host that refuses for a moment is tried again")
+    func retriesWhileEveryAddressRefuses() async throws {
+        try await withOrigin { app, port, _ in
+            // The origin only lends its port number: it listens on another address.
+            var env = Environment.testing
+            env.arguments = ["vapor"]
+            let late = try await Application.make(env)
+            late.logger.logLevel = .error
+            late.get("ping") { _ in "back" }
+            app.guardedHTTPClient = GuardedHTTPClient(app: app, validator: { _ in ["127.0.0.3", "::1"] })
+
+            let fetch = Task { try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping")) }
+            try await Task.sleep(for: .milliseconds(500))
+            try await late.server.start(address: .hostname("127.0.0.3", port: port))
+            let result = await fetch.result
+            await late.server.shutdown()
+            try await late.asyncShutdown()
+
+            #expect(try result.get().body.map { String(buffer: $0) } == "back")
+        }
+    }
+
     /// Nothing answers in either documentation range, so the race lasts its
-    /// whole five seconds. Trying the four addresses again one by one would
-    /// take twenty more, and a caller such as a webhook delivery holds its slot
-    /// for all of it.
+    /// whole budget, just under six seconds. Trying the four addresses again one
+    /// by one would take twenty more, and a caller such as a webhook delivery
+    /// holds its slot for all of it.
     @Test("A host that no address reaches fails after one race")
     func unreachableHostFailsAfterOneRace() async throws {
         try await withOrigin { app, port, _ in

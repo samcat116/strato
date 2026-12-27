@@ -362,27 +362,28 @@ final class GuardedHTTPClient: Sendable {
     /// each address of the first. Race them instead, as NIO does for a client
     /// that is not pinned (RFC 8305), over the approved addresses only.
     ///
-    /// Throws when no address accepts a connection: trying them again one by
-    /// one would only make an unreachable host take longer to fail.
+    /// When every address refuses, as during a restart of the host, race again
+    /// for up to `connectTimeout`, as a client's pool does. Addresses that never
+    /// answered had their time in the race, and are not tried again.
     private func addressesWithReachableFirst(_ target: Target) async throws -> [String] {
         let addresses = target.approvedAddresses
         guard let resolver = ApprovedAddressResolver(addresses, port: target.port, on: app.eventLoopGroup.next()),
             !resolver.ipv4.isEmpty, !resolver.ipv6.isEmpty
         else { return addresses }
 
-        let race = ConnectionRace()
-        let channel = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                guard race.begin(continuation) else { return }
-                ClientBootstrap(group: resolver.eventLoop)
-                    .resolver(resolver)
-                    .connectTimeout(Self.connectTimeout)
-                    .connect(host: target.host, port: target.port)
-                    .whenComplete { race.finish($0) }
+        let lastStart = ContinuousClock.now + .nanoseconds(Self.connectTimeout.nanoseconds)
+        var backoff = Duration.milliseconds(100)
+        var connected: (any Channel)?
+        while connected == nil {
+            do {
+                connected = try await race(resolver, target)
+            } catch {
+                guard !(error is CancellationError), ContinuousClock.now + backoff < lastStart else { throw error }
+                try await Task.sleep(for: backoff)
+                backoff *= 2
             }
-        } onCancel: {
-            race.finish(.failure(CancellationError()))
         }
+        guard let channel = connected else { return addresses }
         let winner = channel.remoteAddress?.ipAddress
         channel.close(promise: nil)
         guard let winner,
@@ -391,6 +392,26 @@ final class GuardedHTTPClient: Sendable {
             })
         else { return addresses }
         return [addresses[index]] + addresses[..<index] + addresses[(index + 1)...]
+    }
+
+    /// Connects to whichever approved address answers first. NIO's timeout covers
+    /// the whole race, and it starts an attempt every 250 ms, so the last
+    /// address needs that much more to get its full `connectTimeout`.
+    private func race(_ resolver: ApprovedAddressResolver, _ target: Target) async throws -> any Channel {
+        let startingAll = TimeAmount.milliseconds(250) * (target.approvedAddresses.count - 1)
+        let race = ConnectionRace()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard race.begin(continuation) else { return }
+                ClientBootstrap(group: resolver.eventLoop)
+                    .resolver(resolver)
+                    .connectTimeout(Self.connectTimeout + startingAll)
+                    .connect(host: target.host, port: target.port)
+                    .whenComplete { race.finish($0) }
+            }
+        } onCancel: {
+            race.finish(.failure(CancellationError()))
+        }
     }
 
     /// Hands the first result of a connect to its waiter. NIO's connect cannot
