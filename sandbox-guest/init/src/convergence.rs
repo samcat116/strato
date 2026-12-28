@@ -224,14 +224,30 @@ struct Journal {
 pub struct Converger {
     journal: PathBuf,
     budget: Duration,
+    #[cfg(test)]
+    fixture_journal: Option<tests::FixtureJournal>,
 }
 impl Converger {
     pub fn new(journal: PathBuf, budget: Duration) -> Self {
-        Self { journal, budget }
+        Self {
+            journal,
+            budget,
+            #[cfg(test)]
+            fixture_journal: None,
+        }
     }
+
+    fn read_journal(&self) -> std::io::Result<Option<Vec<u8>>> {
+        #[cfg(test)]
+        if let Some(bytes) = &self.fixture_journal {
+            return Ok(bytes.borrow().clone());
+        }
+        read_regular_file(&self.journal, 16384).map(|file| file.map(|(bytes, _)| bytes))
+    }
+
     fn load(&self) -> Result<Option<Journal>, String> {
-        let (bytes, _) = match read_regular_file(&self.journal, 16384) {
-            Ok(Some(file)) => file,
+        let bytes = match self.read_journal() {
+            Ok(Some(bytes)) => bytes,
             Ok(None) => return Ok(None),
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
                 return Err("guest convergence journal is oversized".into())
@@ -253,6 +269,11 @@ impl Converger {
     fn save(&self, journal: &Journal) -> Result<(), String> {
         let bytes =
             serde_json::to_vec(journal).map_err(|_| "serialize guest convergence journal")?;
+        #[cfg(test)]
+        if let Some(stored) = &self.fixture_journal {
+            stored.replace(Some(bytes));
+            return Ok(());
+        }
         atomic_write(&self.journal, &bytes, 0o600)
             .map_err(|_| "persist guest convergence journal".into())
     }
@@ -356,15 +377,13 @@ impl Converger {
         }
         observation
     }
-    fn realize(
-        &self,
+    fn observe(
         config: &GuestConfig,
         backend: &mut impl Backend,
         deadline: Instant,
-        apply: bool,
         observed: &mut Observation,
     ) -> Result<(), ItemFailure> {
-        // Always collect pre-apply evidence, including on a sticky failure.
+        *observed = Observation::empty(observed.generation);
         for e in &config.packages {
             observed.packages.push(PackageObservation {
                 name: e.name.clone(),
@@ -395,24 +414,43 @@ impl Converger {
                     .map_err(|reason| ItemFailure::new(Section::Sysctls, &e.key, reason))?,
             });
         }
+        Ok(())
+    }
+
+    fn realize(
+        &self,
+        config: &GuestConfig,
+        backend: &mut impl Backend,
+        deadline: Instant,
+        apply: bool,
+        observed: &mut Observation,
+    ) -> Result<(), ItemFailure> {
+        // Always collect pre-apply evidence, including on a sticky failure.
+        Self::observe(config, backend, deadline, observed)?;
         if !apply {
             return Ok(());
         }
+        let mut packages_changed = false;
         for (entry, fact) in config.packages.iter().zip(observed.packages.iter_mut()) {
+            let failure = |reason| ItemFailure::new(Section::Packages, &entry.name, reason);
+            if packages_changed {
+                // An earlier transaction may have pulled this dependency in.
+                fact.version = backend.package(&entry.name, deadline).map_err(failure)?;
+            }
             if fact.version.is_some() != (entry.state == PackageState::Present) {
-                backend
-                    .apply_package(entry, deadline)
-                    .map_err(|reason| ItemFailure::new(Section::Packages, &entry.name, reason))?;
-                fact.version = backend
-                    .package(&entry.name, deadline)
-                    .map_err(|reason| ItemFailure::new(Section::Packages, &entry.name, reason))?;
-                if fact.version.is_some() != (entry.state == PackageState::Present) {
-                    return Err(ItemFailure::new(
-                        Section::Packages,
-                        &entry.name,
-                        "package read-back differs from desired state".into(),
-                    ));
-                }
+                backend.apply_package(entry, deadline).map_err(failure)?;
+                fact.version = backend.package(&entry.name, deadline).map_err(failure)?;
+                verify_package(entry, fact)?;
+                packages_changed = true;
+            }
+        }
+        if packages_changed {
+            // Package scripts can change files, boot enablement and sysctls.
+            // Check the whole package set, including earlier dependencies,
+            // before using the refreshed observations for the remaining work.
+            Self::observe(config, backend, deadline, observed)?;
+            for (entry, fact) in config.packages.iter().zip(&observed.packages) {
+                verify_package(entry, fact)?;
             }
         }
         for (entry, fact) in config.files.iter().zip(observed.files.iter_mut()) {
@@ -473,6 +511,18 @@ impl Converger {
         Ok(())
     }
 }
+
+fn verify_package(entry: &Package, fact: &PackageObservation) -> Result<(), ItemFailure> {
+    if fact.version.is_some() == (entry.state == PackageState::Present) {
+        return Ok(());
+    }
+    Err(ItemFailure::new(
+        Section::Packages,
+        &entry.name,
+        "package read-back differs from desired state".into(),
+    ))
+}
+
 fn normalize(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -1053,22 +1103,50 @@ mod platform_fs {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
-    struct Fixture(PathBuf);
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn normal_converger_still_requires_linux_outside_the_fixture() {
+        let fixture = Fixture::new();
+        let mut engine = Converger::new(fixture.root.join("journal.json"), Duration::from_secs(1));
+        let mut backend = Fake::default();
+        let result = engine.converge(1, Some(config()), &mut backend);
+        assert_eq!(
+            result.error.as_deref(),
+            Some("guest convergence journal is unreadable")
+        );
+        assert!(backend.effects.is_empty());
+    }
+
+    // Only the fake backend opts into an in-memory journal on non-Linux
+    // hosts. Linux exercises the production journal across engine restarts.
+    pub(super) type FixtureJournal = std::rc::Rc<std::cell::RefCell<Option<Vec<u8>>>>;
+
+    struct Fixture {
+        root: PathBuf,
+        journal: Option<FixtureJournal>,
+    }
+
     impl Fixture {
         fn new() -> Self {
-            Self(std::env::temp_dir().join(format!(
-                "strato-convergence-test-{}-{}",
-                std::process::id(),
-                TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            )))
+            Self {
+                root: std::env::temp_dir().join(format!(
+                    "strato-convergence-test-{}-{}",
+                    std::process::id(),
+                    TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                )),
+                journal: cfg!(not(target_os = "linux")).then(FixtureJournal::default),
+            }
         }
         fn engine(&self) -> Converger {
-            Converger::new(self.0.join("journal.json"), Duration::from_secs(1))
+            let mut engine = Converger::new(self.root.join("journal.json"), Duration::from_secs(1));
+            engine.fixture_journal = self.journal.clone();
+            engine
         }
     }
     impl Drop for Fixture {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = std::fs::remove_dir_all(&self.root);
         }
     }
     #[derive(Default)]
@@ -1078,6 +1156,8 @@ mod tests {
         services: BTreeMap<String, ServiceObservation>,
         sysctls: BTreeMap<String, String>,
         effects: Vec<String>,
+        package_enables_service: Option<String>,
+        package_removes_dependency: Option<String>,
         fail_package: bool,
         fail_file: bool,
     }
@@ -1112,6 +1192,19 @@ mod tests {
             }
             if p.state == PackageState::Present {
                 self.packages.insert(p.name.clone(), "1.2.3".into());
+                if let Some(name) = &self.package_enables_service {
+                    self.services.insert(
+                        name.clone(),
+                        ServiceObservation {
+                            name: name.clone(),
+                            enabled: Some(true),
+                            active_state: Some("active".into()),
+                        },
+                    );
+                }
+                if let Some(name) = &self.package_removes_dependency {
+                    self.packages.remove(name);
+                }
             } else {
                 self.packages.remove(&p.name);
             }
@@ -1168,6 +1261,62 @@ mod tests {
             }],
         }
     }
+
+    #[test]
+    fn package_install_can_change_a_previously_matching_service() {
+        let fixture = Fixture::new();
+        let mut intent = config();
+        intent.services[0].enabled = false;
+        let mut fake = Fake {
+            package_enables_service: Some(intent.services[0].name.clone()),
+            ..Fake::default()
+        };
+        let result = fixture.engine().converge(1, Some(intent), &mut fake);
+        assert_eq!(result.status, Status::Converged);
+        assert_eq!(fake.services["example.service"].enabled, Some(false));
+        assert_eq!(result.services[0], fake.services["example.service"]);
+    }
+
+    #[test]
+    fn failed_package_read_back_stops_before_the_next_install() {
+        let fixture = Fixture::new();
+        let mut intent = config();
+        intent.packages.push(Package {
+            name: "later".into(),
+            state: PackageState::Present,
+        });
+        let mut fake = Fake {
+            package_removes_dependency: Some("curl".into()),
+            ..Fake::default()
+        };
+        let result = fixture.engine().converge(1, Some(intent), &mut fake);
+        assert_eq!(result.status, Status::Failed);
+        assert_eq!(result.failed_item.unwrap().identity, "curl");
+        assert_eq!(fake.effects, ["package"]);
+    }
+
+    #[test]
+    fn package_install_cannot_silently_remove_an_earlier_managed_package() {
+        let fixture = Fixture::new();
+        let mut intent = config();
+        intent.packages.insert(
+            0,
+            Package {
+                name: "existing".into(),
+                state: PackageState::Present,
+            },
+        );
+        let mut fake = Fake {
+            packages: BTreeMap::from([("existing".into(), "1".into())]),
+            package_removes_dependency: Some("existing".into()),
+            ..Fake::default()
+        };
+        let result = fixture.engine().converge(1, Some(intent), &mut fake);
+        assert_eq!(result.status, Status::Failed);
+        assert_eq!(result.failed_item.unwrap().identity, "existing");
+        assert_eq!(result.packages[0].version, None);
+    }
+
     #[test]
     fn realizes_read_back_noop_replay_and_restart_then_repairs_drift() {
         let fixture = Fixture::new();
@@ -1200,7 +1349,7 @@ mod tests {
             Status::Converged
         );
         assert_eq!(fake.effects, ["file"]);
-        let journal = std::fs::read_to_string(fixture.0.join("journal.json")).unwrap();
+        let journal = String::from_utf8(fixture.engine().read_journal().unwrap().unwrap()).unwrap();
         assert!(!journal.contains("private contents"));
     }
     #[test]
@@ -1314,8 +1463,12 @@ mod tests {
     fn corrupt_journal_and_invalid_intent_fail_closed() {
         let fixture = Fixture::new();
         let mut fake = Fake::default();
-        std::fs::create_dir_all(&fixture.0).unwrap();
-        std::fs::write(fixture.0.join("journal.json"), "bad").unwrap();
+        if let Some(bytes) = &fixture.journal {
+            bytes.replace(Some(b"bad".to_vec()));
+        } else {
+            std::fs::create_dir_all(&fixture.root).unwrap();
+            std::fs::write(fixture.root.join("journal.json"), "bad").unwrap();
+        }
         assert!(fixture
             .engine()
             .converge(1, Some(config()), &mut fake)
@@ -1337,10 +1490,10 @@ mod tests {
 
         let fixture = Fixture::new();
         let mut fake = Fake::default();
-        std::fs::create_dir_all(&fixture.0).unwrap();
-        let target = fixture.0.join("outside.json");
+        std::fs::create_dir_all(&fixture.root).unwrap();
+        let target = fixture.root.join("outside.json");
         std::fs::write(&target, "sentinel").unwrap();
-        symlink(&target, fixture.0.join("journal.json")).unwrap();
+        symlink(&target, fixture.root.join("journal.json")).unwrap();
         let observation = fixture.engine().converge(1, Some(config()), &mut fake);
         assert!(observation.error.unwrap().contains("unreadable"));
         assert_eq!(std::fs::read_to_string(target).unwrap(), "sentinel");

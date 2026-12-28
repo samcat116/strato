@@ -43,7 +43,7 @@ use strato_sandbox_init::protocol::{
 use super::exec::{self, ExecRequest, IdleAdmission};
 use super::files;
 use super::logs;
-use super::reaper::{ChildRegistry, SharedWorkloadPid};
+use super::reaper::ChildRegistry;
 
 /// Workload lifecycle state shared between the reaper (writer) and the vsock
 /// agent (reader).
@@ -71,9 +71,6 @@ pub struct GuestState {
     pub logs: Arc<LogBuffer>,
     /// Exit-code routing between PID 1's reaper and exec sessions.
     pub children: Arc<ChildRegistry>,
-    /// The workload's pid, filled in at spawn time — at boot for a normal
-    /// guest, at `launch` for a warm-hold guest.
-    pub workload_pid: SharedWorkloadPid,
     /// The NIC configuration currently applied, seeded from the config drive
     /// and replaced by a `launch`/`reidentify` that re-addresses the device
     /// (STR-104). Kept because the *host* cannot supply it: after a restore
@@ -95,21 +92,13 @@ pub struct GuestState {
 pub fn serve(port: u32, state: Arc<GuestState>) -> Result<(), String> {
     let listener = bind_listener(port)?;
     loop {
-        // SAFETY: accept(2) returns a fresh, owned connected socket fd.
-        let raw = unsafe {
-            libc::accept(
-                listener.as_raw_fd(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
+        let conn = match accept_connection(&listener) {
+            Ok(conn) => conn,
+            Err(err) => {
+                eprintln!("[sandbox-init] vsock accept failed: {err}");
+                continue;
+            }
         };
-        if raw < 0 {
-            let err = std::io::Error::last_os_error();
-            // EINTR/ECONNABORTED are transient; keep serving.
-            eprintln!("[sandbox-init] vsock accept failed: {err}");
-            continue;
-        }
-        let conn = unsafe { OwnedFd::from_raw_fd(raw) };
         let state = Arc::clone(&state);
         let spawned = std::thread::Builder::new()
             .name("vsock-conn".to_string())
@@ -125,13 +114,31 @@ pub fn serve(port: u32, state: Arc<GuestState>) -> Result<(), String> {
     }
 }
 
+fn accept_connection(listener: &impl AsRawFd) -> std::io::Result<OwnedFd> {
+    // A concurrent exec must not keep this connection open after we close it.
+    // SAFETY: null address pointers omit the peer address.
+    let raw = unsafe {
+        libc::accept4(
+            listener.as_raw_fd(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            libc::SOCK_CLOEXEC,
+        )
+    };
+    if raw < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: accept returned a new descriptor.
+    Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+}
+
 /// A browser opens several port connections at the same moment.
 const LISTEN_BACKLOG: libc::c_int = 64;
 
 fn bind_listener(port: u32) -> Result<OwnedFd, String> {
     // SAFETY: standard socket(2)/bind(2)/listen(2) on AF_VSOCK.
     unsafe {
-        let fd = libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM, 0);
+        let fd = libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
         if fd < 0 {
             return Err(format!(
                 "socket(AF_VSOCK): {}",
@@ -869,5 +876,35 @@ fn idle_response(request: Request, state: &GuestState) -> Response {
             }
         }
         _ => error("invalid idle request".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Use TCP loopback to exercise the same accept4 path without AF_VSOCK.
+    #[test]
+    fn tcp_accept_does_not_leave_the_connection_open_in_an_unrelated_exec() {
+        use std::io::Read;
+        use std::net::{TcpListener, TcpStream};
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let connection = accept_connection(&listener).unwrap();
+        // Hold the unrelated command open until after checking the connection.
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(connection);
+        client
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        let read = client.read(&mut [0]);
+        child.wait().unwrap();
+        assert_eq!(read.unwrap(), 0);
     }
 }

@@ -89,12 +89,12 @@ fn spawn(
     configure_child_pre_exec(&mut command, false, credentials, move || {
         strato_sandbox_init::idle::join_child(idle_enabled)
     });
-    let mut child = command
-        .spawn()
+    let (mut child, exit) = state
+        .children
+        .spawn(&mut command)
         .map_err(|e| failed(format!("start file transfer: {e}")))?;
     drop(command);
     admission.spawned = true;
-    let exit = state.children.register(child.id() as i32);
 
     // A child that is gone already shows in its exit code.
     if let Some(mut stdin) = child.stdin.take() {
