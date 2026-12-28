@@ -1,6 +1,4 @@
-/// Single-value JSON coding for Protobuf enums stored or exposed as strings.
-/// Each enum owns its historical spellings. Status values with a fallback and
-/// fields with domain-specific errors supply their own decoder.
+/// Converts between Protobuf enums and legacy JSON strings, rejecting unknown values.
 enum LegacyJSONEnum {
     static func decode<Value>(from decoder: any Decoder, using parse: (String) -> Value?) throws -> Value {
         let container = try decoder.singleValueContainer()
@@ -10,7 +8,7 @@ enum LegacyJSONEnum {
         return value
     }
 
-    static func encode(_ value: Any, as spelling: String, to encoder: any Encoder) throws {
+    static func encode<Value>(_ value: Value, as spelling: String, to encoder: any Encoder) throws {
         guard !spelling.isEmpty else {
             throw EncodingError.invalidValue(
                 value, .init(codingPath: encoder.codingPath, debugDescription: "Unknown enum value"))
