@@ -56,20 +56,11 @@ extension Strato_Agent_V1_DesiredVMStatus: Codable {
     public static var knownCases: [Self] { [.running, .shutdown, .paused, .absent] }
 
     public init(from decoder: any Swift.Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        guard let value = Self(rawValue: try container.decode(String.self)) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown enum value")
-        }
-        self = value
+        self = try LegacyJSONEnum.decode(from: decoder, using: Self.init(rawValue:))
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
-        guard !protocolValue.isEmpty else {
-            throw EncodingError.invalidValue(
-                self, .init(codingPath: encoder.codingPath, debugDescription: "Unknown enum value"))
-        }
-        var container = encoder.singleValueContainer()
-        try container.encode(protocolValue)
+        try LegacyJSONEnum.encode(self, as: protocolValue, to: encoder)
     }
 }
 
@@ -228,20 +219,11 @@ extension Strato_Agent_V1_DesiredVolumeStatus: Codable {
     public static var knownCases: [Self] { [.present, .absent] }
 
     public init(from decoder: any Swift.Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        guard let value = Self(rawValue: try container.decode(String.self)) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown enum value")
-        }
-        self = value
+        self = try LegacyJSONEnum.decode(from: decoder, using: Self.init(rawValue:))
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
-        guard !protocolValue.isEmpty else {
-            throw EncodingError.invalidValue(
-                self, .init(codingPath: encoder.codingPath, debugDescription: "Unknown enum value"))
-        }
-        var container = encoder.singleValueContainer()
-        try container.encode(protocolValue)
+        try LegacyJSONEnum.encode(self, as: protocolValue, to: encoder)
     }
 }
 
@@ -1012,20 +994,11 @@ extension Strato_Agent_V1_ObservedFailureClassification: Codable {
     }
 
     public init(from decoder: any Swift.Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        guard let value = Self(rawValue: try container.decode(String.self)) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown enum value")
-        }
-        self = value
+        self = try LegacyJSONEnum.decode(from: decoder, using: Self.init(rawValue:))
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
-        guard !protocolValue.isEmpty else {
-            throw EncodingError.invalidValue(
-                self, .init(codingPath: encoder.codingPath, debugDescription: "Unknown enum value"))
-        }
-        var container = encoder.singleValueContainer()
-        try container.encode(protocolValue)
+        try LegacyJSONEnum.encode(self, as: protocolValue, to: encoder)
     }
 }
 
@@ -1306,20 +1279,11 @@ extension Strato_Agent_V1_ObservedNetworkFabricStatus: Codable {
     }
 
     public init(from decoder: any Swift.Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        guard let value = Self(rawValue: try container.decode(String.self)) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown enum value")
-        }
-        self = value
+        self = try LegacyJSONEnum.decode(from: decoder, using: Self.init(rawValue:))
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
-        guard !protocolValue.isEmpty else {
-            throw EncodingError.invalidValue(
-                self, .init(codingPath: encoder.codingPath, debugDescription: "Unknown enum value"))
-        }
-        var container = encoder.singleValueContainer()
-        try container.encode(protocolValue)
+        try LegacyJSONEnum.encode(self, as: protocolValue, to: encoder)
     }
 }
 

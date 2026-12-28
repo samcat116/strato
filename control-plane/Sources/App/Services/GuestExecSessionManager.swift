@@ -612,7 +612,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
     // MARK: - Run to completion
 
     struct RunResult: Sendable {
-        let output: GuestExecCapture.Output
+        let output: GuestExecOutputBuffer
         /// Nil when the command was stopped at its timeout.
         let exitCode: Int?
     }

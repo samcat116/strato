@@ -153,6 +153,11 @@ final class DNSZoneTests {
         let apexFromEmpty = try DNSName.normalizedRecordName("")
         #expect(apexFromEmpty == DNSName.apex)
 
+        #expect(!DNSName.isValidLabel("API"))
+        #expect(DNSNameSyntax.isValidLabel("API"))
+        #expect(try DNSName.normalizedRecordName("_SIP._TCP.Api.") == "_sip._tcp.api")
+        #expect(throws: (any Error).self) { try DNSName.normalizedRecordName("_a_b") }
+
         let simple = try DNSName.normalizedRecordName("API")
         #expect(simple == "api")
         let multiLabel = try DNSName.normalizedRecordName("api.staging")
@@ -162,6 +167,8 @@ final class DNSZoneTests {
         // that stripping the star leaves nothing behind.
         let apexWildcard = try DNSName.normalizedRecordName("*")
         #expect(apexWildcard == "*")
+        #expect(!DNSNameSyntax.isValidOwnerName(apexWildcard))
+        #expect(DNSNameSyntax.isValidOwnerName(DNSName.qualified(name: apexWildcard, inZone: "acme.internal")))
         let subtreeWildcard = try DNSName.normalizedRecordName("*.api")
         #expect(subtreeWildcard == "*.api")
 

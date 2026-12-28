@@ -103,12 +103,7 @@ extension Strato_Agent_V1_GuestPackageState: Codable {
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
-        guard !protocolValue.isEmpty else {
-            throw EncodingError.invalidValue(
-                self, .init(codingPath: encoder.codingPath, debugDescription: "Unknown enum value"))
-        }
-        var container = encoder.singleValueContainer()
-        try container.encode(protocolValue)
+        try LegacyJSONEnum.encode(self, as: protocolValue, to: encoder)
     }
 }
 

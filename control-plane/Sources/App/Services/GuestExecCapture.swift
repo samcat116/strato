@@ -1,5 +1,6 @@
 import Foundation
 import NIOConcurrencyHelpers
+import StratoShared
 
 /// Collects what one command printed, for a caller that wants the result
 /// instead of a live stream (STR-315).
@@ -25,34 +26,20 @@ final class GuestExecCapture: Sendable {
         case stopDue
     }
 
-    struct Output: Sendable {
-        var stdout = Data()
-        var stderr = Data()
-        var truncated = false
-    }
-
-    let outputLimit: Int
     let events: AsyncStream<Event>
     private let continuation: AsyncStream<Event>.Continuation
-    private let collected = NIOLockedValueBox(Output())
+    private let collected: NIOLockedValueBox<GuestExecOutputBuffer>
 
     init(outputLimit: Int) {
-        self.outputLimit = outputLimit
+        collected = NIOLockedValueBox(GuestExecOutputBuffer(byteLimit: outputLimit))
         (events, continuation) = AsyncStream.makeStream(of: Event.self)
     }
 
-    var output: Output { collected.withLockedValue { $0 } }
+    var output: GuestExecOutputBuffer { collected.withLockedValue { $0 } }
 
     func append(_ data: Data, stream: String) {
         collected.withLockedValue { output in
-            let remaining = outputLimit - output.stdout.count - output.stderr.count
-            if data.count > remaining { output.truncated = true }
-            guard remaining > 0 else { return }
-            if stream == "stderr" {
-                output.stderr.append(data.prefix(remaining))
-            } else {
-                output.stdout.append(data.prefix(remaining))
-            }
+            _ = output.append(data, to: stream == "stderr" ? .stderr : .stdout)
         }
     }
 
