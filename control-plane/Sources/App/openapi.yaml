@@ -13320,8 +13320,6 @@ components:
         - env
         - status
         - conditions
-        - labels
-        - annotations
       properties:
         admittedReservation:
           $ref: "#/components/schemas/WorkloadAdmittedReservation"
@@ -13665,7 +13663,7 @@ components:
             format: uuid
     SandboxSnapshot:
       type: object
-      required: [name, status, labels, annotations]
+      required: [name, status]
       properties:
         id:
           type: string
@@ -13830,7 +13828,7 @@ components:
             absolute `expiresAt` at creation.
     VMSnapshot:
       type: object
-      required: [name, description, status, labels, annotations]
+      required: [name, description, status]
       properties:
         id:
           type: string
@@ -14002,8 +14000,6 @@ components:
         - status
         - artifacts
         - compatibleHypervisors
-        - labels
-        - annotations
       properties:
         id:
           type: string
@@ -14319,8 +14315,6 @@ components:
         - conditions
         - replicas
         - blockMode
-        - labels
-        - annotations
       properties:
         id:
           type: string
@@ -14553,7 +14547,7 @@ components:
                 this attachment.
     VolumeSnapshot:
       type: object
-      required: [name, description, environment, size, sizeFormatted, status, exportDesired, labels, annotations]
+      required: [name, description, environment, size, sizeFormatted, status, exportDesired]
       properties:
         id:
           type: string

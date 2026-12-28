@@ -7602,8 +7602,8 @@ export interface components {
             /** Format: uuid */
             id?: string;
             name: string;
-            labels: components["schemas"]["ResourceLabels"];
-            annotations: components["schemas"]["ResourceAnnotations"];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             projectId?: string;
             environment: string;
@@ -7780,8 +7780,8 @@ export interface components {
             /** Format: uuid */
             id?: string;
             name: string;
-            labels: components["schemas"]["ResourceLabels"];
-            annotations: components["schemas"]["ResourceAnnotations"];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             sandboxId?: string;
             /** Format: uuid */
@@ -7888,8 +7888,8 @@ export interface components {
             id?: string;
             name: string;
             description: string;
-            labels: components["schemas"]["ResourceLabels"];
-            annotations: components["schemas"]["ResourceAnnotations"];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             vmId?: string;
             /** Format: uuid */
@@ -7985,8 +7985,8 @@ export interface components {
             id?: string;
             name: string;
             description: string;
-            labels: components["schemas"]["ResourceLabels"];
-            annotations: components["schemas"]["ResourceAnnotations"];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             projectId?: string;
             /** @description Convenience projection of the disk-image artifact, when present. */
@@ -8154,8 +8154,8 @@ export interface components {
             id?: string;
             name: string;
             description: string;
-            labels: components["schemas"]["ResourceLabels"];
-            annotations: components["schemas"]["ResourceAnnotations"];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             projectId?: string;
             /** @description The project environment this volume's bytes are charged to. */
@@ -8268,8 +8268,8 @@ export interface components {
             id?: string;
             name: string;
             description: string;
-            labels: components["schemas"]["ResourceLabels"];
-            annotations: components["schemas"]["ResourceAnnotations"];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             volumeId?: string;
             /** Format: uuid */
