@@ -849,6 +849,13 @@ struct VMController: RouteCollection {
                     guard try await existingVM.lockAndRefresh(on: db) else {
                         throw Abort(.notFound, reason: "VM no longer exists")
                     }
+                    // A start can commit before its first running observation.
+                    // Never widen the spawn ceilings after that point.
+                    guard existingVM.desiredStatus == .shutdown,
+                        existingVM.status == .created || existingVM.status == .shutdown || existingVM.status == .error
+                    else {
+                        throw Abort(.conflict, reason: "VM is no longer stopped. Retry the resize.")
+                    }
                     let committed = try await Self.committedVMSizing(existingVMID, on: db)
                     let lockedCPU = updateRequest.cpu ?? committed.cpu
                     let lockedMemory = updateRequest.memory ?? committed.memory
@@ -920,44 +927,17 @@ struct VMController: RouteCollection {
                 return try await Self.detailResponse(for: existingVM, on: req)
             }
 
-            // The running-resize contract is online. libvirt deliberately does
-            // not attempt vCPU unplug because guest support is unreliable; writing
-            // only the persistent definition would make this request look
-            // converged while `virsh vcpucount --live` still showed the old count.
-            // Refuse before quota or generation moves when the current desired
-            // count is also known to be the live count. While another resize is
-            // pending, `cpu` is only its desired value: a 2 -> 6 request followed
-            // by 2 -> 4 is still growth from the last observed runtime and retains
-            // ResourceMutation's last-writer-wins contract. The libvirt guard is
-            // authoritative if the runtime races ahead of the control-plane report.
-            if let requestedCPU = updateRequest.cpu,
-                requestedCPU < existingVM.cpu,
-                existingVM.conditions.converged
-            {
-                throw Self.runningVCPUShrinkAbort(from: existingVM.cpu, to: requestedCPU)
-            }
-
-            // Online resize: the ceilings were fixed when the process spawned, so
-            // exceeding them is a `422` naming the restart as the remedy rather
-            // than an operation that could never converge.
-            guard newCPU <= existingVM.maxCpu else {
-                throw Abort(
-                    .unprocessableEntity,
-                    reason: "This VM was started with a maximum of \(existingVM.maxCpu) vCPUs; "
-                        + "restart it to grow beyond that")
-            }
-            guard newMemory <= existingVM.maxMemory else {
-                throw Abort(
-                    .unprocessableEntity,
-                    reason: "This VM was started with a maximum of \(existingVM.maxMemory) bytes of memory; "
-                        + "restart it to grow beyond that")
-            }
+            try Self.validateRunningResize(
+                vm: existingVM, requestedCPU: updateRequest.cpu, newCPU: newCPU, newMemory: newMemory)
             try await Self.requirePlacedResizeCapacity(
                 vm: existingVM, newCPU: newCPU, newMemory: newMemory, on: req)
             let accepted = try await req.resourceMutation.accept(
                 .resize, on: existingVM, actor: actor, dispatch: .stateSync,
                 on: req.db, app: req.application
             ) { @Sendable db in
+                guard existingVM.status == .running, existingVM.desiredStatus != .absent else {
+                    throw Abort(.conflict, reason: "VM is no longer running. Retry the resize.")
+                }
                 // `accept` took and refreshed the row lock before entering this
                 // closure, so a placement that won the race is visible to the
                 // capability gate and a placement still waiting must schedule
@@ -980,6 +960,8 @@ struct VMController: RouteCollection {
                 let lockedBalloonTarget = updateRequest.balloonTarget ?? committed.balloonTarget
                 try Self.validateSizing(
                     cpu: lockedCPU, memory: lockedMemory, balloonTarget: lockedBalloonTarget)
+                try Self.validateRunningResize(
+                    vm: existingVM, requestedCPU: updateRequest.cpu, newCPU: lockedCPU, newMemory: lockedMemory)
                 try Self.validateAppleResize(vm: existingVM, balloonTarget: lockedBalloonTarget)
                 try await QuotaEnforcementService.reserveVMResize(
                     for: project, environment: existingVM.environment,
@@ -1116,6 +1098,43 @@ struct VMController: RouteCollection {
         }
         guard vm.status == .created || vm.status == .shutdown else {
             throw Abort(.unprocessableEntity, reason: "Shut down this Apple Virtualization VM before resizing it")
+        }
+    }
+
+    private static func validateRunningResize(
+        vm: VM, requestedCPU: Int?, newCPU: Int, newMemory: Int64
+    ) throws {
+        // The running-resize contract is online. libvirt deliberately does
+        // not attempt vCPU unplug because guest support is unreliable; writing
+        // only the persistent definition would make this request look
+        // converged while `virsh vcpucount --live` still showed the old count.
+        // Refuse before quota or generation moves when the current desired
+        // count is also known to be the live count. While another resize is
+        // pending, `cpu` is only its desired value: a 2 -> 6 request followed
+        // by 2 -> 4 is still growth from the last observed runtime and retains
+        // ResourceMutation's last-writer-wins contract. The libvirt guard is
+        // authoritative if the runtime races ahead of the control-plane report.
+        if let requestedCPU,
+            requestedCPU < vm.cpu,
+            vm.conditions.converged
+        {
+            throw Self.runningVCPUShrinkAbort(from: vm.cpu, to: requestedCPU)
+        }
+
+        // Online resize: the ceilings were fixed when the process spawned, so
+        // exceeding them is a `422` naming the restart as the remedy rather
+        // than an operation that could never converge.
+        guard newCPU <= vm.maxCpu else {
+            throw Abort(
+                .unprocessableEntity,
+                reason: "This VM was started with a maximum of \(vm.maxCpu) vCPUs; "
+                    + "restart it to grow beyond that")
+        }
+        guard newMemory <= vm.maxMemory else {
+            throw Abort(
+                .unprocessableEntity,
+                reason: "This VM was started with a maximum of \(vm.maxMemory) bytes of memory; "
+                    + "restart it to grow beyond that")
         }
     }
 

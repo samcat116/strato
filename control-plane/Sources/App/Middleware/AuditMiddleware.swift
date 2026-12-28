@@ -64,7 +64,9 @@ extension Request {
             // Without this, workload requests would audit as nobody.
             username: user?.username ?? authenticatedWorkload?.spiffeID.uri,
             apiKeyID: apiKey?.id,
-            organizationID: resource.organizationID ?? user?.currentOrganizationId,
+            // The actor's selected organization may have no connection to
+            // the requested resource. Leave unknown ownership unscoped.
+            organizationID: resource.organizationID,
             method: method.rawValue,
             path: url.path,
             status: Int(status.code),
@@ -83,7 +85,7 @@ extension Request {
 }
 
 /// Records an audit event for API requests (issue #39):
-/// - every mutation (non-GET/HEAD/OPTIONS) under `/api/`,
+/// - every mutation under `/api/`, public OAuth and SCIM token management,
 /// - every request served via the system-admin bypass (including reads, so
 ///   admin activity leaves a granular trail — absorbed issue #58),
 /// - reads too, when `AUDIT_INCLUDE_READS` is set or the handler marked the
@@ -96,7 +98,9 @@ extension Request {
 /// rethrows.
 struct AuditMiddleware: AsyncMiddleware {
     func respond(to request: Request, chainingTo next: AsyncResponder) async throws -> Response {
-        guard request.url.path.hasPrefix("/api/"), request.audit.isEnabled else {
+        let path = request.url.path
+        let credentialRoute = path.hasPrefix("/oauth/") || isSCIMTokenPath(path)
+        guard (path.hasPrefix("/api/") || credentialRoute), request.audit.isEnabled else {
             return try await next.respond(to: request)
         }
 
@@ -112,7 +116,7 @@ struct AuditMiddleware: AsyncMiddleware {
                     status: response.status,
                     force: request.alwaysAudited,
                     failOpen: guestExecution,
-                    redactErrorDetails: guestExecution || guestConfiguration)
+                    redactErrorDetails: credentialRoute || guestExecution || guestConfiguration)
             }
             return response
         } catch {
@@ -123,7 +127,7 @@ struct AuditMiddleware: AsyncMiddleware {
                 force: guestExecution || request.alwaysAudited
                     || status == .unauthorized || status == .forbidden,
                 failOpen: guestExecution,
-                redactErrorDetails: guestExecution || guestConfiguration)
+                redactErrorDetails: credentialRoute || guestExecution || guestConfiguration)
             throw error
         }
     }
@@ -158,6 +162,11 @@ func isVMGuestExecAttachAuditPath(_ path: String) -> Bool {
     return components[3] == "exec" && components[5] == "attach"
 }
 
+private func isSCIMTokenPath(_ path: String) -> Bool {
+    let parts = path.split(separator: "/")
+    return parts.count >= 4 && parts[0] == "organizations" && parts[2] == "settings" && parts[3] == "scim-tokens"
+}
+
 struct AuditResourceRef: Equatable {
     var type: String?
     var id: String?
@@ -170,18 +179,24 @@ struct AuditResourceRef: Equatable {
 /// shapes filterable: `/api/vms/:id/start`, `/api/organizations/:orgID/groups/:id`, ...
 func parseResource(path: String, method: HTTPMethod) -> AuditResourceRef {
     var components = path.split(separator: "/").map(String.init)
-    guard components.first == "api" else { return AuditResourceRef() }
-    components.removeFirst()
-
     var ref = AuditResourceRef()
+    if components.first == "oauth" {
+        return AuditResourceRef(type: "oauth", action: components.dropFirst().first)
+    } else if isSCIMTokenPath(path) {
+        ref.organizationID = UUID(uuidString: components[1])
+        components.removeFirst(3)
+    } else {
+        guard components.first == "api" else { return ref }
+        components.removeFirst()
+    }
 
     // Org-scoped routes: capture the organization, then describe the nested
     // resource. A bare `/api/organizations/:id` stays the resource itself.
-    if components.count > 2, components[0] == "organizations",
+    if components.count >= 2, components[0] == "organizations",
         let orgID = UUID(uuidString: components[1])
     {
         ref.organizationID = orgID
-        components.removeFirst(2)
+        if components.count > 2 { components.removeFirst(2) }
     }
 
     guard !components.isEmpty else { return ref }

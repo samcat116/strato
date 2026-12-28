@@ -338,6 +338,9 @@ struct AgentWebSocketController: RouteCollection {
                         ws: ws, requestId: message.requestID,
                         error: "Failed to register agent: \(error.localizedDescription)",
                         code: errorCode, logger: req.logger)
+                    // Let the frame handler close forbidden connections after
+                    // the registration error has been queued.
+                    if (error as? Abort)?.status == .forbidden { throw error }
                 }
 
             case .agentHeartbeat:

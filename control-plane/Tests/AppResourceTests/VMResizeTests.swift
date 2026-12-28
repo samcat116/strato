@@ -688,6 +688,34 @@ final class VMResizeTests {
         }
     }
 
+    @Test("A start winning the VM lock prevents a stopped resize from widening live ceilings")
+    func startWinsResizeRace() async throws {
+        try await withResizeTestApp { app, _, vm, _, token in
+            vm.maxCpu = vm.cpu
+            vm.maxMemory = vm.memory
+            try await vm.save(on: app.db)
+            try await putDisjointSizingUpdatesAtLockBoundary(
+                app, vm, token: token, expectedStatus: .conflict, statusBeforeUnlock: .running)
+            let stored = try #require(try await VM.find(vm.id, on: app.db))
+            #expect(stored.cpu == vm.cpu)
+            #expect(stored.memory == vm.memory)
+            #expect(stored.maxCpu == vm.maxCpu)
+            #expect(stored.maxMemory == vm.maxMemory)
+            #expect(stored.generation == vm.generation)
+        }
+    }
+
+    @Test("A pending start protects spawn ceilings before the running report")
+    func startAwaitingObservation() async throws {
+        try await withResizeTestApp { app, _, vm, _, token in
+            vm.setFixtureDesiredStatus(.running)
+            try await vm.save(on: app.db)
+            try await put(app, vm, token: token, body: ["cpu": vm.maxCpu + 1]) { res in
+                #expect(res.status == .conflict)
+            }
+        }
+    }
+
     @Test("Concurrent partial updates preserve disjoint sizing and quota on a stopped VM")
     func stoppedDisjointPartialUpdatesMerge() async throws {
         try await withResizeTestApp { app, _, vm, project, token in

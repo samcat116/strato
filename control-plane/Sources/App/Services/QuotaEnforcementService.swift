@@ -55,8 +55,7 @@ struct QuotaEnforcementService {
         try await lockProjectNetworkMutations(for: project, on: db)
         let quotas = try await applicableProjectWideQuotas(for: project, on: db)
             .filter { $0.$project.id == nil }
-        try await lockQuotas(quotas, on: db)
-        return quotas
+        return try await lockedQuotas(quotas, on: db)
     }
 
     /// `environmentScope == nil` means project-wide and selects only global
@@ -275,20 +274,9 @@ struct QuotaEnforcementService {
         on db: Database
     ) async throws -> [ResourceQuota] {
         let sourceIDs = Set(sourceQuotas.compactMap(\.id))
-        let destinationOnly = destinationQuotas.filter { quota in
-            quota.id.map { !sourceIDs.contains($0) } ?? false
-        }
+        let affected = try await lockedQuotas(sourceQuotas + destinationQuotas, on: db)
 
-        var affectedByID: [UUID: ResourceQuota] = [:]
-        for quota in sourceQuotas + destinationQuotas {
-            if let id = quota.id {
-                affectedByID[id] = quota
-            }
-        }
-        let affected = Array(affectedByID.values)
-        try await lockQuotas(affected, on: db)
-
-        for quota in destinationOnly {
+        for quota in affected where !sourceIDs.contains(try quota.requireID()) {
             try await resyncReservations(quota, on: db)
             let check = quota.canAccommodateNetworks(networkCount)
             guard check.allowed else {
@@ -378,7 +366,7 @@ struct QuotaEnforcementService {
     ) async throws {
         // Serialize concurrent reservations that touch any of these quotas before
         // reading the baseline, so the check-then-reserve sequence is atomic per quota.
-        try await lockQuotas(quotas, on: db)
+        let quotas = try await lockedQuotas(quotas, on: db)
 
         // Resync every quota to real usage, then validate all of them before mutating
         // any, so a rejection never leaves a partial reservation even within the
@@ -532,6 +520,15 @@ struct QuotaEnforcementService {
     ) async throws {
         try await AdvisoryLock.acquireTransactionLock(
             .object(.projectNetwork, id: projectID), on: db)
+    }
+
+    /// Discovery determines the lock set only. Limit edits use these same
+    /// locks and may have committed while admission waited. Read all limits
+    /// and enablement flags in one fresh statement after the last lock.
+    static func lockedQuotas(_ quotas: [ResourceQuota], on db: Database) async throws -> [ResourceQuota] {
+        guard !quotas.isEmpty else { return [] }
+        try await lockQuotas(quotas, on: db)
+        return try await ResourceQuota.query(on: db).filter(\.$id ~~ quotas.compactMap(\.id)).all()
     }
 
     /// Takes a transaction-scoped advisory lock on each quota so concurrent

@@ -108,6 +108,28 @@ struct AgentWebSocketIntegrationTests {
         }
     }
 
+    @Test("Registration closes an authenticated socket when the agent has since been taken offline")
+    func offlineBeforeReregistration() async throws {
+        try await withRunningApp { app, port in
+            self.enableSPIRE(on: app)
+            let org = try await self.makeOrg(app: app)
+            let agent = try await TestDataBuilder(db: app.db).createAgent(
+                named: "offline-at-register", status: .online,
+                organizationScope: .organization(try org.requireID()))
+            let client = try await AgentTestClient.connect(
+                app: app, port: port, name: agent.name, headers: self.xfccHeaders(agentName: agent.name))
+            client.send(try encodeRegister(agentName: agent.name))
+            #expect(try await client.nextEnvelope().type == .agentRegisterResponse)
+            try await Agent.query(on: app.db).filter(\.$id == agent.id!)
+                .set(\.$administrativelyOffline, to: true).set(\.$status, to: .offline).update()
+            client.send(try encodeRegister(agentName: agent.name))
+            var response = try await client.nextEnvelope()
+            while response.type == .desiredState { response = try await client.nextEnvelope() }
+            #expect(response.type == .error)
+            #expect(try await client.waitForClose(timeout: .seconds(5)) == .policyViolation)
+        }
+    }
+
     @Test("Remote force-offline closes its owner socket and refuses ordinary reconnect until resumed")
     func nonOwnerOfflineClosesSocket() async throws {
         let store = InMemoryCoordinationStore()

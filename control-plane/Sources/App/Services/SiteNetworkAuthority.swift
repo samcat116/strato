@@ -108,7 +108,8 @@ enum SiteNetworkAuthority {
         on db: any Database
     ) async throws -> Authority {
         guard let controllerID = site.$networkControllerAgent.id,
-            let controller = try await Agent.find(controllerID, on: db)
+            let controller = try await Agent.find(controllerID, on: db),
+            controller.$site.id == site.id
         else {
             // Includes a designation left dangling at a deleted agent row: the
             // column carries no FK, and "points at nobody" is `.unassigned`.
@@ -294,26 +295,20 @@ enum SiteNetworkAuthority {
     ) async -> Bool {
         guard let agentID = agent.id, canAuthorTopology(agent, at: instant) else { return false }
         do {
-            // A conditional update rather than read-modify-write: replicas can
-            // be admitting members of the same controller-less site
-            // concurrently, and the first one must win rather than the last.
-            try await Site.query(on: db)
-                .filter(\.$id == siteID)
-                .filter(
-                    .path(Site.path(for: \.$networkControllerAgent.$id), schema: Site.schema),
-                    .equal, .null
-                )
-                .set(\.$networkControllerAgent.$id, to: agentID)
-                .update()
-
-            // Read back: the update is silent about whether it matched, and
-            // only the agent that actually won should be announced as the new
-            // topology author.
-            guard let site = try await Site.find(siteID, on: db),
-                site.$networkControllerAgent.id == agentID
-            else {
-                return false
+            // A second assignment can race the post-registration nudge.
+            // Serialize with moves out of this site and manual designation.
+            let site = try await db.transaction { tx -> Site? in
+                try await Site.lockMembership(siteID, for: .update, on: tx)
+                guard let site = try await Site.find(siteID, on: tx),
+                    site.$networkControllerAgent.id == nil,
+                    let member = try await Agent.find(agentID, on: tx),
+                    member.$site.id == siteID, canAuthorTopology(member, at: instant)
+                else { return nil }
+                site.$networkControllerAgent.id = agentID
+                try await site.save(on: tx)
+                return site
             }
+            guard let site else { return false }
             logger.notice(
                 "Designated the site's network controller automatically (it had none)",
                 metadata: [
