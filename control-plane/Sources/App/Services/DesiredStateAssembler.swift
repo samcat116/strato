@@ -179,7 +179,7 @@ struct DesiredStateAssembler {
             // it does not have to wait for the agent's next observed-state
             // heartbeat to clear a control-plane-owned condition.
             if vm.desiredStateAssemblyError != nil {
-                await clearVMAssemblyFailure(vm: vm, vmId: vmId, on: db)
+                await clearAssemblyFailure(vm, id: vmId, on: db)
             }
 
             // Image download info lets the agent materialize a VM it doesn't
@@ -453,10 +453,23 @@ struct DesiredStateAssembler {
             }
 
             let idle = idleStates[sandboxId]?.idle
-            if idle?.fence != nil, idle?.decodedFence == nil {
-                throw Abort(.conflict, reason: "Automatic suspension provenance is unreadable")
+            let decodedFence = idle?.decodedFence
+            if idle?.fence != nil, decodedFence == nil, sandbox.desiredStatus != .absent {
+                // Never interpret an unreadable automatic suspension as a
+                // manual one. Explicit teardown does not require provenance.
+                app.logger.error(
+                    "Omitting a sandbox with unreadable automatic suspension provenance",
+                    metadata: ["strato.sandbox.id": .string(sandboxId.uuidString)])
+                Telemetry.desiredStateAssemblyFailed(
+                    kind: "sandbox", reason: "unreadable_idle_fence", factory: metricsFactory)
+                await recordAssemblyFailure(
+                    sandbox, id: sandboxId, reason: "Automatic suspension provenance is unreadable", on: db)
+                continue
             }
-            let idleFence = idle?.decodedFence.flatMap { $0.generation == sandbox.generation ? $0 : nil }
+            if sandbox.desiredStateAssemblyError != nil {
+                await clearAssemblyFailure(sandbox, id: sandboxId, on: db)
+            }
+            let idleFence = decodedFence.flatMap { $0.generation == sandbox.generation ? $0 : nil }
             let idleBusy = idleStates[sandboxId]?.hasAdmittedActivity == true
             sandboxEntries.append(
                 DesiredSandboxState(
@@ -673,74 +686,82 @@ struct DesiredStateAssembler {
         Telemetry.desiredStateAssemblyFailed(
             kind: "vm", reason: reasonCode, factory: metricsFactory)
 
+        await recordAssemblyFailure(vm, id: vmId, reason: conditionReason, on: db)
+    }
+
+    private func recordAssemblyFailure<R: ConvergingResource & DesiredStateAssemblyFailureObservable>(
+        _ resource: R, id: UUID, reason conditionReason: String, on db: any Database
+    ) async {
         // The counter records every failed projection, but an unchanged poison
         // row must not also generate an UPDATE on every long poll.
         guard
-            vm.desiredStateAssemblyError != conditionReason
-                || vm.desiredStateAssemblyErrorGeneration != vm.generation
-                || vm.desiredStateAssemblyErrorAt == nil
+            resource.desiredStateAssemblyError != conditionReason
+                || resource.desiredStateAssemblyErrorGeneration != resource.generation
+                || resource.desiredStateAssemblyErrorAt == nil
         else { return }
 
         guard let sql = db as? any SQLDatabase else {
             app.logger.error(
-                "Could not record the VM desired-state assembly failure: SQL database required",
-                metadata: ["strato.vm.id": .string(vmId.uuidString)])
+                "Could not record the desired-state assembly failure: SQL database required",
+                metadata: ["strato.resource.id": .string(id.uuidString)])
             return
         }
         do {
             let now = Date()
             try await sql.raw(
                 """
-                UPDATE vms
+                UPDATE \(ident: R.schema)
                 SET desired_state_assembly_error = \(bind: conditionReason),
-                    desired_state_assembly_error_generation = \(bind: vm.generation),
+                    desired_state_assembly_error_generation = \(bind: resource.generation),
                     desired_state_assembly_error_at = CASE
                         WHEN desired_state_assembly_error IS DISTINCT FROM \(bind: conditionReason)
-                          OR desired_state_assembly_error_generation IS DISTINCT FROM \(bind: vm.generation)
+                          OR desired_state_assembly_error_generation IS DISTINCT FROM \(bind: resource.generation)
                           OR desired_state_assembly_error_at IS NULL
                         THEN \(bind: now)
                         ELSE desired_state_assembly_error_at
                     END
-                WHERE id = \(bind: vmId)
-                  AND generation = \(bind: vm.generation)
+                WHERE id = \(bind: id)
+                  AND generation = \(bind: resource.generation)
                   AND (
                     desired_state_assembly_error IS DISTINCT FROM \(bind: conditionReason)
-                    OR desired_state_assembly_error_generation IS DISTINCT FROM \(bind: vm.generation)
+                    OR desired_state_assembly_error_generation IS DISTINCT FROM \(bind: resource.generation)
                     OR desired_state_assembly_error_at IS NULL
                   )
                 """
             ).run()
         } catch {
             app.logger.error(
-                "Could not record the VM desired-state assembly failure",
+                "Could not record the desired-state assembly failure",
                 metadata: [
-                    "strato.vm.id": .string(vmId.uuidString),
+                    "strato.resource.id": .string(id.uuidString),
                     "error": .string(error.localizedDescription),
                 ])
         }
     }
 
-    func clearVMAssemblyFailure(vm: VM, vmId: UUID, on db: any Database) async {
+    private func clearAssemblyFailure<R: ConvergingResource & DesiredStateAssemblyFailureObservable>(
+        _ resource: R, id: UUID, on db: any Database
+    ) async {
         guard let sql = db as? any SQLDatabase else { return }
         do {
             try await sql.raw(
                 """
-                UPDATE vms
+                UPDATE \(ident: R.schema)
                 SET desired_state_assembly_error = NULL,
                     desired_state_assembly_error_generation = NULL,
                     desired_state_assembly_error_at = NULL
-                WHERE id = \(bind: vmId)
-                  AND generation = \(bind: vm.generation)
+                WHERE id = \(bind: id)
+                  AND generation = \(bind: resource.generation)
                   AND desired_state_assembly_error IS NOT NULL
                 """
             ).run()
         } catch {
-            // The VM is safe to send; retaining a stale diagnostic is less
+            // The entry is safe to send; retaining a stale diagnostic is less
             // severe than withholding the whole host's desired state.
             app.logger.error(
-                "Could not clear a repaired VM desired-state assembly failure",
+                "Could not clear a repaired desired-state assembly failure",
                 metadata: [
-                    "strato.vm.id": .string(vmId.uuidString),
+                    "strato.resource.id": .string(id.uuidString),
                     "error": .string(error.localizedDescription),
                 ])
         }

@@ -1,3 +1,4 @@
+import SQLKit
 import Fluent
 import StratoShared
 import Vapor
@@ -861,6 +862,7 @@ struct AgentController: RouteCollection {
 
         let (counts, moved) = try await req.db.transaction {
             db -> (AdoptWorkloadsResponse, [GuestIdentityAudit.Subject]) in
+            try await Agent.requirePlacementTarget(targetId, on: db)
             var moved: [GuestIdentityAudit.Subject] = []
             var adoptedVMs = 0
             var adoptedSandboxes = 0
@@ -1015,56 +1017,67 @@ struct AgentController: RouteCollection {
         try await AgentEnrollment.withOperationLock(
             for: agent.identity, on: req.db, logger: req.logger
         ) { database in
-            // Again, after waiting for the lock, while a refusal still has no side
-            // effects.
-            try await ManagedCephCluster.requireNoPart(
-                of: agent, before: "deregistering it", mayBeLost: true, on: database)
-
-            // Remove the SPIRE workload entry before anything else, and fail
-            // closed if that doesn't succeed: deregistering is the operator's
-            // revocation lever, and deleting the row while the node can still
-            // renew its SVID would leave a live credential with no visible owner.
-            // That includes the misconfigured case where SPIRE auth is enabled but
-            // the registration API is not set up at all.
-            try await requireSPIREDeprovisioningOrOverride(req, action: "agent")
-
-            // Only against the SPIRE server that issued this agent's identity:
-            // the agent row records its trust domain.
-            if let service = req.application.spireRegistrationService {
-                // Resolved outside the catch below so an unknown trust domain is
-                // reported as itself — and is overridable — rather than as an
-                // unreachable server that retrying would fix.
-                let spire = try spireServiceForDeprovisioning(
-                    req,
-                    service: service,
-                    trustDomain: agent.trustDomain,
-                    action: "agent")
-                do {
-                    try await spire?.deprovisionAgent(named: agent.name)
-                } catch {
-                    req.logger.error(
-                        "SPIRE deprovisioning failed while deregistering agent",
-                        metadata: [
-                            "strato.agent.name": .string(agent.name),
-                            "error": .string("\(error)"),
-                        ])
-                    throw Abort(
-                        .badGateway,
-                        reason:
-                            "SPIRE deprovisioning failed; the agent was not deregistered. Retry when the SPIRE server is reachable."
-                    )
-                }
-            }
-
-            // Commit the database half atomically after the external revocation.
-            // A failed statement must not leave only some of the site designation,
-            // agent, workload-registry, and enrollment rows behind.
-            try await database.transaction { db in
-                // Nobody can choose this agent as storage controller from here on. If
-                // that happened since the check above, the cluster is left without one,
-                // and the operator names another: refusing now would keep an agent that
-                // can't renew its credentials.
+            // Hold the row across the final checks and revocation. A placement
+            // takes FOR KEY SHARE before committing a string reference, so it
+            // either becomes visible here or observes the removed agent.
+            try await PinnedTransactionConnection(database).transaction { db in
                 try await Site.lockMembership(agent.$site.id, for: .update, on: db)
+                guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+                guard try await sql.raw("SELECT id FROM agents WHERE id = \(bind: agentId) FOR UPDATE").first() != nil
+                else { throw Abort(.notFound, reason: "Agent not found") }
+                try await VMMigration.requireNoneActive(on: agent, before: "deregistering it", db: db)
+                try await ManagedCephCluster.requireNoPart(
+                    of: agent, before: "deregistering it", mayBeLost: true, on: db)
+                let key = agentId.uuidString
+                if try await sql.raw(
+                    """
+                    SELECT 1 WHERE EXISTS (SELECT FROM vms WHERE hypervisor_id = \(bind: key))
+                        OR EXISTS (SELECT FROM sandboxes WHERE hypervisor_id = \(bind: key))
+                        OR EXISTS (SELECT FROM volume_replicas WHERE agent_id = \(bind: key))
+                        OR EXISTS (SELECT FROM volumes WHERE reconciler_agent_id = \(bind: key)
+                            OR attached_agent_id = \(bind: key))
+                    """
+                ).first() != nil {
+                    throw Abort(
+                        .conflict,
+                        reason: "Move or delete this agent's VMs, sandboxes and volumes before deregistering it.")
+                }
+
+                // Remove the SPIRE workload entry before anything else, and fail
+                // closed if that doesn't succeed: deregistering is the operator's
+                // revocation lever, and deleting the row while the node can still
+                // renew its SVID would leave a live credential with no visible owner.
+                // That includes the misconfigured case where SPIRE auth is enabled but
+                // the registration API is not set up at all.
+                try await requireSPIREDeprovisioningOrOverride(req, action: "agent")
+
+                // Only against the SPIRE server that issued this agent's identity:
+                // the agent row records its trust domain.
+                if let service = req.application.spireRegistrationService {
+                    // Resolved outside the catch below so an unknown trust domain is
+                    // reported as itself — and is overridable — rather than as an
+                    // unreachable server that retrying would fix.
+                    let spire = try spireServiceForDeprovisioning(
+                        req,
+                        service: service,
+                        trustDomain: agent.trustDomain,
+                        action: "agent")
+                    do {
+                        try await spire?.deprovisionAgent(named: agent.name)
+                    } catch {
+                        req.logger.error(
+                            "SPIRE deprovisioning failed while deregistering agent",
+                            metadata: [
+                                "strato.agent.name": .string(agent.name),
+                                "error": .string("\(error)"),
+                            ])
+                        throw Abort(
+                            .badGateway,
+                            reason:
+                                "SPIRE deprovisioning failed; the agent was not deregistered. Retry when the SPIRE server is reachable."
+                        )
+                    }
+                }
 
                 // Give up the designations the guard above allowed — only sites this
                 // agent was the last member of get here — so none is left pointing at

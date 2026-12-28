@@ -146,6 +146,47 @@ struct AgentRevocationTests {
         }
     }
 
+    @Test("Deregistration keeps the owner of each placed resource", arguments: ["vm", "sandbox", "replica", "ceph"])
+    func deregistrationRequiresEvacuation(kind: String) async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let org = try await builder.createOrganization(name: "evacuation")
+            let project = try await builder.createProject(name: "work", description: "", organization: org)
+            let agent = try await builder.createAgent(
+                named: "owner", status: .offline, organizationScope: .organization(try org.requireID()))
+            let id = try agent.requireID()
+            let admin = try await builder.createUser(
+                username: "owner-admin", email: "owner-admin@example.test", isSystemAdmin: true)
+            switch kind {
+            case "vm":
+                let vm = try await builder.createVM(name: "vm", project: project)
+                vm.hypervisorId = id.uuidString
+                try await vm.save(on: app.db)
+            case "sandbox":
+                let sandbox = try await builder.createSandbox(name: "sandbox", project: project)
+                sandbox.hypervisorId = id.uuidString
+                try await sandbox.save(on: app.db)
+            default:
+                let volume = try await builder.createVolume(name: "disk", project: project, createdBy: admin)
+                if kind == "replica" {
+                    try await VolumeReplica(
+                        volumeID: volume.requireID(), agentId: id.uuidString, state: .provisioning
+                    ).create(on: app.db)
+                } else {
+                    volume.reconcilerAgentId = id.uuidString
+                    try await volume.save(on: app.db)
+                }
+            }
+            let token = try await admin.generateAPIKey(on: app.db)
+            try await app.test(.DELETE, "/api/agents/\(id)?skipSpireDeprovision=true") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .conflict)
+            }
+            #expect(try await Agent.find(id, on: app.db) != nil)
+        }
+    }
+
     @Test("Removing an agent nobody holds a socket for succeeds without claiming it disconnected")
     func removingUnreachableAgentSucceeds() async throws {
         try await withTestApp { app in

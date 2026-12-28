@@ -219,6 +219,7 @@ enum VolumeService {
                 guard let sql = tx as? any SQLDatabase else {
                     throw ConvergenceWriteError.unsupportedDatabase
                 }
+                try await Agent.requirePlacementTarget(replacement, on: tx)
                 try await sql.raw(
                     """
                     UPDATE volumes
@@ -243,28 +244,51 @@ enum VolumeService {
             recordedAgentID: nil)
     }
 
-    /// Claim initial Ceph execution ownership without reviving a volume whose
-    /// create raced with deletion. Only generation 1's still-present,
-    /// unassigned row may be changed; all observed and desired columns remain
-    /// untouched by the targeted update.
+    /// The post-commit dispatch is a fast path. No eligible client means
+    /// waiting for the next maintenance pass, not a terminal create failure.
+    static func placeCephVolume(
+        volumeID: UUID, generation: Int64, sourceImageID: UUID?, requiresIOLimits: Bool,
+        pool: StoragePool, agents: [Agent], at instant: ClusterInstant, on db: any Database, app: Application
+    ) async throws {
+        guard
+            let agentID = selectCephReconciler(
+                from: agents, pool: pool, requiresIOLimits: requiresIOLimits, at: instant
+            )?.id?.uuidString
+        else { return }
+        let importer = await CephImageBaseService(app: app).prepare(
+            imageID: sourceImageID, kind: .diskImage, pool: pool, on: db)
+        if let importer { await app.agentService.syncDesiredState(agentId: importer) }
+        if try await assignInitialCephReconciler(
+            volumeID: volumeID, expectedGeneration: generation, agentID: agentID, on: db)
+        {
+            await app.agentService.syncDesiredState(agentId: agentID)
+        }
+    }
+
+    /// Initial placement and retries race safely with each other and delete.
+    /// Boot disks are placed only with their VM.
     static func assignInitialCephReconciler(
         volumeID: UUID, expectedGeneration: Int64, agentID: String,
         on db: any Database
     ) async throws -> Bool {
-        guard let sql = db as? any SQLDatabase else {
-            throw ConvergenceWriteError.unsupportedDatabase
+        return try await db.transaction { tx in
+            try await Agent.requirePlacementTarget(agentID, on: tx)
+            guard let sql = tx as? any SQLDatabase else {
+                throw ConvergenceWriteError.unsupportedDatabase
+            }
+            return try await sql.raw(
+                """
+                UPDATE volumes
+                SET reconciler_agent_id = \(bind: agentID)
+                WHERE id = \(bind: volumeID)
+                  AND desired_status = \(bind: DesiredVolumeStatus.present.protocolValue)
+                  AND generation = \(bind: expectedGeneration)
+                  AND reconciler_agent_id IS NULL
+                  AND type = 'data' AND vm_id IS NULL AND observed_generation = 0
+                RETURNING id
+                """
+            ).first() != nil
         }
-        return try await sql.raw(
-            """
-            UPDATE volumes
-            SET reconciler_agent_id = \(bind: agentID)
-            WHERE id = \(bind: volumeID)
-              AND desired_status = \(bind: DesiredVolumeStatus.present.protocolValue)
-              AND generation = \(bind: expectedGeneration)
-              AND reconciler_agent_id IS NULL
-            RETURNING id
-            """
-        ).first() != nil
     }
 
     /// Resolve the agent-owned attachment for a volume. Prefer the receiving agent's

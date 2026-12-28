@@ -1553,7 +1553,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a volume
-         * @description Accepted, not performed. The volume is marked absent and its row survives until its agent confirms the data is gone; a client follows the delete through `GET /api/operations/{operationID}` with the returned `mutationId`, because a volume that is deleted and one that never existed both answer `404`.
+         * @description The volume is marked absent. A never-placed volume needs no agent confirmation. For a placed volume, its row survives until its agents confirm removal. A client follows the delete through `GET /api/operations/{operationID}` with the returned `mutationId`, because a volume that is deleted and one that never existed both answer `404`.
          */
         delete: operations["deleteVolume"];
         options?: never;
@@ -4617,7 +4617,7 @@ export interface paths {
         post?: never;
         /**
          * Deregister an agent
-         * @description Retires the node: deprovisions its SPIRE entries (fail-closed — this is the operator's revocation lever), drops it from the in-memory registry, deletes the row, and deletes its enrollment so the name can be enrolled again. Refused with `409` while the agent is a site's network controller, and restricted to system admins while it hosts another organization's VMs, sandboxes, or volumes. Requires `manage` on the agent.
+         * @description Retires the node: deprovisions its SPIRE entries (fail-closed — this is the operator's revocation lever), drops it from the in-memory registry, deletes the row, and deletes its enrollment so the name can be enrolled again. Returns `409` while the agent hosts VMs, sandboxes or volume replicas, owns volume reconciliation or attachment, or controls networking for other site members. Requires `manage` on the agent.
          */
         delete: operations["deregisterAgent"];
         options?: never;
@@ -15542,6 +15542,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     deleteVolume: {
@@ -20336,6 +20337,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     deleteResourceQuota: {

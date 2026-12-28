@@ -184,6 +184,10 @@ extension DesiredStateAssembler {
                 // agent that lost the volume must report that, and not make an
                 // empty one.
                 source = .clone(fromExport: volume.sourceExportID)
+            } else if volume.createSourceLost {
+                // As for an expired snapshot export, a clone with no locator
+                // fails only if the agent actually needs to create the disk.
+                source = .clone(fromExport: nil)
             } else if let sourceVolumeID = volume.$sourceVolume.id {
                 source = .clone(
                     from: sourceVolumeID,
@@ -195,10 +199,11 @@ extension DesiredStateAssembler {
                         volume.volumeType == .boot
                             && volume.$vm.id.flatMap { attachmentVMs[$0]?.hypervisorType } == .firecracker
                         ? .rootfs : .diskImage
+                    guard let artifactID = CephImageBaseService.artifact(of: image, kind: artifactKind)?.id,
+                        volume.createArtifactID == nil || volume.createArtifactID == artifactID
+                    else { throw Abort(.conflict, reason: "The original image artifact is unavailable") }
                     let imageBase = volume.$pool.id.flatMap { poolID in
-                        CephImageBaseService.artifact(of: image, kind: artifactKind)?.id.flatMap {
-                            imageBases[CephImageBaseKey(poolID: poolID, artifactID: $0)]
-                        }
+                        imageBases[CephImageBaseKey(poolID: poolID, artifactID: artifactID)]
                     }
                     source = .image(
                         try VMSpecBuilder.buildImageInfo(from: image),
@@ -212,8 +217,9 @@ extension DesiredStateAssembler {
                     // agent is about to be asked to download what.
                     imageGrants.insert(imageId)
                 } catch {
+                    source = .clone(fromExport: nil)
                     app.logger.warning(
-                        "Failed to build image info for a volume's desired state; syncing without it",
+                        "Volume creation blocked because image information is unavailable",
                         metadata: [
                             "volumeId": .string(volumeId.uuidString),
                             "imageId": .string(imageId.uuidString),
@@ -221,8 +227,9 @@ extension DesiredStateAssembler {
                         ])
                 }
             } else if volume.$sourceImage.id != nil {
+                source = .clone(fromExport: nil)
                 app.logger.warning(
-                    "Volume references an image that is missing or not ready; syncing without image info",
+                    "Volume creation blocked because its image is missing or not ready",
                     metadata: ["volumeId": .string(volumeId.uuidString)])
             }
 

@@ -1020,6 +1020,43 @@ final class AgentAutoUpdateTests {
         }
     }
 
+    @Test(
+        "A stale sweep cannot cancel or fail an operator's new assignment", arguments: ["reset", "timeout", "cancel"])
+    func updateBookkeepingRace(change: String) async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let agent = try await self.makeAgent(app: app, org: org, name: "racing-agent")
+            let id = try agent.requireID()
+            let now = Date()
+            agent.assignUpdate(
+                version: change == "reset" ? "0.9.0" : Self.target, source: .rollout,
+                at: .testing(now.addingTimeInterval(-3600)))
+            try await agent.save(on: app.db)
+            let injected = Mutex(false)
+            app.coordination = CoordinationService(store: InMemoryCoordinationStore(), logger: app.logger)
+            await app.agentMaintenance.sweepAgentAutoUpdates(
+                at: .testing(now),
+                currentInstant: { db in
+                    let first = injected.withLock { value in
+                        defer { value = true }
+                        return !value
+                    }
+                    guard first else { return .testing(now) }
+                    let current = try #require(try await Agent.find(id, on: db))
+                    if change == "cancel" {
+                        current.clearUpdateAssignment()
+                    } else {
+                        current.assignUpdate(version: Self.target, source: .manual, at: .testing(now))
+                    }
+                    try await current.save(on: db)
+                    return .testing(now)
+                })
+            let retained = try await self.reload(agent, on: app)
+            #expect(retained.updateDesiredVersion == (change == "cancel" ? nil : Self.target))
+            #expect(retained.updateAssignmentSource == (change == "cancel" ? nil : .manual))
+            #expect(retained.updateFailureReason == nil)
+        }
+    }
+
     // MARK: - Observed update status
 
     private func report(

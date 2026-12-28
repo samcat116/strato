@@ -242,6 +242,39 @@ final class VolumeConvergenceTests {
         }
     }
 
+    @Test("An unavailable create source never becomes a blank disk", arguments: ["image", "pending", "clone"])
+    func requiredSourceDisappears(kind: String) async throws {
+        try await withVolumeApp { app, builder, user, project in
+            let agent = try await registerAgent(app: app, named: "source-agent")
+            let target = try await makeVolume(
+                on: app, user: user, project: project, agentId: agent, status: .creating,
+                observedGeneration: 0, storagePath: nil)
+            let image = try await builder.createImage(project: project, uploadedBy: user)
+            target.$sourceImage.id = image.id
+            if kind == "clone" {
+                let source = try await makeVolume(
+                    on: app, user: user, project: project, agentId: agent, name: "original")
+                target.$sourceVolume.id = source.id
+                try await target.save(on: app.db)
+                try await source.delete(on: app.db)
+            } else {
+                try await target.save(on: app.db)
+                if kind == "pending" {
+                    image.status = .pending
+                    try await image.save(on: app.db)
+                } else {
+                    try await image.delete(on: app.db)
+                }
+            }
+            let message = try await app.desiredStateAssembler.assemble(agentId: agent)
+            let entry = try #require(message.volumes.values.first { $0.volumeID == target.id?.uuidString })
+            #expect(entry.hasSource)
+            #expect(entry.source.kind == DesiredVolumeSource.clone)
+            #expect(!entry.source.hasSourceVolumeID)
+            #expect(!entry.source.hasSnapshotExportID)
+        }
+    }
+
     // MARK: - Ingesting the observed report
 
     @Test("An observed volume settles its status, attachment, and replica")
@@ -891,6 +924,10 @@ final class VolumeConvergenceTests {
 
             let after = try await #require(try await Volume.find(volumeID, on: app.db))
             #expect(after.status == .error)
+            #expect(after.errorMessage == "volume data is missing from its agent")
+            _ = try await app.observedStateApplier.apply(report(agentId: agentId, volumes: []))
+            let stillLost = try #require(await Volume.find(volumeID, on: app.db))
+            #expect(stillLost.errorMessage == after.errorMessage)
         }
     }
 

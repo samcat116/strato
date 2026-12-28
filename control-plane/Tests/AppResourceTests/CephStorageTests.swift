@@ -263,6 +263,94 @@ final class CephStorageTests {
             volumes: volumes, confirmedAbsences: confirmedAbsences)
     }
 
+    // MARK: - Placement and names
+
+    @Test("A never-placed Ceph disk can be deleted without an online client")
+    func deleteUnplacedCeph() async throws {
+        try await withFixture { fixture in
+            try await registerCluster(fixture)
+            let pool = try #require(await configureAccess(fixture).storagePool.id)
+            let volume = try await fixture.builder.createVolume(
+                name: "waiting", project: fixture.project, format: .raw, status: .creating,
+                generation: 1, poolID: pool, createdBy: fixture.user)
+            let id = try volume.requireID()
+            let assigned = try await fixture.builder.createVolume(
+                name: "assigned", project: fixture.project, format: .raw, status: .creating,
+                generation: 1, poolID: pool, createdBy: fixture.user)
+            assigned.reconcilerAgentId = UUID().uuidString
+            try await assigned.save(on: fixture.app.db)
+            try await fixture.app.test(.DELETE, "/api/volumes/\(try assigned.requireID())") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+            } afterResponse: { response in
+                #expect(response.status == .conflict)
+            }
+            try await fixture.app.test(.DELETE, "/api/volumes/\(id)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+            } afterResponse: { response in
+                #expect(response.status == .accepted)
+            }
+            for _ in 0..<100 {
+                if try await Volume.find(id, on: fixture.app.db) == nil { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            Issue.record("Never-placed volume was not reaped")
+        }
+    }
+
+    @Test("Maintenance recovers missed Ceph placement without claiming a boot disk or a deletion")
+    func recoverUnplacedCeph() async throws {
+        try await withFixture { fixture in
+            try await registerCluster(fixture)
+            let pool = try #require(await configureAccess(fixture).storagePool.id)
+            let waiting = try await fixture.builder.createVolume(
+                name: "waiting", project: fixture.project, format: .raw, status: .creating,
+                generation: 1, poolID: pool, createdBy: fixture.user)
+            let vm = try await fixture.builder.createVM(name: "waiting-vm", project: fixture.project)
+            let boot = try await fixture.builder.createVolume(
+                name: "boot", project: fixture.project, format: .raw, volumeType: .boot,
+                status: .creating, generation: 1, poolID: pool, vmID: vm.id, deviceName: "disk0",
+                bootOrder: 0, createdBy: fixture.user)
+            let deleting = try await fixture.builder.createVolume(
+                name: "deleting", project: fixture.project, format: .raw, status: .creating,
+                desiredStatus: .absent, generation: 2, poolID: pool, createdBy: fixture.user)
+            let agent = try await registerCephAgent(fixture, name: "late-client")
+            await fixture.app.agentMaintenance.sweepUnplacedCephVolumes()
+            let db = fixture.app.db
+            #expect(try await Volume.find(waiting.id, on: db)?.reconcilerAgentId == agent)
+            #expect(try await Volume.find(boot.id, on: db)?.reconcilerAgentId == nil)
+            #expect(try await Volume.find(deleting.id, on: db)?.reconcilerAgentId == nil)
+        }
+    }
+
+    @Test("Volume names conflict on clone and rename")
+    func duplicateVolumeNames() async throws {
+        try await withFixture { fixture in
+            try await registerCluster(fixture)
+            let pool = try #require(await configureAccess(fixture).storagePool.id)
+            let agent = try await registerCephAgent(fixture, name: "volume-owner")
+            let source = try await fixture.builder.createVolume(
+                name: "original", project: fixture.project, format: .raw, generation: 1,
+                observedGeneration: 1, poolID: pool, createdBy: fixture.user)
+            source.reconcilerAgentId = agent
+            try await source.save(on: fixture.app.db)
+            _ = try await fixture.builder.createVolume(
+                name: "taken", project: fixture.project, format: .raw, poolID: pool, createdBy: fixture.user)
+            let path = "/api/volumes/\(try source.requireID())"
+            try await fixture.app.test(.PUT, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                try req.content.encode(UpdateVolumeRequest(name: "taken", description: nil))
+            } afterResponse: { response in
+                #expect(response.status == .conflict)
+            }
+            try await fixture.app.test(.POST, "\(path)/clone") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                try req.content.encode(CloneVolumeRequest(name: "taken", description: nil))
+            } afterResponse: { response in
+                #expect(response.status == .conflict)
+            }
+        }
+    }
+
     // MARK: - Image bases (STR-160)
 
     /// A pool, an image and one agent that knows image bases.
@@ -479,6 +567,26 @@ final class CephStorageTests {
             let desired = try #require(await desiredVolume(fixture, volumeID, agentID: agentID))
             #expect(importsImage(desired))
             #expect(!desired.source.hasImageBaseVolumeID)
+        }
+    }
+
+    @Test("A replacement disk artifact cannot supply bytes for an earlier create")
+    func replacedImageArtifact() async throws {
+        try await withFixture { fixture in
+            let (poolID, image, agentID) = try await imageBaseFixture(fixture)
+            let volumeID = try await createImageVolume(fixture, name: "original", image: image, poolID: poolID)
+            let imageID = try image.requireID()
+            let replacement = ImageArtifact(
+                imageID: imageID, kind: .diskImage, format: .qcow2, architecture: image.architecture,
+                filename: "replacement.qcow2", size: 1 << 20, virtualSize: 1 << 20,
+                checksum: String(repeating: "a", count: 64), storagePath: "replacement.qcow2")
+            _ = try await ImageController.replaceArtifact(
+                imageID: imageID, kind: .diskImage, with: replacement, on: fixture.app.db)
+            let entry = try #require(await desiredVolume(fixture, volumeID, agentID: agentID))
+            #expect(entry.hasSource)
+            #expect(entry.source.kind == DesiredVolumeSource.clone)
+            #expect(!entry.source.hasSourceVolumeID)
+            #expect(!entry.source.hasSnapshotExportID)
         }
     }
 

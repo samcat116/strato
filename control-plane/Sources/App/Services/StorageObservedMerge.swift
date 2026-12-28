@@ -653,8 +653,10 @@ extension ObservedStateApplier {
 
         // Nothing to report means no progress to report — same rationale as the
         // VM and sandbox paths.
+        // An omission is not evidence of recovery. Keep the loss diagnostic
+        // (or an agent's terminal error) until a positive report replaces it.
         let convergenceCleared = volume.recordConvergence(
-            phase: nil, lastError: nil, failedGeneration: nil)
+            phase: nil, lastError: volume.errorMessage, failedGeneration: volume.failedGeneration)
 
         // Only escalate a volume some agent has actually confirmed. A row at
         // `observedGeneration == 0` may simply be waiting for its first sync to

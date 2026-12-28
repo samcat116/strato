@@ -2489,14 +2489,16 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
     delete:
       operationId: deleteVolume
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       summary: Delete a volume
       description: >-
-        Accepted, not performed. The volume is marked absent and its row
-        survives until its agent confirms the data is gone; a client follows the
+        The volume is marked absent. A never-placed volume needs no agent
+        confirmation. For a placed volume, its row survives until its agents
+        confirm removal. A client follows the
         delete through `GET /api/operations/{operationID}` with the returned
         `mutationId`, because a volume that is deleted and one that never
         existed both answer `404`.
@@ -6389,6 +6391,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
     delete:
       operationId: deleteResourceQuota
       summary: Delete a resource quota
@@ -6904,10 +6907,9 @@ paths:
         Retires the node: deprovisions its SPIRE entries (fail-closed — this is
         the operator's revocation lever), drops it from the in-memory registry,
         deletes the row, and deletes its enrollment so the name can be
-        enrolled again. Refused with `409` while
-        the agent is a site's network controller, and restricted to system
-        admins while it hosts another organization's VMs, sandboxes, or
-        volumes. Requires `manage` on the agent.
+        enrolled again. Returns `409` while the agent hosts VMs, sandboxes
+        or volume replicas, owns volume reconciliation or attachment, or
+        controls networking for other site members. Requires `manage` on the agent.
       tags: [Agents]
       parameters:
         - $ref: "#/components/parameters/SkipSpireDeprovisionQuery"
