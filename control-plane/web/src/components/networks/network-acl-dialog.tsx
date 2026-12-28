@@ -413,10 +413,7 @@ function NetworkACLManager({
             <>
               Filtering is stateless. Lower rule numbers run first; unmatched
               traffic is denied. An allow must also pass the applicable NIC
-              security groups. New flows are evaluated against the applicable
-              rule in each direction. Return traffic already tracked by a
-              security group&apos;s stateful connection is not re-evaluated by
-              this network ACL.
+              security groups.
             </>
           }
         >
@@ -437,6 +434,11 @@ function NetworkACLManager({
               Read-only access: rule and ACL mutations are unavailable.
             </p>
           )}
+          <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-muted-foreground">
+            New flows are evaluated against the applicable rule in each
+            direction. Return traffic already tracked by a security group&apos;s
+            stateful connection is not re-evaluated by this network ACL.
+          </div>
           {renderRuleList("Ingress", ingressRules)}
           {renderRuleList("Egress", egressRules)}
         </div>

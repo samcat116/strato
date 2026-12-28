@@ -246,7 +246,8 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
         <Field
           id="vm-checkpoint-name"
           label="Name (optional)"
-          info="The checkpoint is stored inside this VM's disks, on the agent it runs on, and cannot be moved to another host."
+          hint="Can't be moved to another host."
+          info="The checkpoint is stored inside this VM's disks, on the agent it runs on."
         >
           <Input
             id="vm-checkpoint-name"

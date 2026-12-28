@@ -356,7 +356,8 @@ function ProviderForm({
                 <CheckboxField
                   id="oidcUseNonce"
                   label="Require nonce"
-                  info="Recommended. Uncheck only for providers that never return the OIDC nonce (e.g. Discord), where every login would fail."
+                  hint="Uncheck only if the provider never returns it."
+                  info="Recommended. With providers that never return the OIDC nonce, such as Discord, every login would fail."
                   checked={useNonce}
                   onCheckedChange={setUseNonce}
                 />

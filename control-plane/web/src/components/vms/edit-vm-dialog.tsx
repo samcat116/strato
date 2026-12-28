@@ -172,9 +172,10 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
         <Field
           id="edit-vm-cpu"
           label="CPU cores"
-          hint={resizesLive ? `Up to ${vm.maxCpu} while running.` : undefined}
-          info={
-            resizesLive ? "Stop the VM to go lower or higher." : undefined
+          hint={
+            resizesLive
+              ? `Up to ${vm.maxCpu} while running. Stop the VM to go lower or higher.`
+              : undefined
           }
         >
           <Input
@@ -193,10 +194,9 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
           label="Memory (GiB)"
           hint={
             resizesLive
-              ? `Up to ${vm.maxMemory / GIB} GiB while running.`
+              ? `Up to ${vm.maxMemory / GIB} GiB while running. Stop the VM to go higher.`
               : undefined
           }
-          info={resizesLive ? "Stop the VM to go higher." : undefined}
         >
           <Input
             id="edit-vm-memory"

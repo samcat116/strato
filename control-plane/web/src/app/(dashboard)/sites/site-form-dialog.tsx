@@ -192,9 +192,12 @@ export function SiteFormDialog({
               <legend className="flex items-center gap-1.5 px-1 text-sm font-medium">
                 Workload resource classes
                 <InfoTip label="Workload resource classes">
-                  Guaranteed is the fixed default, with 1:1 CPU and memory accounting. Burstable lets workloads share host CPUs, and memory above a ratio of 1. These settings set its policy; the allowed ranges are not a recommendation for safe overcommit. A workload above the memory high threshold is slowed down, to a near standstill on hosts without swap, so lower it only if you raise the memory ratio. Changes apply to new placement and growth, and existing workloads keep what they have.
+                  Guaranteed is the fixed default, with 1:1 CPU and memory accounting. Burstable lets workloads share host CPUs, and memory above a ratio of 1. These settings set its policy; the allowed ranges are not a recommendation for safe overcommit. Changes apply to new placement and growth, and existing workloads keep what they have.
                 </InfoTip>
               </legend>
+              <p className="text-xs text-muted-foreground">
+                A workload above the memory high threshold is slowed down, to a near standstill on hosts without swap. Lower it only if you raise the memory ratio.
+              </p>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {([
                 ["cpuAllocationRatio", "CPU allocation ratio", 1, 64, "any"],

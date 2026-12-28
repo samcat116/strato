@@ -76,11 +76,12 @@ export function GuardrailMatchFields({
       <Field
         id="guardrail-actions"
         label="Forbidden Actions"
-        info={`Separate actions with commas, or use vm:* for all of a service's. ${
+        info="Separate actions with commas, or use vm:* for all of a service's."
+        hint={
           isUnconditional
             ? "A limit on everyone and everything can't include iam:setPolicy, which is needed to undo it."
             : "Leave blank to forbid every action."
-        }`}
+        }
       >
         <Input
           id="guardrail-actions"
