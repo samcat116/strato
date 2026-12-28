@@ -35,8 +35,7 @@ struct PolicyController: RouteCollection {
         let description: String?
         let ownerType: IAMRoleOwnerType
         let ownerId: UUID
-        /// The policy's Cedar text. Round-trips: what comes back here is
-        /// accepted verbatim as `cedarText` on a later write.
+        /// Stored verbatim. Older text may need editing to meet current write checks.
         let cedarText: String
         /// `permit` or `forbid`, derived from `cedarText` and never sent by the
         /// client.
@@ -162,6 +161,7 @@ struct PolicyController: RouteCollection {
         let crossOrgGrant = try await requireAuthoredGrantPermitted(prepared, owner: owner, req: req)
 
         let policy = try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
+            try await ProjectTransferIAM.lockAuthorizedProject(owner.node, cache: req.iamCache, on: db)
             let policy = try await PolicyStore.create(
                 id: id,
                 name: payload.name,
@@ -198,15 +198,18 @@ struct PolicyController: RouteCollection {
         }
 
         let payload = try req.content.decodeValidated(UpdatePolicyRequest.self)
-        // Re-preparing only when the text changes: containment and the Cedar
-        // compile are about the text, and a labels- or enabled-only edit does
-        // not touch it.
-        let prepared: PolicyStore.Prepared? =
-            payload.cedarText != nil
-            ? try await PolicyStore.prepare(
-                id: id, cedarText: payload.cedarText!, ownerType: owner.type, ownerID: owner.id,
+        // Revalidate a dormant row before enabling it. Its text may predate
+        // the current write checks, including the policy-administration check.
+        let activating = payload.enabled == true && !existing.enabled
+        let text = payload.cedarText ?? (activating ? existing.cedarText : nil)
+        let prepared: PolicyStore.Prepared?
+        if let text {
+            prepared = try await PolicyStore.prepare(
+                id: id, cedarText: text, ownerType: owner.type, ownerID: owner.id,
                 engine: req.application.cedarEngine, on: req.db)
-            : nil
+        } else {
+            prepared = nil
+        }
         var crossOrgGrant: AuthoredCrossOrgGrant?
         if let prepared {
             crossOrgGrant = try await requireAuthoredGrantPermitted(prepared, owner: owner, req: req)
@@ -219,9 +222,13 @@ struct PolicyController: RouteCollection {
             guard let policy = try await IAMPolicy.find(id, on: db) else {
                 throw Abort(.notFound, reason: "Policy not found")
             }
+            if payload.cedarText == nil, payload.enabled == true, policy.cedarText != existing.cedarText {
+                throw Abort(.conflict, reason: "The policy changed. Reload it before enabling it.")
+            }
             if let newName = payload.name { policy.name = newName }
             if let description = payload.description { policy.description = description }
             if let prepared {
+                try await ProjectTransferIAM.lockForWrite(chain: prepared.resourceChain, on: db)
                 policy.cedarText = prepared.cedarText
                 policy.effect = prepared.effect.rawValue
             }

@@ -205,7 +205,7 @@ enum GuardrailStore {
         on db: any Database
     ) async throws -> Guardrail {
         if let description { guardrail.description = description }
-        if let enabled { guardrail.enabled = enabled }
+        let activating = enabled == true && !guardrail.enabled
 
         if guardrail.authored {
             guard actions == nil, principalMatch == nil, resourceMatch == nil else {
@@ -213,7 +213,10 @@ enum GuardrailStore {
                     "This guardrail was authored as Cedar text; edit it through 'cedarText', not the structured matchers."
                 )
             }
-            if let cedarText {
+            if cedarText != nil || activating {
+                guard let cedarText = cedarText ?? guardrail.cedarText else {
+                    throw GuardrailError.emptyCedarText
+                }
                 guard let node = guardrail.node, let id = guardrail.id else {
                     throw GuardrailError.rejectedByCedar("guardrail row is missing its id or node")
                 }
@@ -250,6 +253,7 @@ enum GuardrailStore {
             guardrail.cedarText = try await GuardrailRendering.cedarText(for: guardrail, on: db)
         }
 
+        if let enabled { guardrail.enabled = enabled }
         try await guardrail.save(on: db)
         return guardrail
     }

@@ -250,6 +250,7 @@ struct RoleController: RouteCollection {
             id: id, actions: payload.actions, cedarText: payload.cedarText, req: req)
 
         let role = try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
+            try await ProjectTransferIAM.lockAuthorizedProject(owner.node, cache: req.iamCache, on: db)
             let role = try await RoleStore.create(
                 id: id,
                 name: payload.name,

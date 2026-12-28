@@ -245,7 +245,7 @@ struct WorkloadRegistrationController: RouteCollection {
         let actorID = req.auth.get(User.self)?.id
         try await RoleBindingService.setExclusiveGrant(
             principalType: .workload, principalID: registrationID,
-            roleID: role.id, node: node, createdBy: actorID, on: req.db)
+            roleID: role.id, node: node, createdBy: actorID, authorization: req.iamCache, on: req.db)
         return try await GuardrailWriteReport.report(for: proposed, req: req)
             .encodeResponse(status: .ok, for: req)
     }

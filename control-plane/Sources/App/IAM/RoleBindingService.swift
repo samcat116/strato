@@ -16,9 +16,10 @@ enum RoleBindingService {
         roleID: UUID,
         node: IAMNode,
         createdBy: UUID?,
+        authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
-        try await withMembershipNodeLocked(node, on: db) { transaction in
+        try await withMembershipNodeLocked(node, authorization: authorization, on: db) { transaction in
             let existing = try await activeBindings(
                 principalType: principalType, principalID: principalID,
                 nodeType: node.type, nodeID: node.id, on: transaction)
@@ -39,9 +40,10 @@ enum RoleBindingService {
         roleID: UUID,
         node: IAMNode,
         createdBy: UUID?,
+        authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
-        try await withMembershipNodeLocked(node, on: db) { transaction in
+        try await withMembershipNodeLocked(node, authorization: authorization, on: db) { transaction in
             let existing = try await activeBindings(
                 principalType: principalType, principalID: principalID,
                 nodeType: node.type, nodeID: node.id, on: transaction)
@@ -66,9 +68,10 @@ enum RoleBindingService {
         roleID: UUID?,
         node: IAMNode,
         createdBy: UUID?,
+        authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
-        try await withMembershipNodeLocked(node, on: db) { transaction in
+        try await withMembershipNodeLocked(node, authorization: authorization, on: db) { transaction in
             try await revoke(
                 principalType: principalType, principalID: principalID, roleID: nil,
                 nodeType: node.type, nodeID: node.id, on: transaction)
@@ -108,6 +111,7 @@ enum RoleBindingService {
     /// checks atomic with the membership and binding writes.
     static func withMembershipNodeLocked<T: Sendable>(
         _ node: IAMNode,
+        authorization: IAMRequestCache? = nil,
         on db: Database,
         _ body: @Sendable @escaping (any Database) async throws -> T
     ) async throws -> T {
@@ -129,6 +133,9 @@ enum RoleBindingService {
                 "SELECT id FROM \(ident: table) WHERE id = \(bind: node.id) FOR UPDATE"
             ).all()
             guard !rows.isEmpty else { throw Abort(.notFound, reason: "Grant target not found") }
+            if let authorization {
+                try await ProjectTransferIAM.lockAuthorizedProject(node, cache: authorization, on: transaction)
+            }
             return try await body(transaction)
         }
     }
@@ -362,6 +369,33 @@ enum RoleBindingService {
         stride(from: 0, to: ids.count, by: deleteChunkSize).map {
             ids[$0..<min($0 + deleteChunkSize, ids.count)]
         }
+    }
+
+    /// Shared by transfer preflight and resource grant management. Match the
+    /// binding target (never its principal) and exclude the project's own
+    /// membership grants. DNS records belong to a project through their zone.
+    static func activeResourceBindings(in projectID: UUID, on db: any Database) -> QueryBuilder<RoleBinding> {
+        let targets = IAMNodeType.allCases.compactMap { type -> SQLQueryString? in
+            switch type {
+            case .dnsRecord:
+                return """
+                    (node_type = \(bind: type.rawValue) AND node_id IN (
+                        SELECT r.id FROM dns_records r JOIN dns_zones z ON z.id = r.zone_id
+                        WHERE z.project_id = \(bind: projectID)))
+                    """
+            case .virtualMachine, .sandbox, .image, .network, .floatingIP, .loadBalancer, .securityGroup, .dnsZone,
+                .volume, .volumeSnapshot, .sandboxSnapshot, .vmSnapshot, .serviceAccount:
+                guard let table = type.table else { return nil }
+                return """
+                    (node_type = \(bind: type.rawValue) AND node_id IN (
+                        SELECT id FROM \(ident: table) WHERE project_id = \(bind: projectID)))
+                    """
+            case .project, .organization, .organizationalUnit, .site, .agent, .user, .platform:
+                return nil
+            }
+        }
+        let predicate = targets.joined(separator: " OR ")
+        return RoleBinding.query(on: db).active().filter(.sql(embed: "(\(predicate))"))
     }
 
     /// The unexpired bindings on a node.
