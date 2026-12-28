@@ -69,6 +69,7 @@ struct OCIRegistryClientTests {
         #expect(tokenRequests.first?.headers["Authorization"] == nil)
         let manifestRequests = await transport.requests(to: manifestURL)
         #expect(manifestRequests.count == 2)
+        #expect(manifestRequests.first?.headers["Accept"] == OCIMediaType.manifestAcceptHeader)
         #expect(manifestRequests.last?.headers["Authorization"] == "Bearer tok123")
     }
 
@@ -82,10 +83,11 @@ struct OCIRegistryClientTests {
                 status: 401,
                 headers: [
                     "WWW-Authenticate":
-                        #"Bearer realm="https://auth.example.com/token",scope="repository:mirror/app:pull",service="reg""#
+                        #"Bearer realm="https://auth.example.com/token?tenant=dev","#
+                        + #"scope="repository:mirror/app:pull",service="reg""#
                 ]),
             .init(status: 200, headers: ["Content-Type": OCIMediaType.ociManifest], body: fixture.data))
-        let suggestedTokenURL = "https://auth.example.com/token?scope=repository:mirror/app:pull&service=reg"
+        let suggestedTokenURL = "https://auth.example.com/token?tenant=dev&scope=repository:mirror/app:pull&service=reg"
         await transport.script(suggestedTokenURL, .init(status: 200, body: Data(#"{"token":"scoped-token"}"#.utf8)))
 
         _ = try await makeClient(transport).resolveManifest(for: ref)

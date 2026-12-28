@@ -7,6 +7,16 @@ public enum OCIAuthChallenge: Equatable, Sendable {
     case bearer(realm: String, service: String?, scope: String?)
     case basic
 
+    /// Only send credentials to an HTTPS token realm or a local development registry.
+    /// The client supplies the scheme and host from the URL it will actually request.
+    public static func realmAllowsCredentials(scheme: String?, host: String?) -> Bool {
+        switch scheme?.lowercased() {
+        case "https": true
+        case "http": OCIImageReference.isLoopbackHost(host ?? "")
+        default: false
+        }
+    }
+
     /// Parses `Bearer realm="https://...",service="..."` (parameter order and
     /// quoting vary by registry) or a `Basic ...` challenge. Nil for anything
     /// unrecognized.
