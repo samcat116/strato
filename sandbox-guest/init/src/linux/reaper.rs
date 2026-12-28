@@ -91,32 +91,34 @@ impl ChildRegistry {
         // in that case. The cold launch finishes before the reaper starts.
         let unregistered =
             inner.spawning != 0 && inner.workload != Some(pid) && !inner.waiters.contains_key(&pid);
-        let flags = libc::WNOHANG | if unregistered { libc::__WNOTHREAD } else { 0 };
-        let mut raw = 0;
-        // SAFETY: raw is writable and WNOHANG never waits under the lock.
-        let result = unsafe { libc::waitpid(pid, &mut raw, flags) };
-        match Errno::result(result) {
+        let flags = if unregistered { libc::__WNOTHREAD } else { 0 };
+        match try_reap(pid, flags) {
             Err(Errno::ECHILD) if unregistered => {
-                // wait_for_exit used waitid(WNOWAIT), so it can report this
-                // worker's child again. Give the worker time to register it.
-                // Bound the wait because spawn may already have reaped a
-                // failed exec and the next notification may be unrelated.
+                // waitid(P_ALL, WNOWAIT) can keep selecting the same child.
+                // Check registered pids directly so their exits do not wait
+                // for this worker to finish registration.
+                let registered: Vec<_> = inner
+                    .workload
+                    .into_iter()
+                    .chain(inner.waiters.keys().copied())
+                    .collect();
+                for other in registered {
+                    if let Some(code) = try_reap(other, 0)? {
+                        inner.record_exit(other, code, status);
+                    }
+                }
+                // Release the lock for registration. Bound the wait because
+                // spawn may already have reaped a failed exec itself.
                 let _wake = self
                     .activity
                     .wait_timeout(inner, std::time::Duration::from_millis(1))
                     .expect("child registry poisoned");
-                Ok(())
             }
-            Ok(0) | Err(Errno::ECHILD) => Ok(()),
-            Ok(pid) => {
-                let exit = ExitStatus::from_raw(raw);
-                if let Some(code) = exit.code().or_else(|| exit.signal().map(|sig| 128 + sig)) {
-                    inner.record_exit(pid, code, status);
-                }
-                Ok(())
-            }
-            Err(error) => Err(error),
+            Ok(Some(code)) => inner.record_exit(pid, code, status),
+            Ok(None) | Err(Errno::ECHILD) => {}
+            Err(error) => return Err(error),
         }
+        Ok(())
     }
 
     pub fn reap_forever(&self, status: &SharedStatus) -> ! {
@@ -138,6 +140,17 @@ impl ChildRegistry {
             }
         }
     }
+}
+
+fn try_reap(pid: i32, flags: i32) -> Result<Option<i32>, Errno> {
+    let mut raw = 0;
+    // SAFETY: raw is writable and WNOHANG never waits under the lock.
+    let result = unsafe { libc::waitpid(pid, &mut raw, flags | libc::WNOHANG) };
+    if Errno::result(result)? == 0 {
+        return Ok(None);
+    }
+    let exit = ExitStatus::from_raw(raw);
+    Ok(exit.code().or_else(|| exit.signal().map(|sig| 128 + sig)))
 }
 
 /// Sleep outside the registry lock. WNOWAIT leaves the exit in the kernel
@@ -250,11 +263,23 @@ mod tests {
                 .recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap();
             wait_for_child(pid);
+            // P_ALL may keep selecting this unregistered child. A later
+            // workload exit must still be collected before registration.
+            let mut workload = registry
+                .spawn_workload(Command::new("/bin/sh").args(["-c", "exit 17"]))
+                .unwrap();
+            wait_for_child(workload.id() as i32);
             registry.collect(pid, &status).unwrap();
+            let workload_exit = status.lock().unwrap().exit_code;
             resume.send(()).unwrap();
             let (_child, exit) = worker.join().unwrap();
             registry.collect(pid, &status).unwrap();
             assert_eq!(exit.try_recv().unwrap(), 23);
+            assert_eq!(
+                workload.wait().unwrap_err().raw_os_error(),
+                Some(libc::ECHILD)
+            );
+            assert_eq!(workload_exit, Some(17));
         });
     }
 

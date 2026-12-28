@@ -224,14 +224,30 @@ struct Journal {
 pub struct Converger {
     journal: PathBuf,
     budget: Duration,
+    #[cfg(test)]
+    fixture_journal: Option<tests::FixtureJournal>,
 }
 impl Converger {
     pub fn new(journal: PathBuf, budget: Duration) -> Self {
-        Self { journal, budget }
+        Self {
+            journal,
+            budget,
+            #[cfg(test)]
+            fixture_journal: None,
+        }
     }
+
+    fn read_journal(&self) -> std::io::Result<Option<Vec<u8>>> {
+        #[cfg(test)]
+        if let Some(bytes) = &self.fixture_journal {
+            return Ok(bytes.borrow().clone());
+        }
+        read_regular_file(&self.journal, 16384).map(|file| file.map(|(bytes, _)| bytes))
+    }
+
     fn load(&self) -> Result<Option<Journal>, String> {
-        let (bytes, _) = match read_regular_file(&self.journal, 16384) {
-            Ok(Some(file)) => file,
+        let bytes = match self.read_journal() {
+            Ok(Some(bytes)) => bytes,
             Ok(None) => return Ok(None),
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
                 return Err("guest convergence journal is oversized".into())
@@ -253,6 +269,11 @@ impl Converger {
     fn save(&self, journal: &Journal) -> Result<(), String> {
         let bytes =
             serde_json::to_vec(journal).map_err(|_| "serialize guest convergence journal")?;
+        #[cfg(test)]
+        if let Some(stored) = &self.fixture_journal {
+            stored.replace(Some(bytes));
+            return Ok(());
+        }
         atomic_write(&self.journal, &bytes, 0o600)
             .map_err(|_| "persist guest convergence journal".into())
     }
@@ -1055,7 +1076,7 @@ mod platform_fs {
     }
 }
 
-#[cfg(all(not(target_os = "linux"), not(test)))]
+#[cfg(not(target_os = "linux"))]
 mod platform_fs {
     use std::io;
     use std::path::Path;
@@ -1078,50 +1099,54 @@ mod platform_fs {
     }
 }
 
-// The fake-backend tests need a journal across Converger instances even on
-// macOS. Only unit tests use this fixture. Linux always tests the real I/O.
-#[cfg(all(not(target_os = "linux"), test))]
-mod platform_fs {
-    use std::{fs, io, path::Path};
-
-    pub(super) fn read_regular_file(
-        path: &Path,
-        limit: usize,
-    ) -> io::Result<Option<(Vec<u8>, u32)>> {
-        match fs::read(path) {
-            Ok(bytes) if bytes.len() <= limit => Ok(Some((bytes, 0o600))),
-            Ok(_) => Err(io::ErrorKind::InvalidData.into()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
-
-    pub(super) fn atomic_write(path: &Path, content: &[u8], _mode: u32) -> io::Result<()> {
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, content)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
-    struct Fixture(PathBuf);
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn normal_converger_still_requires_linux_outside_the_fixture() {
+        let fixture = Fixture::new();
+        let mut engine = Converger::new(fixture.root.join("journal.json"), Duration::from_secs(1));
+        let mut backend = Fake::default();
+        let result = engine.converge(1, Some(config()), &mut backend);
+        assert_eq!(
+            result.error.as_deref(),
+            Some("guest convergence journal is unreadable")
+        );
+        assert!(backend.effects.is_empty());
+    }
+
+    // Only the fake backend opts into an in-memory journal on non-Linux
+    // hosts. Linux exercises the production journal across engine restarts.
+    pub(super) type FixtureJournal = std::rc::Rc<std::cell::RefCell<Option<Vec<u8>>>>;
+
+    struct Fixture {
+        root: PathBuf,
+        journal: Option<FixtureJournal>,
+    }
+
     impl Fixture {
         fn new() -> Self {
-            Self(std::env::temp_dir().join(format!(
-                "strato-convergence-test-{}-{}",
-                std::process::id(),
-                TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            )))
+            Self {
+                root: std::env::temp_dir().join(format!(
+                    "strato-convergence-test-{}-{}",
+                    std::process::id(),
+                    TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                )),
+                journal: cfg!(not(target_os = "linux")).then(FixtureJournal::default),
+            }
         }
         fn engine(&self) -> Converger {
-            Converger::new(self.0.join("journal.json"), Duration::from_secs(1))
+            let mut engine = Converger::new(self.root.join("journal.json"), Duration::from_secs(1));
+            engine.fixture_journal = self.journal.clone();
+            engine
         }
     }
     impl Drop for Fixture {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = std::fs::remove_dir_all(&self.root);
         }
     }
     #[derive(Default)]
@@ -1324,7 +1349,7 @@ mod tests {
             Status::Converged
         );
         assert_eq!(fake.effects, ["file"]);
-        let journal = std::fs::read_to_string(fixture.0.join("journal.json")).unwrap();
+        let journal = String::from_utf8(fixture.engine().read_journal().unwrap().unwrap()).unwrap();
         assert!(!journal.contains("private contents"));
     }
     #[test]
@@ -1438,8 +1463,12 @@ mod tests {
     fn corrupt_journal_and_invalid_intent_fail_closed() {
         let fixture = Fixture::new();
         let mut fake = Fake::default();
-        std::fs::create_dir_all(&fixture.0).unwrap();
-        std::fs::write(fixture.0.join("journal.json"), "bad").unwrap();
+        if let Some(bytes) = &fixture.journal {
+            bytes.replace(Some(b"bad".to_vec()));
+        } else {
+            std::fs::create_dir_all(&fixture.root).unwrap();
+            std::fs::write(fixture.root.join("journal.json"), "bad").unwrap();
+        }
         assert!(fixture
             .engine()
             .converge(1, Some(config()), &mut fake)
@@ -1461,10 +1490,10 @@ mod tests {
 
         let fixture = Fixture::new();
         let mut fake = Fake::default();
-        std::fs::create_dir_all(&fixture.0).unwrap();
-        let target = fixture.0.join("outside.json");
+        std::fs::create_dir_all(&fixture.root).unwrap();
+        let target = fixture.root.join("outside.json");
         std::fs::write(&target, "sentinel").unwrap();
-        symlink(&target, fixture.0.join("journal.json")).unwrap();
+        symlink(&target, fixture.root.join("journal.json")).unwrap();
         let observation = fixture.engine().converge(1, Some(config()), &mut fake);
         assert!(observation.error.unwrap().contains("unreadable"));
         assert_eq!(std::fs::read_to_string(target).unwrap(), "sentinel");
