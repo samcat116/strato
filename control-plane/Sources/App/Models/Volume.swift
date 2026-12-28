@@ -229,7 +229,16 @@ final class Volume: Model, @unchecked Sendable {
     @OptionalField(key: "applied_block_policy")
     var appliedBlockPolicy: AppliedBlockDevicePolicy?
 
-    // Source tracking (for clones/volumes created from images)
+    /// The FK was cleared after creation. Absence of a source now means
+    /// that the original bytes are unavailable, never a blank create.
+    @Field(key: "create_source_lost")
+    var createSourceLost: Bool
+
+    /// Pin the specific artifact whose virtual size was admitted. An image
+    /// can acquire a different artifact under the same image ID.
+    @OptionalField(key: "create_artifact_id")
+    var createArtifactID: UUID?
+
     @OptionalParent(key: "source_image_id")
     var sourceImage: Image?
 
@@ -297,6 +306,7 @@ final class Volume: Model, @unchecked Sendable {
         self.$pool.id = poolID
         self.diskAttachment = diskAttachment
         self.reconcilerAgentId = reconcilerAgentId
+        self.createSourceLost = false
         self.blockMode = blockMode
         if let sourceImageID = sourceImageID {
             self.$sourceImage.id = sourceImageID

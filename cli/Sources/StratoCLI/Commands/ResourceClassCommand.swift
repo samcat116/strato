@@ -25,42 +25,45 @@ struct ResourceClassCommand: AsyncParsableCommand {
     struct Configure: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract:
-                "Configure the site's burstable policy. The allowed ranges are not recommendations for safe overcommit. Changes apply to new placement and growth only."
+                "Change the site's burstable policy. Omitted settings keep their current values. The allowed ranges are not recommendations for safe overcommit. Changes apply to new placement and growth only."
         )
         @OptionGroup var global: GlobalOptions
         @Option(name: .long, help: "Site UUID.") var site: String
-        @Option(name: .long, help: "CPU allocation ratio, 1 through 64.") var cpuRatio: Double = 4
-        @Option(name: .long, help: "Memory allocation ratio, 1 through 16.") var memoryRatio: Double = 1
-        @Option(name: .long, help: "Fair-share CPU weight, 1 through 10000.") var cpuWeight: Int = 100
+        @Option(name: .long, help: "CPU allocation ratio, 1 through 64.") var cpuRatio: Double?
+        @Option(name: .long, help: "Memory allocation ratio, 1 through 16.") var memoryRatio: Double?
+        @Option(name: .long, help: "Fair-share CPU weight, 1 through 10000.") var cpuWeight: Int?
         @Option(
             name: .long,
             help:
                 "Slow a workload down above this percentage of its memory, 1 through 99. Lower it only when the memory ratio is above 1."
         )
-        var memoryHighPercent: Int = 99
-        @Option(name: .long) var maxCpuPressure10: Double = 10
-        @Option(name: .long) var maxMemoryPressure10: Double = 5
-        @Option(name: .long) var maxTelemetryAgeSeconds: Int = 60
+        var memoryHighPercent: Int?
+        @Option(name: .long) var maxCpuPressure10: Double?
+        @Option(name: .long) var maxMemoryPressure10: Double?
+        @Option(name: .long) var maxTelemetryAgeSeconds: Int?
         func run() async throws {
             try await runHandlingCLIErrors {
                 let env = try CLIEnvironment.resolve(global)
                 let client = env.makeClient()
                 let existing = try await client.getSite(path: .init(siteId: site)).ok.body.json
-                let policy = Components.Schemas.WorkloadResourceClassPolicy(
-                    kind: .burstable, cpuAllocationRatio: cpuRatio, memoryAllocationRatio: memoryRatio,
-                    cpuWeight: cpuWeight, memoryHighPercent: memoryHighPercent, hardLimitPolicy: .guestAndBackend,
-                    maxCPUPressure10: maxCpuPressure10, maxMemoryPressure10: maxMemoryPressure10,
-                    maxTelemetryAgeSeconds: maxTelemetryAgeSeconds)
-                let result = try await client.updateSite(
+                guard let current = existing.resourceClasses?.first(where: { $0.value1.kind == .burstable }) else {
+                    throw CLIError.unexpectedResponse("The site has no burstable policy to edit.")
+                }
+                var policy = current.value1
+                if let cpuRatio { policy.cpuAllocationRatio = cpuRatio }
+                if let memoryRatio { policy.memoryAllocationRatio = memoryRatio }
+                if let cpuWeight { policy.cpuWeight = cpuWeight }
+                if let memoryHighPercent { policy.memoryHighPercent = memoryHighPercent }
+                if let maxCpuPressure10 { policy.maxCPUPressure10 = maxCpuPressure10 }
+                if let maxMemoryPressure10 { policy.maxMemoryPressure10 = maxMemoryPressure10 }
+                if let maxTelemetryAgeSeconds { policy.maxTelemetryAgeSeconds = maxTelemetryAgeSeconds }
+                guard policy != current.value1 else {
+                    try printResourceClasses(of: existing, format: global.output)
+                    return
+                }
+                let result = try await client.updateSiteBurstablePolicy(
                     path: .init(siteId: site),
-                    body: .json(
-                        .init(
-                            burstableResourcePolicy: policy, description: existing.description,
-                            networkControllerAgentId: existing.networkControllerAgentId,
-                            latitude: existing.latitude, longitude: existing.longitude,
-                            locationLabel: existing.locationLabel, regionCode: existing.regionCode,
-                            labels: .init(additionalProperties: existing.labels.additionalProperties)
-                        ))
+                    body: .json(.init(expectedRevision: current.value2.revision, policy: policy))
                 ).ok.body.json
                 try printResourceClasses(of: result, format: global.output)
             }

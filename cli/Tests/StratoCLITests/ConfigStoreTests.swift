@@ -24,6 +24,19 @@ struct ConfigStoreTests {
         }
     }
 
+    @Test("Quoted context names and control characters survive a save without losing other contexts")
+    func testQuotedNames() throws {
+        try withTemporaryDirectory { directory in
+            let store = ConfigStore(directory: directory)
+            var config = CLIConfig(currentContext: "Montréal", contexts: ["existing": .init(server: "https://x")])
+            for name in ["Montréal", "demo\nwest", "quoted\"name", "a.b", "team blue", "🕊"] {
+                config.contexts[name] = .init(server: "https://y", project: "tab\tcr\r\nnul\u{0}del\u{7F}")
+            }
+            try store.save(config)
+            #expect(try store.load() == config)
+        }
+    }
+
     @Test("Loading a missing file yields an empty config")
     func testMissingFile() throws {
         try withTemporaryDirectory { directory in

@@ -2489,14 +2489,16 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
     delete:
       operationId: deleteVolume
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       summary: Delete a volume
       description: >-
-        Accepted, not performed. The volume is marked absent and its row
-        survives until its agent confirms the data is gone; a client follows the
+        The volume is marked absent. A never-placed volume needs no agent
+        confirmation. For a placed volume, its row survives until its agents
+        confirm removal. A client follows the
         delete through `GET /api/operations/{operationID}` with the returned
         `mutationId`, because a volume that is deleted and one that never
         existed both answer `404`.
@@ -6389,6 +6391,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
     delete:
       operationId: deleteResourceQuota
       summary: Delete a resource quota
@@ -6904,10 +6907,9 @@ paths:
         Retires the node: deprovisions its SPIRE entries (fail-closed — this is
         the operator's revocation lever), drops it from the in-memory registry,
         deletes the row, and deletes its enrollment so the name can be
-        enrolled again. Refused with `409` while
-        the agent is a site's network controller, and restricted to system
-        admins while it hosts another organization's VMs, sandboxes, or
-        volumes. Requires `manage` on the agent.
+        enrolled again. Returns `409` while the agent hosts VMs, sandboxes
+        or volume replicas, owns volume reconciliation or attachment, or
+        controls networking for other site members. Requires `manage` on the agent.
       tags: [Agents]
       parameters:
         - $ref: "#/components/parameters/SkipSpireDeprovisionQuery"
@@ -7268,6 +7270,35 @@ paths:
       tags: [Sites]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/sites/{siteId}/burstable-policy:
+    parameters:
+      - $ref: "#/components/parameters/SiteID"
+    put:
+      operationId: updateSiteBurstablePolicy
+      summary: Replace a site's burstable policy at a known revision
+      description: >-
+        Requires site management permission. Preserves all unrelated site settings.
+        If the revision has changed, reload the policy before retrying.
+      tags: [Sites]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSiteBurstablePolicyRequest"
+      responses:
+        "200":
+          description: The site after the policy change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteDetail"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -8933,14 +8964,20 @@ paths:
       summary: List authorization decision-log entries
       description: >-
         Every authorization check records a decision row; this endpoint reads
-        those rows, newest first. Cursor-paginated: pass the `createdAt` of the
-        oldest row of the previous page back as `before`, verbatim. System administrators
+        those rows, newest first. Use the oldest row's id as `beforeId` to
+        continue across equal timestamps. System administrators
         only — rows span organizations and this is an operator tool, not a
         customer surface.
       tags: [IAM]
       parameters:
         - $ref: "#/components/parameters/DecisionLogLimitQuery"
         - $ref: "#/components/parameters/DecisionLogBeforeQuery"
+        - name: beforeId
+          in: query
+          description: Continue after this decision id. Cannot be combined with before.
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: Decision-log entries, newest first.
@@ -11136,12 +11173,10 @@ components:
       in: query
       required: false
       description: >-
-        Cursor: return only entries created strictly before this ISO8601
-        timestamp. Pass back the `createdAt` of the oldest row of the previous
-        page.
+        Return entries created strictly before this ISO8601 timestamp.
+        Preserve fractional seconds. For exact pagination use beforeId instead.
       schema:
         type: string
-        format: date-time
     DecisionLogSinceHoursQuery:
       name: sinceHours
       in: query
@@ -17674,6 +17709,9 @@ components:
           description: >-
             Project-wide network count limit. It is not applied when this quota
             has an environment.
+        maxLoadBalancers:
+          type: integer
+          description: Project-wide load balancer limit.
 
     ResourceQuotaUsage:
       type: object
@@ -17699,6 +17737,8 @@ components:
           description: >-
             Project-wide logical networks in scope. Always zero for an
             environment-scoped quota.
+        loadBalancerCount:
+          type: integer
 
     ResourceQuotaUtilization:
       type: object
@@ -17725,6 +17765,9 @@ components:
           format: double
           nullable: true
           description: Null when no volume count limit is set.
+        loadBalancerPercent:
+          type: number
+          format: double
 
     CreateResourceQuotaRequest:
       type: object
@@ -17763,6 +17806,9 @@ components:
         isEnabled:
           type: boolean
           description: Defaults to true.
+        maxLoadBalancers:
+          type: integer
+          description: Defaults to maxVMs. Omit for an environment quota.
 
     UpdateResourceQuotaRequest:
       type: object
@@ -17796,6 +17842,9 @@ components:
             this field.
         isEnabled:
           type: boolean
+        maxLoadBalancers:
+          type: integer
+          description: Project-wide limit. Omit for an environment quota.
 
     QuotaUsage:
       type: object
@@ -17851,6 +17900,9 @@ components:
           type: integer
         networks:
           type: integer
+        loadBalancers:
+          type: integer
+
     NodeDependencyFailureReason:
       type: object
       required: [code, message]
@@ -20058,6 +20110,17 @@ components:
             Set when the site has no range and more than one project with
             external access, or when the agent of its network controller is too
             old to use the range.
+    UpdateSiteBurstablePolicyRequest:
+      type: object
+      required: [expectedRevision, policy]
+      properties:
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 1
+        policy:
+          $ref: "#/components/schemas/WorkloadResourceClassPolicy"
+
     UpdateSiteRequest:
       type: object
       description: >-
@@ -20526,13 +20589,13 @@ components:
     IAMPrincipalType:
       type: string
       description: The kinds of principal a role binding can name.
-      enum: [user, group]
+      enum: [user, group, service_account, workload]
 
     IAMNodeType:
       type: string
       description: >-
-        The tree nodes a role binding or guardrail can attach to: the org
-        hierarchy plus any individual resource.
+        Nodes callers can name in IAM requests. User records are lookup
+        targets and do not inherit grants from the organization tree.
       enum:
         - organization
         - organizational_unit
@@ -20549,9 +20612,11 @@ components:
         - volume
         - volume_snapshot
         - sandbox_snapshot
+        - vm_snapshot
         - site
         - agent
         - service_account
+        - user
 
     IAMNode:
       type: object
@@ -21288,7 +21353,7 @@ components:
       properties:
         principalType:
           type: string
-          enum: [user, group]
+          enum: [user, group, service_account, workload]
         principalID:
           type: string
           format: uuid

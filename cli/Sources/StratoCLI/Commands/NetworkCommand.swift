@@ -7,7 +7,10 @@ struct NetworkCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "network",
         abstract: "Manage logical networks.",
-        subcommands: [List.self, Get.self, Create.self, Update.self, Announcement.self, Delete.self],
+        subcommands: [
+            List.self, Get.self, Create.self, Update.self, Announcement.self, Delete.self, Acl.self, AclCreate.self,
+            AclDelete.self, AclRuleCreate.self, AclRuleDelete.self,
+        ],
         defaultSubcommand: List.self
     )
 
@@ -15,12 +18,19 @@ struct NetworkCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List networks.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var paging: ListOptions
+        @Option(name: .long, help: "Filter by project id.", transform: listFilterID) var project: String?
 
         func run() async throws {
             try await runHandlingCLIErrors {
                 let environment = try CLIEnvironment.resolve(global)
-                let networks = try await environment.makeClient()
-                    .listNetworks(query: .init(limit: listPageLimit)).ok.body.json.items
+                let client = environment.makeClient()
+                let networks = try await paging.collect(id: { $0.id }) { limit, offset in
+                    let page = try await client.listNetworks(
+                        query: .init(projectId: project, limit: limit, offset: offset)
+                    ).ok.body.json
+                    return (page.items, page.total, page.offset)
+                }
                 try printResult(networks, format: global.output) {
                     var table = TextTable(headers: ["id", "name", "subnet", "gateway", "dhcp", "attached"])
                     for network in networks {
@@ -57,7 +67,10 @@ struct NetworkCommand: AsyncParsableCommand {
                     table.addRow(["subnet", network.subnet])
                     table.addRow(["gateway", network.gateway ?? ""])
                     table.addRow(["ipv6 subnet", network.subnet6 ?? ""])
+                    table.addRow(["ipv6 gateway", network.gateway6 ?? ""])
                     table.addRow(["dhcp", network.dhcpEnabled ? "enabled" : "disabled"])
+                    table.addRow(["lease time (s)", network.leaseTime.map(String.init) ?? "default"])
+                    table.addRow(["external access", network.externalAccess ? "enabled" : "disabled"])
                     table.addRow(["metadata service", network.metadataEnabled ? "enabled" : "disabled"])
                     table.addRow(["dns resolver", network.resolverEnabled ? "enabled" : "disabled"])
                     table.addRow(
@@ -94,10 +107,37 @@ struct NetworkCommand: AsyncParsableCommand {
         }
     }
 
+    struct ConnectivityOptions: ParsableArguments {
+        @Flag(name: .long, inversion: .prefixedNo, help: "Enable IPv6. New networks default to dual stack.")
+        var ipv6: Bool?
+
+        @Option(name: .long, help: "IPv6 /64 subnet. New networks generate one when IPv6 is enabled.")
+        var subnet6: String?
+
+        @Option(name: .long, help: "IPv6 gateway. On creation, requires --subnet6.")
+        var gateway6: String?
+
+        @Option(name: .long, help: "DHCP lease duration in seconds.")
+        var leaseTime: Int?
+
+        @Flag(name: .long, inversion: .prefixedNo, help: "Allow guests to reach destinations through the site uplink.")
+        var externalAccess: Bool?
+
+        func validate() throws {
+            if ipv6 == false && (subnet6 != nil || gateway6 != nil) {
+                throw ValidationError("--no-ipv6 cannot be combined with --subnet6 or --gateway6.")
+            }
+            if let leaseTime, leaseTime <= 0 {
+                throw ValidationError("--lease-time must be positive.")
+            }
+        }
+    }
+
     struct Create: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Create a network.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var connectivity: ConnectivityOptions
 
         @Argument(help: "Network name.")
         var name: String
@@ -146,6 +186,12 @@ struct NetworkCommand: AsyncParsableCommand {
                 """)
         var resolver: Bool?
 
+        func validate() throws {
+            if connectivity.gateway6 != nil && connectivity.subnet6 == nil {
+                throw ValidationError("--gateway6 requires --subnet6 when creating a network.")
+            }
+        }
+
         func run() async throws {
             try await runHandlingCLIErrors {
                 let env = try CLIEnvironment.resolve(global)
@@ -153,8 +199,11 @@ struct NetworkCommand: AsyncParsableCommand {
                     body: .json(
                         .init(
                             name: name, subnet: subnet, gateway: gateway,
+                            subnet6: connectivity.subnet6, gateway6: connectivity.gateway6,
+                            ipv6Enabled: connectivity.ipv6,
                             projectId: try resolveProject(project, environment: env), dhcpEnabled: dhcp,
                             dnsServers: dnsServers.isEmpty ? nil : dnsServers, domainName: domainName,
+                            leaseTime: connectivity.leaseTime, externalAccess: connectivity.externalAccess,
                             metadataEnabled: metadata, resolverEnabled: resolver, siteId: site))
                 ).ok.body.json
                 switch global.output {
@@ -169,12 +218,28 @@ struct NetworkCommand: AsyncParsableCommand {
 
     struct Update: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Update a network's DNS settings, primary DNS zone, resolver, or metadata service.")
+            abstract: "Update a network's name, addressing, guest services, DNS or external access.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var connectivity: ConnectivityOptions
 
         @Argument(help: "Network id.")
         var id: String
+
+        @Option(name: .long, help: "New network name.")
+        var name: String?
+
+        @Option(name: .long, help: "New IPv4 subnet in CIDR notation.")
+        var subnet: String?
+
+        @Option(name: .long, help: "New IPv4 gateway.")
+        var gateway: String?
+
+        @Flag(name: .long, inversion: .prefixedNo, help: "Program OVN's DHCP responder for guests.")
+        var dhcp: Bool?
+
+        @Flag(name: .long, help: "Remove all DNS servers.")
+        var clearDnsServers = false
 
         @Option(
             name: .customLong("dns-server"), parsing: .singleValue,
@@ -195,6 +260,9 @@ struct NetworkCommand: AsyncParsableCommand {
         @Flag(name: .long, help: "Unset the network's primary DNS zone.")
         var clearPrimaryDnsZone = false
 
+        @Option(name: .long, help: "Apply the update only if this zone id is still primary.")
+        var expectedPrimaryDnsZone: String?
+
         @Flag(
             name: .long, inversion: .prefixedNo,
             help: "Publish the link-local instance metadata service to guests.")
@@ -205,6 +273,15 @@ struct NetworkCommand: AsyncParsableCommand {
             help: "Give guests a built-in DNS resolver at a link-local address of the network's own.")
         var resolver: Bool?
 
+        func validate() throws {
+            if clearDnsServers && !dnsServers.isEmpty {
+                throw ValidationError("--clear-dns-servers cannot be combined with --dns-server.")
+            }
+            if clearPrimaryDnsZone && primaryDnsZone != nil {
+                throw ValidationError("--clear-primary-dns-zone cannot be combined with --primary-dns-zone.")
+            }
+        }
+
         func run() async throws {
             try await runHandlingCLIErrors {
                 let environment = try CLIEnvironment.resolve(global)
@@ -212,12 +289,17 @@ struct NetworkCommand: AsyncParsableCommand {
                     path: .init(networkId: id),
                     body: .json(
                         .init(
-                            dnsServers: dnsServers.isEmpty ? nil : dnsServers,
-                            domainName: domainName,
+                            name: name, subnet: subnet, gateway: gateway,
+                            subnet6: connectivity.subnet6, gateway6: connectivity.gateway6,
+                            ipv6Enabled: connectivity.ipv6, dhcpEnabled: dhcp,
+                            dnsServers: clearDnsServers || !dnsServers.isEmpty ? dnsServers : nil,
+                            domainName: domainName, leaseTime: connectivity.leaseTime,
+                            externalAccess: connectivity.externalAccess,
                             metadataEnabled: metadata,
                             resolverEnabled: resolver,
                             primaryDnsZoneId: primaryDnsZone,
-                            clearPrimaryDnsZone: clearPrimaryDnsZone ? true : nil))
+                            clearPrimaryDnsZone: clearPrimaryDnsZone ? true : nil,
+                            expectedPrimaryDnsZoneId: expectedPrimaryDnsZone))
                 ).ok.body.json
                 switch global.output {
                 case .table:
@@ -296,7 +378,7 @@ struct NetworkCommand: AsyncParsableCommand {
             try await runHandlingCLIErrors {
                 let environment = try CLIEnvironment.resolve(global)
                 _ = try await environment.makeClient().deleteNetwork(path: .init(networkId: id)).noContent
-                print("Network \(id) deleted.")
+                try printAcknowledgment("Network \(id) deleted.", ids: ["id": id], format: global.output)
             }
         }
     }

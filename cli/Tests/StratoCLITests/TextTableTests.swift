@@ -23,4 +23,14 @@ struct TextTableTests {
         let table = TextTable(headers: ["one", "two"])
         #expect(table.render() == "ONE  TWO")
     }
+
+    @Test("Unicode values keep complete graphemes and uppercased titles can expand")
+    func unicode() {
+        var table = TextTable(headers: ["ß", "id"])
+        table.addRow(["cafe\u{0301}", "1"])
+        table.addRow(["abc😊", "2"])
+        table.addRow(["漢👩‍💻", "3"])
+        let expected = "SS     ID\ncafe\u{0301}   1\nabc😊  2\n漢👩‍💻   3"
+        #expect(table.render().utf8.elementsEqual(expected.utf8))
+    }
 }

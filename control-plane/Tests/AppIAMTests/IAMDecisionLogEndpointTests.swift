@@ -194,11 +194,37 @@ final class IAMDecisionLogEndpointTests {
         }
     }
 
+    @Test("An ID cursor continues through decisions with identical timestamps")
+    func exactCursor() async throws {
+        try await withApp { app, fixture in
+            let first = try await insert(app)
+            let second = try await insert(app)
+            for row in [first, second] {
+                row.createdAt = Date(timeIntervalSince1970: 1_700_000_000)
+                try await row.save(on: app.db)
+            }
+            let ids = try [first.requireID(), second.requireID()].sorted { $0.uuidString > $1.uuidString }
+            try await app.test(
+                .GET, "/api/iam/decision-logs?beforeId=\(ids[0])&limit=1",
+                beforeRequest: { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                },
+                afterResponse: { res in
+                    #expect(res.status == .ok)
+                    let rows = try res.content.decode([IAMDecisionLogController.DecisionLogDTO].self)
+                    #expect(rows.map(\.id) == [ids[1]])
+                })
+        }
+    }
+
     @Test("Malformed pagination parameters are rejected, not silently ignored")
     func malformedParametersRejected() async throws {
         try await withApp { app, fixture in
             for path in [
                 "/api/iam/decision-logs?before=yesterday",
+                "/api/iam/decision-logs?beforeId=invalid",
+                "/api/iam/decision-logs?beforeId=\(UUID())",
+                "/api/iam/decision-logs?beforeId=\(UUID())&before=2026-01-01T00:00:00Z",
                 "/api/iam/decision-logs?limit=abc",
                 "/api/iam/decision-logs/summary?sinceHours=lots",
             ] {

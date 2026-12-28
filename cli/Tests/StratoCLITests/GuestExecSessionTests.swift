@@ -25,6 +25,16 @@ struct GuestExecSessionTests {
         }
     }
 
+    @Test("HTTP upgrade without a usable socket cannot leave exec waiting forever")
+    func lostUpgrade() async {
+        let connector = WebSocketKitGuestExecConnector { _, _, _, group, _ in
+            group.next().makeSucceededVoidFuture()
+        }
+        await #expect(throws: CLIError.self) {
+            try await connector.connect(url: URL(string: "wss://strato.example.com/session")!, bearerToken: "st_test")
+        }
+    }
+
     @Test("Cancellation aborts a stalled WebSocket handshake")
     func stalledHandshakeCancellation() async {
         let started = Mutex(false)

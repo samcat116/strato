@@ -343,5 +343,8 @@ extension Application {
         migrations.add(AddResourceEventFailureReason())
         migrations.add(AddTraceToResourceEvents())
         migrations.add(AddIdentityOwnershipAndInvitations())
+        migrations.add(PreserveVolumeCreateSource())
+        migrations.add(AddSandboxAssemblyFailure())
+        migrations.add(EnforceQuotaNames())
     }
 }

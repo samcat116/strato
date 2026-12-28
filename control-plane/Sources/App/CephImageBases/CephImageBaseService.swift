@@ -38,7 +38,7 @@ struct CephImageBaseService: Sendable {
     private func ensure(
         image: Image, kind: ArtifactKind, pool: StoragePool, on db: any Database
     ) async throws -> String? {
-        guard let artifactID = Self.artifact(of: image, kind: kind)?.id else { return nil }
+        guard let artifactID = image.usableArtifact(of: kind)?.id else { return nil }
         let poolID = try pool.requireID()
         guard let importer = try await capableAgents(for: pool, on: db).first else { return nil }
         // A failed base gets another try with each new volume.
@@ -55,11 +55,6 @@ struct CephImageBaseService: Sendable {
             """
         ).first()
         return changed == nil ? nil : importer
-    }
-
-    /// The artifact that a volume of this kind is made from.
-    static func artifact(of image: Image, kind: ArtifactKind) -> ImageArtifact? {
-        (image.$artifacts.value ?? []).first { $0.kind == kind && $0.isUsable }
     }
 
     // MARK: - Reports
@@ -289,7 +284,7 @@ extension DesiredStateAssembler {
             if base.desiredStatus == .present {
                 // An entry without its source would create an empty image.
                 guard let artifact = base.artifact, artifact.image.status == .ready,
-                    CephImageBaseService.artifact(of: artifact.image, kind: artifact.kind)?.id == artifact.id
+                    artifact.image.usableArtifact(of: artifact.kind)?.id == artifact.id
                 else { return nil }
                 source = .image(
                     try VMSpecBuilder.buildImageInfo(from: artifact.image), artifactKind: artifact.kind)
