@@ -61,6 +61,10 @@ authorization model:
 | `roleMappings` | `{claimValue, roleID}` pairs that grant other org roles, including custom ones, from IdP claims. |
 | `defaultRoleID` | Role for just-in-time provisioned users when no claim matches. Unset means bare organization membership. |
 
+Setting any of the last four, and every later change to a provider that has one,
+takes `iam:setPolicy` on the organization on top of `org:update`. The built-in
+`admin` role has both.
+
 ### Linking existing accounts
 
 A provider can link an existing account only when all of these hold:

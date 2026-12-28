@@ -5012,7 +5012,8 @@ paths:
       operationId: addOrganizationMember
       summary: Invite an existing account to an organization
       description: >-
-        Organization admins only. The invitation expires after seven days.
+        Requires `org:update` on the organization, and `iam:setPolicy` when a
+        role is given. The invitation expires after seven days.
         Membership and the proposed role take effect only when the invitee accepts.
         Existing members and pending invitations return 409.
         The response previews the guardrail ceilings on the proposed role.
@@ -5042,7 +5043,10 @@ paths:
     delete:
       operationId: removeOrganizationMember
       summary: Remove a member from an organization
-      description: Organization admins only. Removing the last remaining admin is rejected with 400.
+      description: >-
+        Requires `org:update` and `iam:setPolicy` on the organization, because
+        the member loses every role they hold in it. Removing the last remaining
+        admin is rejected with 400.
       tags: [Organizations]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -5054,8 +5058,8 @@ paths:
       operationId: updateOrganizationMemberRole
       summary: Change a member's organization role
       description: >-
-        Organization admins only. Demoting the last remaining admin is rejected
-        with 400.
+        Requires `org:update` and `iam:setPolicy` on the organization. Demoting
+        the last remaining admin is rejected with 400.
         Analyzed against the tier-2 guardrails in force on the node: the
         grant is never refused over one — ceilings subtract at evaluation —
         but every ceiling that narrows it comes back in `ceilings`, naming
@@ -6512,7 +6516,8 @@ paths:
       operationId: updateResourceQuota
       summary: Update a resource quota
       description: >-
-        Requires admin at the quota's scope. A new limit below the quota's
+        Requires `quota:manage` at the quota's scope, and for a folder's quota
+        on the organization too. A new limit below the quota's
         current reservation or count is rejected with `400`.
       tags: [Quotas]
       requestBody:
@@ -6537,7 +6542,8 @@ paths:
       operationId: deleteResourceQuota
       summary: Delete a resource quota
       description: >-
-        Requires admin at the quota's scope. Rejected with `409` while the quota
+        Requires `quota:manage` at the quota's scope, and for a folder's quota
+        on the organization too. Rejected with `409` while the quota
         holds any reservation or resource count.
       tags: [Quotas]
       responses:
@@ -6599,7 +6605,7 @@ paths:
     post:
       operationId: createOrganizationQuota
       summary: Create a resource quota on an organization
-      description: Requires organization admin.
+      description: Requires `quota:manage` on the organization.
       tags: [Quotas]
       requestBody:
         required: true
@@ -6654,7 +6660,7 @@ paths:
     post:
       operationId: createFolderQuota
       summary: Create a resource quota on a folder
-      description: Requires admin on the folder's organization.
+      description: Requires `quota:manage` on the folder and on its organization.
       tags: [Quotas]
       requestBody:
         required: true
@@ -9254,7 +9260,9 @@ paths:
       operationId: createOIDCProvider
       summary: Create an OIDC provider
       description: >-
-        Requires organization admin. Either `discoveryURL` or all of
+        Requires organization admin. A provider that maps claims to groups or
+        roles, or has a default role, also requires `iam:setPolicy` on the
+        organization. Either `discoveryURL` or all of
         `authorizationEndpoint`, `tokenEndpoint` and `jwksURI` must be supplied.
         When a discovery URL is given its metadata is fetched and stored; a
         failed fetch is logged, not fatal.
@@ -9303,7 +9311,9 @@ paths:
       operationId: updateOIDCProvider
       summary: Update an OIDC provider
       description: >-
-        Requires organization admin. Omitted URL fields keep their stored value;
+        Requires organization admin, and `iam:setPolicy` on the organization if
+        the provider hands out groups or roles before or after the change.
+        Omitted URL fields keep their stored value;
         an empty string clears them. Resubmitting a discovery URL refreshes the
         stored endpoints from its metadata document.
       tags: [OIDC]

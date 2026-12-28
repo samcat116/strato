@@ -3349,7 +3349,7 @@ export interface paths {
         put?: never;
         /**
          * Invite an existing account to an organization
-         * @description Organization admins only. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members and pending invitations return 409. The response previews the guardrail ceilings on the proposed role.
+         * @description Requires `org:update` on the organization, and `iam:setPolicy` when a role is given. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members and pending invitations return 409. The response previews the guardrail ceilings on the proposed role.
          */
         post: operations["addOrganizationMember"];
         delete?: never;
@@ -3375,14 +3375,14 @@ export interface paths {
         post?: never;
         /**
          * Remove a member from an organization
-         * @description Organization admins only. Removing the last remaining admin is rejected with 400.
+         * @description Requires `org:update` and `iam:setPolicy` on the organization, because the member loses every role they hold in it. Removing the last remaining admin is rejected with 400.
          */
         delete: operations["removeOrganizationMember"];
         options?: never;
         head?: never;
         /**
          * Change a member's organization role
-         * @description Organization admins only. Demoting the last remaining admin is rejected with 400. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
+         * @description Requires `org:update` and `iam:setPolicy` on the organization. Demoting the last remaining admin is rejected with 400. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
          */
         patch: operations["updateOrganizationMemberRole"];
         trace?: never;
@@ -4421,13 +4421,13 @@ export interface paths {
         get: operations["getResourceQuota"];
         /**
          * Update a resource quota
-         * @description Requires admin at the quota's scope. A new limit below the quota's current reservation or count is rejected with `400`.
+         * @description Requires `quota:manage` at the quota's scope, and for a folder's quota on the organization too. A new limit below the quota's current reservation or count is rejected with `400`.
          */
         put: operations["updateResourceQuota"];
         post?: never;
         /**
          * Delete a resource quota
-         * @description Requires admin at the quota's scope. Rejected with `409` while the quota holds any reservation or resource count.
+         * @description Requires `quota:manage` at the quota's scope, and for a folder's quota on the organization too. Rejected with `409` while the quota holds any reservation or resource count.
          */
         delete: operations["deleteResourceQuota"];
         options?: never;
@@ -4473,7 +4473,7 @@ export interface paths {
         put?: never;
         /**
          * Create a resource quota on an organization
-         * @description Requires organization admin.
+         * @description Requires `quota:manage` on the organization.
          */
         post: operations["createOrganizationQuota"];
         delete?: never;
@@ -4499,7 +4499,7 @@ export interface paths {
         put?: never;
         /**
          * Create a resource quota on a folder
-         * @description Requires admin on the folder's organization.
+         * @description Requires `quota:manage` on the folder and on its organization.
          */
         post: operations["createFolderQuota"];
         delete?: never;
@@ -5983,7 +5983,7 @@ export interface paths {
         put?: never;
         /**
          * Create an OIDC provider
-         * @description Requires organization admin. Either `discoveryURL` or all of `authorizationEndpoint`, `tokenEndpoint` and `jwksURI` must be supplied. When a discovery URL is given its metadata is fetched and stored; a failed fetch is logged, not fatal.
+         * @description Requires organization admin. A provider that maps claims to groups or roles, or has a default role, also requires `iam:setPolicy` on the organization. Either `discoveryURL` or all of `authorizationEndpoint`, `tokenEndpoint` and `jwksURI` must be supplied. When a discovery URL is given its metadata is fetched and stored; a failed fetch is logged, not fatal.
          */
         post: operations["createOIDCProvider"];
         delete?: never;
@@ -6011,7 +6011,7 @@ export interface paths {
         get: operations["getOIDCProvider"];
         /**
          * Update an OIDC provider
-         * @description Requires organization admin. Omitted URL fields keep their stored value; an empty string clears them. Resubmitting a discovery URL refreshes the stored endpoints from its metadata document.
+         * @description Requires organization admin, and `iam:setPolicy` on the organization if the provider hands out groups or roles before or after the change. Omitted URL fields keep their stored value; an empty string clears them. Resubmitting a discovery URL refreshes the stored endpoints from its metadata document.
          */
         put: operations["updateOIDCProvider"];
         post?: never;

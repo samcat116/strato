@@ -396,8 +396,8 @@ struct ResourceQuotaController: RouteCollection {
 
         let createRequest = try req.content.decodeValidated(CreateResourceQuotaRequest.self)
 
-        // Verify user has admin access to organization
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            "quota:manage", organizationID: organizationID, on: req)
 
         // Check for duplicate quota name within organization
         try await validateQuotaNameUniqueness(
@@ -457,8 +457,9 @@ struct ResourceQuotaController: RouteCollection {
 
         let createRequest = try req.content.decodeValidated(CreateResourceQuotaRequest.self)
 
-        // Verify user has admin access to organization
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        // Before the lookup, so nobody else learns which folders exist.
+        try await OrganizationAccessService.requireOrganizationAction(
+            "quota:manage", organizationID: organizationID, on: req)
 
         // Verify OU exists and belongs to organization
         guard let ou = try await OrganizationalUnit.find(ouID, on: req.db) else {
@@ -468,6 +469,7 @@ struct ResourceQuotaController: RouteCollection {
         if ou.$organization.id != organizationID {
             throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
         }
+        try await requireFolderQuotaAdmin(folderID: ouID, organizationID: organizationID, on: req)
 
         // Check for duplicate quota name within OU
         try await validateQuotaNameUniqueness(
@@ -599,14 +601,24 @@ struct ResourceQuotaController: RouteCollection {
         }
     }
 
+    /// A folder's quota is a limit the organization puts on it. `quota:manage` is
+    /// therefore asked at the organization, so an admin of the folder alone can't
+    /// raise the limit, and at the folder, so a guardrail there counts.
+    private func requireFolderQuotaAdmin(folderID: UUID, organizationID: UUID, on req: Request) async throws {
+        try await OrganizationAccessService.requireFolderAction(
+            "quota:manage", organizationID: organizationID,
+            target: IAMNode(type: .organizationalUnit, id: folderID), on: req)
+    }
+
     private func verifyQuotaAdminAccess(quota: ResourceQuota, on req: Request) async throws {
         if let orgID = quota.$organization.id {
-            try await OrganizationAccessService.requireAdmin(organizationID: orgID, on: req)
+            try await OrganizationAccessService.requireOrganizationAction(
+                "quota:manage", organizationID: orgID, on: req)
         } else if let ouID = quota.$organizationalUnit.id {
             guard let ou = try await OrganizationalUnit.find(ouID, on: req.db) else {
                 throw Abort(.notFound, reason: "Folder not found")
             }
-            try await OrganizationAccessService.requireAdmin(organizationID: ou.$organization.id, on: req)
+            try await requireFolderQuotaAdmin(folderID: ouID, organizationID: ou.$organization.id, on: req)
         } else if let projectID = quota.$project.id {
             let project = try await req.requireProject(id: projectID)
             try await OrganizationAccessService.requireProjectQuotaAdmin(project: project, on: req)

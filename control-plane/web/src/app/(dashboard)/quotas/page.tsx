@@ -112,14 +112,14 @@ export default function QuotasPage() {
     [hierarchy, orgId]
   );
 
-  // Organization and folder quotas are gated by `org:update` on the
-  // organization; a project's own quotas by `quota:manage` on that project.
+  // Organization and folder quotas are gated by `quota:manage` on
+  // the organization; a project's own quotas by the same action on that project.
   const { permissions } = usePermissions([
     ...(orgId
       ? [
           {
             key: "org",
-            action: "org:update",
+            action: "quota:manage",
             node: { type: "organization" as const, id: orgId },
           },
         ]
