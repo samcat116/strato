@@ -356,15 +356,13 @@ impl Converger {
         }
         observation
     }
-    fn realize(
-        &self,
+    fn observe(
         config: &GuestConfig,
         backend: &mut impl Backend,
         deadline: Instant,
-        apply: bool,
         observed: &mut Observation,
     ) -> Result<(), ItemFailure> {
-        // Always collect pre-apply evidence, including on a sticky failure.
+        *observed = Observation::empty(observed.generation);
         for e in &config.packages {
             observed.packages.push(PackageObservation {
                 name: e.name.clone(),
@@ -395,24 +393,43 @@ impl Converger {
                     .map_err(|reason| ItemFailure::new(Section::Sysctls, &e.key, reason))?,
             });
         }
+        Ok(())
+    }
+
+    fn realize(
+        &self,
+        config: &GuestConfig,
+        backend: &mut impl Backend,
+        deadline: Instant,
+        apply: bool,
+        observed: &mut Observation,
+    ) -> Result<(), ItemFailure> {
+        // Always collect pre-apply evidence, including on a sticky failure.
+        Self::observe(config, backend, deadline, observed)?;
         if !apply {
             return Ok(());
         }
+        let mut packages_changed = false;
         for (entry, fact) in config.packages.iter().zip(observed.packages.iter_mut()) {
+            let failure = |reason| ItemFailure::new(Section::Packages, &entry.name, reason);
+            if packages_changed {
+                // An earlier transaction may have pulled this dependency in.
+                fact.version = backend.package(&entry.name, deadline).map_err(failure)?;
+            }
             if fact.version.is_some() != (entry.state == PackageState::Present) {
-                backend
-                    .apply_package(entry, deadline)
-                    .map_err(|reason| ItemFailure::new(Section::Packages, &entry.name, reason))?;
-                fact.version = backend
-                    .package(&entry.name, deadline)
-                    .map_err(|reason| ItemFailure::new(Section::Packages, &entry.name, reason))?;
-                if fact.version.is_some() != (entry.state == PackageState::Present) {
-                    return Err(ItemFailure::new(
-                        Section::Packages,
-                        &entry.name,
-                        "package read-back differs from desired state".into(),
-                    ));
-                }
+                backend.apply_package(entry, deadline).map_err(failure)?;
+                fact.version = backend.package(&entry.name, deadline).map_err(failure)?;
+                verify_package(entry, fact)?;
+                packages_changed = true;
+            }
+        }
+        if packages_changed {
+            // Package scripts can change files, boot enablement and sysctls.
+            // Check the whole package set, including earlier dependencies,
+            // before using the refreshed observations for the remaining work.
+            Self::observe(config, backend, deadline, observed)?;
+            for (entry, fact) in config.packages.iter().zip(&observed.packages) {
+                verify_package(entry, fact)?;
             }
         }
         for (entry, fact) in config.files.iter().zip(observed.files.iter_mut()) {
@@ -473,6 +490,17 @@ impl Converger {
         Ok(())
     }
 }
+fn verify_package(entry: &Package, fact: &PackageObservation) -> Result<(), ItemFailure> {
+    if fact.version.is_some() == (entry.state == PackageState::Present) {
+        return Ok(());
+    }
+    Err(ItemFailure::new(
+        Section::Packages,
+        &entry.name,
+        "package read-back differs from desired state".into(),
+    ))
+}
+
 fn normalize(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -1026,7 +1054,7 @@ mod platform_fs {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(not(target_os = "linux"), not(test)))]
 mod platform_fs {
     use std::io;
     use std::path::Path;
@@ -1046,6 +1074,30 @@ mod platform_fs {
             io::ErrorKind::Unsupported,
             "secure guest convergence requires Linux descriptor-relative paths",
         ))
+    }
+}
+
+// The fake-backend tests need a journal across Converger instances even on
+// macOS. Only unit tests use this fixture. Linux always tests the real I/O.
+#[cfg(all(not(target_os = "linux"), test))]
+mod platform_fs {
+    use std::{fs, io, path::Path};
+
+    pub(super) fn read_regular_file(
+        path: &Path,
+        limit: usize,
+    ) -> io::Result<Option<(Vec<u8>, u32)>> {
+        match fs::read(path) {
+            Ok(bytes) if bytes.len() <= limit => Ok(Some((bytes, 0o600))),
+            Ok(_) => Err(io::ErrorKind::InvalidData.into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub(super) fn atomic_write(path: &Path, content: &[u8], _mode: u32) -> io::Result<()> {
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(path, content)
     }
 }
 
@@ -1078,6 +1130,8 @@ mod tests {
         services: BTreeMap<String, ServiceObservation>,
         sysctls: BTreeMap<String, String>,
         effects: Vec<String>,
+        package_enables_service: Option<String>,
+        package_removes_dependency: Option<String>,
         fail_package: bool,
         fail_file: bool,
     }
@@ -1112,6 +1166,19 @@ mod tests {
             }
             if p.state == PackageState::Present {
                 self.packages.insert(p.name.clone(), "1.2.3".into());
+                if let Some(name) = &self.package_enables_service {
+                    self.services.insert(
+                        name.clone(),
+                        ServiceObservation {
+                            name: name.clone(),
+                            enabled: Some(true),
+                            active_state: Some("active".into()),
+                        },
+                    );
+                }
+                if let Some(name) = &self.package_removes_dependency {
+                    self.packages.remove(name);
+                }
             } else {
                 self.packages.remove(&p.name);
             }
@@ -1168,6 +1235,61 @@ mod tests {
             }],
         }
     }
+    #[test]
+    fn package_install_can_change_a_previously_matching_service() {
+        let fixture = Fixture::new();
+        let mut intent = config();
+        intent.services[0].enabled = false;
+        let mut fake = Fake {
+            package_enables_service: Some(intent.services[0].name.clone()),
+            ..Fake::default()
+        };
+        let result = fixture.engine().converge(1, Some(intent), &mut fake);
+        assert_eq!(result.status, Status::Converged);
+        assert_eq!(fake.services["example.service"].enabled, Some(false));
+        assert_eq!(result.services[0], fake.services["example.service"]);
+    }
+
+    #[test]
+    fn failed_package_read_back_stops_before_the_next_install() {
+        let fixture = Fixture::new();
+        let mut intent = config();
+        intent.packages.push(Package {
+            name: "later".into(),
+            state: PackageState::Present,
+        });
+        let mut fake = Fake {
+            package_removes_dependency: Some("curl".into()),
+            ..Fake::default()
+        };
+        let result = fixture.engine().converge(1, Some(intent), &mut fake);
+        assert_eq!(result.status, Status::Failed);
+        assert_eq!(result.failed_item.unwrap().identity, "curl");
+        assert_eq!(fake.effects, ["package"]);
+    }
+
+    #[test]
+    fn package_install_cannot_silently_remove_an_earlier_managed_package() {
+        let fixture = Fixture::new();
+        let mut intent = config();
+        intent.packages.insert(
+            0,
+            Package {
+                name: "existing".into(),
+                state: PackageState::Present,
+            },
+        );
+        let mut fake = Fake {
+            packages: BTreeMap::from([("existing".into(), "1".into())]),
+            package_removes_dependency: Some("existing".into()),
+            ..Fake::default()
+        };
+        let result = fixture.engine().converge(1, Some(intent), &mut fake);
+        assert_eq!(result.status, Status::Failed);
+        assert_eq!(result.failed_item.unwrap().identity, "existing");
+        assert_eq!(result.packages[0].version, None);
+    }
+
     #[test]
     fn realizes_read_back_noop_replay_and_restart_then_repairs_drift() {
         let fixture = Fixture::new();

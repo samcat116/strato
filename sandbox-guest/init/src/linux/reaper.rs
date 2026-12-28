@@ -1,128 +1,53 @@
-//! Child reaping and exit-code routing (Linux only).
-//!
-//! As PID 1, the init is the parent of the workload, of every exec-session
-//! child (issue #423), and — by reparenting — of any orphan in the guest.
-//! A single forever-running `waitpid(-1)` loop reaps them all and routes each
-//! exit code to whoever cares:
-//!
-//! * the **workload** pid updates [`SharedStatus`] exactly as v1 did
-//!   (signal N reported as `128 + N`; an unexpected `ECHILD` before the
-//!   workload's exit was observed records the `-1` fallback so the host is
-//!   never left hanging);
-//! * **registered** pids (exec children) have their code sent to the waiting
-//!   session through the [`ChildRegistry`];
-//! * **unknown** pids are remembered in a bounded unclaimed map so a
-//!   register-after-exit race still resolves;
-//! * on `ECHILD` the reaper parks on a condvar until a new child is spawned,
-//!   instead of exiting — exec sessions can start at any point in the
-//!   microVM's life.
+//! PID 1 reaps the workload, exec and file-transfer children, and any
+//! reparented orphans. Spawning and registering a child must be atomic with
+//! respect to collecting its exit. Otherwise an early exit can be lost, or
+//! an orphan's cached exit can be handed to a later user of the same pid.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
+use std::os::unix::process::ExitStatusExt;
+use std::process::{Child, Command, ExitStatus};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Condvar, Mutex};
 
 use nix::errno::Errno;
-use nix::sys::wait::{waitpid, WaitStatus};
-use nix::unistd::Pid;
-
 use strato_sandbox_init::protocol::WorkloadState;
 
 use super::vsock::SharedStatus;
 
-/// Upper bound on remembered exits nobody has (yet) registered for. 64 keeps
-/// the register-after-exit race window covered without unbounded growth if
-/// reparented orphans nobody waits on keep arriving.
-const MAX_UNCLAIMED: usize = 64;
-
-/// The workload's pid, shared between the reaper (reader) and whoever spawns
-/// the workload. `None` until a workload has been launched — which, since
-/// warm start (issue #426), can happen long after the reaper started: a
-/// `warm_hold` guest parks with no workload and a `launch` control request
-/// spawns it from a vsock connection thread.
-pub type SharedWorkloadPid = Arc<Mutex<Option<Pid>>>;
-
-/// Routing table between the reaper and exec sessions.
+#[derive(Default)]
 pub struct ChildRegistry {
     inner: Mutex<RegistryInner>,
-    /// Notified on every spawn/registration so a reaper parked on `ECHILD`
-    /// wakes up and calls `waitpid` again.
     activity: Condvar,
 }
 
+#[derive(Default)]
 struct RegistryInner {
-    /// Exec sessions waiting for a pid's exit code.
+    workload: Option<i32>,
     waiters: HashMap<i32, Sender<i32>>,
-    /// Exit codes reaped before anyone registered for them, oldest first,
-    /// bounded to [`MAX_UNCLAIMED`].
-    unclaimed: VecDeque<(i32, i32)>,
-    /// Bumped whenever a child is spawned or registered; the reaper compares
-    /// generations to avoid missing a spawn that raced its `ECHILD`.
     spawn_generation: u64,
 }
 
 impl ChildRegistry {
     pub fn new() -> Self {
-        ChildRegistry {
-            inner: Mutex::new(RegistryInner {
-                waiters: HashMap::new(),
-                unclaimed: VecDeque::new(),
-                spawn_generation: 0,
-            }),
-            activity: Condvar::new(),
-        }
+        Self::default()
     }
 
-    /// Register interest in `pid`'s exit code; call immediately after
-    /// spawning it. If the reaper already collected the exit (the
-    /// reap-before-register race) the code is delivered instantly. Also
-    /// wakes a reaper parked on `ECHILD`.
-    pub fn register(&self, pid: i32) -> Receiver<i32> {
-        let (tx, rx) = channel();
+    pub fn spawn_workload(&self, command: &mut Command) -> std::io::Result<Child> {
         let mut inner = self.inner.lock().expect("child registry poisoned");
-        if let Some(pos) = inner.unclaimed.iter().position(|&(p, _)| p == pid) {
-            if let Some((_, code)) = inner.unclaimed.remove(pos) {
-                let _ = tx.send(code);
-            }
-        } else {
-            inner.waiters.insert(pid, tx);
-        }
+        let child = command.spawn()?;
+        inner.workload = Some(child.id() as i32);
         inner.spawn_generation += 1;
-        self.activity.notify_all();
-        rx
+        self.activity.notify_one();
+        Ok(child)
     }
 
-    /// Wake the reaper after spawning a child that is not `register`ed for
-    /// exit-code delivery (the workload — its exit goes to [`SharedStatus`]).
-    pub fn notify_spawned(&self) {
+    pub fn spawn(&self, command: &mut Command) -> std::io::Result<(Child, Receiver<i32>)> {
         let mut inner = self.inner.lock().expect("child registry poisoned");
+        let child = command.spawn()?;
+        let exit = inner.register(child.id() as i32);
         inner.spawn_generation += 1;
-        self.activity.notify_all();
-    }
-
-    /// Take `pid`'s exit code out of the unclaimed map, if the reaper already
-    /// collected it. Used by the workload launch path: the reaper only learns
-    /// the workload's pid after the spawn returns, so an exit reaped in that
-    /// window lands in the unclaimed map as an unknown pid and is claimed
-    /// back here.
-    pub fn claim_unclaimed(&self, pid: i32) -> Option<i32> {
-        let mut inner = self.inner.lock().expect("child registry poisoned");
-        inner
-            .unclaimed
-            .iter()
-            .position(|&(p, _)| p == pid)
-            .and_then(|pos| inner.unclaimed.remove(pos))
-            .map(|(_, code)| code)
-    }
-
-    /// Drop every remembered unclaimed exit. Called right before the
-    /// workload spawns: anything reaped earlier belongs to reparented
-    /// orphans nobody will ever wait on, and leaving those entries around
-    /// would let a recycled pid mis-claim a stale exit as the workload's
-    /// (exec sessions cannot race this — they only start after boot
-    /// completes, which is after the workload launch).
-    pub fn clear_unclaimed(&self) {
-        let mut inner = self.inner.lock().expect("child registry poisoned");
-        inner.unclaimed.clear();
+        self.activity.notify_one();
+        Ok((child, exit))
     }
 
     fn spawn_generation(&self) -> u64 {
@@ -132,140 +57,147 @@ impl ChildRegistry {
             .spawn_generation
     }
 
-    /// Deliver a reaped exit code to its waiter, or park it as unclaimed.
-    fn record_exit(&self, pid: i32, code: i32) {
+    fn no_children(&self, seen: u64, status: &SharedStatus) {
         let mut inner = self.inner.lock().expect("child registry poisoned");
-        if let Some(tx) = inner.waiters.remove(&pid) {
-            // A vanished session (receiver dropped) is fine; ignore the error.
-            let _ = tx.send(code);
-        } else {
-            if inner.unclaimed.len() >= MAX_UNCLAIMED {
-                inner.unclaimed.pop_front();
-            }
-            inner.unclaimed.push_back((pid, code));
+        // ECHILD can predate a warm launch. Only record a lost exit if
+        // nobody spawned between sampling the generation and taking the lock.
+        if inner.spawn_generation != seen {
+            return;
         }
-    }
-
-    /// Block until the spawn generation moves past `seen`, i.e. until there
-    /// is a new child to wait on.
-    fn wait_for_spawn(&self, seen: u64) {
-        let mut inner = self.inner.lock().expect("child registry poisoned");
+        if let Some(pid) = inner.workload {
+            inner.record_exit(pid, -1, status);
+        }
         while inner.spawn_generation == seen {
             inner = self.activity.wait(inner).expect("child registry poisoned");
         }
     }
-}
 
-impl Default for ChildRegistry {
-    fn default() -> Self {
-        Self::new()
+    fn collect(&self, pid: i32, status: &SharedStatus) -> Result<(), Errno> {
+        let mut inner = self.inner.lock().expect("child registry poisoned");
+        let mut raw = 0;
+        // SAFETY: raw is writable. A failed Command::spawn may already have
+        // waited for this child. Never block with the registry locked.
+        let result = unsafe { libc::waitpid(pid, &mut raw, libc::WNOHANG) };
+        match Errno::result(result) {
+            Ok(0) | Err(Errno::ECHILD) => Ok(()),
+            Ok(pid) => {
+                let exit = ExitStatus::from_raw(raw);
+                if let Some(code) = exit.code().or_else(|| exit.signal().map(|sig| 128 + sig)) {
+                    inner.record_exit(pid, code, status);
+                }
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
     }
-}
 
-/// PID 1's forever duty: reap every child and route exit codes. Never
-/// returns — after the workload has exited it keeps reaping exec children
-/// and orphans until the host tears the microVM down.
-///
-/// The workload pid is read from a shared slot rather than taken as a
-/// parameter: a `warm_hold` guest (issue #426) enters this loop with no
-/// workload at all, and the `launch` control request fills the slot later
-/// from a vsock thread. Whether the workload exit has been recorded is
-/// likewise derived from [`SharedStatus`] (`state == Exited`) so the launch
-/// path's [`ChildRegistry::claim_unclaimed`] recording composes with the
-/// fallbacks here.
-pub fn reap_forever(
-    workload: &SharedWorkloadPid,
-    status: &SharedStatus,
-    registry: &ChildRegistry,
-) -> ! {
-    loop {
-        // Sample before waitpid: a spawn racing an ECHILD result bumps the
-        // generation past this value, so wait_for_spawn returns immediately
-        // instead of parking with a live child outstanding.
-        let generation = registry.spawn_generation();
-        match waitpid(Pid::from_raw(-1), None) {
-            Ok(WaitStatus::Exited(pid, code)) => {
-                deliver_exit(pid, code, workload, status, registry);
-            }
-            Ok(WaitStatus::Signaled(pid, sig, _)) => {
-                // Shell convention: a process killed by signal N exits 128+N.
-                deliver_exit(pid, 128 + sig as i32, workload, status, registry);
-            }
-            Ok(_) => {} // stopped/continued/etc — keep waiting
-            Err(Errno::ECHILD) => {
-                // No children left. If a workload was spawned but its exit
-                // was never observed, record it — preferring an exit the
-                // reaper collected as an unknown pid in the window before
-                // the launch path published the workload pid, and falling
-                // back to -1 so the host is never left hanging. A held
-                // guest (no workload yet) simply parks until something
-                // spawns.
-                record_fallback_workload_exit(workload, status, registry);
-                registry.wait_for_spawn(generation);
-            }
-            Err(Errno::EINTR) => {}
-            Err(e) => {
-                eprintln!("[sandbox-init] waitpid failed: {e}");
-                record_fallback_workload_exit(workload, status, registry);
-                // Park rather than spinning on a persistent error.
-                registry.wait_for_spawn(generation);
+    pub fn reap_forever(&self, status: &SharedStatus) -> ! {
+        loop {
+            let generation = self.spawn_generation();
+            let result = match wait_for_exit() {
+                Ok(pid) => self.collect(pid, status),
+                Err(Errno::ECHILD) => {
+                    self.no_children(generation, status);
+                    continue;
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
+                if error != Errno::EINTR {
+                    eprintln!("[sandbox-init] wait for child failed: {error}");
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
             }
         }
     }
 }
 
-fn workload_pid(workload: &SharedWorkloadPid) -> Option<Pid> {
-    *workload.lock().expect("workload pid poisoned")
-}
-
-fn workload_exit_recorded(status: &SharedStatus) -> bool {
-    status.lock().expect("status poisoned").state == WorkloadState::Exited
-}
-
-fn deliver_exit(
-    pid: Pid,
-    code: i32,
-    workload: &SharedWorkloadPid,
-    status: &SharedStatus,
-    registry: &ChildRegistry,
-) {
-    if workload_pid(workload) == Some(pid) && record_workload_exit_once(status, code) {
-        return;
+/// Sleep outside the registry lock. WNOWAIT leaves the exit in the kernel
+/// until collect() can reap it under the lock, keeping the pid unavailable
+/// for reuse in the meantime.
+fn wait_for_exit() -> Result<i32, Errno> {
+    // SAFETY: waitid initializes info on success. Without WNOHANG a successful
+    // return identifies a child, and si_pid is valid for SIGCHLD.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        Errno::result(libc::waitid(
+            libc::P_ALL,
+            0,
+            &mut info,
+            libc::WEXITED | libc::WNOWAIT,
+        ))?;
+        Ok(info.si_pid())
     }
-    // Not the workload — or the workload's exit was already recorded, in
-    // which case this pid is a recycled one now belonging to some other
-    // child (an exec session) and its code must still reach its waiter.
-    registry.record_exit(pid.as_raw(), code);
 }
 
-/// The reaper ran out of children while a workload was supposedly alive:
-/// its exit was either reaped as an unknown pid before the launch path
-/// published the workload pid (claim it back), or genuinely lost (-1).
-fn record_fallback_workload_exit(
-    workload: &SharedWorkloadPid,
-    status: &SharedStatus,
-    registry: &ChildRegistry,
-) {
-    let Some(pid) = workload_pid(workload) else {
-        return;
-    };
-    if workload_exit_recorded(status) {
-        return;
+impl RegistryInner {
+    fn register(&mut self, pid: i32) -> Receiver<i32> {
+        let (tx, rx) = channel();
+        self.waiters.insert(pid, tx);
+        rx
     }
-    let code = registry.claim_unclaimed(pid.as_raw()).unwrap_or(-1);
-    record_workload_exit_once(status, code);
+
+    fn record_exit(&mut self, pid: i32, code: i32, status: &SharedStatus) {
+        if self.workload == Some(pid) {
+            self.workload = None;
+            let mut s = status.lock().expect("status poisoned");
+            s.state = WorkloadState::Exited;
+            s.exit_code = Some(code);
+            eprintln!("[sandbox-init] workload exited with code {code}");
+        } else if let Some(tx) = self.waiters.remove(&pid) {
+            let _ = tx.send(code);
+        }
+        // Unknown pids are orphans. No pending spawn can claim them.
+    }
 }
 
-/// Record the workload's exit unless one was already recorded (the status
-/// being `Exited` is the single source of truth, shared with the launch
-/// path's claim_unclaimed recording). Returns whether this call recorded it.
-pub(crate) fn record_workload_exit_once(status: &SharedStatus, code: i32) -> bool {
-    let mut s = status.lock().expect("status poisoned");
-    if s.state == WorkloadState::Exited {
-        return false;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::linux::vsock::Status;
+    use std::sync::Arc;
+
+    fn running() -> SharedStatus {
+        Arc::new(Mutex::new(Status {
+            sandbox_id: "test".into(),
+            nonce: "nonce".into(),
+            state: WorkloadState::Running,
+            exit_code: None,
+        }))
     }
-    s.state = WorkloadState::Exited;
-    s.exit_code = Some(code);
-    eprintln!("[sandbox-init] workload exited with code {code}");
-    true
+
+    #[test]
+    fn no_children_before_launch_does_not_end_a_new_workload() {
+        let registry = ChildRegistry::new();
+        let status = running();
+        let generation = registry.spawn_generation();
+        // ECHILD returned for a held guest. Launch publishes the pid before
+        // the reaper gets to process that result.
+        let mut child = registry
+            .spawn_workload(Command::new("/bin/sh").args(["-c", "exit 7"]))
+            .unwrap();
+        registry.no_children(generation, &status);
+        assert_eq!(status.lock().unwrap().state, WorkloadState::Running);
+        // Restrict the wait to this test's child when other tests run in parallel.
+        use nix::sys::wait::{waitid, Id, WaitPidFlag};
+        let pid = child.id() as i32;
+        waitid(
+            Id::Pid(nix::unistd::Pid::from_raw(pid)),
+            WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT,
+        )
+        .unwrap();
+        registry.collect(pid, &status).unwrap();
+        assert_eq!(child.wait().unwrap_err().raw_os_error(), Some(libc::ECHILD));
+        assert_eq!(status.lock().unwrap().exit_code, Some(7));
+    }
+
+    #[test]
+    fn orphan_exit_does_not_complete_a_later_exec_with_a_recycled_pid() {
+        let mut inner = RegistryInner::default();
+        let status = running();
+        inner.record_exit(42, 8, &status);
+        let exit = inner.register(42);
+        inner.record_exit(42, 9, &status);
+        assert_eq!(exit.try_recv().unwrap(), 9);
+    }
 }

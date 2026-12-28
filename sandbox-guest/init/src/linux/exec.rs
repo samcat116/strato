@@ -179,26 +179,18 @@ fn session(
     configure_child_pre_exec(&mut cmd, tty, Credentials::of(&workload), move || {
         strato_sandbox_init::idle::join_child(idle_enabled)
     });
-    let mut child = cmd.spawn().map_err(|e| format!("spawn {program}: {e}"))?;
+    let (mut child, exit_rx) = state
+        .children
+        .spawn(&mut cmd)
+        .map_err(|e| format!("spawn {program}: {e}"))?;
     // Drop the Command now: it still holds the PTY slave Stdio handles, and
     // the master would never report EIO (child gone) while they linger here.
     drop(cmd);
 
     admission.spawned = true;
     let pid = child.id() as i32;
-    // Register with the central reaper before anything else; the registry's
-    // unclaimed map covers an exit racing this registration.
-    let exit_rx = state.children.register(pid);
 
-    if !send_response(
-        writer,
-        &Response::ExecStarted {
-            nonce: nonce.to_string(),
-        },
-    ) {
-        // Host vanished between request and spawn; don't leave the child
-        // running unattended.
-        kill_group(pid);
+    if !announce_start(writer, nonce, pid, &exit_rx, &mut admission) {
         return Ok(());
     }
 
@@ -325,6 +317,30 @@ fn session(
         kill_group(pid);
     }
     Ok(())
+}
+
+fn announce_start(
+    writer: &Mutex<File>,
+    nonce: &str,
+    pid: i32,
+    exit: &Receiver<i32>,
+    admission: &mut IdleAdmission,
+) -> bool {
+    if send_response(
+        writer,
+        &Response::ExecStarted {
+            nonce: nonce.to_string(),
+        },
+    ) {
+        return true;
+    }
+    // No exit waiter will be started for this session. Its admission must
+    // remain active until PID 1 confirms the child's exit.
+    kill_group(pid);
+    if exit.recv().is_ok() {
+        admission.finish();
+    }
+    false
 }
 
 /// Spawn the dedicated stdin writer thread and hand back its sender. Dropping
@@ -513,9 +529,42 @@ impl Drop for IdleAdmission {
 }
 
 #[cfg(test)]
-mod credential_order_tests {
+mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn disconnect_before_exec_started_releases_admission_after_reaping() {
+        use strato_sandbox_init::idle::Monitor;
+        let session = "00000000-0000-0000-0000-000000000001".to_string();
+        let mut monitor = Monitor::new("test".into(), None);
+        let id = monitor.begin_exec(Some(session.clone())).unwrap();
+        let monitor = Arc::new(Mutex::new(monitor));
+        let mut admission = IdleAdmission {
+            monitor: monitor.clone(),
+            id: Some(id),
+            spawned: true,
+        };
+        let (host, guest) = std::os::unix::net::UnixStream::pair().unwrap();
+        drop(host);
+        let writer = Mutex::new(File::from(OwnedFd::from(guest)));
+        let mut child = Command::new("/bin/sleep")
+            .arg("2")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reaper = std::thread::spawn(move || {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+            tx.send(137).unwrap();
+        });
+        assert!(!announce_start(&writer, "n", pid, &rx, &mut admission));
+        reaper.join().unwrap();
+        drop(admission);
+        assert!(monitor.lock().unwrap().begin_exec(Some(session)).is_ok());
+    }
 
     #[test]
     #[ignore = "requires isolated root with SETUID/SETGID capabilities"]

@@ -125,6 +125,17 @@ impl LogBuffer {
         self.inner.lock().expect("log buffer poisoned").closed
     }
 
+    /// A writer can append and close after a follower's wait timed out.
+    /// Decide EOF and check for that last record under the same lock.
+    pub fn is_drained_since(&self, since: u64) -> bool {
+        let inner = self.inner.lock().expect("log buffer poisoned");
+        inner.closed
+            && inner
+                .records
+                .back()
+                .map_or(true, |record| record.seq < since)
+    }
+
     /// Drop retained history without resetting the sequence or writer state.
     /// Fork re-identification uses this boundary so the destination's log
     /// stream cannot replay output captured under the source sandbox identity.
@@ -341,6 +352,18 @@ mod tests {
         buf.writer_done();
         let got = waiter.join().expect("waiter thread");
         assert!(got.is_empty(), "woken by closure, not by a record");
+    }
+
+    #[test]
+    fn final_record_between_follow_timeout_and_eof_check_is_delivered() {
+        let buf = LogBuffer::new();
+        buf.register_writer();
+        assert!(buf.wait_since(1, Duration::ZERO).is_empty());
+        buf.append("stderr", b"last message");
+        buf.writer_done();
+        assert!(!buf.is_drained_since(1));
+        assert_eq!(buf.wait_since(1, Duration::ZERO)[0].data, b"last message");
+        assert!(buf.is_drained_since(2));
     }
 
     #[test]

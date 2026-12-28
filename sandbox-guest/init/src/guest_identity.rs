@@ -189,7 +189,8 @@ mod daemon {
                 })
             };
             assert!(passed(Some(&me), Some("1")));
-            assert!(!passed(Some("1"), Some("1")));
+            let other = (std::process::id() + 1).to_string();
+            assert!(!passed(Some(&other), Some("1")));
             assert!(!passed(Some(&me), Some("2")));
             assert!(!passed(Some(&me), None));
             assert!(!passed(None, None));
