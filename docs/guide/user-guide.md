@@ -69,6 +69,8 @@ directory or environment variables as needed. A running VM needs the guest
 agent enabled and permission to run recorded commands. VM arguments and
 output are recorded, so keep secrets out of them.
 
+![VM Run command dialog with the program and its argument entered separately](./images/run-command.png)
+
 A suspended sandbox wakes first. You can set a timeout and a combined output
 limit for standard output and standard error. Closing the dialog does not
 cancel a command. If a request loses its connection, check the workload before
