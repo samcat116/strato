@@ -31,6 +31,9 @@ actor FirecrackerService: HypervisorService {
     /// the VM is stopped, so the next start builds it again. A process that such
     /// a VM still has is an unfinished replacement that never booted a guest.
     private var awaitingReplacement: Set<String> = []
+    /// Exit evidence applies only to the current manager. Start and delete
+    /// still recheck the host before touching disks or launching a replacement.
+    private var confirmedStopped: Set<String> = []
     private var vmSpecs: [String: VMSpec] = [:]
     /// Host-only krbd mappings. The manifest and `vmSpecs` retain canonical
     /// `.rbd` coordinates; `/dev/rbdN` is never reported as volume identity.
@@ -125,6 +128,7 @@ actor FirecrackerService: HypervisorService {
     }
 
     private func forgetSession(vmId: String) {
+        confirmedStopped.remove(vmId)
         vmManagers.removeValue(forKey: vmId)
         vmSpecs.removeValue(forKey: vmId)
         mmdsPayloads.removeValue(forKey: vmId)
@@ -454,13 +458,15 @@ actor FirecrackerService: HypervisorService {
             throw HypervisorServiceError.vmNotFound(vmId)
         }
 
+        if confirmedStopped.contains(vmId) { return .shutdown }
         do {
             return Self.vmStatus(from: try await manager.getInstanceInfo().state)
         } catch {
             // The VMM exits with its guest, whether Strato or the guest itself
             // asked for the power-off. That is a stopped VM, not an unreadable
             // one; anything less than a proven exit stays an error.
-            guard try await hasNoProcess(vmId: vmId) else { throw error }
+            guard try await hasNoProcess(vmId: vmId), vmManagers[vmId] === manager else { throw error }
+            confirmedStopped.insert(vmId)
             return .shutdown
         }
     }
@@ -536,6 +542,14 @@ actor FirecrackerService: HypervisorService {
             throw await adoptionFailure(vmId: vmId, error: error)
         }
 
+        // An orphan can answer GET before any of the boot source, drives,
+        // NICs or MMDS policy were installed. Only this agent knows that its
+        // own create completed. Rebuild an inherited, never-booted VMM.
+        if info.state == .notStarted {
+            try await sharedClient().destroyVM(vmId: vmId)
+            throw HypervisorServiceError.adoptionTargetGone(
+                "Discarded the unstarted Firecracker process for VM \(vmId)")
+        }
         vmManagers[vmId] = manager
         vmSpecs[vmId] = spec
         // Adopted manifests written before the exact policy field configured
