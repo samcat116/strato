@@ -299,8 +299,8 @@ enum EntitySliceLoader {
     ///
     /// Pairs an earlier check already loaded answer from `cache` (#735). The
     /// per-request decision memo (#686) only dedups *identical* questions, but
-    /// a request's distinct questions — a VM create asks `org:read`,
-    /// `image:read`, and `vm:create` — still walk overlapping chains, and
+    /// a request's distinct questions — a VM create asks
+    /// `image:read` and `vm:create` — still walk overlapping chains, and
     /// before this cache each of them re-read the shared nodes' bindings. Only
     /// the pairs no check has seen yet reach the query; a later check whose
     /// chain is fully covered reads nothing at all.

@@ -45,6 +45,27 @@ fi
 
 echo 'docker-compose.yml: legacy and explicit SPIRE public addresses render correctly'
 
+org_env="$(mktemp)"
+trap 'rm -f "$org_env"' EXIT
+check_default_organization() {
+  local expected="$1"
+  shift
+  env -u DEFAULT_ORGANIZATION_ID "${common_env[@]}" "$@" \
+    docker compose --env-file "$org_env" -f "$compose_file" config --format json 2>/dev/null \
+    | jq -e --arg expected "$expected" '
+        .services["control-plane"].environment.DEFAULT_ORGANIZATION_ID
+        == (if $expected == "" then null else $expected end)' >/dev/null \
+    || { echo "not ok: unexpected DEFAULT_ORGANIZATION_ID for $expected" >&2; exit 1; }
+}
+
+check_default_organization ""
+file_id=1f2dacf3-9353-4bee-aca3-d21412636eb4
+printf 'DEFAULT_ORGANIZATION_ID=%s\n' "$file_id" >"$org_env"
+check_default_organization "$file_id"
+shell_id=2c968699-aaac-4a65-b9c2-872540ef655b
+check_default_organization "$shell_id" "DEFAULT_ORGANIZATION_ID=$shell_id"
+echo 'docker-compose.yml: default organization is optional and honors .env and shell overrides'
+
 config="$(env "${common_env[@]}" docker compose -f "$compose_file" config --format json 2>/dev/null)"
 
 # A container that owns the namespace others join must never restart by itself:

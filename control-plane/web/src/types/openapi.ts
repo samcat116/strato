@@ -2719,7 +2719,7 @@ export interface paths {
         put?: never;
         /**
          * Begin passkey registration
-         * @description Public, but authorization is enforced in-handler: the challenge is only issued to the browser session that just created the account via `POST /api/users/register`, or to a session already authenticated as that user. Unknown usernames, admin-invited accounts, and accounts that already have a passkey all fail with `403`.
+         * @description Requires the browser session that created the account for first enrollment or a browser session signed in as the account owner. API keys and CLI tokens cannot enroll passkeys. Enrollment is limited to 20 passkeys per account.
          */
         post: operations["beginPasskeyRegistration"];
         delete?: never;
@@ -2739,7 +2739,7 @@ export interface paths {
         put?: never;
         /**
          * Finish passkey registration
-         * @description Verifies the authenticator response, enrolls the credential, and logs the account in (sets the session cookie).
+         * @description Rechecks browser authorization, verifies the authenticator response, enrolls the credential, and signs the account in. Only first enrollment after self-registration can join a configured default organization.
          */
         post: operations["finishPasskeyRegistration"];
         delete?: never;
@@ -4195,7 +4195,7 @@ export interface paths {
         };
         /**
          * List active grants on resources in a project
-         * @description Includes automatic creator grants. Excludes project membership and inherited grants. Requires `iam:readPolicy` on the project and returns only grants on resources where the caller also has `iam:readPolicy`. Results are ordered by binding ID and paged after authorization.
+         * @description Includes the grants older releases gave a resource's creator. Excludes project membership and inherited grants. Requires `iam:readPolicy` on the project and returns only grants on resources where the caller also has `iam:readPolicy`. Results are ordered by binding ID and paged after authorization.
          */
         get: operations["listProjectResourceBindings"];
         put?: never;
@@ -5288,7 +5288,7 @@ export interface paths {
         put?: never;
         /**
          * Create a service account
-         * @description Requires `serviceaccount:create` on the project. The creator receives an explicit, revocable `admin` binding on the account.
+         * @description Requires `serviceaccount:create` on the project. Creating an account gives no role on it: the caller's role on the project decides.
          */
         post: operations["createServiceAccount"];
         delete?: never;

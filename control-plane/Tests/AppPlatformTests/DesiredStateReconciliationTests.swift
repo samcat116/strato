@@ -1174,7 +1174,7 @@ final class DesiredStateReconciliationTests {
                 .delete, resourceKind: .virtualMachine, resourceID: vm.id!,
                 actor: .user(user.id!), on: app.db)
 
-            // The creator binding VM creation writes, plus a checkpoint whose
+            // A binding on the VM, plus one on a checkpoint whose
             // row cascades away with the VM. Bindings have no FK to either, so
             // the confirmed deletion has to drop both (STR-112) — and the
             // checkpoint's only if the revoke reads it before the delete.

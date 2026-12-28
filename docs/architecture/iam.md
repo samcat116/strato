@@ -186,8 +186,9 @@ Limits:
   report. It is checked between solver invocations, so the worst case is the
   budget plus one analyzer timeout. Exceeding it is reported as
   `analysisUnavailable`.
-- **Two call sites skip the analysis**: creator bindings on resource create
-  (the create was already authorized, guardrails included), and provisioning
+- **Two call sites skip the analysis**: the admin grant for whoever creates a
+  project or an organization (the create was already authorized, guardrails
+  included), and provisioning
   (OIDC claim sync, SCIM, invite redemption, bootstrap), which has no response
   body to carry an explanation.
 
@@ -217,8 +218,8 @@ Limits:
 - **Write surfaces.** Org grants go through the org members API, project
   grants through the project members and groups APIs, and folder grants
   through `/api/organizations/{orgID}/ous/{ouID}/members` and `…/groups`.
-  Resource-level bindings are written only by the creator-binding path; there
-  is no endpoint to author or revoke one individually.
+  Nothing writes a binding on a single resource today: there is no endpoint to
+  author or revoke one, though the evaluator honors one.
 - **`expires_at` is enforced at read time** by
   `QueryBuilder<RoleBinding>.active()`, on every path that decides from
   bindings. Write and sweep paths do not filter: `grant` must find an expired
@@ -430,9 +431,17 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
   organization or the target folder, so a guardrail or a credential
   restriction can stop a member. Membership does not carry `group:read`:
   listing groups and their members needs `viewer` or above.
-- **Creating a resource writes an ordinary binding for the creator** in the
-  same transaction — visible, listable, revocable. There is no implicit
-  `owner` relation on the resource.
+- **Creating a resource inside a project grants nothing.** The creator reaches
+  what they made through their role on the project, like everyone else, and
+  loses it with that role. `created_by` columns are attribution, never an
+  authorization input.
+- **Creating a project or an organization makes the creator its admin**, with an
+  ordinary binding written in the same transaction: visible, listable,
+  revocable. Without it nobody could manage the new container.
+- **Older releases did grant the creator `admin` on each resource** (before
+  STR-582). Those bindings stay until an operator removes them with
+  [`creator-grants`](../deployment/iam.md#access-left-over-from-creating-a-resource),
+  which first lists who would lose access.
 - **Reaching a container is not reaching its contents.** An organization-level
   gate admits the caller to the container; each row inside it is still its own
   decision.
@@ -442,7 +451,8 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
 Both the transfer endpoint and project edits return `409` for a move to
 another organization while any of the following remain:
 
-- Active role bindings on the project or its resources, including creator grants.
+- Active role bindings on the project or its resources, including `admin` grants
+  that older releases gave the creators of resources.
 - Policies, custom roles or guardrails attached directly to the project.
 - Source organization policies, custom roles or authored guardrails that
   reference the project or its resources, including guardrails on folders.
@@ -485,9 +495,8 @@ controls are these (`CrossOrgBindingGate`):
   everything held inside that org's subtree and leaves the user's bindings in
   other orgs alone. Deleting a user or group sweeps its bindings across all
   orgs.
-- **Creator bindings skip the gate.** A resource created by an external
-  principal gets its creator binding without a second `iam:grantExternal`
-  check; the grant that let them in was the gated one.
+- **The creator's grant on a new project or organization skips the gate.** The
+  grant that let an external principal create it was the gated one.
 
 ## Identity
 
@@ -569,23 +578,20 @@ authorize by row scoping, so they name no action for a restriction to
 intersect with. `CredentialRestrictionMiddleware` refuses a *restricted*
 credential any **mutation** there — which is what stops a `vm:read` key from
 minting an unrestricted successor at `POST /api/api-keys`. The same rule covers
-handlers that call `markRowScopedAuthorization`. These refusals write a
+handlers that call `markRowScopedAuthorization`. A node-scoped credential that
+polls its owner's operation outside its node is refused the same way, and so is
+a credential that doesn't cover `vm:runCommand` when it polls a command's result
+(`authorizeOwnOperation`). These refusals write a
 `credential_restricted` decision row naming the route and the credential; they
 are the only credential denials without a Cedar verdict behind them.
 
-**Membership probes do not carry the restriction.** Two checks ask "are you
-anyone in this organization" rather than the act being gated:
-
-- `AuthorizationMiddleware` answers a collection route (`GET /api/vms`,
-  `POST /api/sandboxes`) with `org:read` on the caller's acting organization.
-  The handler then does the real work: `canFilter("vm:read")` per row for a
-  list, `<type>:create` on the resolved project for a create.
-- The `?organization_id=` narrowing filter does the same in front of lists
-  that decide every row themselves.
+**Membership probes do not carry the restriction.** The `?organization_id=`
+narrowing filter asks "are you anyone in this organization" rather than the act
+being gated, in front of lists that decide every row themselves.
 
 A restriction is stated in the vocabulary of the act (`vm:read`, in project
 P), and neither half can be true of `org:read` on an organization. So the
-restriction is suspended for these two checks
+restriction is suspended for this check
 (`IAMRequestAuthState.membershipProbe()`) and applied in full downstream. The
 bindings half is decided as usual: a non-member is still refused, and a member
 holding a narrowed token gets a filtered, possibly empty page.
@@ -946,14 +952,15 @@ Every registered route falls into exactly one class:
 |---|---|---|
 | public | Login, health, the agent mTLS surfaces, the SCIM data plane | Explicit allowlist |
 | loginOnly | API keys, users, operations, OAuth sessions, the can-i/who-can endpoints | Row scoping in the handler |
-| resource-mapped | `/api/vms`, `/api/sandboxes` | The middleware evaluates the method/path-derived check |
+| resource-mapped | `/api/vms`, `/api/sandboxes` | The middleware evaluates the method/path-derived check on the named resource; the handler decides lists and creates |
 | handlerChecked | Everything else | The handler decides through the evaluator |
 
 - A path matching no class is denied. `assertAllRoutesClassified` fails *boot*
   if a route is registered without one, in every environment.
 - **Unmatched paths return 403, not 404**, because the middleware denies
   before the router can 404.
-- **Handler-checked routes are asserted.** After the handler runs, a
+- **Handler-checked routes are asserted**, and so are the resource-mapped ones,
+  whose lists and creates only the handler decides. After the handler runs, a
   successful request must have evaluated a decision (`req.can`, the evaluator,
   or an explicit `req.markRowScopedAuthorization()` /
   `req.markUndecidedRead()`). A miss is a `500` under `.testing` and an error
@@ -974,11 +981,16 @@ Every registered route falls into exactly one class:
   A denial is a `403` with the reason
   `Insufficient permissions for this operation`.
 
-**What remains outside the evaluator**, in two shapes:
+**What remains outside the evaluator:**
 
-- **Rows scoped to their initiator**: `GET /api/operations/:id` after the
-  underlying resource is deleted, and `/api/api-keys`. Declared with
-  `req.markRowScopedAuthorization()`.
+- **Rows scoped to their initiator**: `GET /api/operations/:id` for a VM
+  command, or after the underlying resource is deleted. Declared with
+  `req.authorizeOwnOperation(requiring:on:projectID:)`, which compares the
+  project the operation recorded with the credential's node scope. A key limited
+  to one project follows what its owner started there and nothing outside it. A
+  command's result holds the guest's output, so a key limited to certain actions
+  needs `vm:runCommand` among them.
+- **API keys** (`/api/api-keys`), which answer only for the caller's own keys.
 - **The list-scoping bound in `ProjectVisibility`.** The project-scoped lists
   (`/api/volumes`, `/api/networks`, `/api/security-groups`,
   `/api/floating-ips`, `/api/dns-zones`, and project-scoped `/api/quotas`
@@ -1013,10 +1025,12 @@ Every registered route falls into exactly one class:
   All seven project-scoped creates — VM, sandbox, volume, network, security
   group, floating IP, DNS zone — resolve the project through
   `Request.authorizedProjectForCreate`. A missing project's chain never
-  reaches an organization, so every one answers `403`. VM and sandbox creates
-  additionally require the project to be in the caller's current organization;
-  that check runs after the permission check, so the decision log can show an
-  allow followed by a `403`. Pinned by `ProjectResolutionTests`.
+  reaches an organization, so every one answers `403`. Pinned by
+  `ProjectResolutionTests`.
+- **The organization a user has selected decides nothing.** It is a setting of
+  the web interface. Someone from another organization who holds a role on a
+  project creates and lists VMs and sandboxes there like a member does, and
+  someone with no role anywhere lists none.
 - **No create infers a project.** Omitting it is
   `400 "projectId is required — name the project to <verb> <kind> in."`. An
   organization is provisioned with a first project named "Default Project";

@@ -41,8 +41,8 @@ Run `swift format lint --strict --recursive <changed dirs>`; frontend lint uses 
 Use UpperCamelCase types and lowerCamelCase members. API changes update OpenAPI and
 `bun run generate:api-types` output together.
 
-Use imperative commit subjects; history also uses `fix:`/`docs:` and `STR-123`.
-PRs explain behavior, linked issues, and validation;
+Use imperative commit subjects; history also uses `fix:`/`docs:`.
+PRs explain behavior, linked issues (`Fixes #123`), and validation;
 include screenshots for UI changes. Consult [code review](docs/development/code-review.md).
 
 ## Task references
@@ -54,6 +54,7 @@ include screenshots for UI changes. Consult [code review](docs/development/code-
 - Claude cloud session: [tools and prebuilt build cache](docs/agents/cloud-sessions.md);
   read before the first Swift build.
 - Kubernetes: [deployment](docs/deployment/kubernetes.md).
+- Issues, priorities, and old `STR-` numbers: [issue tracker](docs/agents/issue-tracker.md).
 - Triage: [labels](docs/agents/triage-labels.md).
 
 ## Cross-cutting invariants

@@ -120,13 +120,12 @@ enum SandboxCreationWorkflow {
         let (project, environment) = try await req.resolveProjectForCreate(
             requestedProjectId: createRequest.projectId,
             requestedEnvironment: createRequest.environment,
-            user: user,
             action: "sandbox:create",
             resourceKind: "sandboxes"
         )
         let projectId = try project.requireID()
-        // The creator's role on the new sandbox would allow a `start` call, but
-        // a credential or guardrail that refuses starts must refuse this too.
+        // Creating a sandbox running takes the permission to start one: a role,
+        // credential or guardrail that refuses starts must refuse this too.
         if forkSource == nil, createRequest.start == true {
             guard try await req.can("sandbox:start", on: IAMNode(type: .project, id: projectId)) else {
                 throw Abort(
@@ -544,18 +543,6 @@ enum SandboxCreationWorkflow {
                 resourceName: sandbox.name,
                 generation: sandbox.generation),
             on: db)
-
-        // IAM dual-write (issue #477): the creator's binding on the
-        // sandbox, in the create transaction (see the VM path).
-        try await RoleBindingService.grant(
-            principalType: .user,
-            principalID: userID,
-            role: .admin,
-            nodeType: .sandbox,
-            nodeID: sandboxID,
-            createdBy: userID,
-            on: db
-        )
 
         // The sandbox's instance identity (STR-166): one registry
         // row naming `spiffe://<trust-domain>/sandbox/<id>`, in

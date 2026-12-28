@@ -206,15 +206,21 @@ struct SCIMProvisioningIntegrationTests {
         }
     }
 
-    @Test("SCIM writes require a known, matching provisioning organization", arguments: [false, true])
-    func onlyProvisioningOrganizationCanModifyOwnedUser(knownOwner: Bool) async throws {
+    @Test(
+        "SCIM writes require a matching owner and a non-admin account",
+        arguments: [
+            "unknown", "foreign", "admin",
+        ])
+    func onlyProvisioningOrganizationCanModifyOwnedUser(provenance: String) async throws {
         try await withTestApp { app in
             let builder = TestDataBuilder(db: app.db)
             let owner = try await builder.createOrganization(name: "Owner")
             let second = try await makeSCIMFixture(app)
             let user = User(
                 username: "owned", email: "owned@example.com", displayName: "Owned",
-                source: .scim, scimProvisioned: true, scimOrganizationID: knownOwner ? owner.id : nil)
+                isSystemAdmin: provenance == "admin", source: .scim, scimProvisioned: true,
+                scimOrganizationID: provenance == "admin"
+                    ? second.organization.id : (provenance == "foreign" ? owner.id : nil))
             try await user.save(on: app.db)
             for org in [owner, second.organization] {
                 try await builder.addUserToOrganization(user: user, organization: org)

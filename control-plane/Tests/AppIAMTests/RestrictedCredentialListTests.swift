@@ -11,14 +11,12 @@ import AppTestSupport
 /// STR-203: a credential confined to a project subtree can *enumerate* what it
 /// is allowed to manage, not just operate on ids it was handed out of band.
 ///
-/// `/api/vms` and `/api/sandboxes` are the two route-prefix-guarded collections,
-/// and their middleware check is a *substituted* one — `view_organization` on
-/// the acting organization, standing in for the per-row `vm:read` the handler
-/// goes on to do. A restriction is stated in the vocabulary of that per-row act,
-/// so intersecting it with the substituted question denied it twice over: a
-/// project never appears in an organization's ancestor chain, and `vm:read` does
-/// not cover `org:read`. The same credential could read every one of those VMs
-/// one id at a time.
+/// `/api/vms` and `/api/sandboxes` once stood a check on the caller's
+/// organization in front of the per-row `vm:read`. A restriction is stated in
+/// the vocabulary of that per-row act, so intersecting it with the organization
+/// question denied it, while the same credential could read every one of those
+/// VMs one id at a time. That check is gone (STR-583); the
+/// `?organization_id=` filter still asks one like it.
 ///
 /// These drive the real production routes with real bearer keys, because the
 /// defect was in the route table's own gate and nothing below it.
@@ -87,10 +85,6 @@ final class RestrictedCredentialListTests {
         try await RoleBindingService.grant(
             principalType: .user, principalID: try user.requireID(), role: .editor,
             nodeType: .organization, nodeID: try org.requireID(), createdBy: nil, on: app.db)
-        // `actingOrganizationID()` reads this, and the collection gate 403s
-        // without it — membership alone does not set it.
-        user.currentOrganizationId = try org.requireID()
-        try await user.save(on: app.db)
 
         return Fixture(
             org: org,
@@ -211,8 +205,8 @@ final class RestrictedCredentialListTests {
 
     // MARK: - What must not have moved
 
-    /// The suspension is for the substituted question only. Object routes ask
-    /// the real act on the real resource, so the ceiling still binds there.
+    /// Object routes ask the real act on the real resource, so the ceiling binds
+    /// there.
     @Test("Object routes still enforce the credential's subtree")
     func objectRoutesAreUnchanged() async throws {
         try await withApp { app in
@@ -232,35 +226,34 @@ final class RestrictedCredentialListTests {
         }
     }
 
-    /// The load-bearing one: a probe suspends the *credential's ceiling*, never
-    /// the bindings. A principal who is nobody in the organization is refused at
-    /// the gate exactly as before — with an unrestricted key, so the refusal
-    /// cannot be coming from a restriction.
-    @Test("A non-member is still refused at the collection gate")
-    func nonMemberIsStillForbidden() async throws {
+    /// Listing needs no organization (STR-583), so what keeps other people's rows
+    /// out is the decision on each row. Asserted with an unrestricted key, so the
+    /// empty page cannot be coming from a restriction.
+    @Test("A caller with no role lists nothing", arguments: [false, true])
+    func callerWithoutARoleListsNothing(selectsOrganization: Bool) async throws {
         try await withApp { app in
             let f = try await fixture(app)
             let builder = TestDataBuilder(db: app.db)
             let outsider = try await builder.createUser(
                 username: "outsider", email: "outsider@example.com")
-            // Pointed at the organization but holding nothing in it, so the gate
-            // is reached and answered rather than short-circuited by "no current
-            // organization set".
-            outsider.currentOrganizationId = try f.org.requireID()
+            outsider.currentOrganizationId = selectsOrganization ? try f.org.requireID() : nil
             try await outsider.save(on: app.db)
             let key = try await outsider.generateAPIKey(on: app.db, name: "outsider")
 
-            try await app.test(.GET, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: key)
-            } afterResponse: { res async in
-                #expect(res.status == .forbidden)
+            for path in ["/api/vms", "/api/vms?cursor=", "/api/sandboxes"] {
+                try await app.test(.GET, path) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: key)
+                } afterResponse: { res async throws in
+                    #expect(res.status == .ok, "\(path)")
+                    #expect(!res.body.string.contains("vm-a"), "\(path)")
+                    #expect(!res.body.string.contains("sandbox-a"), "\(path)")
+                }
             }
         }
     }
 
-    /// A create's gate is substituted the same way, and the real check is
-    /// `create_resources` on the resolved project — which the restriction still
-    /// binds. Asserted on the decision row rather than on a status, because a
+    /// A create is decided by `vm:create` on the project it names, which the
+    /// restriction still binds. Asserted on the decision row rather than on a status, because a
     /// full create goes on to reach images, networks and the scheduler.
     @Test("Create still lands the real project-scoped check")
     func createStillLandsTheRealProjectCheck() async throws {
@@ -304,7 +297,7 @@ final class RestrictedCredentialListTests {
 
     // MARK: - The `?organization_id=` narrowing filter
 
-    /// The same substituted question, one layer down: `organizationListFilter`
+    /// The one question asked in place of the act: `organizationListFilter`
     /// narrows a list to one organization and every consumer then filters per
     /// row, so the parameter can only ever subtract. Without this a scoped key
     /// could list VMs but not say which organization it meant — the call shape

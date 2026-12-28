@@ -23,6 +23,33 @@ struct WebAuthnChallengeTests {
         )
     }
 
+    @Test("Missing challenges, unknown credentials and invalid assertions return the same login failure")
+    func rejectedAssertions() async throws {
+        try await withTestApp { app in
+            let user = try await TestDataBuilder(db: app.db).createUser()
+            for attempt in 0..<3 {
+                if attempt > 0 {
+                    try await app.webAuthn.storeChallenge("YQ", operation: "authentication", on: app.db)
+                }
+                if attempt == 2 {
+                    try await UserCredential(
+                        userID: user.requireID(), credentialID: Data("a".utf8), publicKey: Data("key".utf8)
+                    ).save(on: app.db)
+                }
+                try await app.test(.POST, "/auth/login/finish") { req in
+                    req.headers.contentType = .json
+                    req.body = ByteBuffer(
+                        string: """
+                            {"challenge":"YQ","response":{"id":"YQ","rawId":"YQ","type":"public-key",
+                            "response":{"clientDataJSON":"e30","authenticatorData":"YQ","signature":"YQ"}}}
+                            """)
+                } afterResponse: { res in
+                    #expect(res.status == .unauthorized)
+                }
+            }
+        }
+    }
+
     @Test("A stored authentication challenge can be consumed exactly once")
     func challengeIsSingleUse() async throws {
         try await withTestApp { app in

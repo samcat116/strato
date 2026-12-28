@@ -155,6 +155,12 @@ struct RateLimitMiddleware: AsyncMiddleware {
             return result.limitedResponse()
         }
 
+        // The options request succeeds before every assertion. Only the
+        // assertion itself can establish or clear a login failure streak.
+        let loginAttempt =
+            request.method == .POST
+            && request.url.path.split(separator: "/") == ["auth", "login", "finish"]
+
         // Auth failures are usually *thrown* (`Abort(.unauthorized)`, a WebAuthn
         // verification error) rather than returned, and this middleware sits
         // inside `ErrorMiddleware`, so the error propagates up through here before
@@ -163,7 +169,7 @@ struct RateLimitMiddleware: AsyncMiddleware {
         do {
             response = try await next.respond(to: request)
         } catch {
-            if scope == .auth {
+            if loginAttempt {
                 let status = (error as? any AbortError)?.status ?? .internalServerError
                 await recordAuthOutcome(status, identity: identity)
             }
@@ -171,7 +177,7 @@ struct RateLimitMiddleware: AsyncMiddleware {
         }
 
         // 3. Track auth outcome so the exponential backoff can escalate/relax.
-        if scope == .auth {
+        if loginAttempt {
             await recordAuthOutcome(response.status, identity: identity)
         }
 

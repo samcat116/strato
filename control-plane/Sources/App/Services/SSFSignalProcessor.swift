@@ -10,7 +10,7 @@ import Vapor
 /// Signal → action mapping:
 /// - CAEP `session-revoked`, RISC `sessions-revoked` (deprecated),
 ///   RISC `account-credential-change-required` → revoke all sessions
-///   (bump `User.sessionEpoch`).
+///   (advance the browser session epoch and revoke CLI sessions).
 /// - RISC `credential-compromise` → revoke all sessions and deactivate the
 ///   user's API keys.
 /// - RISC `account-disabled`, `account-purged` → disable the account and
@@ -114,9 +114,23 @@ struct SSFSignalProcessor: SSFEventHandler {
 
     // MARK: - Actions
 
+    /// Persist the epoch, any pending disable, and CLI revocations together.
+    /// Both access and refresh token checks consult revokedAt.
+    private func invalidateSessions(of user: User) async throws {
+        let id = try user.requireID()
+        try await app.db.transaction { db in
+            user.sessionEpoch += 1
+            try await user.save(on: db)
+            try await CLISession.query(on: db)
+                .filter(\.$user.$id == id)
+                .filter(\.$revokedAt == nil)
+                .set(\.$revokedAt, to: Date())
+                .update()
+        }
+    }
+
     private func revokeSessions(of user: User, eventType: String) async throws {
-        user.sessionEpoch += 1
-        try await user.save(on: app.db)
+        try await invalidateSessions(of: user)
         await audit("ssf.sessions_revoked", user: user, eventType: eventType)
     }
 
@@ -139,13 +153,12 @@ struct SSFSignalProcessor: SSFEventHandler {
         if user.disabledAt == nil {
             user.disabledAt = Date()
         }
-        user.sessionEpoch += 1
-        try await user.save(on: app.db)
+        try await invalidateSessions(of: user)
         await audit("ssf.user_disabled", user: user, eventType: eventType)
     }
 
     private func enable(_ user: User, eventType: String) async throws {
-        guard user.disabledAt != nil else { return }
+        guard user.disabledAt != nil, user.scimActive else { return }
         user.disabledAt = nil
         try await user.save(on: app.db)
         await audit("ssf.user_enabled", user: user, eventType: eventType)
@@ -170,7 +183,17 @@ struct SSFSignalProcessor: SSFEventHandler {
             .filter(\.$user.$id == user.requireID())
             .filter(\.$organization.$id == organizationID)
             .first()
-        return membership != nil ? user : nil
+        guard membership != nil, !user.isSystemAdmin else { return nil }
+
+        // Membership grants access to the organization, never control of a
+        // global identity. Ignore legacy links on locally created accounts.
+        if user.isProvisionedBySCIM(in: organizationID) { return user }
+        guard user.source == .oidc, user.oidcSubject != nil,
+            let providerID = user.$oidcProvider.id,
+            let provider = try await OIDCProvider.find(providerID, on: app.db),
+            provider.$organization.id == organizationID
+        else { return nil }
+        return user
     }
 
     private func findUser(matching subject: SubjectIdentifier) async throws -> User? {

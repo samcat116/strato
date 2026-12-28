@@ -153,17 +153,6 @@ extension SandboxController {
                 by: OperationResourceKind.sandboxSnapshot.completionBudgetSeconds(for: .create),
                 from: acceptedAt)
             try await snapshot.save(on: db)
-            // The creator's binding on the snapshot, in the create
-            // transaction (the volume-snapshot path, issue #477).
-            try await RoleBindingService.grant(
-                principalType: .user,
-                principalID: userID,
-                role: .admin,
-                nodeType: .sandboxSnapshot,
-                nodeID: snapshot.requireID(),
-                createdBy: userID,
-                on: db
-            )
             return try await SnapshotArtifactMutation.recordCapture(
                 snapshot, actor: .user(userID), idempotencyContext: req.idempotencyContext, on: db)
         }

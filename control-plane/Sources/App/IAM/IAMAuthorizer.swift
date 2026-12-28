@@ -75,25 +75,20 @@ final class IAMRequestAuthState: Sendable {
     /// kind of check an enforcement point *substitutes* for the question it is
     /// really gating, because at that moment it has nothing to gate yet.
     ///
-    /// `GET /api/vms` is answered by `vm:read` on each row, but the middleware
-    /// has no rows, so it asks "are you anyone in this organization at all"
-    /// instead and leaves the per-row work to the handler. A restriction,
-    /// though, is stated in the vocabulary of the *act* — `vm:read`, in project
-    /// P — and neither half of that can be true of `org:read` on an
-    /// organization: a project never appears in an organization's ancestor
-    /// chain, and `vm:read` does not cover `org:read`. Intersecting the ceiling
-    /// with the substituted question therefore denied it twice over, and a
-    /// project-scoped token 403'd on the list while succeeding on every item
-    /// route beneath it.
+    /// `GET /api/vms?organization_id=` is answered by `vm:read` on each row, but
+    /// the filter runs before there are rows, so it asks "are you anyone in this
+    /// organization at all" instead and leaves the per-row work to the handler.
+    /// A restriction, though, is stated in the vocabulary of the *act* —
+    /// `vm:read`, in project P — and neither half of that can be true of
+    /// `org:read` on an organization: a project never appears in an
+    /// organization's ancestor chain, and `vm:read` does not cover `org:read`.
     ///
     /// So the ceiling is suspended for the probe and applied in full
     /// downstream, where there is an act to apply it to: `canFilter("vm:read")`
-    /// on the list, `create_resources` on the resolved project for a create.
-    /// **This is not a bypass** — the bindings half is decided exactly as
-    /// before, so a non-member is refused here as it always was; what changes
-    /// is that a *member* holding a narrowed token reaches the handler and gets
-    /// a filtered, possibly empty page, which is what `/api/volumes` has always
-    /// done for the same caller.
+    /// on the list. **This is not a bypass** — the bindings half is decided
+    /// exactly as before, so a non-member is refused here; what changes is that
+    /// a *member* holding a narrowed token reaches the handler and gets a
+    /// filtered, possibly empty page.
     ///
     /// Two things are deliberately *not* suspended. The audit flags are the
     /// same boxes, not copies: a probe allowed by `platform-system-admin` is
@@ -567,6 +562,42 @@ extension Request {
     func markRowScopedAuthorization() async throws {
         iamAuthState.decisionEvaluated.withLockedValue { $0 = true }
         try await denyRestrictedCredential(on: .rowScopedMutation)
+    }
+
+    /// Allow the caller to read an operation because they started it (STR-584).
+    ///
+    /// No role decides this, but a restricted credential stays within its limits.
+    /// One limited to a node only reaches the operations that ran under that
+    /// node. The place comes from the operation's own record, because a delete
+    /// outlives its resource. An operation without a recorded project is refused,
+    /// since it could have run anywhere.
+    ///
+    /// - Parameters:
+    ///   - action: the action a credential limited to certain actions must cover.
+    ///     Pass one whenever the answer holds more than the operation's status:
+    ///     a command's result carries the guest's output, which a key limited to
+    ///     `vm:read` must not see.
+    ///   - resource: what the operation acted on. Its row may be gone.
+    ///   - projectID: the project the operation recorded.
+    func authorizeOwnOperation(
+        requiring action: String? = nil, on resource: IAMNode, projectID: UUID?
+    ) async throws {
+        iamAuthState.decisionEvaluated.withLockedValue { $0 = true }
+        let restriction = iamAuthState.restriction
+        var permitted = action.map { restriction.permits(action: $0) } ?? true
+        if permitted, let scope = restriction.node {
+            var chain = [resource]
+            if let projectID {
+                chain += try await IAMResourceTree.resolve(
+                    IAMNode(type: .project, id: projectID), cache: iamCache, on: db
+                ).chain
+            }
+            permitted = chain.contains(scope)
+        }
+        guard permitted else {
+            await recordCredentialRestrictionDenial(.operationOutsideScope)
+            throw Abort(.forbidden, reason: CredentialDenialReason.operationOutsideScope.deniedReason)
+        }
     }
 
     /// Declare that this read has nothing for the evaluator to decide: it

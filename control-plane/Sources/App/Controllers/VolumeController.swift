@@ -326,7 +326,7 @@ struct VolumeController: RouteCollection {
         volume.generation = 1
 
         // The first visible desired state is generation 1. Reserve storage
-        // first, then commit the insert, creator binding, and attribution
+        // first, then commit the insert and attribution
         // together. Create cannot use `ResourceMutation.accept`, because that
         // service operates on a row that already exists.
         let accepted: ResourceMutation.Accepted
@@ -391,15 +391,6 @@ struct VolumeController: RouteCollection {
                         state: .provisioning
                     ).create(on: db)
                 }
-                try await RoleBindingService.grant(
-                    principalType: .user,
-                    principalID: userID,
-                    role: .admin,
-                    nodeType: .volume,
-                    nodeID: volumeID,
-                    createdBy: userID,
-                    on: db
-                )
                 let event = try await ResourceEvent.record(
                     .create, resourceKind: .volume, resourceID: volumeID,
                     actor: .user(userID), on: db)
@@ -1278,8 +1269,7 @@ struct VolumeController: RouteCollection {
 
         let project = try await volume.project(on: req.db)
 
-        // Creator binding on the snapshot, in the same transaction as the row
-        // (issue #477), alongside the attribution event — behind the storage
+        // The snapshot row and its attribution event commit together, behind the storage
         // reservation, which admits against the parent volume's *whole* size
         // (STR-181): an overlay grows toward it with no API call to refuse along
         // the way, so the pool has to be able to absorb it fully grown.
@@ -1298,15 +1288,6 @@ struct VolumeController: RouteCollection {
                 by: OperationResourceKind.volumeSnapshot.completionBudgetSeconds(for: .create),
                 from: acceptedAt)
             try await snapshot.save(on: db)
-            try await RoleBindingService.grant(
-                principalType: .user,
-                principalID: userID,
-                role: .admin,
-                nodeType: .volumeSnapshot,
-                nodeID: snapshot.requireID(),
-                createdBy: userID,
-                on: db
-            )
             return try await SnapshotArtifactMutation.recordCapture(
                 snapshot, actor: .user(userID), idempotencyContext: req.idempotencyContext, on: db)
         }
@@ -1393,8 +1374,8 @@ struct VolumeController: RouteCollection {
         let localPlacementAgents =
             sourceIsCeph ? [] : await req.application.agentService.getAgentList()
         // Same create-only transaction as the ordinary volume path: reserve
-        // the clone's full storage footprint first, then make generation 1,
-        // attribution, and creator access visible together.
+        // the clone's full storage footprint first, then make generation 1 and
+        // attribution visible together.
         let accepted: ResourceMutation.Accepted
         let reservationAgentID = NIOLockedValueBox<String?>(nil)
         do {
@@ -1438,15 +1419,6 @@ struct VolumeController: RouteCollection {
                         state: .provisioning
                     ).create(on: db)
                 }
-                try await RoleBindingService.grant(
-                    principalType: .user,
-                    principalID: userID,
-                    role: .admin,
-                    nodeType: .volume,
-                    nodeID: newVolumeID,
-                    createdBy: userID,
-                    on: db
-                )
                 let event = try await ResourceEvent.record(
                     .create, resourceKind: .volume, resourceID: newVolumeID,
                     actor: .user(userID), on: db)
@@ -1595,7 +1567,7 @@ struct VolumeController: RouteCollection {
     ///
     /// Everything written since the snapshot is lost; its other snapshots stay.
     /// The permission is asked on the volume, whose data this replaces, and not
-    /// on the snapshot, which its creator administers.
+    /// on the snapshot, which only supplies it.
     @Sendable
     func restoreSnapshot(req: Request) async throws -> Response {
         let user = try req.auth.require(User.self)

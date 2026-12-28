@@ -112,7 +112,7 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
                 .filter(\.$organization.$id == organizationID)
                 .with(\.$user)
                 .first(),
-            membership.user.isProvisionedBySCIM(in: organizationID)
+            !membership.user.isSystemAdmin, membership.user.isProvisionedBySCIM(in: organizationID)
         else {
             throw SCIMServerError.notFound(resourceType: "User", id: id)
         }

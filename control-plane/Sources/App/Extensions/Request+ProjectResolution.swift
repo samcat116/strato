@@ -30,14 +30,10 @@ extension Request {
         return project
     }
 
-    /// Resolves the project and environment for VM and sandbox creation, then
-    /// narrows the authorized project to the caller's current organization.
-    /// The organization check deliberately remains after authorization to
-    /// preserve the same cross-tenant disclosure protection as the base lookup.
+    /// Resolves the project and environment for VM and sandbox creation.
     func resolveProjectForCreate(
         requestedProjectId: UUID?,
         requestedEnvironment: String?,
-        user: User,
         action: String,
         resourceKind: String
     ) async throws -> (project: Project, environment: String) {
@@ -45,12 +41,6 @@ extension Request {
             requested: requestedProjectId,
             action: action,
             resourceKind: resourceKind)
-
-        let rootOrgId = try await project.getRootOrganizationId(on: db)
-        guard let orgId = rootOrgId, user.currentOrganizationId == orgId else {
-            throw Abort(.forbidden, reason: "Access denied to project")
-        }
-
         return (project, try project.resolveEnvironment(requestedEnvironment))
     }
 }

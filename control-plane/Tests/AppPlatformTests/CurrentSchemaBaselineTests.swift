@@ -94,6 +94,7 @@ struct CurrentSchemaBaselineTests {
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces and the
             // site of a host's OVN database.
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
+            try await AddProjectToVMCommandExecutions().revert(on: app.db)
             try await CountSuspendedSandboxesAsConverged().revert(on: app.db)
             try await EnforceQuotaNames().revert(on: app.db)
             try await AddSandboxAssemblyFailure().revert(on: app.db)
@@ -202,6 +203,7 @@ struct CurrentSchemaBaselineTests {
             try await AddSandboxAssemblyFailure().prepare(on: app.db)
             try await EnforceQuotaNames().prepare(on: app.db)
             try await CountSuspendedSandboxesAsConverged().prepare(on: app.db)
+            try await AddProjectToVMCommandExecutions().prepare(on: app.db)
             try await AddAgentNetworkDatabaseSite().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
@@ -257,9 +259,10 @@ struct CurrentSchemaBaselineTests {
             // STR-510 adds two volume columns with a trigger and function,
             // three sandbox assembly columns and three quota indexes.
             // STR-579 rebuilds one sweep index with another predicate and adds nothing.
+            // STR-584 adds one nullable vm_command_executions column.
             // The site of a host's OVN database adds one agents column.
             #expect(upgradedCounts.tables == 94)
-            #expect(upgradedCounts.columns == 1255)
+            #expect(upgradedCounts.columns == 1256)
             #expect(upgradedCounts.constraints == 442)
             #expect(upgradedCounts.indexes == 303)
             #expect(upgradedCounts.enums == baselineCounts.enums)
@@ -310,6 +313,7 @@ struct CurrentSchemaBaselineTests {
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
+            try await AddProjectToVMCommandExecutions().revert(on: app.db)
             try await CountSuspendedSandboxesAsConverged().revert(on: app.db)
             try await EnforceQuotaNames().revert(on: app.db)
             try await AddSandboxAssemblyFailure().revert(on: app.db)
@@ -395,6 +399,7 @@ struct CurrentSchemaBaselineTests {
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
+            try await AddProjectToVMCommandExecutions().revert(on: app.db)
             try await CountSuspendedSandboxesAsConverged().revert(on: app.db)
             try await EnforceQuotaNames().revert(on: app.db)
             try await AddSandboxAssemblyFailure().revert(on: app.db)

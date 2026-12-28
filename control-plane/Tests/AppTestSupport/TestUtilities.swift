@@ -1383,3 +1383,14 @@ package enum TestSetupError: Error, CustomStringConvertible {
 package func agentKey(_ name: String) -> String {
     AgentIdentity(trustDomain: PlatformTrustDomain.current, name: name).key
 }
+
+/// Role bindings on anything below a project, as `type user-or-other-id`.
+/// Creating a resource must leave none behind (STR-582).
+package func grantsOnSingleResources(on db: any Database) async throws -> [String] {
+    let containers: [IAMNodeType] = [.organization, .organizationalUnit, .project]
+    return try await RoleBinding.query(on: db)
+        .filter(\.$nodeType !~ containers.map(\.rawValue))
+        .all()
+        .map { "\($0.nodeType) \($0.principalType) \($0.principalID)" }
+        .sorted()
+}

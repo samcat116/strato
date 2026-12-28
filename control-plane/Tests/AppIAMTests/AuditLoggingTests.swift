@@ -145,8 +145,13 @@ final class AuditLoggingTests {
 
     @Test("Requests allowed by the platform-system-admin policy are audited, including reads")
     func adminBypassIsAudited() async throws {
-        try await withApp(systemAdmin: true) { app, user, _, token in
-            // A route that flows through the evaluator: the admin's allow is
+        try await withApp(systemAdmin: true) { app, user, org, token in
+            let builder = TestDataBuilder(db: app.db)
+            let project = try await builder.createProject(
+                name: "Audited", description: "d", organization: org)
+            _ = try await builder.createVM(name: "audited-vm", project: project)
+
+            // A row that flows through the evaluator: the admin's allow is
             // determined by platform-system-admin, which is what marks the
             // audit event. (Identity-plane reads like /api/api-keys are
             // self-scoped and involve no evaluator decision anymore.)
@@ -169,17 +174,20 @@ final class AuditLoggingTests {
     @Test("Denied requests are audited with their status")
     func deniedRequestIsAudited() async throws {
         try await withApp { app, _, org, _ in
-            // Someone whose current org they are not a member of: the
-            // middleware's collection gate denies before the handler runs.
+            // Someone with no role on the project the create names.
             let builder = TestDataBuilder(db: app.db)
             let outsider = try await builder.createUser(
                 username: "audit-outsider", email: "audit-outsider@example.com")
-            outsider.currentOrganizationId = org.id
-            try await outsider.save(on: app.db)
             let outsiderToken = try await outsider.generateAPIKey(on: app.db)
+            let project = try await builder.createProject(
+                name: "Denied", description: "d", organization: org)
 
-            try await app.test(.POST, "/api/vms") { req in
+            try await app.test(.POST, "/api/sandboxes") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: outsiderToken)
+                try req.content.encode([
+                    "name": "denied", "image": "ghcr.io/acme/worker:v1",
+                    "projectId": try project.requireID().uuidString,
+                ])
             } afterResponse: { res in
                 #expect(res.status == .forbidden)
             }
@@ -189,7 +197,7 @@ final class AuditLoggingTests {
             let event = try #require(recorded.first)
             #expect(event.status == 403)
             #expect(event.userID == outsider.id)
-            #expect(event.resourceType == "vms")
+            #expect(event.resourceType == "sandboxes")
             #expect(event.action == "create")
         }
     }

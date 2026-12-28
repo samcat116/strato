@@ -248,18 +248,23 @@ struct WebAuthnService {
             throw WebAuthnError.credentialNotFound
         }
 
-        // Decode base64url challenge back to bytes
-        let challengeBytes = try challenge.base64URLDecodedBytes()
-
         guard let currentSignCount = UInt32(exactly: credential.signCount) else {
             throw Abort(.internalServerError, reason: "Invalid stored passkey signature counter")
         }
-        let verification = try webAuthnManager.finishAuthentication(
-            credential: authenticationCredential,
-            expectedChallenge: challengeBytes,
-            credentialPublicKey: Array(credential.publicKey),
-            credentialCurrentSignCount: currentSignCount
-        )
+
+        // Only assertion decoding and verification are authentication
+        // failures. Database and configuration failures must remain 5xx.
+        let verification: VerifiedAuthentication
+        do {
+            verification = try webAuthnManager.finishAuthentication(
+                credential: authenticationCredential,
+                expectedChallenge: challenge.base64URLDecodedBytes(),
+                credentialPublicKey: Array(credential.publicKey),
+                credentialCurrentSignCount: currentSignCount
+            )
+        } catch {
+            throw WebAuthnError.invalidAssertion
+        }
 
         // Update sign count.
         credential.signCount = try Self.storedSignCount(verification.newSignCount)
@@ -351,10 +356,13 @@ struct WebAuthnService {
 enum WebAuthnError: Error, AbortError, Sendable {
     case challengeNotFound
     case credentialNotFound
+    case invalidAssertion
     case invalidConfiguration
 
     var status: HTTPResponseStatus {
         switch self {
+        case .invalidAssertion:
+            return .unauthorized
         case .credentialNotFound:
             return .notFound
         case .challengeNotFound:
@@ -370,6 +378,8 @@ enum WebAuthnError: Error, AbortError, Sendable {
             return "Authentication challenge not found or expired"
         case .credentialNotFound:
             return "User/Passkey not found"
+        case .invalidAssertion:
+            return "Passkey authentication failed"
         case .invalidConfiguration:
             return "WebAuthn configuration error"
         }

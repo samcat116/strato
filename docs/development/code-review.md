@@ -397,13 +397,9 @@ High-frequency, high-cost mistakes in this codebase. Check these by name.
   OCI registry host or the token realm it advertises, a webhook URL, an OIDC
   endpoint — goes through `app.guardedHTTPClient`. `app.client` and
   `app.http.client.shared` are for operator-configured destinations only.
-  **One live exemption**: `SSFService` hands `app.http.client.shared` to
-  `SSFReceiver`, whose transmitter URL an org admin supplies. swift-ssf's
-  `SSFReceiverConfiguration` takes an `HTTPClient`, which the guarded client
-  deliberately is not, so that path has the host allow-list
-  (`SSFValidation.validateTransmitterURL`) and no address classification or
-  pin. Closing it means either a guarded `HTTPClient` shim or an upstream
-  change — don't read the rule above as saying it's already covered.
+  For SSF, check that discovery, management, signing keys, polling and
+  acknowledgements all pass through `GuardedSSFReceiver`, which applies
+  the SSF host allow-list and uses the guarded client.
 - Validating without pinning is not a fix. `SSRFGuard.validate` resolves the
   host; the connection resolves it *again*, so a low-TTL record can rebind the
   name to `169.254.169.254` in between. The guarded client validates, pins
