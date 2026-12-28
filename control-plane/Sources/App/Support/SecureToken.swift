@@ -1,5 +1,6 @@
 import Crypto
 import Foundation
+import StratoShared
 
 /// Credential primitives shared without changing each credential's public format.
 enum SecureToken {
@@ -14,17 +15,15 @@ enum SecureToken {
     }
 
     static func encode(_ bytes: Data, length: Int? = nil, encoding: Encoding = .alphanumeric) -> String {
-        let base64 = bytes.base64EncodedString()
         let value: String
         switch encoding {
         case .alphanumeric:
-            value = base64.replacingOccurrences(of: "+", with: "")
+            value = bytes.base64EncodedString()
+                .replacingOccurrences(of: "+", with: "")
                 .replacingOccurrences(of: "/", with: "")
                 .replacingOccurrences(of: "=", with: "")
         case .urlSafe:
-            value = base64.replacingOccurrences(of: "+", with: "-")
-                .replacingOccurrences(of: "/", with: "_")
-                .replacingOccurrences(of: "=", with: "")
+            value = Base64URL.encode(bytes)
         }
         return length.map { String(value.prefix($0)) } ?? value
     }

@@ -90,7 +90,7 @@ struct AgentDesiredStateController: RouteCollection {
         else {
             req.logger.warning(
                 "Desired-state poll from an agent identity with no registered agent",
-                metadata: ["strato.agent.identity": .string(agent.identity.key)])
+                metadata: [LogMetadata.Key.agentIdentity: .string(agent.identity.key)])
             throw Abort(.forbidden, reason: "No agent is registered for this identity")
         }
 
@@ -149,7 +149,7 @@ struct AgentDesiredStateController: RouteCollection {
                 req.logger.debug(
                     "Desired-state poll served",
                     metadata: [
-                        "strato.agent.id": .string(agentId),
+                        LogMetadata.Key.agentID: .string(agentId),
                         "syncId": .string(message.syncID),
                         "vmCount": .stringConvertible(message.vms.values.count),
                         "conditional": .stringConvertible(ifNoneMatch != nil),
@@ -171,7 +171,7 @@ struct AgentDesiredStateController: RouteCollection {
                 Telemetry.recordDesiredStatePoll(mode: mode, outcome: .assemblyBudgetExhausted)
                 req.logger.notice(
                     "Desired-state poll exhausted its assembly budget; idling out the hold window",
-                    metadata: ["strato.agent.id": .string(agentId)])
+                    metadata: [LogMetadata.Key.agentID: .string(agentId)])
                 try? await Task.sleep(until: deadline, clock: clock)
                 _ = try await AgentProtocolSession.load(
                     agentID: agentRow.requireID(), sessionID: sessionID, on: req.db)
@@ -218,7 +218,7 @@ struct AgentDesiredStateController: RouteCollection {
     private static func payloadResponse(message: DesiredStateMessage, etag: String) throws -> Response {
         let body = try WireProtocol.encodeEnvelope(message)
         let response = Response(status: .ok, body: .init(data: body))
-        response.headers.replaceOrAdd(name: .contentType, value: "application/protobuf")
+        response.headers.replaceOrAdd(name: .contentType, value: AgentTransport.desiredStateContentType)
         response.headers.replaceOrAdd(name: .eTag, value: etag)
         // The payload is per-agent and changes without notice; the ETag is the
         // only caching contract, and it is between the agent and the handler.

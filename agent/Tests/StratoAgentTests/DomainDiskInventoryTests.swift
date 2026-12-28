@@ -254,7 +254,7 @@ struct DomainDiskInventoryTests {
             attachment: .rbd(
                 pool: "volumes", image: "volume-1", namespace: "project-1",
                 user: "project-1",
-                monEndpoints: ["v2:mon-1:3300", "v2:[2001:db8::2]:3300"],
+                monEndpoints: ["v2:mon-1:3300", "v2:[2001:db8::2]:3300", "legacy:6789", "2001:db8::3"],
                 clusterId: UUID(uuidString: "11111111-2222-4333-8444-555555555555")!,
                 credentialId: UUID(uuidString: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")!,
                 configPath: "/var/lib/strato/ceph/client/ceph.conf"),
@@ -267,6 +267,8 @@ struct DomainDiskInventoryTests {
                   <source protocol='rbd' name='volumes/project-1/volume-1'>
                     <host name='mon-1' port='3300'/>
                     <host name='2001:db8::2' port='3300'/>
+                    <host name='legacy' port='6789'/>
+                    <host name='2001:db8::3'/>
                     <config file='/var/lib/strato/ceph/client/ceph.conf'/>
                   </source>
                   <auth username='project-1'>

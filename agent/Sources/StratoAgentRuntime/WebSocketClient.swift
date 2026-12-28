@@ -160,13 +160,7 @@ actor WebSocketClient {
         // Create connection and wait for it to be established
         let eventLoop = eventLoopGroup.next()
 
-        // The control plane's desired-state sync is a single frame carrying every
-        // VM placed on this agent, so it grows with placement count; the 16 KiB
-        // websocket-kit default is crossed at roughly 7 VMs, and an oversized
-        // frame kills the connection — permanently, since the full sync is
-        // re-pushed on every reconnect. Must match the control plane's limit on
-        // /agent/ws.
-        let maxFrameSize = 1 << 24
+        let maxFrameSize = AgentTransport.maxWebSocketFrameSize
 
         // The agent authenticates with its SPIFFE X.509 SVID over mTLS; the
         // upgrade request carries no credential headers.

@@ -46,6 +46,14 @@ struct CephCapacityAdmissionTests {
         #expect(full.usedRatio == 1)
     }
 
+    @Test("A full disk wins over near-full checks and the cluster usage ceiling")
+    func fullDiskTakesPrecedence() {
+        let assessment = CephCapacityAdmission.assess(
+            capacityBytes: 100 * gib, usedBytes: 90 * gib, observedAt: now,
+            checks: ["OSD_NEARFULL", "OSD_FULL", "OSD_BACKFILLFULL"], at: now)
+        #expect(assessment.state == .full)
+    }
+
     @Test(
         "One disk that is nearly full refuses, however much room the others have",
         arguments: [

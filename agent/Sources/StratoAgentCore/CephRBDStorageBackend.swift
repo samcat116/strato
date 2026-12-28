@@ -127,32 +127,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     }
 
     public nonisolated static func validate(monEndpoint: String) -> Bool {
-        guard monEndpoint.hasPrefix("v2:") else { return false }
-        let address = String(monEndpoint.dropFirst(3))
-        let host: Substring
-        let port: Substring
-        if address.hasPrefix("[") {
-            guard let closing = address.firstIndex(of: "]"),
-                address.index(after: closing) < address.endIndex,
-                address[address.index(after: closing)] == ":"
-            else { return false }
-            host = address[address.index(after: address.startIndex)..<closing]
-            port = address[address.index(closing, offsetBy: 2)...]
-            guard host.contains(":"),
-                host.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." || $0 == "%" })
-            else { return false }
-        } else {
-            guard let separator = address.lastIndex(of: ":") else { return false }
-            host = address[..<separator]
-            port = address[address.index(after: separator)...]
-            // IPv6 literals must be bracketed so the host/port split is
-            // unambiguous and libvirt can render it faithfully.
-            guard !host.contains(":"),
-                host.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_" })
-            else { return false }
-        }
-        guard !host.isEmpty, let number = UInt16(port), number > 0 else { return false }
-        return true
+        (try? CephMonitorEndpoint(monEndpoint).validateMessengerV2()) != nil
     }
 
     /// Native librbd discard is a backend operation and does not depend on a

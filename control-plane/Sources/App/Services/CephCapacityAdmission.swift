@@ -1,5 +1,6 @@
 import Fluent
 import Foundation
+import StratoShared
 import Vapor
 
 /// Whether a Ceph cluster's last observed usage still leaves room for new
@@ -60,10 +61,6 @@ enum CephCapacityAdmission {
             observedAt: cluster.observedAt, checks: Set(cluster.statusDetails?.checks.map(\.code) ?? []), at: now)
     }
 
-    /// Data is never spread evenly, so one disk can be full long before the
-    /// cluster is. Ceph warns at 85% of any disk, and stops writes at 95%.
-    private static let nearFullChecks: Set = ["OSD_NEARFULL", "OSD_BACKFILLFULL"]
-
     static func assess(
         capacityBytes: Int64?, usedBytes: Int64?, observedAt: Date?, checks: Set<String> = [], at now: Date
     ) -> CephCapacityAssessment {
@@ -73,12 +70,13 @@ enum CephCapacityAdmission {
                 usedRatio: nil, observedAt: observedAt)
         }
         let usedRatio = Double(usedBytes) / Double(capacityBytes)
+        let signals = checks.compactMap { CephCapacitySignal(code: $0) }
         let state: CephCapacityState
         if now.timeIntervalSince(observedAt) > observationStaleAfter {
             state = .stale
-        } else if checks.contains("OSD_FULL") {
+        } else if signals.contains(.full) {
             state = .full
-        } else if usedRatio >= admissionCeilingRatio || !checks.isDisjoint(with: nearFullChecks) {
+        } else if usedRatio >= admissionCeilingRatio || signals.contains(.nearFull) {
             state = .nearFull
         } else {
             state = .available
