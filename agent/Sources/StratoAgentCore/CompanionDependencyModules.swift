@@ -20,6 +20,8 @@ public struct CoreDNSDependencyModule: NodeDependencyModule {
         case idle
         case serving
         case failing(count: Int)
+        /// The agent can't write CoreDNS's configuration.
+        case unconfigured(reason: String)
     }
 
     public let id = NodeDependencyID.coredns
@@ -57,6 +59,11 @@ public struct CoreDNSDependencyModule: NodeDependencyModule {
                     code: .functionalProbeFailed,
                     message: "CoreDNS doesn't keep running (\(count) failed starts), so VMs on this host can't look up "
                         + "names. The agent's log says why")
+            case .unconfigured(let failure):
+                .init(
+                    code: .functionalProbeFailed,
+                    message: "The agent can't write CoreDNS's configuration, so names for VMs on this host are "
+                        + "missing or out of date: \(failure)")
             }
         return NodeDependencyInspection(
             supervisorState: .notApplicable, installedVersion: await version(), compatibility: .compatible,

@@ -63,6 +63,29 @@ struct ResolverSupervisorTests {
         #expect(await supervisor.isServing())
     }
 
+    @Test("A configuration that can't be written is reported until it is written or not needed")
+    func reportsConfigurationFailure() async {
+        let host = FakeResolverHost()
+        let supervisor = supervisor(host: host)
+        host.failWrites(true)
+        await supervisor.reconcile(request([a]))
+        #expect(await supervisor.configurationFailure() != nil)
+        #expect(await supervisor.failures() == 0, "nothing was started, so no start failed")
+
+        await supervisor.reconcile(request([]))
+        #expect(await supervisor.configurationFailure() == nil)
+
+        await supervisor.reconcile(request([a]))
+        host.failWrites(false)
+        await supervisor.reconcile(request([a]))
+        #expect(await supervisor.configurationFailure() == nil)
+        #expect(await supervisor.isServing())
+
+        host.failWrites(true)
+        await supervisor.reconcile(request([a, b]))
+        #expect(await supervisor.configurationFailure() != nil, "it still serves the old names")
+    }
+
     @Test("A converged network is left alone on the next sync")
     func convergedIsIdempotent() async {
         let host = FakeResolverHost()

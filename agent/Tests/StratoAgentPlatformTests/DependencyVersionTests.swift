@@ -132,6 +132,9 @@ struct DependencyVersionTests {
         #expect(await inspect(.missing).reason?.code == .missingBinary)
         #expect(await inspect(.unusable).functionalState == .unhealthy)
         #expect(await inspect(.failing(count: 4)).reason?.message.contains("4 failed starts") == true)
+        let unconfigured = await inspect(.unconfigured(reason: "disk full"))
+        #expect(unconfigured.functionalState == .unhealthy)
+        #expect(unconfigured.reason?.message.hasSuffix("out of date: disk full") == true)
         #expect(
             CoreDNSDependencyModule(version: { nil }, status: { .missing }).affectedCapabilities.isEmpty)
     }

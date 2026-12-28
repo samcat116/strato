@@ -136,6 +136,8 @@ public actor ResolverSupervisor {
         /// is probed by pid instead.
         var adoptedPID: Int32?
         var configurationDigest: String?
+        /// Why the last configuration could not be written, while that still holds.
+        var configurationFailure: String?
         /// The inputs the cached rendering was built from, so an unchanged host
         /// skips the render entirely — see `ResolverRenderKey`.
         var renderKey: ResolverRenderKey?
@@ -228,7 +230,10 @@ public actor ResolverSupervisor {
         // state. Once the host serves no resolver-enabled network, that work is
         // no longer authorized even if there is no live process for `.stop` to
         // reap.
-        if desired.servesNothing { cancelScheduledRestart() }
+        if desired.servesNothing {
+            cancelScheduledRestart()
+            state.configurationFailure = nil
+        }
 
         _ = await applyActions(for: desired)
     }
@@ -244,6 +249,11 @@ public actor ResolverSupervisor {
     /// drives is assertable — it was not, and a bug that made the whole backoff
     /// unreachable survived because of it.
     public func failures() -> Int { state.consecutiveFailures }
+
+    /// Why the configuration that this host needs could not be written. Without
+    /// it the resolver doesn't start, or goes on with old names, and neither
+    /// counts as a failed start.
+    public func configurationFailure() -> String? { state.configurationFailure }
 
     private func observedState() -> ObservedResolver {
         ObservedResolver(
@@ -277,6 +287,7 @@ public actor ResolverSupervisor {
         do {
             try host.writeConfiguration(desired, root: root)
             state.configurationDigest = desired.configurationDigest
+            state.configurationFailure = nil
             for diagnostic in desired.diagnostics {
                 logger.warning(
                     "Resolver zone rendering skipped a record", metadata: ["detail": .string(diagnostic)])
@@ -289,6 +300,7 @@ public actor ResolverSupervisor {
             // Leave the digest unset so the next pass rewrites and retries
             // rather than believing the files on disk match what was rendered.
             state.configurationDigest = nil
+            state.configurationFailure = error.localizedDescription
             return false
         }
     }

@@ -144,8 +144,8 @@ The installer puts two programs on a host only for Strato, and the agent reports
 both:
 
 - `coredns` is the resolver that the agent runs for the host's networks. It is
-  unhealthy when it is missing, when the agent can't use it, or when it doesn't
-  keep running, and `disabled` when `[resolver] enabled` is false. It doesn't
+  unhealthy when it is missing, when the agent can't use it or write its
+  configuration, or when it doesn't keep running, and `disabled` when `[resolver] enabled` is false. It doesn't
   affect `network_resolver`: the agent reports `resolverCapable` for that, and
   without it the control plane withholds the resolver from the whole site.
 - `alloy` is the Grafana Alloy that the installer sets up, with its
