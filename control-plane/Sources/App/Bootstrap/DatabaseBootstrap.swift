@@ -346,5 +346,7 @@ extension Application {
         migrations.add(PreserveVolumeCreateSource())
         migrations.add(AddSandboxAssemblyFailure())
         migrations.add(EnforceQuotaNames())
+        // STR-579: a suspended sandbox is where it should be.
+        migrations.add(CountSuspendedSandboxesAsConverged())
     }
 }

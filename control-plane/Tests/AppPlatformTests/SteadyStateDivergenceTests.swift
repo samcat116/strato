@@ -90,4 +90,39 @@ struct SteadyStateDivergenceTests {
             #expect(boundary == .init(vms: 1, sandboxes: 0, newlyDetected: 1))
         }
     }
+
+    /// The sweep repeats in SQL what `isSatisfied(by:)` says in Swift. A state
+    /// that only the Swift half learned about made every suspended sandbox count
+    /// as diverged (STR-579).
+    @Test("The sweep counts a sandbox exactly when its state doesn't satisfy what was asked for")
+    func sandboxStatesMatchDesiredStatus() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Divergence States Org")
+            let project = try await builder.createProject(
+                name: "Divergence States", description: "sweep fixtures", organization: organization)
+            let now = Date(timeIntervalSince1970: 2_000_000_000)
+            let longAgo = now.addingTimeInterval(-2 * AgentMaintenanceLoop.steadyStateDivergenceGrace)
+
+            var expected: Set<String> = []
+            for desired in DesiredSandboxStatus.knownCases where desired != .absent {
+                for status in SandboxStatus.knownCases {
+                    let name = "\(desired.protocolValue)-\(status.protocolValue)"
+                    let sandbox = try await builder.createSandbox(name: name, project: project)
+                    sandbox.desiredStatus = desired
+                    sandbox.setStatus(status, at: .testing(longAgo))
+                    sandbox.generation = 3
+                    sandbox.observedGeneration = 3
+                    try await sandbox.save(on: app.db)
+                    if !desired.isSatisfied(by: status) { expected.insert(name) }
+                }
+            }
+
+            let counts = await app.agentMaintenance.sweepSteadyStateDivergence(at: .testing(now))
+            let claimed = try await Sandbox.query(on: app.db)
+                .filter(\.$divergenceDetectedAt != nil).all().map(\.name)
+            #expect(Set(claimed) == expected)
+            #expect(counts == .init(vms: 0, sandboxes: expected.count, newlyDetected: expected.count))
+        }
+    }
 }
