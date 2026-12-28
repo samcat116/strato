@@ -27,11 +27,8 @@ enum DNSZoneService {
 
         switch type {
         case .a:
-            // Rendered back from the parsed value rather than stored as typed:
-            // Swift's integer parsing accepts leading zeros and a leading `+`,
-            // so `10.0.0.1`, `010.0.0.1`, and `+10.0.0.1` all parse to one
-            // address and would otherwise be three storable rows past the
-            // uniqueness index — and three A values on the wire for one name.
+            // Only the plain spelling parses (no leading zeros or signs), so one
+            // address is one row past the uniqueness index.
             guard let parsed = IPAMService.parseIPv4(value) else {
                 throw Abort(.badRequest, reason: "An A record's value must be an IPv4 address, got '\(raw)'")
             }

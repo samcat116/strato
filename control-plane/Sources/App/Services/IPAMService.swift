@@ -282,23 +282,10 @@ enum IPAMService {
         ).ipAddress
     }
 
-    /// The first host address of a subnet (conventionally the gateway), e.g.
-    /// "192.168.1.0/24" → "192.168.1.1". Used when seeding networks without an
-    /// explicit gateway.
-    static func firstHostAddress(inSubnet subnet: String) -> String? {
-        guard let cidr = IPv4CIDR(subnet), allocatablePrefixRange.contains(cidr.prefix) else { return nil }
-        return cidr.firstHost.description
-    }
-
     // MARK: - IPv4 helpers
 
     // Thin wrappers over the StratoShared address types, kept for the many
     // existing call sites.
-
-    static func parseCIDR(_ cidr: String) -> (base: UInt32, prefix: Int)? {
-        guard let parsed = IPv4CIDR(cidr) else { return nil }
-        return (parsed.base.raw, parsed.prefix)
-    }
 
     static func parseIPv4(_ string: String) -> UInt32? {
         IPv4Address(string)?.raw

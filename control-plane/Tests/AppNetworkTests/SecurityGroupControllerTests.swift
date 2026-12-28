@@ -293,6 +293,38 @@ final class SecurityGroupControllerTests {
 
     // MARK: - Rules
 
+    /// OVN refuses a masked address with host bits set, so such a rule would be
+    /// listed but never take effect.
+    @Test("A rule's CIDR loses its host bits, and an older row's is read without them")
+    func ruleCIDRIsCanonical() async throws {
+        try await withSecurityGroupTestApp { app, _, _, project, token in
+            let group = try await self.createGroup(app: app, project: project, token: token, name: "host-bits")
+            for (ethertype, typed, stored) in [
+                (SecurityGroupRule.Ethertype.ipv4, "10.0.0.5/24", "10.0.0.0/24"),
+                (.ipv6, "FD00:0::5/64", "fd00::/64"),
+            ] {
+                try await app.test(.POST, "/api/security-groups/\(group.id)/rules") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(
+                        CreateSecurityGroupRuleRequest(direction: .ingress, ethertype: ethertype, remoteCIDR: typed))
+                } afterResponse: { res in
+                    #expect(res.status == .ok)
+                    let rule = try res.content.decode(SecurityGroupRuleResponse.self)
+                    #expect(rule.remoteCIDR == stored)
+                }
+            }
+            let older = SecurityGroupRule(
+                securityGroupID: group.id, direction: .ingress, ethertype: .ipv4, remoteCIDR: "10.9.0.7/16")
+            try await older.save(on: app.db)
+            try await app.test(.GET, "/api/security-groups/\(group.id)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                let rules = try res.content.decode(SecurityGroupResponse.self).rules
+                #expect(rules.first { $0.id == older.id }?.remoteCIDR == "10.9.0.0/16")
+            }
+        }
+    }
+
     @Test("Rule validation rejects malformed peers, ports, and protocols")
     func ruleValidationMatrix() async throws {
         try await withSecurityGroupTestApp { app, _, org, project, token in
@@ -331,6 +363,8 @@ final class SecurityGroupControllerTests {
                 .init(direction: .ingress, ethertype: .ipv6, remoteCIDR: "10.0.0.0/8"),
                 // Garbage CIDR.
                 .init(direction: .ingress, ethertype: .ipv4, remoteCIDR: "not-a-cidr"),
+                .init(direction: .ingress, ethertype: .ipv4, remoteCIDR: "010.0.0.0/8"),
+                .init(direction: .ingress, ethertype: .ipv4, remoteCIDR: "10.0.0.0//8"),
                 // Cross-project group reference.
                 .init(direction: .ingress, ethertype: .ipv4, remoteGroupId: foreign.id!),
             ]

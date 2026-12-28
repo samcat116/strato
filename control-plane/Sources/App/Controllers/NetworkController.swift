@@ -295,7 +295,7 @@ struct NetworkController: RouteCollection {
 
         // Track changes that alter how agents realize the network's L3, so the
         // generation is bumped (and agents accept the new desired network state).
-        if let newSubnet = request.subnet, newSubnet != network.subnet {
+        if let newSubnet = request.subnet, !Self.isSameNetwork(newSubnet, network.subnet) {
             guard interfaceCount == 0 else {
                 throw Abort(
                     .conflict,
@@ -483,7 +483,7 @@ struct NetworkController: RouteCollection {
                 }
 
                 let currentInterfaceCount = try await attachedInterfaceCount(for: current, on: db)
-                let changesSubnet = request.subnet != nil && prepared.subnet != current.subnet
+                let changesSubnet = request.subnet != nil && !Self.isSameNetwork(prepared.subnet, current.subnet)
                 let changesGateway = request.gateway != nil && prepared.gateway != current.gateway
                 if changesSubnet || changesGateway {
                     guard currentInterfaceCount == 0 else {
@@ -808,6 +808,11 @@ struct NetworkController: RouteCollection {
             .count()
     }
 
+    /// Whether two IPv4 subnets are the same network, however they are written.
+    static func isSameNetwork(_ a: String, _ b: String) -> Bool {
+        IPv4CIDR(a)?.description == IPv4CIDR(b)?.description
+    }
+
     /// Whether two CIDRs overlap. For CIDRs, ranges are either disjoint or one
     /// contains the other, so masking both to the shorter prefix and comparing
     /// the network addresses detects any overlap. Family-aware: different
@@ -866,9 +871,7 @@ struct NetworkController: RouteCollection {
     /// subnet's first host address.
     static func validateAddressing(subnet: String, gateway: String?) throws -> (subnet: String, gateway: String) {
         let trimmedSubnet = subnet.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let (base, prefix) = IPAMService.parseCIDR(trimmedSubnet),
-            IPAMService.allocatablePrefixRange.contains(prefix)
-        else {
+        guard let cidr = IPv4CIDR(trimmedSubnet), IPAMService.allocatablePrefixRange.contains(cidr.prefix) else {
             throw Abort(
                 .badRequest,
                 reason:
@@ -876,8 +879,7 @@ struct NetworkController: RouteCollection {
             )
         }
 
-        let mask = IPv4CIDR(base: IPv4Address(raw: base), prefix: prefix).mask
-        let networkAddress = base & mask
+        let networkAddress = cidr.networkAddress.raw
 
         let resolvedGateway: String
         if let gateway, !gateway.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -885,7 +887,7 @@ struct NetworkController: RouteCollection {
             guard let gatewayValue = IPAMService.parseIPv4(trimmedGateway) else {
                 throw Abort(.badRequest, reason: "Invalid gateway address '\(gateway)'")
             }
-            let broadcastAddress = networkAddress | ~mask
+            let broadcastAddress = networkAddress | ~cidr.mask
             guard gatewayValue > networkAddress, gatewayValue < broadcastAddress else {
                 throw Abort(
                     .badRequest,
@@ -894,13 +896,11 @@ struct NetworkController: RouteCollection {
             }
             resolvedGateway = trimmedGateway
         } else {
-            guard let firstHost = IPAMService.firstHostAddress(inSubnet: trimmedSubnet) else {
-                throw Abort(.badRequest, reason: "Invalid subnet '\(subnet)'")
-            }
-            resolvedGateway = firstHost
+            resolvedGateway = cidr.firstHost.description
         }
 
-        return (trimmedSubnet, resolvedGateway)
+        // Stored without host bits: `10.0.0.5/24` names the network 10.0.0.0/24.
+        return (cidr.description, resolvedGateway)
     }
 
     /// Resolves a create request's IPv6 addressing: an explicit /64, a
