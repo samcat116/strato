@@ -467,10 +467,18 @@ struct VolumeAttachmentTests {
     @Test("An attach after a device name at the integer limit still gets a free name")
     func anExtremeDeviceNameDoesNotBreakTheNextAttach() async throws {
         try await withAttachmentApp { app, _, admin, project, vm, token in
+            // Placed on an online agent: dispatch degrades an unplaced attach
+            // in the background and clears the attachment under test.
+            let agentID = try await registerAgent(
+                named: "integer-limit-agent", for: project, on: app)
+            vm.hypervisorId = agentID
+            try await vm.save(on: app.db)
             let first = try await makeVolume(
                 named: "integer-limit", on: app, user: admin, project: project)
             let second = try await makeVolume(
                 named: "after-integer-limit", on: app, user: admin, project: project)
+            try await placeVolume(first, on: agentID, using: app.db)
+            try await placeVolume(second, on: agentID, using: app.db)
 
             // Incrementing this number traps, which would end the process
             // rather than fail the request (STR-521).
@@ -479,9 +487,14 @@ struct VolumeAttachmentTests {
                 token: token, on: app, expecting: .accepted)
             try await attach(second, to: vm, token: token, on: app, expecting: .accepted)
 
-            let reloaded = try #require(try await Volume.find(second.id, on: app.db))
-            #expect(reloaded.$vm.id == vm.id)
-            #expect(reloaded.deviceName == "disk0")
+            await app.backgroundTasks.drain(timeout: .seconds(10))
+
+            let storedFirst = try #require(try await Volume.find(first.id, on: app.db))
+            #expect(storedFirst.$vm.id == vm.id)
+            #expect(storedFirst.deviceName == "disk\(Int.max)")
+            let storedSecond = try #require(try await Volume.find(second.id, on: app.db))
+            #expect(storedSecond.$vm.id == vm.id)
+            #expect(storedSecond.deviceName == "disk0")
         }
     }
 
