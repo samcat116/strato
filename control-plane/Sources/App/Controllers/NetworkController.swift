@@ -6,15 +6,12 @@ struct NetworkController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         let networks = routes.grouped("api", "networks")
 
-        // All routes require authentication
-        let protected = networks.grouped(User.guardMiddleware())
-
-        protected.get(use: listNetworks)
-        protected.post(use: createNetwork)
-        protected.get(":networkId", use: getNetwork)
-        protected.put(":networkId", use: updateNetwork)
-        protected.delete(":networkId", use: deleteNetwork)
-        protected.put(":networkId", "announcement", use: setAnnouncement)
+        networks.get(use: listNetworks)
+        networks.post(use: createNetwork)
+        networks.get(":networkId", use: getNetwork)
+        networks.put(":networkId", use: updateNetwork)
+        networks.delete(":networkId", use: deleteNetwork)
+        networks.put(":networkId", "announcement", use: setAnnouncement)
     }
 
     // MARK: - List Networks
@@ -33,8 +30,6 @@ struct NetworkController: RouteCollection {
 
     /// Every network the caller may read, newest first, ready for slicing.
     func visibleNetworks(req: Request) async throws -> [NetworkResponse] {
-        _ = try req.auth.require(User.self)
-
         // The projects to narrow the row query to, or nil for no narrowing at
         // all (a system admin). Every network belongs to a project (issue
         // #765), so the scope is the whole story — there is no project-less
@@ -131,7 +126,6 @@ struct NetworkController: RouteCollection {
     /// POST /api/networks
     @Sendable
     func createNetwork(req: Request) async throws -> NetworkResponse {
-        _ = try req.auth.require(User.self)
         let request = try req.content.decodeValidated(CreateNetworkRequest.self)
 
         let project = try await req.authorizedProjectForCreate(
@@ -259,7 +253,6 @@ struct NetworkController: RouteCollection {
     /// GET /api/networks/:networkId
     @Sendable
     func getNetwork(req: Request) async throws -> NetworkResponse {
-        _ = try req.auth.require(User.self)
         let network = try await fetchNetworkWithAction(req: req, action: "network:read")
         let count = try await attachedInterfaceCount(for: network, on: req.db)
         return NetworkResponse(
@@ -276,7 +269,6 @@ struct NetworkController: RouteCollection {
     /// PUT /api/networks/:networkId
     @Sendable
     func updateNetwork(req: Request) async throws -> NetworkResponse {
-        _ = try req.auth.require(User.self)
         var network = try await fetchNetworkWithAction(req: req, action: "network:update")
         let request = try req.content.decodeValidated(UpdateNetworkRequest.self)
 
@@ -696,7 +688,6 @@ struct NetworkController: RouteCollection {
     /// project at the site.
     @Sendable
     func setAnnouncement(req: Request) async throws -> NetworkResponse {
-        _ = try req.auth.require(User.self)
         let networkID = try await fetchNetworkWithAction(req: req, action: "network:announce").requireID()
         let kind = try req.content.decode(SetNetworkAnnouncementRequest.self).type
         let (network, changed) = try await DatabaseTransactionRetry.run(on: req.db) { db in
@@ -746,7 +737,6 @@ struct NetworkController: RouteCollection {
     /// DELETE /api/networks/:networkId
     @Sendable
     func deleteNetwork(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
         let network = try await fetchNetworkWithAction(req: req, action: "network:delete")
 
         let interfaceCount = try await attachedInterfaceCount(for: network, on: req.db)

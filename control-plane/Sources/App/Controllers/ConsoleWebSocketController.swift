@@ -15,16 +15,16 @@ struct ConsoleWebSocketController: RouteCollection {
     /// action, and a credential's restriction is intersected against that and
     /// not against the request's method (STR-115).
     private func connect(req: Request) async throws -> Response {
-        let userID = try req.auth.require(User.self).requireID()
+        let owner = try req.requireActingPrincipal()
         let vmID = try req.requireUUIDParameter("vmID", reason: "Invalid VM ID")
         let vm = try await req.authorizedVM(vmID, action: "vm:viewConsole")
         return try req.upgradeToWebSocket { ws in
-            serve(ws, vm: vm, vmId: vmID, userId: userID.uuidString, req: req)
+            serve(ws, vm: vm, vmId: vmID, ownerID: owner.id, req: req)
         }
     }
 
     // Non-async handler - runs on WebSocket's event loop
-    private func serve(_ ws: WebSocket, vm: VM, vmId: UUID, userId: String, req: Request) {
+    private func serve(_ ws: WebSocket, vm: VM, vmId: UUID, ownerID: UUID, req: Request) {
         let vmIdString = vmId.uuidString
 
         // Generate unique session ID
@@ -50,7 +50,7 @@ struct ConsoleWebSocketController: RouteCollection {
                     sessionId: sessionId,
                     vmId: vmIdString,
                     agentKey: agentKey,
-                    userId: userId,
+                    ownerID: ownerID,
                     websocket: ws
                 )
             } catch {

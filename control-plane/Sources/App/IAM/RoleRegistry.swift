@@ -304,6 +304,9 @@ enum IAMRoleRegistry {
             "scim:read", "scim:manage",
             "registrycredential:manage",
             "folder:create", "folder:update", "folder:delete",
+            // Members have it without a role. A machine can't be a member, so
+            // its role has to say so (#2001).
+            "project:create",
             "org:update", "org:delete",
             "agent:manage",
             "site:manage",
@@ -318,8 +321,8 @@ enum IAMRoleRegistry {
     /// change one may change who gets in. That is why `editor` doesn't carry it.
     static let labelAction = "label:manage"
 
-    /// Actions that bare org membership grants on its own, with no role
-    /// binding behind them (docs/architecture/iam.md: "bare org membership
+    /// Actions that bare org membership grants on its own, needing no role
+    /// binding (docs/architecture/iam.md: "bare org membership
     /// grants `org:read` and `project:create` — nothing else"). Reverse
     /// lookups must add these, or they under-report every org member.
     static let membershipDerivedActions: Set<String> = ["org:read", "project:create"]

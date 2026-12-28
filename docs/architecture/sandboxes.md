@@ -647,8 +647,8 @@ have: that one, and any that other commands wrote at almost the same moment.
   session whose client is a `GuestExecCapture` instead of a browser. A client that disconnects doesn't
   stop the command; its timeout does. Proxies in front of the API need a
   request timeout above the longest `timeoutSeconds` in use.
-  An agent tool should have its own API key that can only do this; see
-  [IAM](./iam.md#the-workload-registry).
+  An agent tool should have its own API key or service account that can only do
+  this; see [IAM](./iam.md#the-workload-registry).
 - `POST /api/vms/:id/exec` and `GET
   /api/vms/:id/exec/:sessionId/attach` — the same mint/attach exchange for a
   running VM, guarded and re-checked with `vm:exec`. The pending session keeps

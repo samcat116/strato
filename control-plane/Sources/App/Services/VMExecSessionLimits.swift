@@ -6,7 +6,12 @@ import Vapor
 
 struct LiveVMExecSession: Content, Sendable {
     let sessionId: UUID
-    let userId: UUID
+    /// Whether a person, a service account or a workload holds the session.
+    let actorType: MutationActorType
+    let actorId: UUID
+    /// The same id, when it is a person's.
+    let userId: UUID?
+    /// A username, or the SPIFFE ID a machine signed in with.
     let username: String?
     let attachedAt: Date
     let lastActivityAt: Date
@@ -22,7 +27,7 @@ enum VMExecSessionLimits {
     struct Renewal: Sendable {
         let id: UUID
         let vmID: UUID
-        let userID: UUID
+        let ownerID: UUID
         let lastActivity: Date
     }
 
@@ -86,13 +91,16 @@ enum VMExecSessionLimits {
         }
     }
 
-    static func reserve(id: UUID, vmID: UUID, userID: UUID, username: String?, on db: any Database) async throws {
+    /// `user_id` holds the id of whoever `actor_type` says it is.
+    static func reserve(
+        id: UUID, vmID: UUID, caller: IAMPrincipal, username: String?, on db: any Database
+    ) async throws {
         try await db.transaction { db in
             try await admitVM(vmID: vmID, on: db)
             try await sql(db).raw(
                 """
-                INSERT INTO vm_exec_sessions (id, vm_id, user_id, username, last_activity_at, expires_at)
-                VALUES (\(bind: id), \(bind: vmID), \(bind: userID), \(bind: username), clock_timestamp(), clock_timestamp() + interval '60 seconds')
+                INSERT INTO vm_exec_sessions (id, vm_id, actor_type, user_id, username, last_activity_at, expires_at)
+                VALUES (\(bind: id), \(bind: vmID), \(bind: MutationActor(principal: caller).type.rawValue), \(bind: caller.id), \(bind: username), clock_timestamp(), clock_timestamp() + interval '60 seconds')
                 """
             ).run()
         }
@@ -112,7 +120,8 @@ enum VMExecSessionLimits {
     static func list(vmID: UUID, on db: any Database) async throws -> [LiveVMExecSession] {
         try await sql(db).raw(
             """
-            SELECT id AS "sessionId", user_id AS "userId", username, attached_at AS "attachedAt",
+            SELECT id AS "sessionId", actor_type AS "actorType", user_id AS "actorId",
+                   CASE WHEN actor_type = 'user' THEN user_id END AS "userId", username, attached_at AS "attachedAt",
                    last_activity_at AS "lastActivityAt", termination_requested AS "terminationRequested"
             FROM vm_exec_sessions
             WHERE vm_id = \(bind: vmID) AND attached_at IS NOT NULL AND expires_at > clock_timestamp()
@@ -145,7 +154,7 @@ enum VMExecSessionLimits {
             let batch = leases[start..<min(start + renewalBatchSize, leases.count)]
             let values = SQLList(
                 batch.map { lease -> SQLQueryString in
-                    "(\(bind: lease.id)::uuid, \(bind: lease.vmID)::uuid, \(bind: lease.userID)::uuid, \(bind: lease.lastActivity)::timestamptz)"
+                    "(\(bind: lease.id)::uuid, \(bind: lease.vmID)::uuid, \(bind: lease.ownerID)::uuid, \(bind: lease.lastActivity)::timestamptz)"
                 })
             let rows = try await sql.raw(
                 """

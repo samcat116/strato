@@ -15,7 +15,7 @@ import Vapor
 /// `generation` so replayed syncs can't resurrect old ACLs.
 struct SecurityGroupController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
-        let groups = routes.grouped("api", "security-groups").grouped(User.guardMiddleware())
+        let groups = routes.grouped("api", "security-groups")
         groups.get(use: listGroups)
         groups.post(use: createGroup)
         groups.get(":groupId", use: getGroup)
@@ -41,7 +41,6 @@ struct SecurityGroupController: RouteCollection {
 
     /// Every security group the caller may read, by name, ready for slicing.
     func visibleGroups(req: Request) async throws -> [SecurityGroupResponse] {
-        _ = try req.auth.require(User.self)
         let requestedProjectId = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
 
         var query = SecurityGroup.query(on: req.db)
@@ -87,7 +86,6 @@ struct SecurityGroupController: RouteCollection {
     /// POST /api/security-groups
     @Sendable
     func createGroup(req: Request) async throws -> SecurityGroupResponse {
-        _ = try req.auth.require(User.self)
         let request = try req.content.decodeValidated(CreateSecurityGroupRequest.self)
 
         let project = try await req.authorizedProjectForCreate(

@@ -13087,11 +13087,21 @@ components:
         stderr. Omission selects raw for compatibility with browser terminals.
     LiveVMExecSession:
       type: object
-      required: [sessionId, userId, attachedAt, lastActivityAt, terminationRequested]
+      required: [sessionId, actorType, actorId, attachedAt, lastActivityAt, terminationRequested]
       properties:
         sessionId: { type: string, format: uuid }
-        userId: { type: string, format: uuid }
-        username: { type: string }
+        actorType:
+          type: string
+          enum: [user, service_account, workload]
+          description: Whether a person, a service account or a workload holds the session.
+        actorId: { type: string, format: uuid }
+        userId:
+          type: string
+          format: uuid
+          description: The same id as `actorId`, when a person holds the session.
+        username:
+          type: string
+          description: A username, or the SPIFFE ID a machine signed in with.
         attachedAt: { type: string, format: date-time }
         lastActivityAt: { type: string, format: date-time }
         terminationRequested: { type: boolean }

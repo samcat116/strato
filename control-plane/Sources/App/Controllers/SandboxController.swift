@@ -356,7 +356,6 @@ struct SandboxController: RouteCollection {
     // MARK: - Lifecycle
 
     func start(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a sandbox")
         let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:start")
 
@@ -378,7 +377,6 @@ struct SandboxController: RouteCollection {
     }
 
     func stop(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a sandbox")
         let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:stop")
 
@@ -415,7 +413,6 @@ struct SandboxController: RouteCollection {
     }
 
     func restart(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a sandbox")
         let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:restart")
 
@@ -455,7 +452,6 @@ struct SandboxController: RouteCollection {
     /// Any control-plane replica can serve the mint and the attach (STR-316).
     func exec(req: Request) async throws -> Response {
         let session: GuestExecSessionManager.PendingExecSession
-        _ = try req.requireActingUser("Mutating a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
         switch try await admitExec(
             try req.content.decode(GuestExecRequest.self), in: sandbox, route: "exec", on: req)
@@ -482,7 +478,6 @@ struct SandboxController: RouteCollection {
     /// Too much output or too much time is an answer, not an error: the caller
     /// gets what the command printed, with `truncated` or `timedOut` set.
     func runExec(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
         let run = try req.content.decode(GuestExecRunRequest.self)
         try run.validate()
@@ -528,8 +523,7 @@ struct SandboxController: RouteCollection {
     private func admitExec(
         _ execRequest: GuestExecRequest, in sandbox: Sandbox, route: String, on req: Request
     ) async throws -> ExecAdmission {
-        let user = try req.requireActingUser("Mutating a sandbox")
-        let actor = try req.requireMutationActor()
+        let caller = try req.requireActingPrincipal()
         try execRequest.validate()
 
         let sandboxID = try sandbox.requireID()
@@ -540,7 +534,7 @@ struct SandboxController: RouteCollection {
 
         if sandbox.status == .suspended || sandbox.desiredStatus == .suspended {
             let accepted = try await req.resourceMutation.accept(
-                .boot, on: sandbox, actor: actor, dispatch: .stateSync,
+                .boot, on: sandbox, actor: MutationActor(principal: caller), dispatch: .stateSync,
                 on: req.db, app: req.application
             ) { @Sendable db in
                 try await SandboxSuspensionService.admitWake(sandbox, on: db)
@@ -586,7 +580,7 @@ struct SandboxController: RouteCollection {
                 resourceKind: .sandbox,
                 resourceId: sandboxID.uuidString,
                 agentKey: agent.identity.key,
-                userId: try user.requireID().uuidString,
+                ownerID: caller.id,
                 command: execRequest.command,
                 env: env,
                 workingDir: execRequest.workingDir,
@@ -602,7 +596,6 @@ struct SandboxController: RouteCollection {
     // MARK: - Delete
 
     func delete(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a sandbox")
         let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:delete")
 

@@ -61,16 +61,16 @@ struct UserController: RouteCollection {
     /// spent a full evaluation on each — a directory read that grew with the
     /// size of the whole platform for a caller who can only see themselves.
     func visibleUsers(req: Request) async throws -> [User.Public] {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         let visibility = try await UserDirectoryVisibility.resolve(on: req)
         var query = User.query(on: req.db)
             .sort(\.$username)
             .sort(\.$id)
         if let candidates = visibility.candidateUserIDs {
-            guard !candidates.isEmpty else { return [] }
+            guard !candidates.isEmpty else {
+                // A machine is in no organization, so there is nobody to ask about.
+                _ = try await visibility.readableUsers(among: [UUID](), on: req)
+                return []
+            }
             query = query.filter(\.$id ~~ candidates)
         }
         let users = try await query.all()
@@ -80,10 +80,6 @@ struct UserController: RouteCollection {
     }
 
     func show(req: Request) async throws -> User.Public {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
 
         try await req.authorize("user:read", on: IAMNode(type: .user, id: userID))
@@ -288,10 +284,6 @@ struct UserController: RouteCollection {
     }
 
     func update(req: Request) async throws -> User.Public {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
 
         try await req.authorize("user:update", on: IAMNode(type: .user, id: userID))
@@ -360,10 +352,6 @@ struct UserController: RouteCollection {
     }
 
     func delete(req: Request) async throws -> HTTPStatus {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
 
         try await req.authorize("user:delete", on: IAMNode(type: .user, id: userID))
@@ -874,6 +862,7 @@ struct UserController: RouteCollection {
     }
 
     func getSession(req: Request) async throws -> SessionResponse {
+        // A person only: it answers with who signed in to this browser.
         let user = try req.auth.require(User.self)
 
         return SessionResponse(user: user.asPublic())

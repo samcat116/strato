@@ -133,6 +133,37 @@ It prints the same list, removes the roles, and writes one
 `iam.creator_grants_removed` audit event per person. This cannot be undone.
 Creators of projects and organizations stay admins.
 
+## Before updating: check what machines may do
+
+Service accounts, VMs, and sandboxes used to be refused by most of the API,
+whatever their role said. A service account with the editor role could read,
+and little else. Now the role counts in full, as it does for people: editors
+create and delete, admins create projects, and **operators and above run
+commands in the sandboxes their role covers**. Commands in VMs still take a
+custom role, and one that a machine already holds now works too.
+
+List who that affects before you restart the control plane. Fetch the new
+release, but run only its command at first:
+
+```bash
+docker compose pull
+docker compose run --rm bootstrap machine-access --env production
+```
+
+Each line names a machine, its role, where it has it, and the permissions that
+are new to it. Machines that can run commands come first. The command removes
+nothing, but it brings the database up to date like any start of the new
+release. Lower or remove the roles that are too much, then start the control
+plane.
+
+Custom policies can allow machines too. The last line names the enabled ones.
+Check who they apply to.
+
+People with the admin role on a folder can do more as well: they rename and
+delete that folder and add folders inside it without a role on the
+organization. Moving a folder takes permission on the folder, on the place it
+leaves, and on the place it goes to.
+
 ## Programmatic credentials
 
 | Credential | Prefix | Scope |
