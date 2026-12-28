@@ -183,7 +183,6 @@ extension SandboxCreationWorkflow {
         let (project, environment) = try await req.resolveProjectForCreate(
             requestedProjectId: request.projectId ?? sourceProjectID,
             requestedEnvironment: request.environment ?? (staysInProject ? source.sandbox.environment : nil),
-            user: user,
             action: "sandbox:create",
             resourceKind: "sandboxes")
         let projectID = try project.requireID()

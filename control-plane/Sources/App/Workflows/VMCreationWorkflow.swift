@@ -152,13 +152,12 @@ enum VMCreationWorkflow {
 
         let image: Image = foundImage
 
-        // Resolve the target project and environment (org membership, the
-        // vm:create action, and environment validity). Shared with
+        // Resolve the target project and environment (the vm:create action on the
+        // project, and environment validity). Shared with
         // sandbox creation via `req.resolveProjectForCreate` (issue #675).
         let (project, environment) = try await req.resolveProjectForCreate(
             requestedProjectId: createRequest.projectId,
             requestedEnvironment: createRequest.environment,
-            user: user,
             action: "vm:create",
             resourceKind: "VMs"
         )
@@ -449,7 +448,7 @@ enum VMCreationWorkflow {
         // omission still selects the seeded local pool exactly as before.
 
         // Reserve quota and persist the VM and its create record in one
-        // transaction: enforcement checks, both inserts, creator grants, and
+        // transaction: enforcement checks, both inserts, and
         // attribution events all commit together or roll back together.
         let committed: (accepted: ResourceMutation.Accepted, certified: GuestIdentityAudit.Subject?)
         do {
@@ -629,14 +628,6 @@ enum VMCreationWorkflow {
                     try await bootVolume.save(on: db)
                     let bootVolumeID = try bootVolume.requireID()
 
-                    try await RoleBindingService.grant(
-                        principalType: .user,
-                        principalID: userID,
-                        role: .admin,
-                        nodeType: .volume,
-                        nodeID: bootVolumeID,
-                        createdBy: userID,
-                        on: db)
                     _ = try await ResourceEvent.record(
                         .create,
                         resourceKind: .volume,
@@ -755,19 +746,6 @@ enum VMCreationWorkflow {
                             resourceName: vm.name,
                             generation: vm.generation),
                         on: db)
-
-                    // The creator's explicit, revocable binding on the VM, in
-                    // the create transaction — the authoritative grant Cedar
-                    // evaluates (issue #477).
-                    try await RoleBindingService.grant(
-                        principalType: .user,
-                        principalID: userID,
-                        role: .admin,
-                        nodeType: .virtualMachine,
-                        nodeID: vmID,
-                        createdBy: userID,
-                        on: db
-                    )
 
                     // The VM's instance identity (STR-55): one registry row per
                     // VM, naming `spiffe://<trust-domain>/vm/<vm-id>`, written

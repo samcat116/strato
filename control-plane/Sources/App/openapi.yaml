@@ -4228,11 +4228,9 @@ paths:
       operationId: beginPasskeyRegistration
       summary: Begin passkey registration
       description: >-
-        Public, but authorization is enforced in-handler: the challenge is only
-        issued to the browser session that just created the account via
-        `POST /api/users/register`, or to a session already authenticated as that
-        user. Unknown usernames, admin-invited accounts, and accounts that already
-        have a passkey all fail with `403`.
+        Requires the browser session that created the account for first enrollment
+        or a browser session signed in as the account owner. API keys and CLI tokens
+        cannot enroll passkeys. Enrollment is limited to 20 passkeys per account.
       tags: [Authentication]
       security: []
       requestBody:
@@ -4255,8 +4253,9 @@ paths:
       operationId: finishPasskeyRegistration
       summary: Finish passkey registration
       description: >-
-        Verifies the authenticator response, enrolls the credential, and logs the
-        account in (sets the session cookie).
+        Rechecks browser authorization, verifies the authenticator response,
+        enrolls the credential, and signs the account in. Only first enrollment
+        after self-registration can join a configured default organization.
       tags: [Authentication]
       security: []
       requestBody:
@@ -5871,7 +5870,8 @@ paths:
       summary: Update a project
       description: >-
         Requires project admin. Removing an environment that VMs or sandboxes
-        still use is rejected with `409`.
+        still use is rejected with `409`. Moving to another organization
+        on update applies the same IAM checks as the transfer endpoint.
       tags: [Projects]
       requestBody:
         required: true
@@ -5955,7 +5955,10 @@ paths:
         Requires admin on the project and on the destination organization.
         Exactly one destination must resolve: `organizationalUnitId` (a folder)
         or `organizationId`. Project-wide network quotas on the destination
-        hierarchy are enforced before the move commits.
+        hierarchy are enforced before the move commits. A cross-organization
+        move returns `409` while the project or its resources have active role
+        bindings, the project owns policies, roles or guardrails, or the source
+        organization's policies, roles or guardrails reference the subtree.
       tags: [Projects]
       requestBody:
         required: true
@@ -6176,6 +6179,58 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/IAMGrantWriteResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/projects/{projectID}/resource-bindings:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+    get:
+      operationId: listProjectResourceBindings
+      summary: List active grants on resources in a project
+      description: >-
+        Includes the grants older releases gave a resource's creator. Excludes
+        project membership and inherited grants. Requires `iam:readPolicy` on
+        the project and returns only grants on resources where the caller also
+        has `iam:readPolicy`. Results are ordered by binding ID and paged after
+        authorization.
+      tags: [Projects]
+      parameters:
+        - $ref: "#/components/parameters/ListLimitQuery"
+        - $ref: "#/components/parameters/ListOffsetQuery"
+      responses:
+        "200":
+          description: The caller's visible resource grants.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectResourceBindingListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/projects/{projectID}/resource-bindings/{bindingID}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+      - name: bindingID
+        in: path
+        required: true
+        description: The grant ID returned by listProjectResourceBindings.
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: revokeProjectResourceBinding
+      summary: Revoke one direct resource grant without deleting the resource
+      description: >-
+        Requires `iam:setPolicy` on the project and the resource. Only active
+        grants on resources in this project can be revoked here. Revoking an
+        external grant records an `iam.cross_org_revoke` event.
+      tags: [Projects]
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -8066,8 +8121,8 @@ paths:
       operationId: createServiceAccount
       summary: Create a service account
       description: >-
-        Requires `serviceaccount:create` on the project. The creator receives
-        an explicit, revocable `admin` binding on the account.
+        Requires `serviceaccount:create` on the project. Creating an account
+        gives no role on it: the caller's role on the project decides.
       tags: [Service Accounts]
       requestBody:
         required: true
@@ -8890,9 +8945,9 @@ paths:
         sent by the client. The resource scope must name a concrete entity
         (`resource == X` or `resource in X`) inside the owner's subtree —
         containment is checked against the resource tree, and applies equally
-        to forbids. The principal scope is unrestricted. The candidate is
-        compiled at write time; the row and the policy-set version bump commit
-        together.
+        to forbids. An unconditional forbid for all principals that could
+        cover `iam:setPolicy` is rejected with `400`. The server compiles the
+        candidate before committing the row and policy-set version together.
       tags: [IAM]
       requestBody:
         required: true
@@ -8960,10 +9015,9 @@ paths:
       operationId: updatePolicy
       summary: Update an authored policy
       description: >-
-        Partial update; omitted fields are left unchanged. Sending `cedarText`
-        re-derives the effect and re-checks containment under the same rules a
-        create applies. The owner is immutable. Every update bumps the
-        policy-set version — enabling or disabling changes the compiled set.
+        Sending `cedarText` or enabling a disabled policy runs the same
+        checks as creation. The owner is immutable. Every update bumps the
+        policy-set version.
       tags: [IAM]
       requestBody:
         required: true
@@ -17397,6 +17451,38 @@ components:
           type: string
           enum: [organization, organizational_unit, project]
 
+    ProjectResourceBinding:
+      type: object
+      required: [id, node, principal, roleId]
+      properties:
+        id:
+          type: string
+          format: uuid
+        node:
+          $ref: "#/components/schemas/IAMNode"
+        principal:
+          $ref: "#/components/schemas/IAMPrincipalRef"
+        roleId:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+    ProjectResourceBindingListPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectResourceBinding"
+        total:
+          type: integer
+          description: Number of visible grants before pagination.
+        limit:
+          type: integer
+        offset:
+          type: integer
     ProjectMembers:
       type: object
       description: A project's direct user, group, and workload role grants.
@@ -21182,7 +21268,8 @@ components:
         cedarText:
           type: string
           description: >-
-            Write the permit yourself. Mutually exclusive with `actions`.
+            Write the permit yourself. Use lowercase UUIDs in entity references.
+            Mutually exclusive with `actions`.
             Because the permit is conditioned on grants fields whose names
             embed the role id, a client supplying its own text supplies `id`
             too — `/api/iam/roles/validate` hands out one to build against.
@@ -21279,7 +21366,7 @@ components:
           type: string
           description: >-
             The policy in Cedar policy language, compiled verbatim.
-            Round-trips: this value is accepted as `cedarText` on a later write.
+            Older rows may need editing to meet current validation rules.
         effect:
           $ref: "#/components/schemas/IAMPolicyEffect"
         enabled:
@@ -21323,8 +21410,8 @@ components:
         cedarText:
           type: string
           description: >-
-            The Cedar permit or forbid. The effect is read off it; there is no
-            action-list shorthand — an authored policy is Cedar by definition.
+            A Cedar permit or forbid. Entity UUIDs must be lowercase throughout
+            the policy, including in conditions.
         enabled:
           type: boolean
           description: Defaults to true when omitted.
@@ -21619,6 +21706,7 @@ components:
           description: >-
             Advanced (#610): a hand-written Cedar `forbid`, held to the guardrail
             shape (forbid-only, contained to the attach node, not self-locking).
+            Use lowercase UUIDs in entity references, including in conditions.
             Sent instead of the matchers — the two together are a `400`.
         enabled:
           type: boolean

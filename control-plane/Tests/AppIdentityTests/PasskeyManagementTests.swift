@@ -6,6 +6,18 @@ import VaporTesting
 import AppTestSupport
 @testable import App
 
+func makeIdentityTestSession(for user: User, on db: Database) async throws -> (session: CLISession, token: String) {
+    let access = CLISession.generateAccessToken()
+    let session = CLISession(
+        userID: try user.requireID(), clientName: "cli",
+        accessTokenHash: CLISession.hashToken(access), accessTokenPrefix: String(access.prefix(12)),
+        accessTokenExpiresAt: Date().addingTimeInterval(3600),
+        refreshTokenHash: CLISession.hashToken(CLISession.generateRefreshToken()),
+        refreshTokenExpiresAt: Date().addingTimeInterval(86400))
+    try await session.save(on: db)
+    return (session, access)
+}
+
 /// Self-service passkey management (`/api/users/me/passkeys`) and the profile
 /// fields it sits next to.
 @Suite("Passkey Management Tests", .serialized, .postgresFixture)
@@ -212,6 +224,46 @@ final class PasskeyManagementTests: BaseTestCase {
 
     // MARK: - Credential type
 
+    @Test("Only the browser owner can use registration to enroll another passkey")
+    func browserEnrollmentOnly() async throws {
+        try await withTestApp { app in
+            let user = try await self.makeUser(username: "browser", on: app.db)
+            try await self.makeCredential(for: user, on: app.db)
+            let cookie = try await self.sessionCookie(for: user, on: app)
+            let key = try await user.generateAPIKey(on: app.db)
+            let cli = try await makeIdentityTestSession(for: user, on: app.db)
+            try await app.test(.POST, "/auth/register/begin") { req in
+                req.headers.cookie = cookie
+                try req.content.encode(RegistrationBeginRequest(username: user.username))
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+            }
+            let challenge = try #require(
+                try await AuthenticationChallenge.query(on: app.db)
+                    .filter(\.$userID == user.requireID()).first())
+            for token in [key, cli.token] {
+                try await app.test(.POST, "/auth/register/begin") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(RegistrationBeginRequest(username: user.username))
+                } afterResponse: { res in
+                    #expect(res.status == .forbidden)
+                }
+                try await app.test(.POST, "/auth/register/finish") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    req.headers.contentType = .json
+                    req.body = ByteBuffer(
+                        string: """
+                            {"challenge":"\(challenge.challenge)","response":{"id":"YQ","rawId":"YQ","type":"public-key",
+                            "response":{"clientDataJSON":"e30","attestationObject":"YQ"}}}
+                            """)
+                } afterResponse: { res in
+                    #expect(res.status == .forbidden)
+                }
+            }
+            #expect(try await AuthenticationChallenge.query(on: app.db).count() == 1)
+        }
+    }
+
     @Test("API keys cannot manage passkeys")
     func testAPIKeyCannotMutatePasskeys() async throws {
         try await withTestApp { app in
@@ -267,6 +319,12 @@ final class PasskeyManagementTests: BaseTestCase {
                 req.headers.cookie = cookies
             } afterResponse: { res in
                 #expect(res.status == .conflict)
+            }
+            try await app.test(.POST, "/auth/register/begin") { req in
+                req.headers.cookie = cookies
+                try req.content.encode(RegistrationBeginRequest(username: testUser.username))
+            } afterResponse: { res in
+                #expect(res.status == .forbidden)
             }
         }
     }

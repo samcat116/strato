@@ -13,6 +13,24 @@ first account can always be created, so first-run setup works with it disabled.
 See [Self-registration](./overview.md#self-registration) for the full semantics
 and the bootstrap path.
 
+By default, self-registration leaves the account without an organization.
+To grant new self-registered users bare membership in an existing organization,
+set `DEFAULT_ORGANIZATION_ID` to its UUID on the control plane. During upgrades,
+set this explicitly if you want to keep automatic enrollment. The setting also
+protects that organization from deletion. Organization names have no special
+meaning. The bootstrap administrator, invite claims, subsequent logins and
+additional passkeys do not trigger automatic membership.
+
+For Docker Compose, add `DEFAULT_ORGANIZATION_ID` to the deployment's `.env`.
+For Helm, add an entry to the top-level `extraEnv` list in your values file.
+Replace the example UUID with the ID of your organization.
+
+```yaml
+extraEnv:
+  - name: DEFAULT_ORGANIZATION_ID
+    value: "1f2dacf3-9353-4bee-aca3-d21412636eb4"
+```
+
 ## WebAuthn (passkeys)
 
 Interactive sign-in is WebAuthn only; there is no password fallback.
@@ -86,6 +104,33 @@ API clients should treat a `201` from
 invitee lists their invitations with `GET /api/organizations/invitations` and
 accepts one with
 `POST /api/organizations/{organizationID}/invitations/{invitationID}/accept`.
+
+## Access left over from creating a resource
+
+Creating a VM, a sandbox, a volume, a network or anything else inside a project
+gives its creator no role on it. They reach it through their role on the
+project, and lose it when they leave the project.
+
+Older releases gave the creator a permanent `admin` role on each resource they
+made, and upgrading does not remove those. Until you do, somebody taken out of
+a project can still use what they created there. List who that affects:
+
+```bash
+docker compose run --rm bootstrap creator-grants --env production
+```
+
+Each line names a person, the resource, its project, and what they would lose:
+all access, or the listed actions when another role still covers the rest. The
+command changes nothing. Give anyone who should keep access a role on the
+project, then remove the old roles:
+
+```bash
+docker compose run --rm bootstrap creator-grants --remove --env production
+```
+
+It prints the same list, removes the roles, and writes one
+`iam.creator_grants_removed` audit event per person. This cannot be undone.
+Creators of projects and organizations stay admins.
 
 ## Programmatic credentials
 

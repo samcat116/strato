@@ -44,6 +44,50 @@ private actor CountingFirecrackerDiskRealizer: FirecrackerDiskRealizing {
     }
 }
 
+/// A Ceph pool with one volume, whose cluster can stop answering.
+private actor SwitchableCeph: CephStorageBackend {
+    let attachment: DiskAttachment
+    private var answering = true
+    private(set) var failedReads = 0
+
+    init(path: String) { attachment = .file(path: path, format: .raw) }
+
+    func setAnswering(_ answering: Bool) { self.answering = answering }
+
+    private func read<Value>(_ value: Value) throws -> Value {
+        guard answering else {
+            failedReads += 1
+            throw StorageBackendError.infoFailed("the cluster does not answer")
+        }
+        return value
+    }
+
+    func inspectVolume(volumeId _: String) async throws -> DiskAttachment? { try read(attachment) }
+    func volumeInfo(attachment _: DiskAttachment) async throws -> VolumeInfoResult {
+        try read(VolumeInfoResult(actualSize: 0, virtualSize: 1024, format: "raw", dirty: false, encrypted: false))
+    }
+
+    func listVolumes() async throws -> [String: DiskAttachment] { throw StorageBackendError.infoFailed("unused") }
+    func createVolume(volumeId _: String, sizeBytes _: Int64, format _: DiskFormat) async throws -> DiskAttachment {
+        attachment
+    }
+    func createVolumeFromImage(
+        volumeId _: String, imageInfo _: ImageInfo, format _: DiskFormat, artifactKind _: ArtifactKind
+    ) async throws -> DiskAttachment { attachment }
+    func cloneImageBase(baseVolumeId _: String, targetVolumeId _: String) async throws -> DiskAttachment? { nil }
+    func cloneVolume(
+        sourceVolumeId _: String, sourceAttachment _: DiskAttachment, targetVolumeId _: String
+    ) async throws -> DiskAttachment { attachment }
+    func deleteVolume(volumeId _: String) async throws {}
+    func rejectVolume(volumeId _: String) async throws {}
+    func resizeVolume(attachment _: DiskAttachment, newSizeBytes _: Int64) async throws {}
+    func createSnapshot(
+        volumeId _: String, snapshotId _: String, attachment _: DiskAttachment
+    ) async throws -> String { "" }
+    func deleteSnapshot(volumeId _: String, snapshotId _: String) async throws {}
+    func invalidateForCredentialRevocation() async {}
+}
+
 @Suite("Firecracker service disk lifecycle")
 struct FirecrackerServiceLifecycleTests {
     @Test("A pre-configuration process-create failure releases each krbd reference")
@@ -265,6 +309,80 @@ struct FirecrackerServiceProcessEvidenceTests {
         }
     }
 
+    @Test("a VM on local disks starts while Ceph does not answer, and a VM with a Ceph disk waits for it")
+    func startsWithoutUnusedCeph() async throws {
+        try await withAgent { host, agent, item in
+            let ceph = SwitchableCeph(path: host.directory + "/ceph.raw")
+            let service = host.service()
+            try await agent.install(service, spec: host.spec, storagePath: host.directory, ceph: ceph)
+            try await agent.reconcileCreate(item([.create]))
+            let cephVolume = try await agent.addCephVolume(ceph)
+
+            await ceph.setAnswering(false)
+            #expect(await agent.observedVolumePresence() == nil)
+            try await agent.reconcileBoot(item([.boot]))
+            #expect(try await service.getVMStatus(vmId: host.vmId) == .running)
+            #expect(await ceph.failedReads == 1)
+            try await service.shutdownVM(vmId: host.vmId)
+            try await host.waitUntilStopped(service)
+
+            let mixed = DesiredVMState(
+                vmId: UUID(uuidString: host.vmId)!, hypervisorType: .firecracker,
+                spec: host.spec.withVolumes(host.spec.volumes.values + [cephVolume]),
+                desiredStatus: .running, generation: 2)
+            let boot = ReconcileWorkItem(
+                kind: .vm, id: host.vmId, generation: 2, steps: [.boot], target: .vm(mixed))
+            func expectWait(_ boot: ReconcileWorkItem) async throws {
+                await #expect {
+                    try await agent.reconcileBoot(boot)
+                } throws: { error in
+                    guard case ConvergenceError.sourceNotReady(let reason) = error else { return false }
+                    return reason.contains(cephVolume.volumeID)
+                }
+                #expect(try await service.getVMStatus(vmId: host.vmId) == .shutdown)
+            }
+            try await expectWait(boot)
+
+            await ceph.setAnswering(true)
+            try await agent.reconcileBoot(boot)
+            #expect(try await service.getVMStatus(vmId: host.vmId) == .running)
+            try await service.shutdownVM(vmId: host.vmId)
+            try await host.waitUntilStopped(service)
+
+            // The Ceph disk is no longer wanted, but its detach has not run yet.
+            await ceph.setAnswering(false)
+            try await expectWait(item([.boot]))
+            try await agent.reconcileDelete(item([.delete]))
+        }
+    }
+
+    @Test("disks from before managed volumes are adopted while Ceph does not answer")
+    func adoptsLocalDisksWithoutCeph() async throws {
+        try await withHost { host in
+            let agent = Agent(
+                agentID: "local-adoption", webSocketURL: "wss://localhost/agent/ws",
+                configuration: runtimeTestConfiguration(path: host.directory, volumeStoragePath: host.directory),
+                logger: Logger(label: "local-adoption"))
+            let ceph = SwitchableCeph(path: host.directory + "/ceph.raw")
+            await ceph.setAnswering(false)
+            let (local, desiredLocal) = await agent.installLocalStore(host.directory, ceph: ceph, spec: host.spec)
+            let cephVolume = try await agent.addCephVolume(ceph)
+            let desiredCeph = try #require(await agent.desiredVolumeStates[cephVolume.volumeID])
+
+            await agent.prepareManagedVolumeInventory(
+                from: [
+                    DesiredVMState(
+                        vmId: UUID(uuidString: host.vmId)!, hypervisorType: .qemu, spec: host.spec,
+                        desiredStatus: .running, generation: 1)
+                ], desiredVolumes: [desiredLocal, desiredCeph])
+
+            #expect(await agent.volumeAdoptionFailures.isEmpty)
+            #expect(try await Set(local.listVolumes().keys) == [desiredLocal.volumeID])
+            #expect(await ceph.failedReads == 0)
+            try await agent.eventLoopGroup.shutdownGracefully()
+        }
+    }
+
     @Test("a disk larger than its image grows after the VM is created, and the guest starts with the new size")
     func diskGrowsBeforeFirstBoot() async throws {
         try await withAgent { host, agent, item in
@@ -456,11 +574,13 @@ struct FirecrackerServiceProcessEvidenceTests {
 }
 
 extension Agent {
-    fileprivate func install(_ service: FirecrackerService, spec: VMSpec, storagePath: String) async throws {
+    fileprivate func install(
+        _ service: FirecrackerService, spec: VMSpec, storagePath: String, ceph: (any CephStorageBackend)? = nil
+    ) async throws {
         let backend = MockStorageBackend(logger: logger, volumeStoragePath: storagePath)
         storageBackend = backend
         storageBackends = StorageBackendRegistry(
-            local: backend, makeCeph: { _ in fatalError("unexpected Ceph volume") })
+            local: backend, makeCeph: { _ in ceph ?? { fatalError("unexpected Ceph volume") }() })
         hypervisorServices[.firecracker] = service
         let volume = try #require(spec.volumes.values.first)
         let volumeId = try #require(UUID(uuidString: volume.volumeID))
@@ -473,6 +593,35 @@ extension Agent {
         #expect(FileManager.default.createFile(atPath: path, contents: Data()))
         desiredVolumeStates[volume.volumeID] = DesiredVolumeState(
             volumeId: volumeId, desiredStatus: .present, generation: 1, sizeBytes: 1024, format: "raw")
+    }
+
+    /// A store without the VM's disk, and the managed volume that disk is meant to become.
+    fileprivate func installLocalStore(
+        _ path: String, ceph: any CephStorageBackend, spec: VMSpec
+    ) -> (FileSystemStorageBackend, DesiredVolumeState) {
+        let store = FileSystemStorageBackend(logger: logger, volumeStoragePath: path + "/volumes", imageSource: nil)
+        storageBackend = store
+        storageBackends = StorageBackendRegistry(local: store, makeCeph: { _ in ceph })
+        let desired = DesiredVolumeState(
+            volumeId: UUID(uuidString: spec.volumes.values[0].volumeID)!, desiredStatus: .present, generation: 1,
+            sizeBytes: 1024, format: "raw")
+        return (store, desired)
+    }
+
+    /// A volume in a Ceph pool that this host is told to hold.
+    fileprivate func addCephVolume(_ ceph: SwitchableCeph) throws -> VolumeSpec {
+        let id = UUID()
+        #expect(
+            FileManager.default.createFile(
+                atPath: try FirecrackerDiskAttachment.hostPath(for: ceph.attachment), contents: Data()))
+        desiredVolumeStates[id.uuidString] = DesiredVolumeState(
+            volumeId: id, desiredStatus: .present, generation: 1, sizeBytes: 1024, format: "raw",
+            storage: .ceph(
+                CephVolumeStorage(
+                    clusterId: UUID(), fsid: UUID().uuidString, pool: "strato", namespace: "p1",
+                    clientName: "client.p1", monEndpoints: ["v2:127.0.0.1:3300"], credentialId: UUID(),
+                    keyring: "unused", messengerMode: .secure)))
+        return VolumeSpec(volumeId: id, deviceName: .disk(1), attachment: ceph.attachment)
     }
 
     /// What the planner makes of the VM's boot volume as this agent observes it.

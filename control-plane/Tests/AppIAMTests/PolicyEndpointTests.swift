@@ -178,6 +178,106 @@ final class PolicyEndpointTests {
         }
     }
 
+    @Test("Project and organization policies cannot unconditionally forbid their own removal")
+    func refuseSelfLock() async throws {
+        try await withApp { app, fixture in
+            let before = try await PolicySetVersionService.current(on: app.db)
+            let owners: [(IAMRoleOwnerType, UUID)] = [
+                (.project, try fixture.project.requireID()), (.organization, try fixture.org.requireID()),
+            ]
+            for (type, id) in owners {
+                let resource = IAMNode(type: try #require(type.nodeType), id: id).cedarUID.cedarLiteral
+                for action in ["action", #"action in [Action::"vm:read", Action::"iam:setPolicy"]"#] {
+                    let body = createBody(
+                        name: "lockout", ownerType: type, ownerId: id,
+                        cedarText: "forbid(principal, \(action), resource in \(resource));")
+                    try await app.test(.POST, "/api/iam/policies") { req in
+                        req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                        try req.content.encode(body)
+                    } afterResponse: { res in
+                        #expect(res.status == .badRequest)
+                        #expect(res.body.string.contains("iam:setPolicy"))
+                    }
+                }
+            }
+            #expect(try await IAMPolicy.query(on: app.db).count() == 0)
+            #expect(try await PolicySetVersionService.current(on: app.db) == before)
+        }
+    }
+
+    @Test("Editing or enabling an old policy cannot introduce an unconditional lockout")
+    func refuseSelfLockOnUpdate() async throws {
+        try await withApp { app, fixture in
+            let projectID = try fixture.project.requireID()
+            let resource = IAMNode(type: .project, id: projectID).cedarUID.cedarLiteral
+            let text = "forbid(principal, action == Action::\"iam:setPolicy\", resource == \(resource));"
+            let policy = IAMPolicy(
+                name: "legacy", ownerType: .project, ownerID: projectID,
+                cedarText: text, effect: .forbid, enabled: false)
+            try await policy.save(on: app.db)
+            let id = try policy.requireID()
+            let before = try await PolicySetVersionService.current(on: app.db)
+            for replacement in [nil, text] {
+                try await app.test(.PATCH, "/api/iam/policies/\(id)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                    try req.content.encode(
+                        PolicyController.UpdatePolicyRequest(
+                            name: nil, description: nil, cedarText: replacement, enabled: true))
+                } afterResponse: { res in
+                    #expect(res.status == .badRequest)
+                    #expect(res.body.string.contains("iam:setPolicy"))
+                }
+            }
+            #expect(try await IAMPolicy.find(id, on: app.db)?.enabled == false)
+            #expect(try await PolicySetVersionService.current(on: app.db) == before)
+        }
+    }
+
+    @Test("Cedar UUID validation visits scope and condition entities but leaves strings and comments alone")
+    func validateEntityLiterals() throws {
+        let id = "abcdefAB-1234-4567-89ab-123456789abc"
+        let user = "User::\"\(id)\""
+        let project = "Project::\"\(id)\""
+        let lower = "Project::\"\(id.lowercased())\""
+        for text in [
+            "permit(principal == \(user), action, resource in \(lower));",
+            "permit(principal, action, resource is VM in \(project));",
+            "permit(principal, action, resource in \(lower)) when { [\(user)].contains(principal) };",
+            "forbid(principal, action, resource in \(lower)) unless { resource in \(project) };",
+        ] {
+            #expect(throws: CedarAuthoredPolicyTextError.noncanonicalUUID(id)) {
+                try CedarAuthoredPolicyInspector.describe(cedarText: text, policyID: "check", forWrite: true)
+            }
+            // An existing row is still visible to read-side inspection.
+            _ = try CedarAuthoredPolicyInspector.describe(cedarText: text, policyID: "check")
+        }
+        let valid = """
+            // \(user)
+            @type("User") @id("\(id)")
+            permit(principal, action, resource in \(lower)) when { resource.environment == "\(id)" };
+            """
+        _ = try CedarAuthoredPolicyInspector.describe(cedarText: valid, policyID: "check", forWrite: true)
+    }
+
+    @Test("An uppercase user UUID in a permit is rejected with the lowercase spelling")
+    func rejectUppercasePrincipal() async throws {
+        try await withApp { app, fixture in
+            let id = "ABCDEFAB-1234-4567-89AB-123456789ABC"
+            let project = IAMNode(type: .project, id: try fixture.project.requireID()).cedarUID.cedarLiteral
+            let body = createBody(
+                name: "uppercase", ownerType: .project, ownerId: try fixture.project.requireID(),
+                cedarText: "permit(principal == User::\"\(id)\", action, resource in \(project));")
+            try await app.test(.POST, "/api/iam/policies") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                try req.content.encode(body)
+            } afterResponse: { res in
+                #expect(res.status == .badRequest)
+                #expect(res.body.string.contains(id.lowercased()))
+            }
+            #expect(try await IAMPolicy.query(on: app.db).count() == 0)
+        }
+    }
+
     @Test("An org-owned policy may be scoped to a project inside the org")
     func containmentAcceptsSubtree() async throws {
         try await withApp { app, fixture in

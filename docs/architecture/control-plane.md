@@ -246,9 +246,9 @@ The canonical mutation path (`Controllers/VMController.swift`,
 3. **One transaction**, retried on constraint failure for IPAM races: quota
    reservation → VM row → `setDesiredStatus(.shutdown)` (bumps `generation`) →
    the convergence deadline → NIC rows with IPAM-allocated addresses → a
-   `ResourceEvent` row → the creator's role binding on the new VM
-   (`RoleBindingService.grant`). The desired-state change, the event and the
-   grant commit atomically.
+   `ResourceEvent` row. The desired-state change and the event commit
+   atomically. No role is granted: the creator reaches the VM through their
+   role on the project.
 4. The handler returns **202 Accepted** with
    `{resource, targetGeneration, mutationId}`. The client refetches the VM
    until its `conditions` say it converged.

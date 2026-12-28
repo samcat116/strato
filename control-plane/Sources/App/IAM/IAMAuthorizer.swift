@@ -75,25 +75,20 @@ final class IAMRequestAuthState: Sendable {
     /// kind of check an enforcement point *substitutes* for the question it is
     /// really gating, because at that moment it has nothing to gate yet.
     ///
-    /// `GET /api/vms` is answered by `vm:read` on each row, but the middleware
-    /// has no rows, so it asks "are you anyone in this organization at all"
-    /// instead and leaves the per-row work to the handler. A restriction,
-    /// though, is stated in the vocabulary of the *act* — `vm:read`, in project
-    /// P — and neither half of that can be true of `org:read` on an
-    /// organization: a project never appears in an organization's ancestor
-    /// chain, and `vm:read` does not cover `org:read`. Intersecting the ceiling
-    /// with the substituted question therefore denied it twice over, and a
-    /// project-scoped token 403'd on the list while succeeding on every item
-    /// route beneath it.
+    /// `GET /api/vms?organization_id=` is answered by `vm:read` on each row, but
+    /// the filter runs before there are rows, so it asks "are you anyone in this
+    /// organization at all" instead and leaves the per-row work to the handler.
+    /// A restriction, though, is stated in the vocabulary of the *act* —
+    /// `vm:read`, in project P — and neither half of that can be true of
+    /// `org:read` on an organization: a project never appears in an
+    /// organization's ancestor chain, and `vm:read` does not cover `org:read`.
     ///
     /// So the ceiling is suspended for the probe and applied in full
     /// downstream, where there is an act to apply it to: `canFilter("vm:read")`
-    /// on the list, `create_resources` on the resolved project for a create.
-    /// **This is not a bypass** — the bindings half is decided exactly as
-    /// before, so a non-member is refused here as it always was; what changes
-    /// is that a *member* holding a narrowed token reaches the handler and gets
-    /// a filtered, possibly empty page, which is what `/api/volumes` has always
-    /// done for the same caller.
+    /// on the list. **This is not a bypass** — the bindings half is decided
+    /// exactly as before, so a non-member is refused here; what changes is that
+    /// a *member* holding a narrowed token reaches the handler and gets a
+    /// filtered, possibly empty page.
     ///
     /// Two things are deliberately *not* suspended. The audit flags are the
     /// same boxes, not copies: a probe allowed by `platform-system-admin` is

@@ -139,25 +139,8 @@ struct ServiceAccountController: RouteCollection {
         }
 
         let account = ServiceAccount(name: name, description: body.description ?? "", projectID: projectID)
-        let actorID = req.auth.get(User.self)?.id
         do {
-            try await req.db.transaction { db in
-                try await account.save(on: db)
-                // The creator's explicit, revocable binding on the account, in
-                // the create transaction (docs/architecture/iam.md: creating a
-                // resource writes an ordinary binding for the creator).
-                if let actorID {
-                    try await RoleBindingService.grant(
-                        principalType: .user,
-                        principalID: actorID,
-                        role: .admin,
-                        nodeType: .serviceAccount,
-                        nodeID: account.requireID(),
-                        createdBy: actorID,
-                        on: db
-                    )
-                }
-            }
+            try await account.save(on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             // A concurrent create won the (project, name) uniqueness race
             // after our pre-check; same answer as losing the pre-check.
@@ -246,6 +229,8 @@ struct ServiceAccountController: RouteCollection {
 
         let actorID = req.auth.get(User.self)?.id
         try await req.db.transaction { db in
+            try await ProjectTransferIAM.lockAuthorizedProject(
+                IAMNode(type: .project, id: projectID), cache: req.iamCache, on: db)
             // Replace, not accumulate: one project role per account, the same
             // shape the member endpoints keep for users.
             try await RoleBindingService.revoke(

@@ -96,7 +96,8 @@ struct HealthController: RouteCollection {
             try await sql.raw("SELECT 1").run()
             checks.append(HealthCheck(name: "database", status: "up"))
         } catch {
-            checks.append(HealthCheck(name: "database", status: "down", error: String(reflecting: error)))
+            req.logger.error("Database readiness check failed", metadata: ["error": .string(String(reflecting: error))])
+            checks.append(HealthCheck(name: "database", status: "down", error: "database unavailable"))
             failed = true
         }
 
@@ -146,13 +147,15 @@ struct HealthController: RouteCollection {
                 }
                 checks.append(HealthCheck(name: "session-store", status: "up"))
             } catch {
+                req.logger.warning(
+                    "Session store readiness check failed", metadata: ["error": .string(String(reflecting: error))])
+                checks.append(
+                    HealthCheck(
+                        name: "session-store", status: sharesCoordinationEndpoint ? "degraded" : "down",
+                        error: "session store unavailable"))
                 if sharesCoordinationEndpoint {
-                    checks.append(
-                        HealthCheck(name: "session-store", status: "degraded", error: String(reflecting: error)))
                     degraded = true
                 } else {
-                    checks.append(
-                        HealthCheck(name: "session-store", status: "down", error: String(reflecting: error)))
                     failed = true
                 }
             }

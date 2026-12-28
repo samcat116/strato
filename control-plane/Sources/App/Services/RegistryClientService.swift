@@ -79,14 +79,14 @@ struct NoopRegistryClient: RegistryClientProtocol {
 ///    `Docker-Content-Digest` header, falling back to hashing the canonical
 ///    manifest bytes (the digest *is* the SHA-256 of those bytes).
 ///
-/// Minted tokens are cached per (registry, repository, username) until close
+/// Minted tokens are cached per (registry, repository, credential) until close
 /// to expiry so frequent desired-state polls do not hammer token endpoints.
 final class DistributionRegistryClient: RegistryClientProtocol {
     /// Held to resolve `app.guardedHTTPClient` per call, so a scripted client
     /// installed via `app.clients.use` — which the guarded client delegates to
     /// when there is nothing to pin — is honored. `Application` is Sendable.
     private let app: Application
-    private let tokenCache = TokenCache()
+    private let tokenCache = RegistryPullToken.Cache()
 
     /// Bound every registry round-trip, so a wedged registry cannot occupy a
     /// lookup slot indefinitely. How long a sync waits for the answer is
@@ -148,7 +148,9 @@ final class DistributionRegistryClient: RegistryClientProtocol {
     func mintPullToken(
         for ref: OCIImageReference, credential: RegistryBasicCredential?
     ) async throws -> RegistryPullToken? {
-        let cacheKey = RegistryPullToken.CacheKey(reference: ref, username: credential?.username)
+        let cacheKey = RegistryPullToken.CacheKey(
+            reference: ref,
+            credential: credential.map { ($0.username, Data(SHA256.hash(data: Data($0.password.utf8)))) })
         if let cached = await tokenCache.validToken(for: cacheKey) {
             return cached
         }
@@ -244,23 +246,6 @@ final class DistributionRegistryClient: RegistryClientProtocol {
     private func urlQueryEncode(_ value: String) -> String {
         let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         return value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? value
-    }
-
-    private actor TokenCache {
-        private var tokens: [RegistryPullToken.CacheKey: RegistryPullToken] = [:]
-
-        func validToken(for key: RegistryPullToken.CacheKey) -> RegistryPullToken? {
-            guard let token = tokens[key] else { return nil }
-            guard token.isReusable() else {
-                tokens[key] = nil
-                return nil
-            }
-            return token
-        }
-
-        func store(_ token: RegistryPullToken, for key: RegistryPullToken.CacheKey) {
-            tokens[key] = token
-        }
     }
 }
 

@@ -18,9 +18,8 @@ import Vapor
 //     subtree (structural containment, v1). Formal symcc-based analysis is
 //     #484's follow-up.
 //
-// The action scope is read best-effort for who-can only (issue #606's who-can
-// honesty), and never constrains a write — an authored policy is allowed an
-// unscoped action.
+// Who-can and the write-time self-lock check both treat an unknown action
+// scope as a possible match.
 
 /// The concrete entity an authored policy's resource scope names — `resource
 /// == X` or `resource in X`. Containment is checked against this.
@@ -64,10 +63,15 @@ struct AuthoredPolicyShape: Equatable, Sendable {
     /// check (#610), which refuses an *unconditional* forbid that could reach
     /// `iam:setPolicy` for everyone.
     let principalConstrained: Bool
-    /// Whether the policy carries any `when`/`unless` conditions. Same reader as
-    /// `principalConstrained`: a conditioned forbid over `iam:setPolicy` leaves
-    /// someone outside the condition able to undo it, so it is not self-locking.
+    /// Whether the policy carries any when/unless conditions.
     let hasConditions: Bool
+
+    /// Structural check shared by authored policies and guardrails. Conditions
+    /// are outside this check. Their presence alone does not prove recoverability.
+    var unconditionallyForbidsPolicyAdministration: Bool {
+        effect == .forbid && !principalConstrained && !hasConditions
+            && actionScope.couldMatch(GuardrailStore.policyWriteAction)
+    }
 }
 
 /// Why a piece of authored-policy text is not usable as a policy. Every case
@@ -76,6 +80,7 @@ struct AuthoredPolicyShape: Equatable, Sendable {
 enum CedarAuthoredPolicyTextError: Error, AbortError, Equatable {
     case unparseable(String)
     case unknownEffect(String)
+    case noncanonicalUUID(String)
 
     var status: HTTPResponseStatus { .badRequest }
 
@@ -83,6 +88,8 @@ enum CedarAuthoredPolicyTextError: Error, AbortError, Equatable {
         switch self {
         case .unparseable(let detail):
             return "The policy's Cedar text is not a single parseable policy: \(detail)"
+        case .noncanonicalUUID(let id):
+            return "Cedar entity UUIDs must be lowercase. Use '\(id.lowercased())' instead of '\(id)'."
         case .unknownEffect(let effect):
             return "A policy's effect must be `permit` or `forbid`; '\(effect)' is neither."
         }
@@ -95,12 +102,15 @@ enum CedarAuthoredPolicyInspector {
     /// Parse `cedarText` as a single policy and read its effect, resource
     /// scope, and (best-effort) action scope.
     ///
-    /// Throws only when the text is not a single parseable policy or carries an
-    /// effect Cedar somehow rendered as neither `permit` nor `forbid`. The
-    /// containment rule — that the resource scope names something inside the
-    /// owner — is `PolicyStore`'s to enforce, because it needs the tree.
-    static func describe(cedarText: String, policyID: String) throws -> AuthoredPolicyShape {
+    /// Validate UUID spelling on writes only. Read paths must still describe
+    /// existing policies, including ones with a mixed-case literal in a condition.
+    static func describe(
+        cedarText: String, policyID: String, forWrite: Bool = false
+    ) throws -> AuthoredPolicyShape {
         let est = try parse(cedarText, policyID: policyID)
+        if forWrite {
+            try validateEntityIDs(est)
+        }
 
         let effectString = est["effect"]?.stringValue ?? "unknown"
         guard let effect = IAMPolicyEffect(rawValue: effectString) else {
@@ -182,6 +192,51 @@ enum CedarAuthoredPolicyInspector {
         } catch {
             throw CedarAuthoredPolicyTextError.unparseable("\(error)")
         }
+    }
+
+    // MARK: - Entity literals
+
+    /// Scope entities, action lists and entity values inside expressions all
+    /// contain the same type/id pair. Visit the parsed tree so escaped strings
+    /// are decoded and comments, annotations and ordinary strings stay inert.
+    private static func visitEntities(
+        _ value: JSONValue, entity: Bool = false, _ visit: (String, String) throws -> Void
+    ) rethrows {
+        switch value {
+        case .object(let object):
+            if entity, let type = object["type"]?.stringValue, let id = object["id"]?.stringValue {
+                try visit(type, id)
+                return
+            }
+            for (key, child) in object {
+                let isEntity = key == "entity" || key == "entities" || key == "__entity"
+                try visitEntities(child, entity: isEntity, visit)
+            }
+        case .array(let array):
+            for child in array { try visitEntities(child, entity: entity, visit) }
+        default:
+            break
+        }
+    }
+
+    static func validateEntityIDs(_ est: [String: JSONValue]) throws {
+        try visitEntities(.object(est)) { _, id in
+            if UUID(uuidString: id) != nil, id != id.lowercased() {
+                throw CedarAuthoredPolicyTextError.noncanonicalUUID(id)
+            }
+        }
+    }
+
+    /// A transfer must account for references to individual resources too.
+    static func referencedNodes(cedarText: String, policyID: String) throws -> Set<IAMNode> {
+        let est = try parse(cedarText, policyID: policyID)
+        var nodes = Set<IAMNode>()
+        visitEntities(.object(est)) { type, id in
+            if let nodeType = CedarEntityType(rawValue: type)?.nodeType, let uuid = UUID(uuidString: id) {
+                nodes.insert(IAMNode(type: nodeType, id: uuid))
+            }
+        }
+        return nodes
     }
 
     // MARK: - Resource scope

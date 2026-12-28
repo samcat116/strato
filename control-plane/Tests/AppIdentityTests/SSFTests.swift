@@ -1,5 +1,7 @@
+import Crypto
 import Fluent
 import Foundation
+import SwiftSSF
 import Testing
 import Vapor
 import VaporTesting
@@ -63,8 +65,11 @@ private func makePushFixture(
     _ app: Application, transmitterURL: String = "https://idp.example.com"
 ) async throws -> SSFFixture {
     let builder = TestDataBuilder(db: app.db)
-    let user = try await builder.createUser(username: "ssfuser", email: "ssf@example.com")
     let org = try await builder.createOrganization(name: "SSF Org")
+    let user = User(
+        username: "ssfuser", email: "ssf@example.com", displayName: "SSF User",
+        source: .scim, scimProvisioned: true, scimOrganizationID: org.id)
+    try await user.save(on: app.db)
     try await builder.addUserToOrganization(user: user, organization: org, role: "admin")
     let apiToken = try await user.generateAPIKey(on: app.db)
 
@@ -112,6 +117,138 @@ final class SSFPushDeliveryTests {
             req.body = ByteBufferAllocator().buffer(string: body)
         } afterResponse: { res in
             #expect(res.status == status)
+        }
+    }
+
+    @Test(
+        "Only the provisioning organization can revoke CLI sessions",
+        arguments: [
+            sessionRevokedType, credentialCompromiseType, accountDisabledType,
+            "https://schemas.openid.net/secevent/risc/event-type/sessions-revoked",
+        ])
+    func scopedRevocation(event: String) async throws {
+        try await withTestApp { app in
+            let fixture = try await makePushFixture(app)
+            let builder = TestDataBuilder(db: app.db)
+            let local = try await builder.createUser()
+            try await builder.addUserToOrganization(user: local, organization: fixture.organization)
+            let otherOrg = try await builder.createOrganization(name: "Other directory")
+            let foreign = User(
+                username: "foreign", email: "foreign@example.com", displayName: "Foreign",
+                source: .scim, scimProvisioned: true, scimOrganizationID: otherOrg.id)
+            try await foreign.save(on: app.db)
+            try await builder.addUserToOrganization(user: foreign, organization: fixture.organization)
+
+            for user in [local, foreign, fixture.user] {
+                let session = try await makeIdentityTestSession(for: user, on: app.db).session
+                let set = try makeUnsignedSET(
+                    iss: "https://idp.example.com", events: [event: [:]],
+                    subID: ["format": "opaque", "id": try user.requireID().uuidString])
+                try await self.deliver(
+                    app, streamID: fixture.stream.id!, token: fixture.pushToken, body: set, expect: .accepted)
+                let saved = try #require(try await CLISession.find(session.id, on: app.db))
+                let account = try #require(try await User.find(user.id, on: app.db))
+                let owned = user.id == fixture.user.id
+                #expect(saved.isRevoked == owned)
+                #expect(account.sessionEpoch == (owned ? 1 : 0))
+                #expect((account.disabledAt != nil) == (owned && event == accountDisabledType))
+            }
+        }
+    }
+
+    @Test(
+        "Reject disallowed SSF metadata before using any endpoint",
+        arguments: [
+            "configuration_endpoint", "status_endpoint", "verification_endpoint", "jwks_uri",
+            "add_subject_endpoint", "remove_subject_endpoint",
+        ])
+    func metadataIsValidated(field: String) async throws {
+        try await withTestApp { app in
+            let fixture = try await makePushFixture(app)
+            let client = FakeIdPClient(on: app.eventLoopGroup.next())
+            app.clients.use { _ in client }
+            client.stub(
+                urlContaining: "/.well-known/ssf-configuration",
+                json: """
+                    {"issuer":"https://idp.example.com","\(field)":"https://outside.invalid/endpoint"}
+                    """)
+            await #expect(throws: Abort.self) {
+                _ = try await app.ssf.streamStatus(of: fixture.stream)
+            }
+            #expect(client.requests.count == 1)
+        }
+    }
+
+    @Test("Discovery and management use the guarded transport and reuse validated metadata")
+    func guardedManagement() async throws {
+        try await withTestApp { app in
+            let fixture = try await makePushFixture(app)
+            let client = FakeIdPClient(on: app.eventLoopGroup.next())
+            app.clients.use { _ in client }
+            client.stub(
+                urlContaining: "/.well-known/ssf-configuration",
+                json: """
+                    {"issuer":"https://idp.example.com","status_endpoint":"https://api.example.com/status",
+                    "verification_endpoint":"https://api.example.com/verify"}
+                    """)
+            client.stub(
+                urlContaining: "/status?stream_id=remote-stream-1",
+                json: #"{"stream_id":"remote-stream-1","status":"enabled"}"#)
+            client.stub(urlContaining: "/verify", status: .noContent, json: "")
+            let status = try await app.ssf.streamStatus(of: fixture.stream)
+            #expect(status.status.rawValue == "enabled")
+            try await app.ssf.requestVerification(of: fixture.stream)
+            #expect(client.requests.map(\.method) == [.GET, .GET, .POST])
+        }
+    }
+
+    @Test("Signed poll delivery fetches public keys without credentials and acknowledges only valid events")
+    func signedPoll() async throws {
+        try await withTestApp { app in
+            let fixture = try await makePushFixture(app)
+            let client = FakeIdPClient(on: app.eventLoopGroup.next())
+            app.clients.use { _ in client }
+            let issuer = try #require(URL(string: fixture.stream.transmitterURL))
+            let endpoint = try #require(URL(string: "https://api.example.com/poll"))
+            let signingKey = P256.Signing.PrivateKey()
+            let publicKey = signingKey.publicKey.rawRepresentation
+            let event = try JWTProcessor().createSecurityEventToken(
+                issuer: issuer, audience: ["strato"], events: [sessionRevokedType: [:]],
+                subject: .email(fixture.user.email), privateKey: signingKey)
+            client.stub(
+                urlContaining: "/.well-known/ssf-configuration",
+                json: #"{"issuer":"https://idp.example.com","jwks_uri":"https://keys.example.com/jwks"}"#)
+            client.stub(
+                urlContaining: "/jwks",
+                json: """
+                    {"keys":[{"kty":"EC","crv":"P-256","alg":"ES256",
+                    "x":"\(base64url(publicKey.prefix(32)))","y":"\(base64url(publicKey.suffix(32)))"}]}
+                    """)
+            client.stub(
+                urlContaining: "/poll",
+                json: """
+                    {"sets":{"\(event.payload.jti)":"\(event.rawToken)","invalid":"malformed"}}
+                    """)
+            let receiver = GuardedSSFReceiver(
+                app: app,
+                configuration: SSFReceiverConfiguration(
+                    transmitterURL: issuer, authToken: "management", expectedAudience: ["strato"]))
+            let handler = SSFSignalProcessor(
+                app: app, streamID: try fixture.stream.requireID(), organizationID: try fixture.organization.requireID()
+            )
+            let result = try await receiver.pollEvents(endpoint: endpoint, handler: handler)
+            #expect(result.processed == 1)
+            #expect(result.failed == 1)
+            let jwks = try #require(client.requests(urlContaining: "/jwks").first)
+            #expect(jwks.headers.bearerAuthorization == nil)
+            let polls = client.requests(urlContaining: "/poll")
+            #expect(polls.count == 2)
+            let ack = try #require(polls.last)
+            #expect(ack.headers.bearerAuthorization?.token == "management")
+            let body = try #require(ack.body)
+            let request = try JSONDecoder().decode(PollRequest.self, from: Data(buffer: body))
+            #expect(request.ack == [event.payload.jti])
+            #expect(request.setErrs?["invalid"] != nil)
         }
     }
 
@@ -248,6 +385,9 @@ final class SSFPushDeliveryTests {
             )
             try await otherProvider.save(on: app.db)
 
+            fixture.user.source = .oidc
+            fixture.user.scimOrganizationID = nil
+            fixture.user.scimProvisioned = false
             fixture.user.linkToOIDCProvider(provider.id!, subject: "shared-sub")
             try await fixture.user.save(on: app.db)
             let otherUser = try await builder.createUser(username: "other", email: "other@example.com")
@@ -791,12 +931,7 @@ final class UserSecurityMiddlewareTests {
 
 // MARK: - Transmitter URL allow-list
 
-/// The transmitter URL is org-admin supplied and drives server-side fetches
-/// (discovery, stream management, polling) over the *shared* HTTP client, so
-/// this allow-list is the only gate on that path — there is no address
-/// classification or connection pin behind it, unlike the guarded fetches.
-/// That makes the matching rule load-bearing, and it is exercised through the
-/// list-taking overload so no process-wide environment is disturbed.
+/// Exercise the SSF host allow-list separately from address pinning.
 @Suite("SSF Transmitter URL Validation", .postgresFixture)
 struct SSFTransmitterURLValidationTests {
     private func validate(_ url: String, suffixes: [String], hosts: Set<String> = []) throws {

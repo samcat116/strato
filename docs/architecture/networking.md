@@ -149,6 +149,13 @@ Per-host work is not fenced: a host's own VM ports, their port-group membership,
 and its link-local service ports. The network-wide rows a controller writes while
 attaching a VM (the logical switch and its `DHCP_Options`) are fenced.
 
+::: warning Moving a host to another site
+The first host of a site becomes its network controller. If the host still points
+at the old site's OVN databases then, it takes them over and deletes the old site's
+networks from them. Stop its agent before you assign it to the new site, and change
+`ovn_remote` and `ovn_northbound` before you start it again.
+:::
+
 ::: warning Restoring the control-plane database
 Epochs come from a sequence, so a site recreated against the same NB outranks
 its predecessor. A database restored from backup can leave the NB holding a
@@ -973,10 +980,13 @@ fails over by itself.
     They go back after that host has answered for a minute.
   - Before it takes over at a LAN site, the agent checks on the outside network
     whether the router's address still answers. If it does, the other host has
-    only lost its tunnels, and the gateway stays there. Routed sites have no such
-    check.
-  - On two KVM hosts, a power cut of the gateway host interrupted traffic for 5
-    seconds and a normal shutdown for 8.
+    only lost its tunnels, and the gateway stays there.
+  - At a BGP site, it asks FRR whether this host still has a session. Without one,
+    this host is the one that is cut off, so the other host gets the gateways.
+    Peered sites have no such check.
+  - On two KVM hosts at a LAN site, a power cut of the gateway host interrupted
+    traffic for 5 seconds and a normal shutdown for 8. See
+    [measured outages](#measured-outages-at-a-bgp-site) for a BGP site.
   - The other host keeps its gateways when the network controller's host fails.
   - This needs the agent on the network controller's host, not the control plane.
 - **Which hosts.** The control plane sends the hosts that can carry traffic in
@@ -985,8 +995,13 @@ fails over by itself.
   must work for a minute before the host is used again. Forcing an agent offline
   takes its host out. An agent that is only disconnected changes nothing. A host
   that is gone for good keeps its place until its agent is forced offline or
-  deregistered. At a routed site the agent does not check the links; a host that
-  loses all of them normally loses its tunnels too, and OVN moves its gateways.
+  deregistered.
+- **A host that loses its routers.** At a BGP site a host without any BGP session
+  has no working uplink, even if its links and tunnels are up. Its agent looks
+  every 3 seconds and tells the control plane at once, which matters when the
+  tunnels use another network (`ovn_encap_ip`). When every host loses its
+  sessions, the gateways stay where they are. At a peered site the agent does not
+  check this.
 - **Which order.** Each router ranks the hosts by a hash of its own key and the
   host's OVN name. A host that joins or leaves moves only the projects it takes
   or had.
@@ -998,7 +1013,9 @@ fails over by itself.
 - Routers without an uplink address of their own share one address and MAC, so
   they all use the same host.
 - When no host is usable, the gateways stay where they are.
-- Open connections break when a gateway moves.
+- Open connections can break when a gateway moves, because the new host does not
+  know them. In the BGP lab, connections that VMs had opened continued after every
+  move.
 - The uplink settings show each project's current gateway. `ovn-northd` writes
   it to the router port (`hosting-chassis`), and the network controller reports
   it as `ObservedNetworkState.gateway_chassis`.
@@ -1124,6 +1141,8 @@ moves, its addresses go with it.
   4200, and FRR's filter keeps it on the host.
 - **A load balancer without healthy backends** stays announced from attach to
   detach, and connections to it time out.
+- **A stopped VM** keeps its port, so its host goes on announcing its floating IP
+  until the host restarts. Packets to it are dropped.
 - **FRR** announces table 4200 and filters it.
 - **Joining and leaving.** The control plane sends the OVN name of each host of
   the site. A host that is only down stays in the list and keeps its router. A
@@ -1204,7 +1223,10 @@ At a BGP site the agent on every host writes FRR's config. The site gives the AS
 number and the address pools; `[host_uplink]` in the agent's config gives the
 host's loopback and its upstream links.
 
-- **Setting it up.** Give every host its loopback and links in `[host_uplink]`
+- **Setting it up.**
+  [`deploy/frr`](https://github.com/samcat116/strato/tree/main/deploy/frr) has the
+  steps and an example config for the routers. In short: give every host its
+  loopback and links in `[host_uplink]`
   and give the site a range of uplink addresses. Then choose "Routed over BGP" in
   the site's Uplink dialog. The AS number is the hosts' own and the same on every
   host; the upstream routers need another. The IPv4 gateway is an address in the
@@ -1246,6 +1268,34 @@ host's loopback and its upstream links.
   warning for each host whose FRR needs attention.
 - **Requirements.** FRR 10.0 or later (for `redistribute table-direct`), with
   `bgpd` and `bfdd` on in `/etc/frr/daemons`. The installer does that.
+
+#### Measured outages at a BGP site
+
+Measured on 2026-12-28 with two hosts, each with two links to one FRR router. The
+hosts and the router were VMs on one machine, so there were no real cards, cables,
+or switches. Every session had BFD, which gives a link up after 0.9 seconds.
+
+| Event | Without traffic for |
+| --- | --- |
+| One of a host's two links is pulled | up to 0.2 s |
+| One of a host's two links loses packets but stays up | up to 0.9 s |
+| Power cut of the gateway host, for VMs on the other host | 2.5 to 3 s |
+| Orderly reboot of the gateway host, for VMs on the other host | 0.4 s |
+| The gateway host loses all its links and keeps its tunnels | 1.8 to 3.7 s |
+| The network controller's host loses all its links | none on the other host |
+| Live migration of a VM with a floating IP | 0.5 s |
+| The gateway is moved through the API | under 0.35 s |
+| The router's FRR restarts | 3 to 5 s, for everything |
+
+- A host with only routed links came back from a reboot without help. It answered
+  after 16 seconds, and its VM after 39.
+- After a floating IP is detached, its route is gone from the router within a
+  second.
+- Large packets work on every path. Where a packet crosses a tunnel, the sender is
+  told the smaller MTU (1442 bytes with 1500-byte links).
+- Single TCP connections reached about 29 Gbit/s between a VM and the router on one
+  host's path, and 2.6 Gbit/s through a gateway on the other host. These numbers
+  only show that the kernel path works; real cards will differ.
 
 `frr-reload.py` undoes every line the config file does not have, including lines
 FRR adds by itself. Compare a change to the generated config with
@@ -1331,6 +1381,9 @@ installer does that.
   (`netplan`, `eni`, `network-manager`, `sysconfig`, `networkd`). Boot tests on
   Debian 13, Fedora, and Rocky are outstanding.
 - Floating IPs with static routes are verified on one host.
+- BGP sites are verified in a lab of virtual machines with two hosts and one FRR
+  router, for IPv4 and IPv6 ([results](#measured-outages-at-a-bgp-site)). Real
+  cards, switches, and routers of other makers are untested.
 :::
 
 ## Not built

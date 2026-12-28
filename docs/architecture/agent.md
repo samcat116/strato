@@ -966,8 +966,10 @@ realized, for example) is retried by later syncs instead of in a loop.
 
 A new VM depends on this. Its boot volume is materialized first and waits for
 the VM it attaches to. The VM is then defined, and its boot waits for that
-volume to reach the admitted size. Sandbox restores over the host's concurrency
-cap use the same path: each finished restore lets a refused one try again.
+volume to reach the admitted size. That check reads only the VM's own volumes,
+so a Ceph cluster that does not answer holds back the VMs with a disk on it and
+no others. Sandbox restores over the host's concurrency cap use the same path:
+each finished restore lets a refused one try again.
 
 ### Volume lanes and the enqueue order
 

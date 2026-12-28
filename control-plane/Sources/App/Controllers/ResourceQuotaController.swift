@@ -386,7 +386,7 @@ struct ResourceQuotaController: RouteCollection {
             .sort(\.$name)
             .all()
 
-        return quotas.map { ResourceQuotaResponse(from: $0) }
+        return try await readableQuotas(quotas, on: req).map { ResourceQuotaResponse(from: $0) }
     }
 
     func createForOrganization(req: Request) async throws -> ResourceQuotaResponse {
@@ -446,7 +446,7 @@ struct ResourceQuotaController: RouteCollection {
             .sort(\.$name)
             .all()
 
-        return quotas.map { ResourceQuotaResponse(from: $0) }
+        return try await readableQuotas(quotas, on: req).map { ResourceQuotaResponse(from: $0) }
     }
 
     func createForOU(req: Request) async throws -> ResourceQuotaResponse {
@@ -507,7 +507,7 @@ struct ResourceQuotaController: RouteCollection {
             .sort(\.$name)
             .all()
 
-        return quotas.map { ResourceQuotaResponse(from: $0) }
+        return try await readableQuotas(quotas, on: req).map { ResourceQuotaResponse(from: $0) }
     }
 
     func createForProject(req: Request) async throws -> ResourceQuotaResponse {

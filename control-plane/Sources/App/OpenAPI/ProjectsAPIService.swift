@@ -754,6 +754,7 @@ struct ProjectsAPIService: APIProtocol {
         }
         try await QuotaEnforcementService.lockProjectNetworkMutations(
             for: project, on: db)
+        try await ProjectTransferIAM.requireSafeMove(project, to: destination.rootOrganizationID, on: db)
         let sourceQuotas = try await QuotaEnforcementService.applicableProjectWideQuotas(
             for: project, on: db)
         let networkCount = try await LogicalNetwork.query(on: db)

@@ -223,8 +223,8 @@ Integration points:
   tier-1 policy inside the evaluator, not by a bypass.
 - **Roles** are nested global action groups
   (`viewer ⊂ operator ⊂ editor ⊂ admin`) bound at organization, folder,
-  project or resource level. The creator's binding is written in the same
-  transaction as the resource.
+  project or resource level. Creating a project or an organization makes the
+  creator its admin; creating anything inside a project grants nothing.
 - **Guardrails** are forbid-only ceilings that inherit downward and bind
   system admins like everyone else.
 - Every decision lands in the decision log, and the **can-i / who-can** API

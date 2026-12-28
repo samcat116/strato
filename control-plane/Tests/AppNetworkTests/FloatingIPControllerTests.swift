@@ -795,7 +795,7 @@ final class FloatingIPControllerTests {
                 app: app, org: org, project: project, network: network, fixedIP: "10.90.0.5")
 
             // A user who holds the floating IP (a resource-level admin
-            // binding, what allocation writes for its creator) but nothing on
+            // binding) but nothing on
             // the VM must not be able to change the VM's exposure.
             let builder = TestDataBuilder(db: app.db)
             let member = try await builder.createUser(

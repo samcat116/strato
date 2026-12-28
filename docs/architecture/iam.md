@@ -186,8 +186,9 @@ Limits:
   report. It is checked between solver invocations, so the worst case is the
   budget plus one analyzer timeout. Exceeding it is reported as
   `analysisUnavailable`.
-- **Two call sites skip the analysis**: creator bindings on resource create
-  (the create was already authorized, guardrails included), and provisioning
+- **Two call sites skip the analysis**: the admin grant for whoever creates a
+  project or an organization (the create was already authorized, guardrails
+  included), and provisioning
   (OIDC claim sync, SCIM, invite redemption, bootstrap), which has no response
   body to carry an explanation.
 
@@ -217,8 +218,8 @@ Limits:
 - **Write surfaces.** Org grants go through the org members API, project
   grants through the project members and groups APIs, and folder grants
   through `/api/organizations/{orgID}/ous/{ouID}/members` and `…/groups`.
-  Resource-level bindings are written only by the creator-binding path; there
-  is no endpoint to author or revoke one individually.
+  Nothing writes a binding on a single resource today: there is no endpoint to
+  author or revoke one, though the evaluator honors one.
 - **`expires_at` is enforced at read time** by
   `QueryBuilder<RoleBinding>.active()`, on every path that decides from
   bindings. Write and sweep paths do not filter: `grant` must find an expired
@@ -419,11 +420,18 @@ directly: a permit or a forbid, any principal, any conditions. Policies live in
 compile into the policy set verbatim under `policy-<row uuid>`. The `effect`
 column is derived from the text (`CedarAuthoredPolicyInspector`).
 
-- **Containment is the one structural rule.** The resource scope must name a
+- **Containment.** The resource scope must name a
   concrete entity — `resource == X` or `resource in X` — whose ancestor chain
   includes the owner node. An unscoped `resource` is refused. This applies to
   permits and forbids alike.
-- The principal scope is unrestricted, cross-org included.
+- **Preserve policy administration.** Authored policies and guardrails reject
+  an unconditional `forbid` with an unrestricted principal and an action scope
+  that could include `iam:setPolicy`. This structural check does not analyze
+  `when` or `unless` conditions. Enabling a disabled row revalidates its text.
+- **Use lowercase UUIDs in Cedar entity references.** Cedar compares IDs as
+  strings. Policies, guardrails and roles reject uppercase or mixed-case UUIDs
+  with a `400`, including inside conditions. Convert UUIDs copied from API
+  responses to lowercase before inserting them into Cedar.
 - The candidate is compiled against the live schema at write time, so Cedar
   errors are a `400`. `POST /api/iam/policies/validate` runs the same
   preparation without saving.
@@ -439,12 +447,45 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
   organization or the target folder, so a guardrail or a credential
   restriction can stop a member. Membership does not carry `group:read`:
   listing groups and their members needs `viewer` or above.
-- **Creating a resource writes an ordinary binding for the creator** in the
-  same transaction — visible, listable, revocable. There is no implicit
-  `owner` relation on the resource.
+- **Creating a resource inside a project grants nothing.** The creator reaches
+  what they made through their role on the project, like everyone else, and
+  loses it with that role. `created_by` columns are attribution, never an
+  authorization input.
+- **Creating a project or an organization makes the creator its admin**, with an
+  ordinary binding written in the same transaction: visible, listable,
+  revocable. Without it nobody could manage the new container.
+- **Older releases did grant the creator `admin` on each resource** (before
+  STR-582). Those bindings stay until an operator removes them with
+  [`creator-grants`](../deployment/iam.md#access-left-over-from-creating-a-resource),
+  which first lists who would lose access.
 - **Reaching a container is not reaching its contents.** An organization-level
   gate admits the caller to the container; each row inside it is still its own
   decision.
+
+### Project transfers
+
+Both the transfer endpoint and project edits return `409` for a move to
+another organization while any of the following remain:
+
+- Active role bindings on the project or its resources, including `admin` grants
+  that older releases gave the creators of resources.
+- Policies, custom roles or guardrails attached directly to the project.
+- Source organization policies, custom roles or authored guardrails that
+  reference the project or its resources, including guardrails on folders.
+
+To review active grants on individual resources, call
+`GET /api/projects/{projectID}/resource-bindings`. The paged response identifies
+each binding, resource, principal and role. It requires `iam:readPolicy` on
+the project and filters out resources where you lack that permission.
+Use the binding's `id` with
+`DELETE /api/projects/{projectID}/resource-bindings/{bindingID}` to revoke that
+grant and keep the resource. This requires `iam:setPolicy` on both the project
+and the resource. Project membership is managed separately.
+
+Remove blocking grants before moving and grant access under the destination
+organization's rules afterward. Disabled rules still count. Expired bindings
+and rules inherited solely through the source hierarchy do not block the move.
+Moving between folders in the same organization preserves the existing grants.
 
 ### Cross-org access
 
@@ -470,9 +511,8 @@ controls are these (`CrossOrgBindingGate`):
   everything held inside that org's subtree and leaves the user's bindings in
   other orgs alone. Deleting a user or group sweeps its bindings across all
   orgs.
-- **Creator bindings skip the gate.** A resource created by an external
-  principal gets its creator binding without a second `iam:grantExternal`
-  check; the grant that let them in was the gated one.
+- **The creator's grant on a new project or organization skips the gate.** The
+  grant that let an external principal create it was the gated one.
 
 ## Identity
 
@@ -558,19 +598,13 @@ handlers that call `markRowScopedAuthorization`. These refusals write a
 `credential_restricted` decision row naming the route and the credential; they
 are the only credential denials without a Cedar verdict behind them.
 
-**Membership probes do not carry the restriction.** Two checks ask "are you
-anyone in this organization" rather than the act being gated:
-
-- `AuthorizationMiddleware` answers a collection route (`GET /api/vms`,
-  `POST /api/sandboxes`) with `org:read` on the caller's acting organization.
-  The handler then does the real work: `canFilter("vm:read")` per row for a
-  list, `<type>:create` on the resolved project for a create.
-- The `?organization_id=` narrowing filter does the same in front of lists
-  that decide every row themselves.
+**Membership probes do not carry the restriction.** The `?organization_id=`
+narrowing filter asks "are you anyone in this organization" rather than the act
+being gated, in front of lists that decide every row themselves.
 
 A restriction is stated in the vocabulary of the act (`vm:read`, in project
 P), and neither half can be true of `org:read` on an organization. So the
-restriction is suspended for these two checks
+restriction is suspended for this check
 (`IAMRequestAuthState.membershipProbe()`) and applied in full downstream. The
 bindings half is decided as usual: a non-member is still refused, and a member
 holding a narrowed token gets a filtered, possibly empty page.
@@ -931,14 +965,15 @@ Every registered route falls into exactly one class:
 |---|---|---|
 | public | Login, health, the agent mTLS surfaces, the SCIM data plane | Explicit allowlist |
 | loginOnly | API keys, users, operations, OAuth sessions, the can-i/who-can endpoints | Row scoping in the handler |
-| resource-mapped | `/api/vms`, `/api/sandboxes` | The middleware evaluates the method/path-derived check |
+| resource-mapped | `/api/vms`, `/api/sandboxes` | The middleware evaluates the method/path-derived check on the named resource; the handler decides lists and creates |
 | handlerChecked | Everything else | The handler decides through the evaluator |
 
 - A path matching no class is denied. `assertAllRoutesClassified` fails *boot*
   if a route is registered without one, in every environment.
 - **Unmatched paths return 403, not 404**, because the middleware denies
   before the router can 404.
-- **Handler-checked routes are asserted.** After the handler runs, a
+- **Handler-checked routes are asserted**, and so are the resource-mapped ones,
+  whose lists and creates only the handler decides. After the handler runs, a
   successful request must have evaluated a decision (`req.can`, the evaluator,
   or an explicit `req.markRowScopedAuthorization()` /
   `req.markUndecidedRead()`). A miss is a `500` under `.testing` and an error
@@ -998,10 +1033,12 @@ Every registered route falls into exactly one class:
   All seven project-scoped creates — VM, sandbox, volume, network, security
   group, floating IP, DNS zone — resolve the project through
   `Request.authorizedProjectForCreate`. A missing project's chain never
-  reaches an organization, so every one answers `403`. VM and sandbox creates
-  additionally require the project to be in the caller's current organization;
-  that check runs after the permission check, so the decision log can show an
-  allow followed by a `403`. Pinned by `ProjectResolutionTests`.
+  reaches an organization, so every one answers `403`. Pinned by
+  `ProjectResolutionTests`.
+- **The organization a user has selected decides nothing.** It is a setting of
+  the web interface. Someone from another organization who holds a role on a
+  project creates and lists VMs and sandboxes there like a member does, and
+  someone with no role anywhere lists none.
 - **No create infers a project.** Omitting it is
   `400 "projectId is required — name the project to <verb> <kind> in."`. An
   organization is provisioned with a first project named "Default Project";

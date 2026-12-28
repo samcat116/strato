@@ -352,7 +352,7 @@ final class VMOperationTests {
             let vmID = try vm.requireID()
             try await attachBootVolume(to: vm, on: nil, using: app.db)
 
-            // The creator binding VM creation writes, plus a checkpoint whose
+            // A binding on the VM, plus one on a checkpoint whose
             // row cascades away with the VM and so orphans its binding too.
             try await RoleBindingService.grant(
                 principalType: .user, principalID: user.id!, role: .admin,

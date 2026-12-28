@@ -45,18 +45,35 @@ struct OCIDistributionTests {
         }
     }
 
-    @Test("Cache entries follow the registry, repository and user across tag changes")
+    @Test("Cache entries follow the registry, repository and credential across tag changes")
     func tokenCacheKey() {
         func key(_ registry: String, _ repository: String, _ tag: String, _ user: String?) -> RegistryPullToken.CacheKey
         {
             let ref = OCIImageReference(registry: registry, repository: repository, tag: tag)
-            return RegistryPullToken.CacheKey(reference: ref, username: user)
+            return RegistryPullToken.CacheKey(reference: ref, credential: user.map { ($0, Data([1])) })
         }
         let original = key("ghcr.io", "acme/app", "v1", "alice")
         #expect(original == key("ghcr.io", "acme/app", "v2", "alice"))
         #expect(original != key("example.org", "acme/app", "v1", "alice"))
         #expect(original != key("ghcr.io", "acme/worker", "v1", "alice"))
         #expect(original != key("ghcr.io", "acme/app", "v1", nil))
+    }
+
+    @Test("The token cache isolates credentials and evicts the earliest expiry at capacity")
+    func boundedCache() async {
+        let ref = OCIImageReference(registry: "ghcr.io", repository: "acme/app", tag: "latest")
+        let first = RegistryPullToken.CacheKey(reference: ref, credential: ("", Data([1])))
+        let second = RegistryPullToken.CacheKey(reference: ref, credential: ("", Data([2])))
+        let anonymous = RegistryPullToken.CacheKey(reference: ref, credential: nil)
+        let cache = RegistryPullToken.Cache(capacity: 2)
+        await cache.store(.init(token: "first", expiresAt: Date().addingTimeInterval(120)), for: first)
+        #expect(await cache.validToken(for: second) == nil)
+        #expect(await cache.validToken(for: anonymous) == nil)
+        await cache.store(.init(token: "second", expiresAt: Date().addingTimeInterval(300)), for: second)
+        await cache.store(.init(token: "public", expiresAt: Date().addingTimeInterval(300)), for: anonymous)
+        #expect(await cache.validToken(for: first) == nil)
+        #expect(await cache.validToken(for: second)?.token == "second")
+        #expect(await cache.validToken(for: anonymous)?.token == "public")
     }
 
     @Test("Only HTTPS and loopback HTTP realms may receive credentials")

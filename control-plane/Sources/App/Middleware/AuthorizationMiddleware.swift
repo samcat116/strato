@@ -302,7 +302,9 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         case .resource(let resource):
             try await checkResourcePermissions(
                 request: request, principal: principal, resource: resource)
-            return try await Self.respondToPrincipal(request, chainingTo: next)
+            let response = try await Self.respondToPrincipal(request, chainingTo: next)
+            try Self.assertHandlerEvaluated(request: request, response: response)
+            return response
         case .handlerChecked:
             let response = try await Self.respondToPrincipal(request, chainingTo: next)
             try Self.assertHandlerEvaluated(request: request, response: response)
@@ -335,7 +337,8 @@ struct AuthorizationMiddleware: AsyncMiddleware {
     private static let userPrincipalRequiredReason =
         "This endpoint is only available to user principals, not workload credentials"
 
-    /// The structural backstop for handler-checked routes: a request that
+    /// The structural backstop for handler-checked routes, and for the lists and
+    /// creates of resource-mapped ones: a request that
     /// succeeded without any evaluator decision is a handler that forgot its
     /// authorization check. Under `.testing` that is a hard 500 so
     /// the test suite catches it on the spot; in production it serves (the
@@ -468,68 +471,31 @@ struct AuthorizationMiddleware: AsyncMiddleware {
                 method: request.method, pathComponents: pathComponents, resource: resource)
         else { throw Abort(.methodNotAllowed) }
 
-        // Validate the route's own metadata before a collection request swaps
-        // the concrete action for its organization-membership probe. Otherwise
-        // a misspelled `createAction` could still enter the handler because the
-        // substituted `org:read` check is valid.
+        // Route metadata must name a registry action that applies to the node
+        // type before the handler runs, on a collection too. A bad constant is a
+        // server bug, never a request-shaped deny.
         guard IAMRoleRegistry.allActions.contains(routeAction),
             CedarSchemaBuilder.resourceTypes(for: routeAction).contains(resource.nodeType.cedarEntityType)
         else {
             throw Abort(.internalServerError, reason: "Route names an invalid IAM action and node")
         }
 
-        // For object-level operations, extract the resource ID
-        var resourceId = "*"  // Default for collection operations
-        if pathComponents.count >= 3 {
-            resourceId = String(pathComponents[2])
-            // A malformed id is a malformed request, not a denied one: the
-            // evaluator could only ever deny it, and a 400 tells the caller
-            // what is actually wrong. (Both guarded prefixes have no static
-            // segments in this position.)
-            guard UUID(uuidString: resourceId) != nil else {
-                throw Abort(.badRequest, reason: "Invalid resource ID")
-            }
+        // A collection has no one resource to ask about, so the handler decides:
+        // `<type>:create` on the project a create names, and the read action on
+        // every row of a list. `assertHandlerEvaluated` holds it to that. The
+        // organization a user has selected is a setting of the web interface and
+        // decides nothing here (STR-583).
+        if pathComponents.count == 2, routeAction == resource.readAction || routeAction == resource.createAction {
+            return
         }
 
-        // Collection-level operations (list, create) gate on the caller's
-        // organization — bare membership grants `org:read`, so this is "are you
-        // anyone here at all"; the handler does the real project-scoped check
-        // for creates and the real per-row check for lists. A user's comes from
-        // their current organization; a machine principal's from where it was
-        // registered (issue #495) — it holds nothing by membership, so this
-        // only narrows which org's collection it is talking about.
-        //
-        // Because that question is *substituted* rather than asked, it is a
-        // membership probe and does not carry the credential's own ceiling
-        // (STR-203): a restriction is stated as `vm:read` in project P, and
-        // neither half of that can be true of `org:read` on an organization, so
-        // intersecting it here 403'd the list while every item route beneath it
-        // succeeded. The ceiling applies in full where there is an act to apply
-        // it to — `canFilter("vm:read")` in the handler, `vm:create` on the
-        // resolved project for a create.
-        let check: (action: String, node: IAMNode)
-        let isMembershipProbe =
-            resourceId == "*" && (routeAction == resource.readAction || routeAction == resource.createAction)
-        if isMembershipProbe {
-            guard let currentOrgId = try await request.actingOrganizationID() else {
-                throw Abort(.forbidden, reason: "No current organization set")
-            }
-            check = ("org:read", IAMNode(type: .organization, id: currentOrgId))
-        } else {
-            guard let id = UUID(uuidString: resourceId) else {
-                throw Abort(.badRequest, reason: "Invalid resource ID")
-            }
-            check = (routeAction, IAMNode(type: resource.nodeType, id: id))
+        // A malformed id is a malformed request, not a denied one: the evaluator
+        // could only ever deny it, and a 400 tells the caller what is actually
+        // wrong. (Both guarded prefixes have no static segments in this position.)
+        guard pathComponents.count >= 3, let id = UUID(uuidString: String(pathComponents[2])) else {
+            throw Abort(.badRequest, reason: "Invalid resource ID")
         }
-
-        // Route metadata must resolve to a registry action applicable to the
-        // typed node before the handler runs. A bad constant is a server bug,
-        // never a request-shaped deny.
-        guard IAMRoleRegistry.allActions.contains(check.action),
-            CedarSchemaBuilder.resourceTypes(for: check.action).contains(check.node.type.cedarEntityType)
-        else {
-            throw Abort(.internalServerError, reason: "Route names an invalid IAM action and node")
-        }
+        let check = (action: routeAction, node: IAMNode(type: resource.nodeType, id: id))
 
         // VM clients poll the object route until a delete's row is reaped, and
         // absence is the documented terminal condition. Resolve the same IAM
@@ -549,8 +515,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
             node: check.node,
             context: IAMCheckContext(
                 path: request.url.path, method: request.method.rawValue, requestID: request.id),
-            state: isMembershipProbe
-                ? request.iamAuthState.membershipProbe() : request.iamAuthState,
+            state: request.iamAuthState,
             cache: request.iamCache,
             app: request.application,
             db: request.db

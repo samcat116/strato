@@ -182,7 +182,7 @@ enum SSRFGuard {
     }
 
     /// A resolved IP address with the classification `validate` needs.
-    private enum ResolvedAddress {
+    enum ResolvedAddress {
         case v4(in_addr)
         case v6(in6_addr)
 
@@ -249,6 +249,15 @@ enum SSRFGuard {
             if (b[0] & 0xFE) == 0xFC { return false }
             // ff00::/8 multicast.
             if b[0] == 0xFF { return false }
+            // RFC 6052 well-known NAT64 prefix (64:ff9b::/96).
+            if b.starts(with: [0x00, 0x64, 0xFF, 0x9B]) {
+                if b[4...11].allSatisfy({ $0 == 0 }) {
+                    return isPublicIPv4(Array(b[12...15]))
+                }
+                // RFC 8215 local-use 64:ff9b:1::/48 permits multiple prefix
+                // lengths. Only the operator knows where the IPv4 bits lie.
+                if b[4] == 0 && b[5] == 1 { return false }
+            }
             // IPv4-mapped (::ffff:0:0/96) and IPv4-compatible: classify by the
             // embedded v4 address rather than trusting the wrapper.
             if b[0...9].allSatisfy({ $0 == 0 }) {

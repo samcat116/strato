@@ -13,7 +13,7 @@ Strato verifies each inbound SET's signature against the transmitter's JWKS and 
 
 ## Signal responses
 
-Strato resolves the SET subject to a user and acts only if that user is a member of the stream's organization. Supported subject formats are `email`, `iss_sub` (through the user's OIDC link), `opaque` (the Strato user id), and the `aliases` and `complex` wrappers.
+A stream can act on current members provisioned by its own SCIM directory or created through one of its OIDC providers. Local accounts, system admins and accounts with unknown ownership are excluded. Supported subject formats are `email`, `iss_sub` (through the user's OIDC link), `opaque` (the Strato user id), and the `aliases` and `complex` wrappers.
 
 | Event | Action |
 | --- | --- |
@@ -21,7 +21,7 @@ Strato resolves the SET subject to a user and acts only if that user is a member
 | RISC `account-credential-change-required` | Revoke all of the user's sessions |
 | RISC `credential-compromise` | Revoke sessions and deactivate the user's API keys |
 | RISC `account-disabled`, `account-purged` | Disable the account and revoke sessions |
-| RISC `account-enabled` | Re-enable the account |
+| RISC `account-enabled` | Re-enable the account if SCIM still marks it active |
 | SSF `verification` | Mark the stream verified |
 | SSF `stream-updated` | Audited, no action |
 | Anything else | Audited, no action |
@@ -30,7 +30,9 @@ Purge events never delete data. Every received event and applied action is recor
 
 ### Session revocation
 
-Revocation is epoch-based. Each user carries a `session_epoch`, stamped into the session at login. A signal bumps the epoch; every request from a session with an older stamp is rejected (`401`) and the session destroyed. A session with no stamp counts as epoch 0. Disabled accounts are rejected (`403`) for both session and API-key authentication.
+Revocation ends browser and CLI sessions in one transaction. Strato marks every active CLI session as revoked so both access and refresh tokens stop working.
+
+Browser revocation is epoch-based. Each user carries a `session_epoch`, stamped into the session at login. A signal bumps the epoch; every request from a session with an older stamp is rejected (`401`) and the session destroyed. A session with no stamp counts as epoch 0. Disabled accounts are rejected (`403`) for both session and API-key authentication.
 
 ## API
 
@@ -61,4 +63,4 @@ To set up a stream:
 | `SSF_TRANSMITTER_ALLOWED_HOSTS` | Exact transmitter hosts allowed | OIDC discovery allow-list |
 | `SSF_TRANSMITTER_ALLOWED_SUFFIXES` | Transmitter domain suffixes allowed | OIDC discovery allow-list |
 
-Transmitter URLs must be HTTPS, and their host must pass the allow-list. Streams drive server-side HTTP requests (discovery, stream management, polling), so an unrestricted host would let an org admin point the control plane at internal or metadata services. The defaults are the same well-known IdP hosts and suffixes as `OIDC_DISCOVERY_ALLOWED_HOSTS` / `OIDC_DISCOVERY_ALLOWED_SUFFIXES`. Add the host of a self-hosted transmitter.
+Discovery, stream management, verification, key retrieval and polling require HTTPS and an allowed host. Include every host advertised by the transmitter in the allow-list. Each request uses the outbound address guard, which pins approved addresses in production and blocks redirects. Streams drive server-side HTTP requests (discovery, stream management, polling), so an unrestricted host would let an org admin point the control plane at internal or metadata services. The defaults are the same well-known IdP hosts and suffixes as `OIDC_DISCOVERY_ALLOWED_HOSTS` / `OIDC_DISCOVERY_ALLOWED_SUFFIXES`. Add the host of a self-hosted transmitter.

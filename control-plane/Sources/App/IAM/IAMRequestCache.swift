@@ -131,8 +131,8 @@ final class IAMRequestCache: Sendable {
     /// The identity of one principal's bindings at one node (#735). Bindings
     /// are role-shaped and action-free, so one entry serves every check whose
     /// ancestor chain passes through the node — which is what lets a request's
-    /// *distinct* authorization questions (a VM create asks `org:read`,
-    /// `image:read`, and `vm:create`) share the chain nodes their slices have
+    /// *distinct* authorization questions (a VM create asks
+    /// `image:read` and `vm:create`) share the chain nodes their slices have
     /// in common instead of each re-reading `role_bindings`.
     struct BindingKey: Hashable, Sendable {
         let principal: IAMPrincipal

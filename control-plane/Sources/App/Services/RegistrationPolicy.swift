@@ -20,12 +20,36 @@ struct RegistrationPolicy: Sendable {
     /// ``allowsRegistration(bootstrapRequired:)`` rather than reading this to
     /// decide whether a given request may proceed.
     let selfRegistrationEnabled: Bool
+    var defaultOrganizationID: UUID?
 
     /// Environment variable that drives the setting.
     static let environmentKey = "SELF_REGISTRATION_ENABLED"
 
     static func fromConfiguration(_ configuration: ControlPlaneConfiguration) -> RegistrationPolicy {
-        RegistrationPolicy(selfRegistrationEnabled: configuration.bool(.selfRegistrationEnabled))
+        RegistrationPolicy(
+            selfRegistrationEnabled: configuration.bool(.selfRegistrationEnabled),
+            defaultOrganizationID: configuration.string(.defaultOrganizationID).flatMap(UUID.init(uuidString:))
+        )
+    }
+
+    /// Only called inside the first self-enrollment transaction. A missing
+    /// organization never causes a fallback to a user-controlled display name.
+    func joinDefaultOrganization(for user: User, on db: Database) async throws {
+        guard !user.isSystemAdmin, user.source == .local, let id = defaultOrganizationID,
+            try await Organization.find(id, on: db) != nil
+        else { return }
+        let userID = try user.requireID()
+        if try await UserOrganization.query(on: db)
+            .filter(\.$user.$id == userID)
+            .filter(\.$organization.$id == id)
+            .first() == nil
+        {
+            try await UserOrganization(userID: userID, organizationID: id).save(on: db)
+        }
+        if user.currentOrganizationId == nil {
+            user.currentOrganizationId = id
+            try await user.save(on: db)
+        }
     }
 
     /// The effective answer for right now: the setting, or bootstrap.

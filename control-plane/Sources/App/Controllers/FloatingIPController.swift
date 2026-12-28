@@ -419,16 +419,6 @@ struct FloatingIPController: RouteCollection {
                     projectID: projectId,
                     createdByID: creatorID)
                 try await row.save(on: db)
-                // Creator binding (issue #477), mirroring network create.
-                try await RoleBindingService.grant(
-                    principalType: .user,
-                    principalID: creatorID,
-                    role: .admin,
-                    nodeType: .floatingIP,
-                    nodeID: row.id!,
-                    createdBy: creatorID,
-                    on: db
-                )
                 return row
             }
         } catch let error as IPAMService.IPAMError {

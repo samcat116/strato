@@ -13,6 +13,10 @@ struct ProjectMemberController: RouteCollection {
         members.patch(":userID", use: updateRole)
         members.delete(":userID", use: revoke)
 
+        let bindings = routes.grouped("api", "projects", ":projectID", "resource-bindings")
+        bindings.get(use: listResourceBindings)
+        bindings.delete(":bindingID", use: revokeResourceBinding)
+
         let groups = routes.grouped("api", "projects", ":projectID", "groups")
         groups.post(use: grantGroup)
         groups.delete(":groupID", use: revokeGroup)
@@ -207,6 +211,69 @@ struct ProjectMemberController: RouteCollection {
         }
     }
 
+    /// A direct grant on a resource, including the one older releases gave its creator.
+    /// Use its row ID to revoke just this role, even when the principal holds others.
+    struct ResourceBinding: Content, Equatable {
+        let id: UUID
+        let node: IAMNode
+        let principal: WhoCanPrincipalRef
+        let roleId: UUID
+        let expiresAt: Date?
+
+        init(_ row: RoleBinding) throws {
+            guard let type = IAMNodeType(rawValue: row.nodeType),
+                let subject = IAMPrincipalType(rawValue: row.principalType)
+            else { throw Abort(.internalServerError, reason: "Invalid resource binding") }
+            id = try row.requireID()
+            node = IAMNode(type: type, id: row.nodeID)
+            principal = WhoCanPrincipalRef(type: subject, id: row.principalID)
+            roleId = row.roleID
+            expiresAt = row.expiresAt
+        }
+    }
+
+    func listResourceBindings(req: Request) async throws -> PagedResponse<ResourceBinding> {
+        let projectID = try await req.requireProject().requireID()
+        try await req.authorize("iam:readPolicy", on: IAMNode(type: .project, id: projectID))
+        let paging = try ListPaging.decode(from: req)
+        let bindings = try await RoleBindingService.activeResourceBindings(in: projectID, on: req.db)
+            .sort(\.$id).all().map(ResourceBinding.init)
+        let readable = try await req.canFilter("iam:readPolicy", on: bindings.map(\.node))
+        return paging.page(bindings.filter { readable.contains($0.node) })
+    }
+
+    func revokeResourceBinding(req: Request) async throws -> HTTPStatus {
+        let projectID = try await req.requireProject().requireID()
+        let project = IAMNode(type: .project, id: projectID)
+        try await req.authorize("iam:setPolicy", on: project)
+        let id = try req.requireUUIDParameter("bindingID", reason: "Invalid binding ID")
+        guard
+            let row = try await RoleBindingService.activeResourceBindings(in: projectID, on: req.db)
+                .filter(\.$id == id).first()
+        else { throw Abort(.notFound, reason: "Resource binding not found") }
+
+        let binding = try ResourceBinding(row)
+        try await req.authorize("iam:setPolicy", on: binding.node)
+        let principal = binding.principal
+        let external = try await CrossOrgBindingGate.isCrossOrg(
+            principalType: principal.type, principalID: principal.id, node: binding.node, on: req.db)
+
+        // Serialize with transfers and recheck the exact grant under the lock.
+        try await RoleBindingService.withMembershipNodeLocked(project, authorization: req.iamCache, on: req.db) { db in
+            guard
+                let current = try await RoleBindingService.activeResourceBindings(in: projectID, on: db)
+                    .filter(\.$id == id).first(), try ResourceBinding(current) == binding
+            else { throw Abort(.notFound, reason: "Resource binding not found") }
+            try await current.delete(on: db)
+        }
+        if external {
+            await CrossOrgBindingGate.recordCrossOrgEvent(
+                .crossOrgRevoke, principalType: principal.type, principalID: principal.id,
+                role: binding.roleId.uuidString, node: binding.node, req: req)
+        }
+        return .noContent
+    }
+
     func grant(req: Request) async throws -> Response {
         let project = try await req.requireProject()
         try await OrganizationAccessService.requireProjectPolicyAdmin(project: project, on: req)
@@ -225,7 +292,7 @@ struct ProjectMemberController: RouteCollection {
 
         try await RoleBindingService.insertExclusiveGrant(
             principalType: .user, principalID: userID, roleID: role.id, node: node,
-            createdBy: req.auth.get(User.self)?.id, on: req.db)
+            createdBy: req.auth.get(User.self)?.id, authorization: req.iamCache, on: req.db)
         if crossOrg {
             await CrossOrgBindingGate.recordCrossOrgEvent(
                 .crossOrgGrant, principalType: .user, principalID: userID,
@@ -255,7 +322,7 @@ struct ProjectMemberController: RouteCollection {
             roleLabel: role.displayName, node: node)
         try await RoleBindingService.replaceExclusiveGrant(
             principalType: .user, principalID: userID, roleID: role.id, node: node,
-            createdBy: req.auth.get(User.self)?.id, on: req.db)
+            createdBy: req.auth.get(User.self)?.id, authorization: req.iamCache, on: req.db)
         if crossOrg {
             await CrossOrgBindingGate.recordCrossOrgEvent(
                 .crossOrgGrant, principalType: .user, principalID: userID,
@@ -292,7 +359,7 @@ struct ProjectMemberController: RouteCollection {
             roleLabel: role.displayName, node: node)
         try await RoleBindingService.insertExclusiveGrant(
             principalType: .group, principalID: body.groupID, roleID: role.id, node: node,
-            createdBy: req.auth.get(User.self)?.id, on: req.db)
+            createdBy: req.auth.get(User.self)?.id, authorization: req.iamCache, on: req.db)
         if crossOrg {
             await CrossOrgBindingGate.recordCrossOrgEvent(
                 .crossOrgGrant, principalType: .group, principalID: body.groupID,

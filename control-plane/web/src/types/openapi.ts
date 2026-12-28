@@ -2719,7 +2719,7 @@ export interface paths {
         put?: never;
         /**
          * Begin passkey registration
-         * @description Public, but authorization is enforced in-handler: the challenge is only issued to the browser session that just created the account via `POST /api/users/register`, or to a session already authenticated as that user. Unknown usernames, admin-invited accounts, and accounts that already have a passkey all fail with `403`.
+         * @description Requires the browser session that created the account for first enrollment or a browser session signed in as the account owner. API keys and CLI tokens cannot enroll passkeys. Enrollment is limited to 20 passkeys per account.
          */
         post: operations["beginPasskeyRegistration"];
         delete?: never;
@@ -2739,7 +2739,7 @@ export interface paths {
         put?: never;
         /**
          * Finish passkey registration
-         * @description Verifies the authenticator response, enrolls the credential, and logs the account in (sets the session cookie).
+         * @description Rechecks browser authorization, verifies the authenticator response, enrolls the credential, and signs the account in. Only first enrollment after self-registration can join a configured default organization.
          */
         post: operations["finishPasskeyRegistration"];
         delete?: never;
@@ -3978,7 +3978,7 @@ export interface paths {
         get: operations["getProject"];
         /**
          * Update a project
-         * @description Requires project admin. Removing an environment that VMs or sandboxes still use is rejected with `409`.
+         * @description Requires project admin. Removing an environment that VMs or sandboxes still use is rejected with `409`. Moving to another organization on update applies the same IAM checks as the transfer endpoint.
          */
         put: operations["updateProject"];
         post?: never;
@@ -4052,7 +4052,7 @@ export interface paths {
         put?: never;
         /**
          * Move a project to another organization or folder
-         * @description Requires admin on the project and on the destination organization. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits.
+         * @description Requires admin on the project and on the destination organization. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits. A cross-organization move returns `409` while the project or its resources have active role bindings, the project owns policies, roles or guardrails, or the source organization's policies, roles or guardrails reference the subtree.
          */
         post: operations["transferProject"];
         delete?: never;
@@ -4178,6 +4178,54 @@ export interface paths {
          */
         post: operations["grantProjectMember"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{projectID}/resource-bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List active grants on resources in a project
+         * @description Includes the grants older releases gave a resource's creator. Excludes project membership and inherited grants. Requires `iam:readPolicy` on the project and returns only grants on resources where the caller also has `iam:readPolicy`. Results are ordered by binding ID and paged after authorization.
+         */
+        get: operations["listProjectResourceBindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{projectID}/resource-bindings/{bindingID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The grant ID returned by listProjectResourceBindings. */
+                bindingID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke one direct resource grant without deleting the resource
+         * @description Requires `iam:setPolicy` on the project and the resource. Only active grants on resources in this project can be revoked here. Revoking an external grant records an `iam.cross_org_revoke` event.
+         */
+        delete: operations["revokeProjectResourceBinding"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5240,7 +5288,7 @@ export interface paths {
         put?: never;
         /**
          * Create a service account
-         * @description Requires `serviceaccount:create` on the project. The creator receives an explicit, revocable `admin` binding on the account.
+         * @description Requires `serviceaccount:create` on the project. Creating an account gives no role on it: the caller's role on the project decides.
          */
         post: operations["createServiceAccount"];
         delete?: never;
@@ -5734,7 +5782,7 @@ export interface paths {
         put?: never;
         /**
          * Create an authored policy
-         * @description Stores a permit or forbid written directly in Cedar, owned by an organization or project. The effect is read off the parsed text, not sent by the client. The resource scope must name a concrete entity (`resource == X` or `resource in X`) inside the owner's subtree — containment is checked against the resource tree, and applies equally to forbids. The principal scope is unrestricted. The candidate is compiled at write time; the row and the policy-set version bump commit together.
+         * @description Stores a permit or forbid written directly in Cedar, owned by an organization or project. The effect is read off the parsed text, not sent by the client. The resource scope must name a concrete entity (`resource == X` or `resource in X`) inside the owner's subtree — containment is checked against the resource tree, and applies equally to forbids. An unconditional forbid for all principals that could cover `iam:setPolicy` is rejected with `400`. The server compiles the candidate before committing the row and policy-set version together.
          */
         post: operations["createPolicy"];
         delete?: never;
@@ -5789,7 +5837,7 @@ export interface paths {
         head?: never;
         /**
          * Update an authored policy
-         * @description Partial update; omitted fields are left unchanged. Sending `cedarText` re-derives the effect and re-checks containment under the same rules a create applies. The owner is immutable. Every update bumps the policy-set version — enabling or disabling changes the compiled set.
+         * @description Sending `cedarText` or enabling a disabled policy runs the same checks as creation. The owner is immutable. Every update bumps the policy-set version.
          */
         patch: operations["updatePolicy"];
         trace?: never;
@@ -9743,6 +9791,23 @@ export interface components {
             /** @enum {string} */
             type: "organization" | "organizational_unit" | "project";
         };
+        ProjectResourceBinding: {
+            /** Format: uuid */
+            id: string;
+            node: components["schemas"]["IAMNode"];
+            principal: components["schemas"]["IAMPrincipalRef"];
+            /** Format: uuid */
+            roleId: string;
+            /** Format: date-time */
+            expiresAt?: string;
+        };
+        ProjectResourceBindingListPage: {
+            items: components["schemas"]["ProjectResourceBinding"][];
+            /** @description Number of visible grants before pagination. */
+            total: number;
+            limit: number;
+            offset: number;
+        };
         /** @description A project's direct user, group, and workload role grants. */
         ProjectMembers: {
             users: components["schemas"]["ProjectMember"][];
@@ -11638,7 +11703,7 @@ export interface components {
             ownerId: string;
             /** @description Pick actions and the server writes the canonical permit. Mutually exclusive with `cedarText`; exactly one is required. */
             actions?: string[];
-            /** @description Write the permit yourself. Mutually exclusive with `actions`. Because the permit is conditioned on grants fields whose names embed the role id, a client supplying its own text supplies `id` too — `/api/iam/roles/validate` hands out one to build against. */
+            /** @description Write the permit yourself. Use lowercase UUIDs in entity references. Mutually exclusive with `actions`. Because the permit is conditioned on grants fields whose names embed the role id, a client supplying its own text supplies `id` too — `/api/iam/roles/validate` hands out one to build against. */
             cedarText?: string;
             /**
              * Format: uuid
@@ -11689,7 +11754,7 @@ export interface components {
              * @description The owning organization or project.
              */
             ownerId: string;
-            /** @description The policy in Cedar policy language, compiled verbatim. Round-trips: this value is accepted as `cedarText` on a later write. */
+            /** @description The policy in Cedar policy language, compiled verbatim. Older rows may need editing to meet current validation rules. */
             cedarText: string;
             effect: components["schemas"]["IAMPolicyEffect"];
             /** @description Disabled policies stay in the table but are left out of the compiled set. */
@@ -11710,7 +11775,7 @@ export interface components {
             ownerType: components["schemas"]["IAMRoleOwnerType"];
             /** Format: uuid */
             ownerId: string;
-            /** @description The Cedar permit or forbid. The effect is read off it; there is no action-list shorthand — an authored policy is Cedar by definition. */
+            /** @description A Cedar permit or forbid. Entity UUIDs must be lowercase throughout the policy, including in conditions. */
             cedarText: string;
             /** @description Defaults to true when omitted. */
             enabled?: boolean;
@@ -11842,7 +11907,7 @@ export interface components {
             principalMatch?: components["schemas"]["IAMGuardrailPrincipalMatch"];
             /** @description Defaults to `any`. */
             resourceMatch?: components["schemas"]["IAMGuardrailResourceMatch"];
-            /** @description Advanced (#610): a hand-written Cedar `forbid`, held to the guardrail shape (forbid-only, contained to the attach node, not self-locking). Sent instead of the matchers — the two together are a `400`. */
+            /** @description Advanced (#610): a hand-written Cedar `forbid`, held to the guardrail shape (forbid-only, contained to the attach node, not self-locking). Use lowercase UUIDs in entity references, including in conditions. Sent instead of the matchers — the two together are a `400`. */
             cedarText?: string;
             /** @default true */
             enabled: boolean;
@@ -20199,6 +20264,60 @@ export interface operations {
                     "application/json": components["schemas"]["IAMGrantWriteResponse"];
                 };
             };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listProjectResourceBindings: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of items to return per page (1–500). */
+                limit?: components["parameters"]["ListLimitQuery"];
+                /** @description Number of items to skip before the page starts. */
+                offset?: components["parameters"]["ListOffsetQuery"];
+            };
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's visible resource grants. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResourceBindingListPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    revokeProjectResourceBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The grant ID returned by listProjectResourceBindings. */
+                bindingID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: components["responses"]["NoContent"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

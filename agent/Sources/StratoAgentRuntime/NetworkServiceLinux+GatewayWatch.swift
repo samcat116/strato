@@ -117,7 +117,11 @@ extension NetworkServiceLinux {
         let others = Set(watchedGateways.values.joined()).subtracting([networkController])
         gatewayWatch.observe(hosts: others, up: up, at: now)
         var hosts = Dictionary(uniqueKeysWithValues: others.map { ($0, gatewayWatch.reachability(of: $0, at: now)) })
-        hosts[networkController] = .reachable
+        // Losing the tunnels to the other host can also mean that this one is cut
+        // off, and then taking over would break what still works. Not asked while
+        // all is well, because this runs every second.
+        let isCutOff = hosts.values.contains { $0 != .reachable } ? await isCutOffFromUpstream() : false
+        hosts[networkController] = isCutOff ? .unreachable : .reachable
         guard hosts != settledGatewayHosts, let ovnManager else { return }
 
         let ports = try await ovnManager.getLogicalRouterPorts().filter { watchedGateways[$0.name] != nil }
@@ -130,7 +134,9 @@ extension NetworkServiceLinux {
             guard let order = watchedGateways[port.name], let refs = port.gateway_chassis, refs.count == 1,
                 let current = rows[refs[0]]
             else { continue }
-            let next = GatewayHostWatch.gateway(order: order, current: current) { hosts[$0] ?? .unknown }
+            var next = GatewayHostWatch.gateway(order: order, current: current) { hosts[$0] ?? .unknown }
+            // The other host can look gone only because this one is cut off.
+            if isCutOff, next == networkController { next = order.first { $0 != networkController } ?? next }
             if next != current { moves.append((port, current, next)) }
         }
         let lost = moves.filter { hosts[$0.from] == .unreachable }
@@ -172,8 +178,8 @@ extension NetworkServiceLinux {
     ///
     /// A host whose tunnels are cut can be fine otherwise. If this host took over
     /// too, both would use the same address and MAC address on one network. At a
-    /// routed site there is no such network, and the tunnels take the same links as
-    /// the traffic.
+    /// routed site there is no such network. There the question is whether this
+    /// host is the one that is cut off (`isCutOffFromUpstream`).
     private func gatewaysInUse(_ ports: [OVNLogicalRouterPort]) async throws -> Set<String> {
         guard siteUplink?.uplinkType == .lan, let bridgeName = hostUplinkBridge,
             let bridge = try await observeBridges().first(where: { $0.name == bridgeName })

@@ -614,6 +614,233 @@ final class ProjectTests {
         }
     }
 
+    @Test("Cross-org moves refuse active project and child bindings, while same-org moves preserve them")
+    func transferWithBindings() async throws {
+        try await withProjectTestApp { app, user, source, folder, token in
+            let builder = TestDataBuilder(db: app.db)
+            let destination = try await builder.createOrganization(name: "Destination")
+            try await builder.addUserToOrganization(user: user, organization: destination, role: "admin")
+            let project = try await builder.createProject(name: "Bound", description: "d", ou: folder)
+            let projectID = try project.requireID()
+            let network = try await builder.createNetwork(project: project)
+            let networkID = try network.requireID()
+            let outsider = try await builder.createUser(
+                username: "outsider", email: "outsider@example.com", displayName: "Outsider")
+            try await builder.addUserToOrganization(user: outsider, organization: source)
+
+            func transfer(to org: Organization, expecting status: HTTPResponseStatus) async throws {
+                try await app.test(.POST, "/api/projects/\(projectID)/transfer") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(TransferProjectRequest(organizationId: org.id, organizationalUnitId: nil))
+                } afterResponse: { res in
+                    #expect(res.status == status, "\(res.body.string)")
+                    if status == .conflict { #expect(res.body.string.contains("role bindings")) }
+                }
+            }
+
+            let direct = RoleBinding(
+                principalType: .user, principalID: try outsider.requireID(), role: .viewer,
+                nodeType: .project, nodeID: projectID)
+            try await direct.save(on: app.db)
+            try await transfer(to: destination, expecting: .conflict)
+            #expect(try await Project.find(projectID, on: app.db)?.$organizationalUnit.id == folder.id)
+            try await transfer(to: source, expecting: .ok)
+            #expect(try await RoleBinding.find(direct.id, on: app.db) != nil)
+            try await direct.delete(on: app.db)
+
+            let child = RoleBinding(
+                principalType: .user, principalID: try outsider.requireID(), role: .viewer,
+                nodeType: .network, nodeID: networkID)
+            try await child.save(on: app.db)
+            try await transfer(to: destination, expecting: .conflict)
+            #expect(try await Project.find(projectID, on: app.db)?.$organization.id == source.id)
+            #expect(try await RoleBinding.find(child.id, on: app.db) != nil)
+            child.expiresAt = Date(timeIntervalSinceNow: -60)
+            try await child.save(on: app.db)
+            try await transfer(to: destination, expecting: .ok)
+        }
+    }
+
+    @Test("An administrator can revoke a creator grant from an older release and transfer the intact project")
+    func transferAfterRevokingResourceGrant() async throws {
+        try await withProjectTestApp { app, user, source, _, token in
+            let builder = TestDataBuilder(db: app.db)
+            let destination = try await builder.createOrganization(name: "Destination")
+            try await builder.addUserToOrganization(user: user, organization: destination, role: "admin")
+            let project = try await builder.createProject(name: "Move", description: "d", organization: source)
+            let projectID = try project.requireID()
+            let path = "/api/projects/\(projectID)"
+            let auth = BearerAuthorization(token: token)
+            var created: SecurityGroupResponse?
+            try await app.test(.POST, "/api/security-groups") { req in
+                req.headers.bearerAuthorization = auth
+                try req.content.encode(CreateSecurityGroupRequest(name: "keep", projectId: projectID))
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+                created = try res.content.decode(SecurityGroupResponse.self)
+            }
+            let group = try #require(created)
+            // Creating a resource grants nothing since STR-582, but the grants
+            // older releases wrote are still there after an upgrade.
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: user.requireID(), role: .admin,
+                nodeType: .securityGroup, nodeID: group.id, createdBy: user.requireID(), on: app.db)
+
+            func transfer(expecting status: HTTPResponseStatus) async throws {
+                try await app.test(.POST, "\(path)/transfer") { req in
+                    req.headers.bearerAuthorization = auth
+                    try req.content.encode(
+                        TransferProjectRequest(organizationId: destination.id, organizationalUnitId: nil))
+                } afterResponse: { res in
+                    #expect(res.status == status, "\(res.body.string)")
+                    if status == .conflict { #expect(res.body.string.contains("resource-bindings")) }
+                }
+            }
+
+            try await transfer(expecting: .conflict)
+            var bindingID: UUID?
+            try await app.test(.GET, "\(path)/resource-bindings") { req in
+                req.headers.bearerAuthorization = auth
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+                let page = try res.content.decode(PagedResponse<ProjectMemberController.ResourceBinding>.self)
+                #expect(page.total == 1)
+                let binding = try #require(page.items.first)
+                #expect(binding.node == IAMNode(type: .securityGroup, id: group.id))
+                #expect(binding.principal.type == .user)
+                #expect(binding.principal.id == user.id)
+                #expect(binding.roleId == IAMRole.admin.seededID)
+                bindingID = binding.id
+            }
+            let id = try #require(bindingID)
+            try await app.test(.DELETE, "\(path)/resource-bindings/\(id)") { req in
+                req.headers.bearerAuthorization = auth
+            } afterResponse: { res in
+                #expect(res.status == .noContent)
+            }
+            #expect(try await RoleBinding.find(id, on: app.db) == nil)
+            try await transfer(expecting: .ok)
+            #expect(try await Project.find(projectID, on: app.db)?.$organization.id == destination.id)
+            #expect(try await SecurityGroup.find(group.id, on: app.db)?.$project.id == projectID)
+        }
+    }
+
+    @Test("A move through project update rolls back metadata while source IAM rules reference the subtree")
+    func transferWithPolicies() async throws {
+        try await withProjectTestApp { app, user, source, folder, token in
+            let builder = TestDataBuilder(db: app.db)
+            let destination = try await builder.createOrganization(name: "Destination")
+            try await builder.addUserToOrganization(user: user, organization: destination, role: "admin")
+            let target = try await builder.createOU(name: "Target", description: "d", organization: destination)
+            let targetID = try target.requireID()
+            let project = try await builder.createProject(name: "Original", description: "d", ou: folder)
+            let projectID = try project.requireID()
+            let node = IAMNode(type: .project, id: projectID)
+            let network = try await builder.createNetwork(project: project)
+            let resource = IAMNode(type: .network, id: try network.requireID()).cedarUID.cedarLiteral
+            let sourceID = try source.requireID()
+            let version = try await PolicySetVersionService.current(on: app.db)
+
+            func move(expecting reason: String?) async throws {
+                try await app.test(.PUT, "/api/projects/\(projectID)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(
+                        AtomicProjectUpdateRequest(
+                            name: "Updated", description: "Updated", organizationalUnitId: targetID))
+                } afterResponse: { res in
+                    if let reason {
+                        #expect(res.status == .conflict, "\(res.body.string)")
+                        #expect(res.body.string.contains(reason))
+                    } else {
+                        #expect(res.status == .ok, "\(res.body.string)")
+                    }
+                }
+                let stored = try #require(try await Project.find(projectID, on: app.db))
+                #expect(stored.name == (reason == nil ? "Updated" : "Original"))
+                #expect(stored.$organizationalUnit.id == (reason == nil ? targetID : folder.id))
+                #expect(try await PolicySetVersionService.current(on: app.db) == version)
+            }
+
+            let scoped = IAMPolicy(
+                name: "source", ownerType: .organization, ownerID: sourceID,
+                cedarText: "permit(principal, action, resource == \(resource));", effect: .permit)
+            try await scoped.save(on: app.db)
+            try await move(expecting: "source organization")
+            #expect(try await IAMPolicy.find(scoped.id, on: app.db)?.enabled == true)
+            try await scoped.delete(on: app.db)
+
+            let local = IAMPolicy(
+                name: "local", ownerType: .project, ownerID: projectID,
+                cedarText: "permit(principal, action, resource in \(node.cedarUID.cedarLiteral));",
+                effect: .permit, enabled: false)
+            try await local.save(on: app.db)
+            try await move(expecting: "project policies")
+            try await local.delete(on: app.db)
+
+            let roleID = UUID()
+            let role = IAMRoleDefinition(
+                id: roleID, name: "custom", ownerType: .project, ownerID: projectID,
+                cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: ["vm:read"]), actions: ["vm:read"])
+            try await role.save(on: app.db)
+            try await move(expecting: "project roles")
+            try await role.delete(on: app.db)
+
+            let sourceRoleID = UUID()
+            let permit = RoleDescriptor.canonicalPermitText(id: sourceRoleID, actions: ["vm:read"])
+            let sourceRole = IAMRoleDefinition(
+                id: sourceRoleID, name: "scoped", ownerType: .organization, ownerID: sourceID,
+                cedarText: String(permit.dropLast()) + "\nwhen { resource in \(node.cedarUID.cedarLiteral) };",
+                actions: ["vm:read"])
+            try await sourceRole.save(on: app.db)
+            try await move(expecting: "source organization")
+            try await sourceRole.delete(on: app.db)
+
+            let guardrail = try await GuardrailStore.createAuthored(
+                name: "ceiling", description: nil, node: IAMNode(type: .organizationalUnit, id: try folder.requireID()),
+                cedarText:
+                    "forbid(principal, action == Action::\"vm:delete\", resource in \(node.cedarUID.cedarLiteral));",
+                createdBy: nil, engine: app.cedarEngine, on: app.db)
+            try await move(expecting: "source organization")
+            try await guardrail.delete(on: app.db)
+
+            let org = IAMNode(type: .organization, id: sourceID).cedarUID.cedarLiteral
+            try await IAMPolicy(
+                name: "inherited", ownerType: .organization, ownerID: sourceID,
+                cedarText: "permit(principal, action, resource in \(org));", effect: .permit
+            ).save(on: app.db)
+            let cache = IAMRequestCache()
+            _ = try await IAMResourceTree.resolve(node, cache: cache, on: app.db)
+            let id = UUID()
+            let prepared = try await PolicyStore.prepare(
+                id: id, cedarText: "permit(principal, action, resource in \(node.cedarUID.cedarLiteral));",
+                ownerType: .organization, ownerID: sourceID, engine: app.cedarEngine, on: app.db)
+            try await move(expecting: nil)
+
+            // Writes prepared before the transfer must retry against the new parent.
+            do {
+                try await app.db.transaction { db in
+                    _ = try await PolicyStore.create(
+                        id: id, name: "late", description: nil, ownerType: .organization, ownerID: sourceID,
+                        prepared: prepared, createdBy: nil, enabled: true, on: db)
+                }
+                Issue.record("Stale policy accepted")
+            } catch let error as Abort {
+                #expect(error.status == .conflict)
+            }
+            do {
+                try await RoleBindingService.insertExclusiveGrant(
+                    principalType: .user, principalID: try user.requireID(), roleID: IAMRole.viewer.seededID,
+                    node: node, createdBy: nil, authorization: cache, on: app.db)
+                Issue.record("Stale membership accepted")
+            } catch let error as Abort {
+                #expect(error.status == .conflict)
+            }
+            #expect(try await IAMPolicy.find(id, on: app.db) == nil)
+            #expect(
+                try await RoleBindingService.activeBindings(nodeType: .project, nodeID: projectID, on: app.db).isEmpty)
+        }
+    }
+
     @Test("Transfer to an org where the user is only a member is forbidden")
     func testTransferToNonAdminOrganizationForbidden() async throws {
         try await withProjectTestApp { app, testUser, testOrganization, _, authToken in

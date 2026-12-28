@@ -580,7 +580,7 @@ final class IAMWhoCanTests {
             try await builder.addUserToOrganization(user: owner, organization: tree.org, role: "member")
             let token = try await owner.generateAPIKey(on: app.db)
 
-            // Admin on the VM itself, nothing above it — a VM creator's position.
+            // Admin on the VM itself, nothing above it.
             try await RoleBindingService.grant(
                 principalType: .user, principalID: owner.id!, role: .admin,
                 nodeType: .virtualMachine, nodeID: tree.vm.id!, createdBy: nil, on: app.db)
