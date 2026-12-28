@@ -24,7 +24,8 @@ struct RequestTraceTests {
     }
 
     private func place(_ vm: VM, onAgentNamed name: String, _ app: Application) async throws -> String {
-        let agentID = try await TestDataBuilder(db: app.db).registerAgent(on: app, named: name)
+        let agentID = try await TestDataBuilder(db: app.db).registerAgent(
+            on: app, named: name, protocolCapabilities: [AgentProtocolCompatibility.requestTraces])
         vm.hypervisorId = agentID
         try await vm.save(on: app.db)
         // The assembler leaves out a VM that is to run without one.
@@ -118,6 +119,15 @@ struct RequestTraceTests {
             #expect(Set(message.requestTraces.values.map(\.kind)) == [.vm, .sandbox])
             #expect(message.requestTraces.values.allSatisfy { $0.generation == 2 })
             #expect(message.requestTraces.values.allSatisfy { $0.traceparent == later.traceparent })
+
+            let sql = try #require(app.db as? any SQLDatabase)
+            let id = try #require(UUID(uuidString: agentID))
+            try await sql.raw("UPDATE agents SET protocol_agreed_capabilities = '[]' WHERE id = \(bind: id)").run()
+            let optedOut = try await DesiredStateAssembler(app: app).assemble(agentId: agentID)
+            #expect(optedOut.requestTraces.values.isEmpty)
+            try await sql.raw(
+                "UPDATE agents SET protocol_agreed_capabilities = protocol_capabilities WHERE id = \(bind: id)"
+            ).run()
 
             app.controlPlaneConfiguration = try await ControlPlaneConfiguration.load(
                 environmentVariables: ["OTEL_TRACES_ENABLED": "false"], for: .testing)

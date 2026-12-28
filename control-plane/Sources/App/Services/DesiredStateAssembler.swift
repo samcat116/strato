@@ -582,8 +582,10 @@ struct DesiredStateAssembler {
             cephCluster: await cephCluster(for: agent, on: db),
             cephObserver: await cephObserver(for: agent, on: db))
         message.migrations.values = liveMigrations
-        let traces = await requestTraces(for: message, on: db)
-        if !traces.isEmpty { message.requestTraces.values = traces }
+        if agent.agreedCapabilities?.contains(AgentProtocolCompatibility.requestTraces) == true {
+            let traces = await requestTraces(for: message, on: db)
+            if !traces.isEmpty { message.requestTraces.values = traces }
+        }
         return message
     }
 

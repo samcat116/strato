@@ -415,6 +415,10 @@ extension Agent {
             dependencyObservations = []
         }
 
+        var offer = AgentProtocolCompatibility.localOffer
+        if !configuration.exportsTraces {
+            offer.capabilities.removeAll { $0 == AgentProtocolCompatibility.requestTraces }
+        }
         let message = AgentRegisterMessage(
             agentId: initialAgentID,
             hostname: ProcessInfo.processInfo.hostName,
@@ -423,6 +427,7 @@ extension Agent {
             architecture: CPUArchitecture.current,
             hypervisors: hypervisors,
             networkCapability: networkCapability,
+            protocolOffer: offer,
             sandboxCapable: sandboxCapable,
             sandboxNetworkingCapable: sandboxNetworkingCapable,
             tpmCapable: tpmAvailable,

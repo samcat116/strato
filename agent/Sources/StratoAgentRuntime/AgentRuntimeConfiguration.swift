@@ -83,4 +83,5 @@ struct AgentRuntimeConfiguration: Sendable {
     var liveMigrationEndpoint: PeerEndpoint?
     // Whether the agent writes FRR's config at a BGP site (STR-435).
     var managesFRR = true
+    var exportsTraces = false
 }
