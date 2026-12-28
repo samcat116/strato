@@ -102,6 +102,36 @@ struct FRRSetupTests {
             ])
         #expect(try FRRSession.parse(Data("{\n}\n".utf8)).isEmpty)
     }
+
+    /// Answers `vtysh` commands by their first two words after `show`. Without an
+    /// answer it exits as it does when a daemon doesn't reply.
+    private struct VTYSH: NodeDependencyCommandExecuting {
+        let answers: [String: String]
+
+        func execute(_ command: BoundedHostCommand) async throws -> ProcessResult {
+            let answer = answers.first { command.arguments[1].hasPrefix("show \($0.key)") }?.value
+            return ProcessResult(
+                terminationStatus: answer == nil ? 1 : 0, standardOutput: Data((answer ?? "").utf8),
+                standardError: Data())
+        }
+    }
+
+    @Test(
+        "A host has a session, has none, or FRR doesn't say",
+        arguments: [
+            (
+                ["bgp": #"{"default":{"ipv4Unicast":{"peers":{"a":{"state":"Idle"},"b":{"state":"Established"}}}}}"#],
+                true
+            ),
+            (["bgp": #"{"default":{"ipv4Unicast":{"peers":{"a":{"state":"Idle"}}}}}"#], false),
+            // FRR or its BGP daemon has stopped.
+            ([:], false), (["daemons": "zebra bfdd"], false),
+            // It runs and didn't answer in time.
+            (["daemons": "zebra bgpd bfdd"], nil),
+        ] as [([String: String], Bool?)])
+    func hasSession(answers: [String: String], expected: Bool?) async {
+        #expect(await FRRHost(executor: VTYSH(answers: answers)).hasSession() == expected)
+    }
 }
 
 @Suite("FRR dependency")

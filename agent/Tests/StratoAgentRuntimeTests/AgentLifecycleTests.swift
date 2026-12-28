@@ -104,7 +104,8 @@ struct AgentLifecycleTests {
         #expect(
             journal.all == [
                 "inbound-messages", "sandbox-pumps", "lifecycle-pumps", "control-plane-reconnect",
-                "network-reconnect", "dependency-observation", "resource-telemetry", "agent", "telemetry-export",
+                "network-reconnect", "upstream-watch", "dependency-observation", "resource-telemetry", "agent",
+                "telemetry-export",
             ])
         // Stopped for good: the agent cannot start one again mid-teardown.
         #expect(!loops.controlPlaneReconnect.start {})
