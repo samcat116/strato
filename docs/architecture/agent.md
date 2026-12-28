@@ -1019,7 +1019,8 @@ does not answer can hold that for longer than a report may take. So a report
 waits 5 seconds for the list and then goes out without `volumes`, which the
 control plane reads as "no opinion", never as an empty list. The status of
 everything else stays current. If the slow read succeeds after all, a report
-with its result follows.
+with its result follows. A read is thrown away if any workload converged while
+it ran, because old facts must not vouch for a newer generation.
 
 Finished deletions are also said out loud, in `confirmedAbsences`:
 every `.absent` entry of the last sync that this process deleted or found

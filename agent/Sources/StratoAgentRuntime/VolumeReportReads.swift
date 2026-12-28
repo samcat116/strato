@@ -4,6 +4,8 @@ import StratoAgentCore
 struct VolumeReportReads {
     struct Finished {
         let number: UInt64
+        /// `Reconciler.appliedRevision` when the read started.
+        let appliedRevision: UInt64
         let presence: [String: VolumePresence]
     }
 

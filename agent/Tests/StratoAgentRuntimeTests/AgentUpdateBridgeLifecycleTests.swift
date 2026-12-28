@@ -139,6 +139,47 @@ struct AgentUpdateBridgeLifecycleTests {
         }
     }
 
+    @Test("Volumes read before something converged are not reported with the generations after it")
+    func dropsVolumesReadBeforeAConvergence() async throws {
+        let reports = ReceivedReports()
+        try await withRegisteredAgent(reports: reports) { agent, _, _, _, _, directory in
+            let ceph = SwitchableCeph(path: directory + "/ceph.raw")
+            let vm = UUID()
+            _ = try await agent.installReportTestHost(vmId: vm.uuidString, ceph: ceph)
+            let volume = try await agent.addCephVolume(ceph).volumeID
+            let spec = try #require(await agent.managedVMs[vm.uuidString]).spec
+            let reconciler = try #require(await agent.reconciler)
+            // Keeps the VM's stop waiting until the test lets it go.
+            let (gate, openGate) = AsyncStream<Void>.makeStream()
+            await agent.messageQueue.enqueue(keys: [vm.uuidString]) { for await _ in gate {} }
+            await reconciler.apply(
+                DesiredStateMessage(
+                    syncId: "stop",
+                    vms: [
+                        DesiredVMState(
+                            vmId: vm, hypervisorType: .qemu, spec: spec, desiredStatus: .shutdown, generation: 1)
+                    ],
+                    volumes: [try #require(await agent.desiredVolumeStates[volume])]))
+            await ceph.setSilent(true)
+            await agent.convergenceDidChange()
+            var report = try #require(await reports.next())
+            while report.hasVolumes { report = try #require(await reports.next()) }
+            #expect(report.vms.values.first?.observedGeneration == 0)
+
+            openGate.finish()
+            while report.vms.values.first?.observedGeneration != 1 {
+                report = try #require(await reports.next())
+            }
+            #expect(report.vms.values.map(\.status) == [.shutdown])
+            #expect(!report.hasVolumes)
+
+            await ceph.setSilent(false)
+            #expect(await reports.next(within: .milliseconds(500)) == nil)
+            await agent.convergenceDidChange()
+            #expect(try #require(await reports.next()).volumes.values.map(\.volumeID) == [volume])
+        }
+    }
+
     @Test("A late volume read never replaces what a newer one reported")
     func lateReadOrder() throws {
         var reads = VolumeReportReads()
@@ -150,7 +191,7 @@ struct AgentUpdateBridgeLifecycleTests {
         let refused = reads.begin()
         #expect(refused == nil)
         #expect(reads.isNews(slow))
-        reads.markReported(.init(number: quick, presence: [:]))
+        reads.markReported(.init(number: quick, appliedRevision: 0, presence: [:]))
         #expect(!reads.isNews(slow))
         reads.overdue -= 1
         let next = reads.begin()

@@ -791,8 +791,12 @@ extension Agent {
         let unrecognized = await reconciler.unrecognizedWorkloads()
         let teardownRefusal = await reconciler.lastTeardownRefusal()
         let volumeRead: VolumeReportReads.Finished?
-        if let lateVolumes { volumeRead = lateVolumes } else { volumeRead = await readVolumesForReport() }
-        let volumes = await observedVolumeStates(present: volumeRead?.presence, reconciler: reconciler)
+        if let lateVolumes { volumeRead = lateVolumes } else { volumeRead = await readVolumesForReport(reconciler) }
+        var volumes = await observedVolumeStates(present: volumeRead?.presence, reconciler: reconciler)
+        // The list pairs what was read with the generations as they are now. If
+        // something converged in between, those don't belong together, and the
+        // report that follows every convergence reads the volumes again.
+        if let volumeRead, await reconciler.appliedRevision != volumeRead.appliedRevision { volumes = nil }
         let snapshots = await observedSnapshotStates(reconciler: reconciler)
         let manifestStatus = await self.manifestStatus()
         // Read after the lists above, then stripped of anything they contain.
@@ -875,7 +879,7 @@ extension Agent {
         guard protocolAgreement?.inventorySessionID == agreement.inventorySessionID else { return }
         do {
             try await websocketClient?.sendMessage(report)
-            if let volumeRead { volumeReportReads.markReported(volumeRead) }
+            if let volumeRead, volumes != nil { volumeReportReads.markReported(volumeRead) }
         } catch let error as WebSocketClientError where error.isNotConnected {
             // Not an error: the socket dropped, the reconnect loop owns that,
             // and registration re-sends a baseline report. Logging it at
@@ -893,16 +897,17 @@ extension Agent {
     /// a Ceph cluster that does not answer can hold a read for 30 seconds, which
     /// is longer than a heartbeat gives the whole report. So a slow read makes
     /// this report say nothing about volumes. The read goes on, and if it
-    /// succeeds, its result gets a report of its own. Until it ends, further
-    /// reports don't ask again.
-    private func readVolumesForReport() async -> VolumeReportReads.Finished? {
+    /// succeeds and nothing converged meanwhile, its result gets a report of its
+    /// own. Until it ends, further reports don't ask again.
+    private func readVolumesForReport(_ reconciler: Reconciler) async -> VolumeReportReads.Finished? {
         guard let number = volumeReportReads.begin() else { return nil }
+        let appliedRevision = await reconciler.appliedRevision
         let read = Task { await observedVolumePresence() }
         do {
             let presence = try await StageBudget.run(
                 seconds: StageBudget.volumeReportSeconds, stage: "volume-report", onTimeout: .abandon
             ) { await read.value }
-            return presence.map { .init(number: number, presence: $0) }
+            return presence.map { .init(number: number, appliedRevision: appliedRevision, presence: $0) }
         } catch {
             volumeReportReads.overdue += 1
             logger.warning(
@@ -911,8 +916,11 @@ extension Agent {
             Task {
                 let presence = await read.value
                 volumeReportReads.overdue -= 1
-                guard !shutdownRequested, let presence, volumeReportReads.isNews(number) else { return }
-                await sendObservedStateReport(lateVolumes: .init(number: number, presence: presence))
+                guard !shutdownRequested, let presence, volumeReportReads.isNews(number),
+                    await reconciler.appliedRevision == appliedRevision
+                else { return }
+                await sendObservedStateReport(
+                    lateVolumes: .init(number: number, appliedRevision: appliedRevision, presence: presence))
             }
             return nil
         }
