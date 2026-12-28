@@ -81,6 +81,8 @@ can withdraw pending invitations on the Members page. Invitations expire after
 seven days. Acceptance checks the inviter’s current authority and grants the
 membership and optional role together.
 
+![A pending organization invitation in Profile with Accept and Decline actions](./organization-invitation.png)
+
 API clients should treat a `201` from `POST /api/organizations/{organizationID}/members`
 as a pending invitation. The invitee lists their invitations with
 `GET /api/organizations/invitations` and accepts one with
