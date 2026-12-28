@@ -161,6 +161,66 @@ struct DeviceSessionTests {
         try await enroll { app, _, headers, _, _ in
             let response = try await app.sendRequest(.GET, "/auth/session", headers: headers)
             #expect(response.status == .unauthorized)
+            let id = SessionID(string: try #require(headers.cookie?["vapor-session"]?.string))
+            #expect(try await app.peekSession(id) == nil)
+        }
+    }
+
+    @Test("An enrolled browser and an API client must authenticate separately")
+    func separateCredentials() async throws {
+        try await enroll { app, browserUser, headers, _, cookie in
+            let client = try await TestDataBuilder(db: app.db).createUser(
+                username: "api-client", email: "api-client@example.com")
+            var bearer = HTTPHeaders()
+            bearer.bearerAuthorization = .init(token: try await client.generateAPIKey(on: app.db))
+            let api = try await app.sendRequest(.GET, "/auth/session", headers: bearer)
+            #expect(try api.content.decode(SessionResponse.self).user.id == client.id)
+
+            var browser = headers
+            browser.cookie?[DeviceSessionMiddleware.cookie] = cookie
+            for cookies in [headers.cookie, browser.cookie] {
+                var mixed = bearer
+                mixed.cookie = cookies
+                let result = try await app.sendRequest(.GET, "/auth/session", headers: mixed)
+                #expect(result.status == .unauthorized)
+            }
+            let probe = try await app.sendRequest(.GET, "/auth/session", headers: browser)
+            #expect(try probe.content.decode(SessionResponse.self).user.id == browserUser.id)
+        }
+    }
+
+    @Test(
+        "Logout always ends the local session and only a verified browser receives the OIDC logout URL",
+        arguments: ["missing", "invalid", "valid"])
+    func logout(companion: String) async throws {
+        try await enroll { app, _, headers, _, cookie in
+            let org = try await TestDataBuilder(db: app.db).createOrganization()
+            let provider = OIDCProvider(
+                organizationID: try org.requireID(), name: "Test", clientID: "test", clientSecret: "test",
+                endSessionEndpoint: "https://idp.example.com/logout")
+            try await provider.save(on: app.db)
+            let id = SessionID(string: try #require(headers.cookie?["vapor-session"]?.string))
+            var data = try #require(try await app.peekSession(id))
+            data["oidc_login_provider_id"] = try provider.requireID().uuidString
+            data["oidc_login_id_token"] = "fixture"
+            let request = Request(application: app, on: app.eventLoopGroup.any())
+            _ = try await app.sessions.driver.updateSession(id, to: data, for: request).get()
+
+            var logout = headers
+            if companion != "missing" {
+                logout.cookie?[DeviceSessionMiddleware.cookie] = companion == "valid" ? cookie : "invalid"
+            }
+            let response = try await app.sendRequest(.POST, "/auth/logout", headers: logout)
+            #expect(response.status == .ok)
+            #expect(try await app.peekSession(id) == nil)
+            #expect(response.headers.setCookie?["vapor-session"]?.string == "")
+            #expect(response.headers.setCookie?[DeviceSessionMiddleware.cookie]?.maxAge == 0)
+            let body = try response.content.decode(LogoutResponse.self)
+            if companion == "valid" {
+                #expect(body.sloUrl?.hasPrefix("https://idp.example.com/logout?") == true)
+            } else {
+                #expect(body.sloUrl == nil)
+            }
         }
     }
 

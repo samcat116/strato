@@ -2839,7 +2839,7 @@ export interface paths {
         put?: never;
         /**
          * Log out
-         * @description Destroys the whole session (including any stored OIDC ID token). Succeeds even when no session is present. When the session was established through an OIDC provider that advertises an `end_session_endpoint`, `sloUrl` carries the IdP logout URL the frontend should navigate to.
+         * @description Destroys the whole session (including any stored OIDC ID token). Succeeds even when no session is present. When the session was established through an OIDC provider that advertises an `end_session_endpoint`, `sloUrl` carries the IdP logout URL the frontend should navigate to. An enrolled browser without a valid companion cookie signs out locally only and receives no `sloUrl`.
          */
         post: operations["logout"];
         delete?: never;
@@ -8859,7 +8859,7 @@ export interface components {
         SessionResponse: {
             user: components["schemas"]["UserPublic"];
         };
-        /** @description Logout result. `sloUrl` is the IdP's RP-initiated logout URL when the session was OIDC-established and the provider supports it. */
+        /** @description Logout result. `sloUrl` is the IdP's RP-initiated logout URL when the session was OIDC-established and the provider supports it. Omitted during local logout after loss of a device credential. */
         LogoutResponse: {
             sloUrl?: string;
         };

@@ -20,6 +20,10 @@ struct DeviceSessionMiddleware: AsyncMiddleware {
         typealias Value = Bool
     }
 
+    struct LocalLogout: StorageKey {
+        typealias Value = Bool
+    }
+
     private static func random() -> String {
         Base64URL.encode([UInt8].random(count: 32))
     }
@@ -57,23 +61,31 @@ struct DeviceSessionMiddleware: AsyncMiddleware {
     }
 
     func respond(to request: Request, chainingTo next: AsyncResponder) async throws -> Response {
+        let enrolled = request.hasSession && Self.enrolled(request.session)
+        // An enrolled session and a bearer must never compete for the
+        // request's identity. Leave the browser session intact on rejection.
+        if enrolled, request.headers.bearerAuthorization != nil {
+            throw Abort(.unauthorized, reason: "Send the bearer credential separately from the browser session.")
+        }
         guard request.credential == nil, !request.isWorkloadAuthenticated else {
             return try await next.respond(to: request)
         }
         let https = request.controlPlaneConfiguration.bool(.httpTLSEnabled)
         let refresh = request.method == .POST && request.url.path == "/auth/dbsc/refresh"
-        if request.hasSession, Self.enrolled(request.session), !refresh,
-            !https || !Self.authorized(request)
-        {
-            // A request sent during enrollment may lack the new cookie.
-            // Deny it without invalidating the whole browser. A failed session
-            // probe or logout clears the login so a lost key can be replaced.
-            guard request.url.path == "/auth/session" || request.url.path == "/auth/logout" else {
+        let logout = request.method == .POST && request.url.path == "/auth/logout"
+        if enrolled, !refresh, !https || !Self.authorized(request) {
+            if logout {
+                // The normal handler destroys the session and records logout.
+                // Without device proof it must not return an OIDC token hint.
+                request.storage[LocalLogout.self] = true
+            } else if request.method == .GET, request.url.path == "/auth/session" {
+                request.auth.logout(User.self)
+                request.session.destroy()
+                return Response(status: .unauthorized)
+            } else {
+                // An in-flight request during enrollment can lack the new cookie.
                 throw Abort(.unauthorized)
             }
-            request.auth.logout(User.self)
-            request.session.destroy()
-            return Response(status: .unauthorized)
         }
 
         let response = try await next.respond(to: request)
@@ -87,7 +99,7 @@ struct DeviceSessionMiddleware: AsyncMiddleware {
                 value: "(ES256 RS256);path=\"/auth/dbsc/start\";challenge=\"\(challenge)\"")
             response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
         }
-        if request.url.path == "/auth/logout", request.cookies[Self.cookie] != nil {
+        if logout, enrolled || request.cookies[Self.cookie] != nil {
             response.cookies[Self.cookie] = .init(string: "", maxAge: 0, isSecure: true, isHTTPOnly: true)
         }
         return response
