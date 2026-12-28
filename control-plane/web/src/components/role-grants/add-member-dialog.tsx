@@ -6,7 +6,6 @@ import { useState } from "react";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -84,10 +83,11 @@ export function AddMemberDialog({
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="bg-card border-border text-foreground">
         <DialogHeader>
-          <DialogTitle>Add Member</DialogTitle>
-          <DialogDescription className="text-muted-foreground">
-            Grant an existing user a role on this {scope.type}.
-          </DialogDescription>
+          <DialogTitle
+            info={`Grant an existing user a role on this ${scope.type}.`}
+          >
+            Add Member
+          </DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit}>

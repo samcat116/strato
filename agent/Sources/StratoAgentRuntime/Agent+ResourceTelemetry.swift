@@ -8,8 +8,7 @@ extension Agent {
     static let resourceTelemetrySamplingInterval: Duration = .seconds(15)
 
     func startResourceTelemetryObservation() {
-        resourceTelemetryTask?.cancel()
-        resourceTelemetryTask = Task { [weak self] in
+        loops.resourceTelemetry.start { [weak self] in
             await self?.runResourceTelemetryObservationLoop()
         }
     }

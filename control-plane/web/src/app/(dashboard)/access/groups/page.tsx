@@ -7,7 +7,7 @@ export default function GroupsPage() {
   return (
     <OrgAccessPage
       title="Groups"
-      description="Manage groups and the members that belong to them."
+      info="Manage groups and the members that belong to them."
     >
       {({ orgId, canManage }) => (
         <GroupsSection orgId={orgId} canManage={canManage} />

@@ -3,6 +3,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -63,19 +64,19 @@ export function VMNetworkInterfacesFields({
     <>
       {nativeNAT && (
         <p className="text-xs text-muted-foreground">
-          Apple Virtualization uses DHCP behind outbound NAT. The selected network
-          chooses the site; managed IP addresses, DNS registration, and security
-          groups are unavailable.
+          Apple Virtualization uses DHCP behind outbound NAT. The network you
+          select only decides the site. Managed addresses, DNS names and
+          security groups don&apos;t work.
         </p>
       )}
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <div>
+          <WithInfo
+            label="Network interfaces"
+            info="Up to eight interfaces. You can use a network more than once."
+          >
             <Label className="text-foreground">Network interfaces</Label>
-            <p className="mt-1.5 text-xs text-muted-foreground">
-              Add up to eight NICs. Duplicate network selections are allowed.
-            </p>
-          </div>
+          </WithInfo>
           <Button
             type="button"
             size="sm"
@@ -178,7 +179,7 @@ export function VMNetworkInterfacesFields({
                   })}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Default group is used when none are selected.
+                  If you choose none, it gets the default group.
                 </p>
               </fieldset>
             )}

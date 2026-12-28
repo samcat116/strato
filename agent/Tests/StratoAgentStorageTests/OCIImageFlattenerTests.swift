@@ -279,6 +279,91 @@ struct OCIImageFlattenerTests {
         #expect(contents(root + "/thing") == "now-a-file")
     }
 
+    private func mode(of path: String) throws -> UInt16? {
+        (try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber)?.uint16Value
+    }
+
+    /// A directory outside the root, standing in for one on the host.
+    private func makeHostDirectory(in dir: String) throws -> String {
+        let path = dir + "/host"
+        try FileManager.default.createDirectory(
+            atPath: path, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        return path
+    }
+
+    @Test(
+        "a directory replaced by a symlink leaves no mode behind for the link's target (STR-483)",
+        arguments: [false, true])
+    func directoryReplacedBySymlink(inLaterLayer: Bool) throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let host = try makeHostDirectory(in: dir)
+
+        var base = TarTestBuilder()
+        base.addDirectory("x", mode: 0o777)
+        base.addDirectory("x/inner", mode: 0o777)
+        // Relative, because a tar header has room for 100 bytes of target.
+        var top = TarTestBuilder()
+        top.addSymlink("x", target: "../host")
+        if !inLaterLayer {
+            base.addSymlink("x", target: "../host")
+            top = TarTestBuilder()
+        }
+
+        let root = try flatten([base, top], in: dir)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: root + "/x") == "../host")
+        // The link does lead to the directory outside the root.
+        #expect(FileManager.default.fileExists(atPath: root + "/x/."))
+        #expect(try mode(of: host) == 0o700)
+    }
+
+    @Test("a whiteout takes a directory's recorded mode with it")
+    func whiteoutForgetsDirectoryMode() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let host = try makeHostDirectory(in: dir)
+
+        var base = TarTestBuilder()
+        base.addDirectory("x", mode: 0o777)
+        var top = TarTestBuilder()
+        top.addFile(".wh.x", content: Data())
+        top.addSymlink("x", target: "../host")
+
+        let root = try flatten([base, top], in: dir)
+        // The link does lead to the directory outside the root.
+        #expect(FileManager.default.fileExists(atPath: root + "/x/."))
+        #expect(try mode(of: host) == 0o700)
+    }
+
+    @Test("finalize never follows a symlink that stands where a directory was")
+    func finalizeDoesNotFollowSymlinks() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let host = try makeHostDirectory(in: dir)
+
+        var layer = TarTestBuilder()
+        layer.addDirectory("x", mode: 0o777)
+        let root = dir + "/root"
+        let flattener = try OCIImageFlattener(
+            rootPath: root, logger: Logger(label: "test"), applyOwnership: false)
+        try flattener.apply(layerTarPath: try writeLayer(layer, in: dir, name: "layer.tar"))
+        // Swapped behind the flattener's back, so only finalize can refuse it.
+        try FileManager.default.removeItem(atPath: root + "/x")
+        try FileManager.default.createSymbolicLink(atPath: root + "/x", withDestinationPath: host)
+
+        try flattener.finalize()
+        #expect(try mode(of: host) == 0o700)
+    }
+
+    @Test("an owner outside the range of ids fails the layer instead of stopping the agent (STR-484)")
+    func ownerOutOfRange() throws {
+        #expect(throws: OCIError.self) { try OCIImageFlattener.owner(uid: -1, gid: 0, path: "/x") }
+        #expect(throws: OCIError.self) { try OCIImageFlattener.owner(uid: 0, gid: 99_999_999_999, path: "/x") }
+        let owner = try OCIImageFlattener.owner(uid: 1000, gid: 4_294_967_294, path: "/x")
+        #expect(owner.uid == 1000)
+        #expect(owner.gid == 4_294_967_294)
+    }
+
     @Test("device nodes are skipped, not fatal")
     func deviceNodesSkipped() throws {
         let dir = try makeTempDir()

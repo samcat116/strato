@@ -10,7 +10,7 @@
 - **Affects**: STR-383 and STR-433 to STR-448
 
 Nothing in this record is built yet. The
-[networking architecture](../architecture/networking.md) page describes what
+[networking architecture](../../architecture/networking.md) page describes what
 runs today.
 
 ## Summary

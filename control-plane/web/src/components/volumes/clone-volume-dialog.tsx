@@ -72,20 +72,28 @@ export function CloneVolumeDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border text-foreground">
         <DialogHeader>
-          <DialogTitle>Clone {volume.name}</DialogTitle>
+          <DialogTitle
+            info={
+              volume.poolMode === "ceph"
+                ? undefined
+                : "Cloning large volumes can take several minutes."
+            }
+          >
+            Clone {volume.name}
+          </DialogTitle>
           <DialogDescription className="text-muted-foreground">
             {volume.poolMode === "ceph"
               ? `Create a new volume with the same data (${volume.sizeFormatted}).`
-              : `Create a full copy of this volume (${volume.sizeFormatted}). Cloning large volumes can take several minutes.`}
+              : `Create a full copy of this volume (${volume.sizeFormatted}).`}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit}>
           <div className="space-y-4 py-4">
             {volume.vmId && (
               <p className="text-sm text-muted-foreground">
-                A VM is using this volume. The clone will hold what the disk
-                would after a power loss, without writes the VM hasn&apos;t
-                flushed yet.
+                A VM is using this volume. As after a power loss, the clone
+                won&apos;t have writes that the VM hasn&apos;t flushed to disk
+                yet.
               </p>
             )}
             <div className="space-y-2">

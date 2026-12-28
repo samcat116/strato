@@ -97,6 +97,15 @@ private func imageInfoJSON(
     return ProcessResult(terminationStatus: 0, standardOutput: Data(json.utf8), standardError: Data())
 }
 
+/// The smallest qcow2 file an import accepts: a version 3 header that names no
+/// other file. Imports are read as what their own first bytes say they are.
+private let qcow2Image: Data = {
+    var bytes = [UInt8](repeating: 0, count: 512)
+    bytes.replaceSubrange(0..<4, with: [0x51, 0x46, 0x49, 0xFB])
+    bytes[7] = 3; bytes[23] = 9; bytes[103] = 104
+    return Data(bytes)
+}()
+
 private struct StaticImageSource: ImageSource {
     let path: String
     func localImagePath(for imageInfo: ImageInfo, kind: ArtifactKind) async throws -> String { path }
@@ -464,7 +473,7 @@ struct FileSystemStorageBackendTests {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let sourcePath = "\(root)/cached-image.qcow2"
-        FileManager.default.createFile(atPath: sourcePath, contents: Data("image-bytes".utf8))
+        FileManager.default.createFile(atPath: sourcePath, contents: qcow2Image)
 
         let recorder = SubprocessRecorder()
         await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2"))
@@ -493,7 +502,7 @@ struct FileSystemStorageBackendTests {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let sourcePath = "\(root)/cached-image.qcow2"
-        FileManager.default.createFile(atPath: sourcePath, contents: Data("image-bytes".utf8))
+        FileManager.default.createFile(atPath: sourcePath, contents: qcow2Image)
 
         let recorder = SubprocessRecorder()
         await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2"))
@@ -526,7 +535,7 @@ struct FileSystemStorageBackendTests {
         defer { try? FileManager.default.removeItem(atPath: root) }
         let sourcePath = "\(root)/cached-image.qcow2"
         FileManager.default.createFile(
-            atPath: sourcePath, contents: Data("read-only-image".utf8))
+            atPath: sourcePath, contents: qcow2Image)
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o444], ofItemAtPath: sourcePath)
 
@@ -540,7 +549,7 @@ struct FileSystemStorageBackendTests {
             at: target, from: makeImageInfo(), format: .qcow2)
 
         #expect(attachment.filePath == target)
-        #expect(FileManager.default.contents(atPath: target) == Data("read-only-image".utf8))
+        #expect(FileManager.default.contents(atPath: target) == qcow2Image)
         let mode = try FileManager.default.attributesOfItem(atPath: target)[.posixPermissions] as? NSNumber
         #expect(mode?.int16Value == 0o444)
     }
@@ -549,7 +558,7 @@ struct FileSystemStorageBackendTests {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let sourcePath = "\(root)/cached-image.qcow2"
-        FileManager.default.createFile(atPath: sourcePath, contents: Data("image-bytes".utf8))
+        FileManager.default.createFile(atPath: sourcePath, contents: qcow2Image)
 
         let recorder = SubprocessRecorder()
         await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2"))
@@ -575,7 +584,7 @@ struct FileSystemStorageBackendTests {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let sourcePath = "\(root)/cached-image.qcow2"
-        FileManager.default.createFile(atPath: sourcePath, contents: Data("image-bytes".utf8))
+        FileManager.default.createFile(atPath: sourcePath, contents: qcow2Image)
 
         let recorder = SubprocessRecorder()
         await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2"))
@@ -600,7 +609,7 @@ struct FileSystemStorageBackendTests {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let sourcePath = "\(root)/cached-image.qcow2"
-        FileManager.default.createFile(atPath: sourcePath, contents: Data("image-bytes".utf8))
+        FileManager.default.createFile(atPath: sourcePath, contents: qcow2Image)
 
         let recorder = SubprocessRecorder()
         await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2"))
@@ -616,7 +625,7 @@ struct FileSystemStorageBackendTests {
         let attachment = try await backend.materializeDisk(at: target, from: makeImageInfo(), format: .qcow2)
 
         #expect(attachment.filePath == target)
-        #expect(FileManager.default.contents(atPath: target) == Data("image-bytes".utf8))
+        #expect(FileManager.default.contents(atPath: target) == qcow2Image)
         #expect(FileManager.default.contents(atPath: "\(target).partial") == Data("truncated".utf8))
     }
 
@@ -653,7 +662,7 @@ struct FileSystemStorageBackendTests {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let sourcePath = "\(root)/cached-image.qcow2"
-        FileManager.default.createFile(atPath: sourcePath, contents: Data("image-bytes".utf8))
+        FileManager.default.createFile(atPath: sourcePath, contents: qcow2Image)
 
         let recorder = SubprocessRecorder()
         await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2"))
@@ -692,6 +701,93 @@ struct FileSystemStorageBackendTests {
             ])
         #expect(convert?.arguments.last?.hasPrefix("\(root)/vol-2/volume.qcow2.partial.") == true)
         #expect(FileManager.default.fileExists(atPath: "\(root)/vol-2/volume.qcow2"))
+    }
+
+    /// STR-482: a guest writes the first bytes of its raw volume. If they were
+    /// read to find the format, a qcow2 header there would give the volume a
+    /// backing file anywhere on the host, and a copy would follow it.
+    @Test func ownedRawVolumeIsNeverReadAsWhatItsBytesClaim() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        // What an unqualified probe of a guest-forged header would report.
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2"))
+        let backend = makeBackend(root: root, recorder: recorder)
+        let volumePath = "\(root)/vol-1/volume.raw"
+        let volume = DiskAttachment.file(path: volumePath, format: .raw)
+
+        let clone = try await backend.cloneVolume(
+            sourceVolumeId: "vol-1", sourceAttachment: volume, targetVolumeId: "vol-2")
+        _ = try await backend.createSnapshot(volumeId: "vol-1", snapshotId: "snap-1", attachment: volume)
+        let info = try await backend.volumeInfo(attachment: volume)
+        try await backend.resizeVolume(attachment: volume, newSizeBytes: 99)
+
+        #expect(clone == .file(path: "\(root)/vol-2/volume.raw", format: .raw))
+        #expect(info.format == "raw")
+        let invocations = await recorder.invocations
+        for invocation in invocations where invocation.arguments.contains(volumePath) {
+            let format = invocation.arguments.firstIndex(of: "-f").map { invocation.arguments[$0 + 1] }
+            #expect(format == "raw", "\(invocation.arguments)")
+        }
+        #expect(invocations.filter { $0.arguments.contains(volumePath) }.count == 6)
+    }
+
+    @Test func importIsReadAsWhatItsSignatureSaysAndNeverProbed() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let sourcePath = "\(root)/cached-image.img"
+        FileManager.default.createFile(atPath: sourcePath, contents: Data("no signature at all".utf8))
+        let recorder = SubprocessRecorder()
+        // What a probe would report for a format the signature does not show.
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "vmdk"))
+        let backend = makeBackend(
+            root: root, recorder: recorder, imageSource: StaticImageSource(path: sourcePath))
+
+        _ = try await backend.materializeDisk(
+            at: "\(root)/vms/vm-1/disk.qcow2", from: makeImageInfo(), format: .qcow2)
+
+        let invocations = await recorder.invocations
+        let info = try #require(invocations.first { $0.arguments.first == "info" })
+        #expect(info.arguments.dropLast() == ["info", "-f", "raw", "--output=json"])
+        let convert = try #require(invocations.first { $0.arguments.first == "convert" })
+        #expect(convert.arguments.prefix(5) == ["convert", "-f", "raw", "-O", "qcow2"])
+    }
+
+    /// STR-481: these name host files for `qemu-img` to read.
+    @Test func importThatReachesOutsideItsOwnFileIsRefused() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let target = "\(root)/vms/vm-1/disk.qcow2"
+
+        let descriptor = "\(root)/descriptor.vmdk"
+        FileManager.default.createFile(
+            atPath: descriptor,
+            contents: Data("# Disk DescriptorFile\ncreateType=\"monolithicFlat\"\nRW 8 FLAT \"/etc/shadow\" 0\n".utf8))
+        let untouched = SubprocessRecorder()
+        await #expect(throws: StorageBackendError.self) {
+            try await makeBackend(
+                root: root, recorder: untouched, imageSource: StaticImageSource(path: descriptor)
+            ).materializeDisk(at: target, from: makeImageInfo(), format: .qcow2)
+        }
+        #expect(await untouched.invocations.isEmpty)
+
+        let backed = "\(root)/backed.qcow2"
+        FileManager.default.createFile(atPath: backed, contents: qcow2Image)
+        let recorder = SubprocessRecorder()
+        await recorder.stub(
+            subcommand: "info",
+            result: ProcessResult(
+                terminationStatus: 0,
+                standardOutput: Data(
+                    #"{"format": "qcow2", "virtual-size": 1, "backing-filename": "/etc/shadow"}"#.utf8),
+                standardError: Data()))
+        await #expect(throws: StorageBackendError.self) {
+            try await makeBackend(
+                root: root, recorder: recorder, imageSource: StaticImageSource(path: backed)
+            ).materializeDisk(at: target, from: makeImageInfo(), format: .raw)
+        }
+        #expect(await recorder.invocations.allSatisfy { $0.arguments.first == "info" })
+        #expect(!FileManager.default.fileExists(atPath: target))
     }
 
     @Test func cloneRefusesBeforeWritingWhenSourceFootprintExceedsFreeSpace() async throws {
@@ -836,7 +932,7 @@ struct FileSystemStorageBackendTests {
 
     /// STR-375: a snapshot is a flattened copy, not an overlay that reads
     /// through to the live volume.
-    @Test func snapshotCopiesTheVolumeUsingItsDetectedFormat() async throws {
+    @Test func snapshotCopiesTheVolumeUsingItsOwnFormat() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let recorder = SubprocessRecorder()
@@ -853,7 +949,7 @@ struct FileSystemStorageBackendTests {
         // No overlay: nothing may name the volume as a backing file.
         #expect(invocations.allSatisfy { !$0.arguments.contains("-b") })
         let convert = await recorder.invocations.first { $0.arguments.first == "convert" }
-        // The copy is qcow2, but the source format is detected, not assumed.
+        // The copy is qcow2, but the source is read as the volume's format.
         #expect(
             convert?.arguments
                 == ["convert", "-f", "raw", "-O", "qcow2", volumePath, convert?.arguments.last ?? ""])
@@ -1009,7 +1105,8 @@ struct FileSystemStorageBackendTests {
             newSizeBytes: 99)
 
         let invocations = await recorder.invocations
-        #expect(invocations[0].arguments == ["resize", "\(root)/vol-1/volume.qcow2", "99"])
+        // The format is the volume's own, never one read from its bytes (STR-482).
+        #expect(invocations[0].arguments == ["resize", "-f", "qcow2", "\(root)/vol-1/volume.qcow2", "99"])
     }
 
     @Test func volumeInfoParsesQemuImgJSON() async throws {
@@ -1045,7 +1142,7 @@ struct FileSystemStorageBackendTests {
 
         #expect(info.virtualSize == 555)
         let query = try #require(await recorder.invocations.first { $0.arguments.first == "info" })
-        #expect(query.arguments == ["info", "-U", "--output=json", "\(root)/vol-1/volume.qcow2"])
+        #expect(query.arguments == ["info", "-U", "-f", "qcow2", "--output=json", "\(root)/vol-1/volume.qcow2"])
     }
 
     /// `detectFormat` runs the same query, so the lock reached every caller of

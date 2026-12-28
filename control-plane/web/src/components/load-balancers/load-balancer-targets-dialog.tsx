@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -111,11 +110,11 @@ export function LoadBalancerTargetsDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>{loadBalancer.name}</DialogTitle>
-          <DialogDescription>
-            Traffic to {loadBalancer.vip} on a listener&apos;s port goes to the
-            backend port on every healthy backend.
-          </DialogDescription>
+          <DialogTitle
+            info={`Traffic to ${loadBalancer.vip} on a listener's port goes to the backend port on every healthy backend.`}
+          >
+            {loadBalancer.name}
+          </DialogTitle>
         </DialogHeader>
 
         <section aria-labelledby="lb-listeners" className="space-y-3">

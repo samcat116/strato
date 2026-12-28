@@ -34,7 +34,7 @@ export function GroupsTable({
   const handleDelete = async (group: Group) => {
     if (
       !await confirmAction(
-        `Delete the group "${group.name}"? Members will be removed from the group but not from the organization.`
+        `Delete the group "${group.name}"? Its members stay in the organization.`
       )
     ) {
       return;

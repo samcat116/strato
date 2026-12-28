@@ -1,15 +1,18 @@
 # Deployment Overview
 
-Strato has two supported deployment paths, both secure by default — strong
-secrets are generated on first run, with no insecure fallbacks to remember to
-turn off:
+This page is the index for operators: how to deploy the control plane, which
+page covers each task, and the three settings every deployment shares (session
+lifetime, self-registration, and the WebAuthn origin).
 
-- **[Docker Compose](/deployment/docker-compose)** — a single host, the
-  fastest way to a real deployment.
-- **[Kubernetes (Helm)](/deployment/kubernetes)** — clusters and HA.
+Strato has two supported deployment paths. Both generate strong credentials on
+first run and ship no insecure defaults:
 
-VMs run on **[agents](/deployment/agents)** — hypervisor hosts joined with a
-one-line command.
+- **[Docker Compose](./docker-compose.md)** — one host; the fastest way to a
+  real deployment.
+- **[Kubernetes (Helm)](./kubernetes.md)** — clusters and multiple replicas.
+
+VMs and sandboxes run on **[agents](./agents.md)**: Linux hypervisor hosts that
+you enroll with one command.
 
 ## Operator path
 
@@ -17,89 +20,108 @@ one-line command.
 2. Complete first-administrator setup and decide how other users are provisioned.
 3. Expose the agent mTLS and SPIRE endpoints, then enroll a Linux hypervisor.
 4. Configure site networking and image storage before validating a workload.
-   Kubernetes's default filesystem image storage is ephemeral; follow the
-   [S3 production guidance](/deployment/kubernetes#image-storage-use-s3-in-production).
-5. Check readiness, logs, and metrics, and validate recovery and upgrade
-   procedures for the deployed versions.
+   The Helm chart's default image storage is ephemeral; use
+   [S3 in production](./kubernetes.md#image-storage-use-s3-in-production).
+5. Check readiness, logs, and metrics, and rehearse upgrade and recovery.
 
-The [getting-started guide](/guide/getting-started) gives the first-run sequence.
-The [documentation map](/documentation#operator-tasks) includes specialized
-cutovers and acceptance procedures. Production readiness depends on this
-configuration and validation, beyond generated credentials.
+The [getting-started guide](../guide/getting-started.md) gives the first-run
+sequence. The [documentation map](../documentation.md#operator-tasks) lists
+specialized procedures.
 
 ## What's where
 
+### Control plane
+
 | Page | Covers |
 |---|---|
-| [Docker Compose](/deployment/docker-compose) | The single-host stack: setup, services, secrets, upgrades |
-| [Kubernetes (Helm)](/deployment/kubernetes) | The chart: Gateway exposure, credentials, SPIRE, production values |
-| [Agents](/deployment/agents) | Enrolling hypervisor nodes, remote updates, mTLS, connectivity |
-| [Key service](/deployment/key-service) | The keys that sign VM and sandbox certificates: backup, restore, changing secrets |
-| [Guest identity](/deployment/guest-identity) | SPIFFE certificates for VMs and sandboxes: turning them on, diagnosing, incident response |
-| [Resolving Names from Outside](/deployment/outside-dns) | Letting your own network look up Strato names: BIND, Unbound, Windows, macOS, Tailscale |
-| [IAM & Access](/deployment/iam) | Self-registration, WebAuthn, OIDC claim mapping, programmatic credentials |
-| [Health checks](/deployment/health-checks) | The `/health` endpoints, probes, graceful shutdown, blue/green |
-| [Rate limiting](/deployment/rate-limiting) | Request throttling, auth lockout, proxy trust for client IPs |
-| [Logging](/deployment/logging) | Getting stdout logs captured reliably; the HTTP request log |
-| [Audit logging](/deployment/audit-logging) | The who-did-what trail: event types, backends, retention |
-| [Shared Signals (SSF)](/deployment/shared-signals) | Receiving IdP security events (session revocation, user disable) |
-| [Observability](/deployment/observability) | OTel metrics/traces, the metric catalog, the alert runbook |
+| [Docker Compose](./docker-compose.md) | The single-host stack: setup, services, secrets, `.env` settings, upgrades |
+| [Kubernetes (Helm)](./kubernetes.md) | The chart: Gateway exposure, credentials, SPIRE, production values, upgrades and rollback |
+| [Health checks](./health-checks.md) | The `/health` endpoints, probes, graceful shutdown, blue/green cutover |
+| [Rate limiting](./rate-limiting.md) | Request throttling, auth lockout, proxy trust for client IPs |
+| [Key service](./key-service.md) | The keys that sign VM and sandbox certificates: backup, restore, changing secrets |
+| [Sandbox previews](./sandbox-previews.md) | The wildcard origin that shows ports inside sandboxes to a browser |
+
+### Hypervisor hosts
+
+| Page | Covers |
+|---|---|
+| [Agents](./agents.md) | Host requirements, enrolling nodes, updates, agent configuration, mTLS, host telemetry |
+| [Hosts with one network card](./single-nic-ovn.md) | Moving a host's addresses onto the uplink bridge so floating IPs work |
+| [Ceph storage](./ceph.md) | A Ceph cluster per site for volumes that every host can reach |
+| [Host memory density profile](./host-memory-profile.md) | Opt-in compressed swap, huge pages, and KSM on a hypervisor |
+
+### Identity and access
+
+| Page | Covers |
+|---|---|
+| [IAM & Access](./iam.md) | Self-registration, WebAuthn, OIDC claim mapping, programmatic credentials |
+| [Guest identity](./guest-identity.md) | SPIFFE certificates for VMs and sandboxes: turning them on, diagnosing, incident response |
+| [Shared Signals (SSF)](./shared-signals.md) | Receiving IdP security events (session revocation, user disable) |
+
+### Networking
+
+| Page | Covers |
+|---|---|
+| [Resolving names from outside](./outside-dns.md) | Letting your own network look up Strato names: BIND, Unbound, Windows, macOS, Tailscale |
+
+### Monitoring
+
+| Page | Covers |
+|---|---|
+| [Logging](./logging.md) | Capturing stdout logs reliably; the HTTP request log |
+| [Audit logging](./audit-logging.md) | The who-did-what trail: event types, backends, retention |
+| [Observability](./observability.md) | OTel metrics and traces, the metric catalog, the alert runbook |
 
 ## Session lifetime
 
-Browser sessions live in Valkey and expire after a period of inactivity — every
-request a session makes slides its expiry, so only abandoned sessions are
-reclaimed. The idle window defaults to 7 days and is set with
-`SESSION_TTL_SECONDS` (seconds; values under 60 are ignored). Shorten it for
-stricter re-authentication; note it bounds inactivity, not total session age.
+Browser sessions live in Valkey and expire after a period of inactivity. Every
+request slides the expiry, so only abandoned sessions are reclaimed.
 
-By default sessions share the Valkey instance the coordination layer uses. The
-two can be separated with `SESSION_VALKEY_*`, which is worth doing: coordination
-is fail-open, session storage is not, so sharing one instance lets a
-coordination problem log everyone out. See
-[docker-compose](/deployment/docker-compose#splitting-session-storage).
+| Variable | Default | Meaning |
+|---|---|---|
+| `SESSION_TTL_SECONDS` | `604800` (7 days) | Idle window in seconds. It bounds inactivity, not total session age. A value under 60 stops startup. |
+
+By default sessions share the Valkey instance that the coordination layer uses.
+Coordination is fail-open and session storage is not, so a coordination problem
+on a shared instance can log everyone out. Give sessions their own endpoint
+with `SESSION_VALKEY_*`; see
+[Splitting session storage](./docker-compose.md#splitting-session-storage).
 
 ## Self-registration
 
-By default anyone who can reach the sign-in screen can create an account from
-it. Deployments that provision users themselves — admin invitations or SSO —
-close that door with `SELF_REGISTRATION_ENABLED=false` (Helm:
+By default anyone who can reach the sign-in screen can create an account.
+Deployments that provision users through invitations, SCIM, or SSO turn this
+off with `SELF_REGISTRATION_ENABLED=false` (Helm:
 `strato.selfRegistrationEnabled: false`). The sign-in screen then stops
-offering account creation and `POST /api/users/register` is refused, so the
-setting holds even against someone who types `/register` directly.
+offering account creation and `POST /api/users/register` is refused.
 
-The first account is the exception: it can always be created, whatever the
-setting says. An installation with no users has no administrator who could
-invite anyone, so refusing there would lock everyone out permanently. As soon
-as that account exists the door closes again — meaning you can ship the setting
-disabled from day one and still complete first-run setup. To seed that account
-from a terminal instead, use `bootstrap --admin-email` (see
-[Docker Compose](/deployment/docker-compose#seeding-the-first-administrator-from-the-command-line)),
-which mints a claim link you open in a browser to register your passkey.
-
-Existing users are unaffected: this gates account creation only, not sign-in,
-invitations, SCIM provisioning, or SSO.
+- **The first account can always be created**, whatever the setting says: an
+  installation with no users has no administrator who could invite anyone. You
+  can therefore ship the setting disabled from day one.
+- To seed the first account from a terminal instead, use
+  `bootstrap --admin-email`, which prints a claim link for registering a
+  passkey. See
+  [Docker Compose](./docker-compose.md#seeding-the-first-administrator-from-the-command-line).
+- The setting gates account creation only. Sign-in, invitations, SCIM
+  provisioning, and SSO are unaffected.
 
 ## WebAuthn hostname requirements
 
-Strato authenticates users exclusively with WebAuthn/Passkeys, which browsers
-gate behind strict origin rules. Misconfiguring this is the most common
-first-run problem ("Passkeys not supported"):
+Strato signs users in only with WebAuthn passkeys, which browsers gate behind
+strict origin rules. A mismatch is the most common first-run problem.
 
 1. **HTTPS is required** for any hostname except `localhost`.
-2. **The configured origin must exactly match the URL in the browser** —
-   scheme, host, and port. Both deployment paths configure
-   `WEBAUTHN_RELYING_PARTY_ID` and `WEBAUTHN_RELYING_PARTY_ORIGIN` from your
-   hostname; change them (and re-register users) if the hostname changes.
-3. **Credentials are bound to the origin**: users registered under one
-   hostname cannot log in under another.
+2. **The configured origin must exactly match the URL in the browser**: scheme,
+   host, and port. Both deployment paths set `WEBAUTHN_RELYING_PARTY_ID` and
+   `WEBAUTHN_RELYING_PARTY_ORIGIN` from your hostname.
+3. **Credentials are bound to the origin.** Users registered under one hostname
+   cannot sign in under another; after a hostname change they register again.
 
 ### Troubleshooting
 
-- **"Passkeys not supported"** — origin mismatch or HTTP on a non-localhost
-  hostname.
-- **"Invalid domain"** — relying party ID doesn't match the URL's domain.
-- **Registration fails silently** — check the browser console for WebAuthn
-  errors, and see [WebAuthn Debugging](/debugging/webauthn).
-- **Existing users can't log in after a hostname change** — expected;
-  credentials are origin-bound.
+| Symptom | Cause |
+|---|---|
+| "Passkeys not supported" | Origin mismatch, or HTTP on a hostname other than `localhost` |
+| "Invalid domain" | The relying party ID doesn't match the URL's domain |
+| Registration fails silently | Check the browser console for WebAuthn errors; see [WebAuthn debugging](../debugging/webauthn.md) |
+| Existing users can't sign in after a hostname change | Expected: credentials are origin-bound |

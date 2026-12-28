@@ -10,6 +10,7 @@ import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { StatusBadge, type StatusBadgeConfig } from "@/components/ui/status-badge";
@@ -95,13 +96,15 @@ export function CreateManagedCephClusterForm({ site, onClose }: { site: Site; on
       }
     >
       <p className="text-sm text-muted-foreground">
-        Strato creates a Ceph cluster on this site&apos;s hosts and runs it. One host, the storage
-        controller, sets it up and looks after it. The cluster&apos;s own orchestrator logs in to
-        the other hosts as root over SSH, with a key that Strato installs there. Ceph takes only the
-        disks that you mark for it under Storage → Devices.
+        Strato installs an SSH key that lets the cluster log in to these hosts as root.
       </p>
       <div>
-        <div className="text-sm font-medium">Hosts</div>
+        <WithInfo
+          label="Hosts"
+          info="Strato creates and runs a Ceph cluster on this site's hosts. One of them, the storage controller, looks after it. Ceph takes only the disks that you mark for it under Storage → Devices."
+        >
+          <div className="text-sm font-medium">Hosts</div>
+        </WithInfo>
         {agents.isLoading ? (
           <div className="mt-2 text-sm text-muted-foreground">Loading hosts…</div>
         ) : hosts.length === 0 ? (
@@ -150,8 +153,15 @@ export function CreateManagedCephClusterForm({ site, onClose }: { site: Site; on
           id="ceph-copies"
           label="Copies of everything"
           hint={
+            isSingleCopy ? (
+              <span className="text-warning">
+                A disk that breaks takes the volumes of all projects with it.
+              </span>
+            ) : undefined
+          }
+          info={
             isSingleCopy
-              ? "One host is enough. A disk that breaks takes the volumes of all projects with it. You can change to three copies later."
+              ? "One host is enough. You can change to three copies later."
               : "Each on another host, so volumes need three hosts with a disk. One host can fail without anyone noticing."
           }
         >
@@ -167,7 +177,8 @@ export function CreateManagedCephClusterForm({ site, onClose }: { site: Site; on
         <Field
           id="ceph-cluster-network"
           label="Replication network (optional)"
-          hint="A separate network that the hosts share, for the copies that disks send each other. It can't be changed later."
+          hint="Can't be changed later."
+          info="A separate network that the hosts share, for the copies that disks send each other."
         >
           <Input
             id="ceph-cluster-network"
@@ -343,7 +354,7 @@ export function ManagedCephClusterPanel({
             <Field
               id="ceph-other-controller"
               label={isCreated ? "Move the storage controller" : "Create it on another host"}
-              hint={
+              info={
                 isCreated
                   ? "To another host with a monitor. The cluster itself keeps running."
                   : "Strato then starts over on that host."

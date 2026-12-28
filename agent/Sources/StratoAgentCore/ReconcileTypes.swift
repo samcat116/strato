@@ -776,6 +776,18 @@ public struct EdgeIntentNotDurable: ClassifiableError, LocalizedError, Sendable 
     }
 }
 
+/// A convergence step that was cut short because the agent is stopping
+/// (STR-488).
+///
+/// Not a failure of the workload, so the reconciler records no outcome for it.
+/// Anything else an actuator throws is classified, and at the guest
+/// configuration step an unclassified error is a permanent one.
+public struct ConvergenceInterrupted: Error, LocalizedError, Sendable {
+    public init() {}
+
+    public var errorDescription: String? { "Interrupted: the agent is stopping" }
+}
+
 /// Why a desired resource could not converge. Every case carries a
 /// classification because it decides whether the agent retries, waits for a
 /// dependency, or reports a terminal error to the control plane.
@@ -847,9 +859,18 @@ protocol ReconcilableDesired: Sendable {
     /// The observed status as a wire-friendly string, for the diagnostic half
     /// of an `UnrecognizedWorkload` report.
     static func describe(_ observed: ObservedStatus) -> String
+    /// Whether `observed` is a status probe that did not answer, rather than a
+    /// status (STR-486). A slow or unreachable hypervisor reports this for a
+    /// workload that is most likely exactly where it was, so nothing may be
+    /// planned from it: read as a power state, it is "not running", and that
+    /// boots a guest that is already up.
+    static func isIndeterminate(_ observed: ObservedStatus) -> Bool
 }
 
 extension ReconcilableDesired {
+    /// Bytes are observed from an inventory that either answers or is skipped
+    /// as a whole, so only run state has an unanswered form.
+    static func isIndeterminate(_ observed: ObservedStatus) -> Bool { false }
     /// A volume's or an artifact's bytes have no edges to apply, and no run
     /// state to apply them in.
     var edges: DesiredEdges { .none }
@@ -872,6 +893,7 @@ extension DesiredVMState: ReconcilableDesired {
     }
     var wantsRunning: Bool { desiredStatus == .running }
     static func describe(_ observed: VMStatus) -> String { observed.protocolValue }
+    static func isIndeterminate(_ observed: VMStatus) -> Bool { observed == .unknown }
 }
 
 extension DesiredSandboxState: ReconcilableDesired {
@@ -888,6 +910,7 @@ extension DesiredSandboxState: ReconcilableDesired {
     var edges: DesiredEdges { DesiredEdges(restore: hasRestore ? restore : nil) }
     var wantsRunning: Bool { desiredStatus == .running }
     static func describe(_ observed: SandboxStatus) -> String { observed.protocolValue }
+    static func isIndeterminate(_ observed: SandboxStatus) -> Bool { observed == .unknown }
 }
 
 extension DesiredVolumeState: ReconcilableDesired {

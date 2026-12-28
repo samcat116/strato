@@ -16,7 +16,6 @@ import {
   Card,
   CardAction,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -168,12 +167,12 @@ export default function FloatingIPsPage() {
       {(permissions.createPool || pools.length > 0 || poolsQuery.error) && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-lg font-semibold">
+            <CardTitle
+              className="text-lg font-semibold"
+              info="Public ranges that floating IPs are allocated from."
+            >
               Address Pools ({pools.length})
             </CardTitle>
-            <CardDescription>
-              Public ranges that floating IPs are allocated from.
-            </CardDescription>
             {permissions.createPool && (
               <CardAction>
                 <Button

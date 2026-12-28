@@ -249,6 +249,22 @@ struct SandboxReconciliationTests {
         #expect(plan.unrecognized.count == 1)
     }
 
+    @Test("A sandbox whose status probe did not answer is not started again")
+    func unreadableSandboxStatusPlansNothing() {
+        let sandboxId = UUID()
+        let plan = Reconciler.planSandboxes(
+            desired: [Self.desiredSandbox(sandboxId, status: .running, generation: 3)],
+            present: [sandboxId.uuidString: .managed(.unknown)],
+            lastApplied: [sandboxId.uuidString: 2])
+        #expect(plan.items.isEmpty)
+
+        let removal = Reconciler.planSandboxes(
+            desired: [Self.desiredSandbox(sandboxId, status: .absent, generation: 4)],
+            present: [sandboxId.uuidString: .managed(.unknown)],
+            lastApplied: [sandboxId.uuidString: 2])
+        #expect(removal.items.map(\.steps) == [[.delete]])
+    }
+
     @Test("Stale sandbox generation is rejected by the generation guard")
     func planRejectsStaleGeneration() {
         let sandboxId = UUID()

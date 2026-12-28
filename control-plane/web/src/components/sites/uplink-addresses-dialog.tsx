@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { sitesApi } from "@/lib/api/sites";
 import { errorMessage } from "@/lib/errors";
@@ -48,7 +49,7 @@ export function UplinkAddressesDialog({
       open
       onOpenChange={(open) => !open && onClose()}
       title="Uplink Addresses"
-      description={`Each project at ${site.name} with external access needs its own address on the provider network. Set aside a range that nothing else there uses.`}
+      info={`Each project at ${site.name} with external access needs its own address on the provider network. Set aside a range that nothing else there uses.`}
       submitLabel="Save"
       disabled={!isChanged}
       onSubmit={async () => {
@@ -73,7 +74,7 @@ export function UplinkAddressesDialog({
       <Field
         id="uplink-cidr"
         label="IPv4 range"
-        hint="Part of the gateway's subnet, from the site's uplink or the agents' configuration. Empty means that all projects share one address."
+        info="Part of the gateway's subnet, from the site's uplink or the agents' configuration. Empty means that all projects share one address."
       >
         <Input
           id="uplink-cidr"
@@ -87,7 +88,7 @@ export function UplinkAddressesDialog({
       <Field
         id="uplink-cidr6"
         label="IPv6 range (optional)"
-        hint="Set this too if the site has an IPv6 gateway."
+        info="Set this too if the site has an IPv6 gateway."
       >
         <Input
           id="uplink-cidr6"
@@ -100,7 +101,12 @@ export function UplinkAddressesDialog({
       </Field>
       {!!data?.addresses.length && (
         <div className="space-y-2">
-          <p className="text-sm font-medium">Assigned</p>
+          <WithInfo
+            label="Assigned"
+            info="Use a project's address as the next hop for static routes to its private subnets."
+          >
+            <p className="text-sm font-medium">Assigned</p>
+          </WithInfo>
           <ul className="max-h-48 space-y-1 overflow-y-auto text-sm">
             {data.addresses.map((assigned) => (
               <li key={assigned.projectId}>
@@ -123,18 +129,20 @@ export function UplinkAddressesDialog({
             ))}
           </ul>
           <p className="text-xs text-muted-foreground">
-            Use a project&apos;s address as the next hop for static routes to its
-            private subnets. Changing it drops the project&apos;s open connections.
+            Changing an address drops the project&apos;s open connections.
           </p>
         </div>
       )}
       {isOnOwnSwitch && (
         <div className="space-y-2">
-          <p className="text-sm font-medium">Shared uplink switch</p>
+          <WithInfo
+            label="Shared uplink switch"
+            info="Projects from before this site had a shared switch still use one of their own. They move one at a time and keep their addresses. A project that stops answering moves back."
+          >
+            <p className="text-sm font-medium">Shared uplink switch</p>
+          </WithInfo>
           <p className="text-xs text-muted-foreground">
-            Projects from before this site had a shared switch still use one of their own.
-            They move one at a time and keep their addresses. Traffic to and from outside
-            stops for up to a second. A project that stops answering moves back.
+            Traffic to and from outside stops for up to a second.
           </p>
           <Button
             type="button"

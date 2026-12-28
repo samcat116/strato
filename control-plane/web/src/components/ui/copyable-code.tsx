@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { CopyButton } from "@/components/ui/copy-button";
+import { WithInfo } from "@/components/ui/info-tip";
 import { cn } from "@/lib/utils";
 
 /**
@@ -39,6 +40,7 @@ export function CopyableCode({
   toastMessage,
   wrap,
   hint,
+  info,
 }: {
   label: ReactNode;
   value: string;
@@ -46,11 +48,16 @@ export function CopyableCode({
   copyLabel: string;
   toastMessage: string;
   wrap?: boolean;
+  /** What to do with the value, or something people must not miss. */
   hint?: ReactNode;
+  /** A longer explanation, behind an info icon beside the label. */
+  info?: ReactNode;
 }) {
   return (
     <div className="min-w-0 space-y-2 rounded-lg border border-border bg-background p-4">
-      <p className="text-sm font-medium text-muted-foreground">{label}</p>
+      <WithInfo label={label} info={info}>
+        <p className="text-sm font-medium text-muted-foreground">{label}</p>
+      </WithInfo>
       <div className={cn("flex gap-2", wrap ? "items-start" : "items-center")}>
         <CodeBlock wrap={wrap} className="flex-1">
           {value}

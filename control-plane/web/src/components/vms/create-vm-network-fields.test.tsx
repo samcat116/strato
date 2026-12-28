@@ -15,13 +15,13 @@ describe("VM creation networking capabilities", () => {
   it("explains native NAT and omits security groups that cannot be enforced", () => {
     show(true);
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-    expect(screen.getByText(/managed IP addresses, DNS registration, and security groups are unavailable/)).toBeInTheDocument();
-    expect(screen.queryByText(/Default group is used/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Managed addresses, DNS names and security groups don't work/)).toBeInTheDocument();
+    expect(screen.queryByText(/it gets the default group/)).not.toBeInTheDocument();
   });
 
   it("keeps managed networking security-group selection available", () => {
     show(false);
     expect(screen.getByRole("checkbox", { name: "Web" })).toBeEnabled();
-    expect(screen.getByText(/Default group is used/)).toBeInTheDocument();
+    expect(screen.getByText(/it gets the default group/)).toBeInTheDocument();
   });
 });

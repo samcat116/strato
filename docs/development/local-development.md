@@ -1,11 +1,11 @@
 # Local Development
 
-Strato is developed as independent Swift packages plus a Next.js frontend.
-Four packages see active development — `control-plane/`, `agent/`, `shared/`,
-and `cli/` — alongside the generated API client (`clients/swift/`) and the
-vendored `vendor/SwiftFirecracker/` package. Most package tests need no running
-services; control-plane tests require PostgreSQL. Running the full stack uses the same Docker Compose deployment
-operators use.
+How to build, test and run Strato from a checkout. Strato is four Swift
+packages (`control-plane/`, `agent/`, `shared/`, `cli/`), the generated API
+client (`clients/swift/`), the vendored `vendor/SwiftFirecracker/` package, and
+a Next.js frontend. Most package tests need no running services; control-plane
+tests need PostgreSQL. The full stack runs on the same Docker Compose
+deployment operators use.
 
 ## Prerequisites
 
@@ -26,7 +26,7 @@ Platform notes for running VMs:
   `qemu:///system`, plus `swtpm`/`swtpm-tools` for TPM-backed guests),
   `qemu-utils`, `ceph-common` for Ceph-backed volumes, and for real networking
   `ovn-host` / `openvswitch-switch`
-  (hypervisors run only the chassis side — see `deploy/ovn-central/`)
+  (hypervisors run only the chassis side — see `deploy/ovn-central/`).
   The 11.5 floor covers local QEMU disks. Namespaced RBD attached through QEMU
   requires libvirt 11.6+; Firecracker/krbd-only Ceph clients do not require a
   reachable libvirt daemon.
@@ -37,13 +37,12 @@ Platform notes for running VMs:
 
 ## Build and test
 
-For repeatable containerized checks and automatic Dagger Cloud runs, see
+For the containerized checks that run automatically, see
 [Dagger CI](./dagger-ci.md).
 
 The Swift packages build and test separately. The agent, shared, and cli
-suites need no running services. The control-plane suite runs against
-PostgreSQL — the engine production uses — and expects one reachable via the
-standard `DATABASE_*` env vars (defaults: `localhost:5432`, user `strato`,
+suites need no running services. The control-plane suite needs a PostgreSQL
+server reachable through the `DATABASE_*` environment variables (defaults: `localhost:5432`, user `strato`,
 password `strato_password`, database `strato_test`). A disposable container
 matching the defaults:
 
@@ -128,9 +127,8 @@ IAM_SYMCC_SOLVER_PATH=~/.local/bin/cvc5 swift test --package-path control-plane
 The script downloads the pinned, checksum-verified cvc5 1.3.1 build for your
 platform; `cvc5` anywhere on `PATH` works too. Without it those suites skip
 themselves silently, so if you don't install it nothing covers them — CI won't
-catch it for you automatically (see [validation scope](#validation-scope)). The shipped control-plane image carries the
-solver, because without one a grant is written with no explanation of the
-ceilings that narrow it.
+catch it for you automatically (see [validation scope](#validation-scope)).
+The shipped control-plane image includes the solver.
 
 ## Frontend
 
@@ -173,8 +171,8 @@ cd deploy/compose
 docker compose up -d
 ```
 
-This starts PostgreSQL, Valkey, Loki, Prometheus, SPIRE, the control plane,
-the frontend, and an nginx proxy.
+This starts PostgreSQL, Valkey, Loki, Prometheus, SPIRE, Envoy, the OpenBao key
+service, the control plane, the frontend, and an nginx proxy.
 Database migrations run automatically at control-plane startup — there is no
 separate migrate step. Visit `http://localhost` and register; the first user
 becomes the system administrator.
@@ -185,22 +183,23 @@ hostnames, TLS, and configuration.
 ### Running your own code
 
 By default the stack pulls published images from GHCR
-(`ghcr.io/samcat116/strato-control-plane:main`). To build the control plane
-from your working tree instead, comment out `image:` in the `control-plane`
-service and uncomment the `build:` block below it:
+(`ghcr.io/samcat116/strato-control-plane:main`). To build from your working
+tree instead, add `build:` settings in an untracked
+`deploy/compose/docker-compose.override.yml`; do not edit the tracked compose
+file:
 
 ```yaml
+services:
   control-plane:
-    # image: ghcr.io/samcat116/strato-control-plane:${STRATO_VERSION:-main}
-    build:
-      context: ../..
-      dockerfile: control-plane/Dockerfile
+    build: {context: ../.., dockerfile: control-plane/Dockerfile}
+    pull_policy: never
+  frontend:
+    build: {context: ../../control-plane/web, dockerfile: Dockerfile}
+    pull_policy: never
 ```
 
-The `frontend` service takes the same treatment with
-`control-plane/web/Dockerfile`. Put changes like these in an untracked
-`deploy/compose/docker-compose.override.yml` rather than editing the tracked
-compose file.
+Then run `docker compose up -d --build`. A cold control-plane image build
+takes roughly 35 minutes.
 
 ::: warning Backing services are not reachable from the host
 `deploy/compose` deliberately publishes only the proxy's port — PostgreSQL
@@ -242,13 +241,13 @@ codesign --force --sign - --entitlements deploy/agent/macos.entitlements \
 
 Run that signed binary directly, rather than using a command that rebuilds it
 and replaces the signature. Release tarballs apply the entitlement during
-packaging. PR CI currently checks macOS dependency resolution; release CI also
-builds the macOS ARM64 binaries.
+packaging. PR CI checks macOS dependency resolution; release CI also builds the
+macOS ARM64 binaries.
 
 Configure `network_mode = "user"` and `hypervisor_type = "apple_virtualization"`.
 Authentication remains mandatory: configure `spiffe` with real file-based SVID
-credentials and a trust bundle, or a usable Workload API source. This does not
-add a macOS enrollment installer or launchd integration.
+credentials and a trust bundle, or a usable Workload API source. There is no
+macOS enrollment installer or launchd integration.
 
 Create a VM with `hypervisorType: "apple_virtualization"` (or select Apple
 Virtualization in the create dialog), a matching-architecture Linux disk image,
@@ -257,10 +256,11 @@ materialized as raw, including conversion from qcow2 source images. Leave
 QEMU-only machine, graphics, guest-agent and optimized block options disabled.
 Networking uses native NAT; OVN policies and inter-VM network guarantees are
 unavailable. Instance metadata is disabled for Apple VMs; an explicit request to
-enable it is rejected. The seed ISO still provides hostname, SSH keys, and user data. There is currently no serial socket or inbound SSH forwarding.
+enable it is rejected. The seed ISO provides hostname, SSH keys, and user data.
+There is no serial socket or inbound SSH forwarding.
 
 VMs cold-boot after the owning agent restarts. Managed volumes and EFI state
-persist; RAM and device state do not. Checkpoints and sandbox execution remain
+persist; RAM and device state do not. Checkpoints and sandbox execution are
 unsupported on this backend. See the [driver contract](../architecture/agent.md#native-macos-driver).
 
 Apple Virtualization agents report the framework's minimum and maximum guest
@@ -312,11 +312,12 @@ npm run docs:build
 VitePress checks page links during the build. Also check fragment targets and
 links in repository-only Markdown; the site build cannot verify external
 services or prove that deployment examples work on real infrastructure.
-Internal agent guidance under `docs/agents/` is excluded from the site.
-See the [documentation map](/documentation) for public entry points.
+`docs/agents/` and `docs/internal/` are excluded from the site.
+See the [documentation map](../documentation.md) for public entry points.
 
 ## Next steps
 
-- [Architecture Overview](/architecture/overview)
-- [Kubernetes troubleshooting](/development/troubleshooting-k8s)
+- [End-to-end testing](./e2e-testing.md)
+- [Code review](./code-review.md)
+- [Architecture overview](/architecture/overview)
 - [Deployment overview](/deployment/overview)

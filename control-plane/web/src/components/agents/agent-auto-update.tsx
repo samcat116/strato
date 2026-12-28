@@ -66,6 +66,7 @@ export function AgentAutoUpdate({ agent }: AgentAutoUpdateProps) {
           )}
         </>
       }
+      info="Strato updates agents one at a time, and waits until each is healthy again before the next. VMs keep running. An agent with operations in progress waits, and one in a container isn't updated."
       actions={
         <Button
           variant="outline"
@@ -80,13 +81,6 @@ export function AgentAutoUpdate({ agent }: AgentAutoUpdateProps) {
       }
     >
       <div className="space-y-3 border-t border-border pt-3 text-sm">
-        <p className="text-muted-foreground">
-          Enrolled agents are updated to the deployment&apos;s target version by the
-          control plane, one agent at a time, each waiting for the previous one to
-          re-register healthy. Running VMs survive the restart and are re-adopted;
-          containerized installs and in-flight operations defer the update.
-        </p>
-
         {agent.updateDesiredVersion && (
           <div className="flex items-start justify-between gap-2 text-foreground">
             <div className="flex items-start gap-2">
@@ -135,8 +129,8 @@ export function AgentAutoUpdate({ agent }: AgentAutoUpdateProps) {
             <AlertTriangle className="h-4 w-4 mt-0.5" />
             <p>
               Update failed{agent.updateAssignmentSource === "manual" ? "" : " (rollout halted here)"}:{" "}
-              {agent.updateFailureReason}. Retry with the Update button (which needs the
-              agent back online), cancel the assignment, or re-enable auto-update.
+              {agent.updateFailureReason}. Once the agent is online, retry with
+              Update. Or cancel the update, or turn auto-update on again.
             </p>
           </div>
         )}

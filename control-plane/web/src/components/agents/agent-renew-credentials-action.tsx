@@ -51,12 +51,15 @@ export function AgentRenewCredentialsAction({ agent }: { agent: Agent }) {
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Renew credentials for {agent.name}</DialogTitle>
-            <DialogDescription>
-              {renew.data
-                ? "Run this command on the host. The agent reconnects when it finishes."
-                : "Use this when the host is running but can't reconnect, usually because it was off for more than an hour. The agent and everything placed on it are kept."}
-            </DialogDescription>
+            <DialogTitle info="For a running host that can't reconnect, usually after being off for over an hour. The agent keeps its workloads.">
+              Renew credentials for {agent.name}
+            </DialogTitle>
+            {renew.data && (
+              <DialogDescription>
+                Run this command on the host. The agent reconnects when it
+                finishes.
+              </DialogDescription>
+            )}
           </DialogHeader>
           {renew.data && (
             <CopyableCode
@@ -65,7 +68,7 @@ export function AgentRenewCredentialsAction({ agent }: { agent: Agent }) {
               copyLabel="Copy renewal command"
               toastMessage="Renewal command copied to clipboard"
               wrap
-              hint={`Shown once. It works once, until ${formatDateTime(renew.data.expiresAt)}.`}
+              hint={`Shown once and works once, until ${formatDateTime(renew.data.expiresAt)}.`}
             />
           )}
           <DialogFooter>

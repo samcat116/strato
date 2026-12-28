@@ -54,7 +54,8 @@ export function VolumeIOLimitsDialog({
       open
       onOpenChange={(open) => !open && onClose()}
       title="I/O Limits"
-      description={`Cap reads and writes combined on ${volume.name}. Leave a field empty for no limit.`}
+      description="Leave a field empty for no limit."
+      info={`Caps reads and writes combined on ${volume.name}.`}
       submitLabel="Save Limits"
       isPending={isLoading}
       onSubmit={save}

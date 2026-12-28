@@ -62,15 +62,17 @@ export function DNSZoneOutsideCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg font-semibold">
+        <CardTitle
+          className="text-lg font-semibold"
+          info="When on, clients outside Strato's networks can look up these names through Strato's DNS server, if you run it. They get private addresses. When off, only VMs on the networks below can."
+        >
           Resolve from Outside
         </CardTitle>
-        <CardDescription>
-          {enabled
-            ? "Clients on your own network can look up these names through this deployment's DNS server, if it runs one. They get the VMs' private addresses."
-            : "Only VMs on the networks below can look up these names."}
-          {!canManage && " A system administrator can change this."}
-        </CardDescription>
+        {!canManage && (
+          <CardDescription>
+            A system administrator can change this.
+          </CardDescription>
+        )}
         <CardAction>
           <Switch
             checked={enabled}

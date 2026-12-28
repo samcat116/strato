@@ -2,12 +2,15 @@
 
 The dashboard is a Next.js (App Router) + React 19 application at
 `control-plane/web/`, deployed as the separate `strato-frontend` container.
-It is a pure API consumer: all state comes from the control plane's JSON API
-over cookie-authenticated `fetch`, and the app never hardcodes a backend host —
-requests use relative paths (`/api/...`, `/auth/...`) and a reverse proxy (or
-Next dev rewrites) routes them.
+This page maps its routes, data layer, component conventions, authentication
+flow and build.
 
-Package management and scripting use **Bun** (`bun install`, `bun run build`,
+The app is a pure API consumer. All state comes from the control plane's JSON
+API over cookie-authenticated `fetch`. Requests use relative paths
+(`/api/...`, `/auth/...`), and a reverse proxy or the Next dev rewrites route
+them, so no backend host is hardcoded.
+
+Package management and scripts use **Bun** (`bun install`, `bun run build`,
 `bun run lint`).
 
 ## Route structure
@@ -23,20 +26,23 @@ Everything lives under `control-plane/web/src/`:
 - **`(dashboard)` group** — `(dashboard)/layout.tsx` is the auth wall: it
   redirects unauthenticated users to `/login` (and users with zero orgs to
   `/onboarding`), and mounts the `Sidebar`, `Header`, and the global
-  `MutationWatcher`. Pages cover VMs, sandboxes, images, agents, networks,
-  sites, storage (volumes/snapshots), projects, folders, quotas,
-  members, workload identity, admin (users/audit), and settings (API keys/org).
+  `MutationWatcher`. Pages cover VMs, sandboxes, images, agents, sites,
+  networks, security groups, floating IPs, load balancers, DNS zones, storage,
+  projects, folders, quotas, access, workload identity, admin (users, audit,
+  governance), and settings (profile, organization, API keys, CLI sessions,
+  webhooks, project integrations).
 
 Two conventions worth knowing:
 
 - Resource details use dynamic segments (`vms/[id]`, `sandboxes/[id]`,
-  `agents/[id]`, and `images/[projectId]/[id]`). The former `/detail?...`
-  URLs remain as server-side compatibility redirects, not duplicate page
-  implementations.
+  `agents/[id]`, and `images/[projectId]/[id]`). `/detail?...` URLs are
+  server-side redirects to those routes.
 - The nav is data-driven: `components/layout/nav.ts` defines a two-level
   `navTree` with `adminOnly` gating and active-state helpers. Frontend routes
-  must not live under `/organizations` — the deploy proxy routes that prefix
-  to the control plane (see Deployment below).
+  must not live under a control-plane prefix
+  (`lib/control-plane-route-prefixes.json`: `/api`, `/auth`, `/oauth`, `/agent`,
+  `/health`, `/organizations`, `/ssf`) — the proxy routes those to the control
+  plane.
 
 ## Data layer
 
@@ -48,13 +54,11 @@ and rewrites generic 403s into a permissions message. Per-resource endpoint
 modules (`lib/api/vms.ts`, `sandboxes.ts`, `agents.ts`, `images.ts`,
 `networks.ts`, `quotas.ts`, `workload-identity.ts`, ...) carry the types.
 `bun run generate:api-types` (openapi-typescript) generates
-`src/types/openapi.ts` from the control plane's OpenAPI document — the same
-one its handlers are generated from, so the types cannot drift from the
-server, and CI fails when the committed file is stale. API modules import
-`types/api-contracts.ts`, which binds their request and response shapes to the
-generated schema while retaining the UI compatibility guarantees in
-`types/api.ts`; feature components do not import raw wire schemas directly.
-Domain-specific error prettifying lives in `lib/errors.ts`.
+`src/types/openapi.ts` from the control plane's `openapi.yaml`, and CI fails
+when the committed file is stale. API modules import `types/api.ts`, which
+binds request and response shapes to the generated schema; feature components
+do not import raw wire schemas. Error-to-text conversion lives in
+`lib/errors.ts`.
 
 **Server state — TanStack Query** (`providers/query-provider.tsx`; defaults:
 60s stale time, stale-query window-focus refetch, one retry). Hooks live one file per
@@ -78,17 +82,17 @@ async-mutations section of [overview](./overview.md)). The frontend flow:
    dashboard layout so it survives navigation — polls
    `operationsApi.get(mutationId)` every 2s, then toasts the
    outcome and invalidates the resource list for its `resourceKind`. The poll
-   re-schedules itself rather than running on an interval, so passes over
-   several watched mutations cannot pile up, and a mutation is given up on only
-   after several consecutive read failures — one 502 from the proxy must not
-   silently kill the toast for a create the user is waiting on.
+   re-schedules itself instead of running on an interval, so passes over
+   several watched mutations cannot pile up. A mutation is given up on only
+   after five consecutive read failures, so one 502 from the proxy does not
+   lose the toast.
 
 Every mutation takes that one path, snapshots and deletes included. The watcher
 does not read the verdict off the resource's `conditions`, because they forget a
 failure: the control plane abandons a failed intent at a new generation, and once
 the agent has applied it the resource reads as converged past the failed target.
 A 2s poll would usually miss the error and toast a success. The operation keeps
-the failure and its reason (STR-460), and it is also the only thing left to ask
+the failure and its reason, and it is also the only thing left to ask
 once a delete has removed the resource. The exec wake in `lib/api/sandboxes.ts`
 polls the sandbox to see when it runs, and asks the operation when the target
 generation moved, to tell a failed wake from another user's change.
@@ -104,8 +108,9 @@ holds that mirror.
 `lib/stores/mutations-store.ts` (the watched-mutations map above, plus a
 `usePendingMutation(resourceId)` selector for status badges). Everything
 else is server cache or React context: the provider stack
-(`providers/index.tsx`) nests Theme → Query → Auth → Organization → Project,
-and project selection persists to `localStorage` per organization.
+(`providers/index.tsx`) nests Theme → Query → Auth → Organization → Project →
+Confirmation, and project selection persists to `localStorage` per
+organization.
 
 ## Components
 
@@ -155,8 +160,17 @@ Conventions that keep pages looking like one application:
   first tab, and a rejected submit switches to the tab with the problem and
   focuses the field. Forms built on `DialogForm` (`FormDialog` is one) keep
   the title and buttons in view and scroll only the fields when the window is
-  too short. Keep hints to a sentence or two, and use `CheckboxField` for a
-  checkbox with a hint. `e2e/create-dialogs.spec.ts` checks the larger forms.
+  too short. `e2e/create-dialogs.spec.ts` checks the larger forms.
+- **Help text.** An explanation goes behind an info icon beside the label or
+  title, as the `info` of `Field`, `CheckboxField`, `FormDialog`, `DialogTitle`,
+  `CardTitle`, or `PageHeader`; use `WithInfo` or `InfoTip`
+  (`components/ui/info-tip.tsx`) elsewhere. Only a few words, about 45
+  characters, may stay on the page as a `hint` or `description`. Text that people
+  must not miss stays on the page whatever its length: errors and warnings, what
+  state something is in, why a control is disabled, what a destructive action
+  does, instructions for the next step, and a limit or side effect that would
+  surprise someone who didn't open the icon. Write either kind in plain words,
+  as short as the facts allow.
 - **Form controls.** Use `Input`, `Textarea`, and `NativeSelect`. Reach for the
   Radix `Select` only when an option needs more than text.
 - **Buttons.** `Button` already spaces its icon, so icons take no margin.
@@ -181,8 +195,7 @@ The most involved pieces:
   for the VM serial console through `lib/hooks/use-console.ts`. The shared
   `guest-terminal.tsx` and `lib/hooks/use-guest-exec.ts` implement VM and sandbox
   guest execution. `components/vms/vm-detail-page.tsx` loads the shared terminal
-  for VMs; `sandbox-terminal.tsx` and `use-sandbox-exec.ts` adapt the sandbox
-  resource path to that shared implementation.
+  for VMs; `sandbox-terminal.tsx` wraps it for sandboxes.
   Sockets are opened same-origin (`wss://<host>/api/vms/{id}/console`, or the
   `websocketPath` returned by `/api/vms/{id}/exec` or
   `/api/sandboxes/{id}/exec`). The hooks memoize callbacks by ref so 5-second
@@ -240,10 +253,9 @@ environment, development included, goes through the same passkey flows.
   publishes to the browser on a non-`httpOnly` `strato_gravatar` cookie that
   `components/ui/user-avatar.tsx` reads. Disabling it stops the UI from sending
   any email hash to gravatar.com and falls back to initials avatars.
-- **Dev**: `rewrites()` (development only) proxy `/api`, `/auth`, `/agent`,
-  `/health`, and `/organizations` to `NEXT_PUBLIC_API_URL` (default
-  `http://localhost:8080`) — this is what makes `bun run dev` work against a
-  natively-running control plane.
+- **Dev**: `rewrites()` (development only) proxy the control-plane prefixes
+  to `NEXT_PUBLIC_API_URL` (default `http://localhost:8080`), which is what
+  makes `bun run dev` work against a natively running control plane.
 - **Deployed**: `control-plane/web/Dockerfile` builds with Bun and runs the
   standalone server on Node as a non-root user. In the compose deployment,
   `deploy/compose/nginx.conf` splits traffic: `/api/`, `/auth/`, `/oauth/`
@@ -264,7 +276,7 @@ Playwright exercises critical browser navigation against a deterministic mock
 control plane (`bun run test:e2e`). CI enforces unit tests, browser smoke tests,
 lint, and the production build.
 
-## Guest configuration editor (STR-92)
+## Guest configuration editor
 
 The VM overview includes a guest-configuration card gated by backend
 `vm:configureGuest` checks. Desired file contents appear only inside the privileged
@@ -272,7 +284,7 @@ JSON editor, not in status summaries. A dirty editor survives polling and keeps
 its request identity after an ambiguous response, so retrying cannot create a
 second mutation. A synchronous no-op does not register a convergence watcher.
 
-The card consumes server comparisons of desired and STR-91 observed facts.
+The card consumes server comparisons of desired and observed facts.
 Unknown, stale, disconnected, deferred and failed states remain distinct; a named
 failed item never makes every unobserved item a failure. Polling can update a
 same-generation success to failure without overwriting the dirty editor. Changing

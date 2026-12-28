@@ -3,6 +3,7 @@ import Foundation
 import Logging
 import NIOCore
 import NIOFileSystem
+import NIOPosix
 import NIOSSL
 import StratoShared
 
@@ -23,6 +24,18 @@ public struct MTLSArtifactDownloader: Sendable {
     /// Supplies the current SVID-backed client TLS configuration. Throws when
     /// no SVID is available yet.
     public typealias TLSConfigurationProvider = @Sendable () async throws -> TLSConfiguration
+
+    /// Decides whether a connection's server is the one this downloader may
+    /// talk to. Called once the TLS handshake is over and before any request
+    /// is sent; a failed future refuses the connection.
+    ///
+    /// The TLS configuration cannot do this itself. SVIDs carry no host name,
+    /// so the handshake only proves that the server holds some certificate of
+    /// the trust domain, and every other agent holds one too. Whoever answers
+    /// these requests decides what this host runs, including the agent binary
+    /// it updates to, so the server has to be the control plane and nobody
+    /// else (STR-485).
+    public typealias ServerVerifier = @Sendable (any Channel) -> EventLoopFuture<Void>
 
     /// The budgets one download attempt runs under. Injectable so tests can
     /// drive the failure paths without waiting out production values.
@@ -74,15 +87,18 @@ public struct MTLSArtifactDownloader: Sendable {
     }
 
     let tlsConfigurationProvider: TLSConfigurationProvider
+    let verifyServer: ServerVerifier
     let logger: Logger
     let timeouts: Timeouts
 
     public init(
         tlsConfigurationProvider: @escaping TLSConfigurationProvider,
+        verifyServer: @escaping ServerVerifier,
         logger: Logger,
         timeouts: Timeouts = .production
     ) {
         self.tlsConfigurationProvider = tlsConfigurationProvider
+        self.verifyServer = verifyServer
         self.logger = logger
         self.timeouts = timeouts
     }
@@ -445,8 +461,18 @@ public struct MTLSArtifactDownloader: Sendable {
         // surface before our own first retry even begins. One layer owns
         // retrying, and it is the one that can also re-resolve the URL.
         configuration.connectionPool.retryConnectionEstablishment = false
+        // AsyncHTTPClient offers no verification callback for the handshake.
+        // These run on every new connection once it is negotiated and before
+        // the pool may use it, and a failure discards the connection, so no
+        // request reaches a server the verifier refused. Both are set because
+        // the server picks the HTTP version.
+        configuration.http1_1ConnectionDebugInitializer = verifyServer
+        configuration.http2ConnectionDebugInitializer = verifyServer
 
-        let client = HTTPClient(eventLoopGroupProvider: .singleton, configuration: configuration)
+        // Always NIOSSL: the default group on Apple platforms hands TLS to
+        // Network.framework, where the verifier has no certificate to read.
+        let client = HTTPClient(
+            eventLoopGroupProvider: .shared(MultiThreadedEventLoopGroup.singleton), configuration: configuration)
         do {
             let result = try await operation(client)
             try await client.shutdown()

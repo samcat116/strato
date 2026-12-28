@@ -3,10 +3,10 @@
 What to evaluate when reviewing a change to Strato — for humans and for agents
 running `/review` or `/code-review`.
 
-The first half is the general checklist, ordered roughly by how expensive the
-defect is to find later. The second half — [Strato-specific traps](#strato-specific-traps)
-— is the part that actually catches bugs in this repo, because it encodes
-invariants a generic reviewer has no way to know about.
+The first half is a general checklist, ordered roughly by how expensive the
+defect is to find later. The second half,
+[Strato-specific traps](#strato-specific-traps), lists the invariants of this
+repository that a generic reviewer cannot know.
 
 ## How to use it
 
@@ -86,10 +86,6 @@ catches. Check the parts it can't:
 - **Comments explain why, not what** — the code already says what. Comments
   earn their place by recording the non-obvious: the race being avoided, the
   reason the ordering matters, the upstream bug being worked around.
-  `ResourceConditions.claimConvergenceTimeout` is the local model: its doc
-  comment explains why the method returns a value at all — losing the claim
-  means another replica's sweep pass already owns this deadline, and the
-  webhook is theirs to emit — which nothing in the signature conveys.
 - **Function shape** — deep modules, narrow interfaces. A long function
   doing one thing beats five short ones that must be read together to
   understand any of them. Flag "helper" methods that can't be understood
@@ -100,9 +96,6 @@ catches. Check the parts it can't:
   - `docs/architecture/*.md` is kept current — a change to a subsystem's
     design must update its doc in the same PR, not "later."
   - `CONTEXT.md` when a new domain term is introduced.
-  - `docs/adr/` when a decision is made that a future reader would otherwise
-    relitigate. If the diff contradicts an existing ADR, say so in review
-    rather than letting it land silently.
   - `AGENTS.md` and the relevant development or deployment guide when a
     build/test/deploy workflow changes (`CLAUDE.md` is a compatibility pointer).
 - **Dead code and TODOs** — a TODO without an issue number is a comment that
@@ -118,7 +111,7 @@ catches. Check the parts it can't:
   ticket; `"failed to start VM \(vm.id) on agent \(agent.name): \(error)"` is
   a fix.
 - **The right abort code.** `400` for malformed input, `403` for denied,
-  `404` for absent, `409` for the double-submit guard, `422` for semantically
+  `404` for absent, `409` for a conflict with existing state, `422` for semantically
   invalid, `503` for a dependency down. Don't leak internals into the message.
 - **Failure leaves consistent state.** If a multi-step mutation fails halfway,
   what's left in Postgres? Is it inside a transaction? For resource
@@ -246,7 +239,8 @@ review as a security review. `/security-review` covers this in depth.
   a status code breaks existing clients and the frontend.
 - **Migration safety.** Migrations run against live data. Adding a non-null
   column without a default fails; a long `ALTER TABLE` takes a lock. Register
-  new migrations in `configure.swift` — order matters and it's append-only.
+  new migrations in `Bootstrap/DatabaseBootstrap.swift` — order matters and
+  it's append-only.
 - **Multi-replica behavior.** Does the change assume a single process?
   In-memory state, timers, and locks all need the Valkey coordination story
   (`docs/architecture/multi-replica.md`).
@@ -274,12 +268,12 @@ High-frequency, high-cost mistakes in this codebase. Check these by name.
 - Nothing in a sync may expire. Image URLs are control-plane-relative paths
   fetched over SVID mTLS precisely so a replayed sync stays valid; a
   pre-signed or time-limited URL in a sync is a bug.
-- **Omission is not teardown** (STR-98). A workload missing from a sync is
+- **Omission is not teardown.** A workload missing from a sync is
   *held and reported*, never destroyed; only an explicit tombstone (or an
   `.absent` entry) removes one. Any change that makes absence destructive
-  again — or that narrows `DesiredStateAssembler`'s scoping without asking
-  what a short list would now do — is blocking. The same rule already governs
-  the mirror direction: an agent omitting a VM from its report must not delete
+  — or that narrows `DesiredStateAssembler`'s scoping without asking what a
+  short list would now do — is blocking. The same rule governs the other
+  direction: an agent omitting a VM from its report must not delete
   the row.
 
 **Resource mutations**
@@ -298,8 +292,9 @@ High-frequency, high-cost mistakes in this codebase. Check these by name.
   (`revertDesiredToObserved`) — an intent left in place replays destructively.
 - New mutation endpoints return **202 Accepted** with
   `{resource, targetGeneration, mutationId}`. `conditions` say how the resource
-  is doing now. How one mutation ended comes from the operations façade: a
-  delete's success and a failure both leave the resource (STR-460).
+  is doing now. How one mutation ended comes from
+  `GET /api/operations/{mutationId}`: a delete's success and a failure both
+  leave the resource.
 - Stamp the convergence deadline as `max(existing, now + budget)` — a short
   mutation must never shorten a long one's runway.
 
@@ -348,21 +343,19 @@ High-frequency, high-cost mistakes in this codebase. Check these by name.
 - **A container gate is not a row filter.** `requireMember` /
   `view_organization` says the caller may know the container exists — bare org
   membership grants `org:read` and `project:create` and nothing else. Anything
-  returning *rows* underneath it filters them too (issue #870). The easy misses
+  returning *rows* underneath it filters them too. The easy misses
   are the shapes that don't look like lists: a tree, a breadcrumb, a rollup, a
   bare count.
 - **A derived number needs the same filter as the rows it came from.** An
   org-wide `totalVMs`, or a quota's measured `used`, is the inventory in scalar
-  form. Check both directions of a response: `/resources/summary` filtered
-  `resourceUsage` per row while handing the same totals straight back through
-  `quotaCompliance`.
+  form. Check every part of a response: in `/resources/summary`, the
+  `quotaCompliance` totals need the same filter as the `resourceUsage` rows.
 - **Gate the quantity, not the field.** Once you find a number that needs a
   gate, find every route that ships it before claiming it closed — a stored
   counter on a DTO, a live-measured endpoint, and a derived summary are one
   quantity if the same aggregator produces them, and the weakest gate is the
-  real one. `QuotaVisibility` exists because gating `quotaCompliance` alone
-  left the identical figures on the quota row across three endpoints and on
-  `/api/quotas/:id/usage`.
+  real one. `QuotaVisibility` is the one gate for quota figures on the summary,
+  the quota row, and `/api/quotas/:id/usage`.
 
 **Networking and IPAM**
 - The **control plane** allocates IPs; the agent never invents them.
@@ -382,9 +375,8 @@ High-frequency, high-cost mistakes in this codebase. Check these by name.
 **Input bounds**
 - A new create/update body decodes with `req.content.decodeValidated`, not
   `req.content.decode`, and its DTO conforms to `ValidatedRequestBody`. Nothing
-  enforces this — the plain `decode` still compiles and still works — which is
-  exactly how the bound decayed into a hand-applied habit the first time
-  (STR-195). Check it by name on every new DTO.
+  enforces this: the plain `decode` still compiles and works. Check it by name
+  on every new DTO.
 - Pick a ceiling from `Validate` (`nameLength`, `textLength`); don't invent a
   per-field number. A third ceiling is how the first two stop meaning anything.
 - `validate()` is `mutating` and normalizes — so anything that *reads* a field
@@ -421,8 +413,7 @@ High-frequency, high-cost mistakes in this codebase. Check these by name.
   If two parsers disagree about the host, the pin misses silently while
   validation still "passes".
 - A host allow-list is an *additional* gate, never a substitute for
-  classifying the resolved address (the OIDC path had only the allow-list).
-  Match allow-list suffixes on label boundaries — a bare `hasSuffix` on
+  classifying the resolved address. Match allow-list suffixes on label boundaries — a bare `hasSuffix` on
   `example.com` also allows `evilexample.com`. The OIDC and SSF lists share
   their defaults, so a fix to one that skips the other leaves the hole open
   under the same environment variable.
@@ -437,8 +428,7 @@ High-frequency, high-cost mistakes in this codebase. Check these by name.
   emitted SQL while its filter is kept, so the statement names a table it never
   joined and the route 500s for every caller. Nothing catches it at compile
   time. Resolve the ids in their own query and filter with `~~`, as
-  `Project.all(inOrganization:folders:on:)` does. This shipped undetected in
-  the org-scoped hierarchy search.
+  `Project.all(inOrganization:folders:on:)` does.
 - `~~ []` matches nothing but reads like "unfiltered" — guard the empty case
   rather than letting an empty id list reach the query.
 
@@ -448,7 +438,7 @@ High-frequency, high-cost mistakes in this codebase. Check these by name.
 - Mutations are followed to a verdict: the frontend polls
   `GET /api/operations/{mutationId}` until it is terminal. A new async endpoint
   needs the same treatment, not an assumption of immediate success, and not a
-  verdict read off `conditions`, which forget a failure (STR-460).
+  verdict read off `conditions`, which forget a failure.
 
 ---
 
@@ -469,8 +459,8 @@ High-frequency, high-cost mistakes in this codebase. Check these by name.
   worth a sentence — it's how the pattern spreads.
 - **Approve when it's better than what's there.** Perfect is not the bar;
   strictly-better-and-safe is. Track the rest as follow-up issues.
-- **Don't relitigate settled decisions.** If it contradicts an ADR, cite the
-  ADR. If you want to reopen it, do that in an issue, not a review thread.
+- **Don't relitigate settled decisions.** If a change contradicts a recorded
+  decision, cite it. If you want to reopen it, do that in an issue, not a review thread.
 
 ## Before you request review (author's checklist)
 
@@ -481,13 +471,13 @@ High-frequency, high-cost mistakes in this codebase. Check these by name.
 3. Complete the applicable [validation](./local-development.md#validation-scope)
    and state its coverage. Swift PR compile checks do not provide test evidence.
 4. Spec changed? Regenerate `openapi.ts` and commit it.
-5. Architecture changed? Update `docs/architecture/`, `CONTEXT.md`, or an ADR
+5. Architecture changed? Update `docs/architecture/` and `CONTEXT.md`
    in the same PR.
 6. Re-read your own diff as a reviewer. Most review comments are ones the
    author would have caught on a second pass.
 
-If CI fails in a way your diff can't explain, suspect a stale build cache in the
-runner's persistent scratch-slot pool producing missing-symbol errors — rerun
-the failed jobs and reproduce locally before debugging source. Locally, the
-control-plane suite has one known false alarm of its own: the Vapor
+If a Swift job on the self-hosted runners fails with missing-symbol errors your
+diff can't explain, suspect a stale build cache in the runner's scratch-slot
+pool: rerun the job and reproduce locally before debugging source. Locally, the
+control-plane suite has one known false alarm: the Vapor
 `ServeCommand did not shutdown before deinit` teardown race.

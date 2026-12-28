@@ -105,7 +105,7 @@ export function AgentWorkloadSafety({ agent }: AgentWorkloadSafetyProps) {
             <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
             <p>
               {blind
-                ? "This host’s workload inventory is unverified. New placements are blocked: "
+                ? "Strato can't confirm what runs on this host, so it places nothing new here: "
                 : "Workload manifest: "}
               {agent.manifestStatusReason}
               {agent.manifestStatusAt
@@ -130,9 +130,8 @@ export function AgentWorkloadSafety({ agent }: AgentWorkloadSafetyProps) {
         {held.length > 0 && (
           <div className="space-y-3">
             <p className="text-muted-foreground">
-              This node is running {held.length} workload(s) that its desired state does
-              not describe. They are left running: nothing is torn down because the
-              control plane failed to mention it.
+              {held.length} workload(s) run here that Strato doesn&apos;t
+              expect. They are left running.
             </p>
 
             {[...bySourceAgent.entries()].map(([sourceAgentId, count]) => (
@@ -146,8 +145,9 @@ export function AgentWorkloadSafety({ agent }: AgentWorkloadSafetyProps) {
                     <span className="font-mono text-xs">{sourceAgentId}</span>
                   </p>
                   <p className="text-muted-foreground">
-                    This node most likely re-enrolled under a new record. Adopting moves
-                    those workloads — and their volumes — onto this agent.
+                    The host was probably enrolled again under a new record.
+                    Adopting moves those workloads and their volumes to this
+                    agent.
                   </p>
                 </div>
                 <Button
@@ -170,9 +170,10 @@ export function AgentWorkloadSafety({ agent }: AgentWorkloadSafetyProps) {
 
             {strandedHere > 0 && (
               <p className="text-warning">
-                {strandedHere} of them are already assigned to this agent, which means a
-                sync omitted workloads it owns. That is a control-plane bug — check the
-                control-plane logs for withheld teardowns before changing anything here.
+                {strandedHere} of them are assigned to this agent, so the
+                control plane left them out by mistake. That is a bug. Look for
+                withheld teardowns in the control plane&apos;s logs before you
+                change anything here.
               </p>
             )}
           </div>

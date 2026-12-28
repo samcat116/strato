@@ -14,11 +14,12 @@ extension Reconciler {
         tombstones: [DesiredWorkloadTombstone] = [],
         appliedEdges: [String: AppliedEdgeNonces] = [:],
         presentNetworks: [String: [NetworkSpec]] = [:],
-        presentFirecrackerMMDSInterfaces: [String: [String]] = [:]
+        presentFirecrackerMMDSInterfaces: [String: [String]] = [:],
+        clearableFailures: [String: Int64] = [:]
     ) -> ReconcilePlan {
         var plan = planCore(
             desired: desired, tombstones: tombstones, present: present, lastApplied: lastApplied,
-            appliedEdges: appliedEdges)
+            appliedEdges: appliedEdges, clearableFailures: clearableFailures)
         addResizes(
             to: &plan.items, desired: desired, present: present, lastApplied: lastApplied,
             sizing: presentSizing, appliedEdges: appliedEdges)
@@ -76,7 +77,12 @@ extension Reconciler {
             // generations may correct drift, but an older replay must never
             // restore an obsolete NIC or MMDS policy.
             if let applied = lastApplied[id], entry.generation < applied { continue }
-            guard case .managed? = present[id], let observed = presentNetworks[id] else { continue }
+            // A VM whose status probe did not answer gets no item at all
+            // (STR-486): one that succeeded here would record the generation as
+            // applied with the power state still unread.
+            guard case .managed(let status)? = present[id], status != .unknown,
+                let observed = presentNetworks[id]
+            else { continue }
 
             let needsReconfiguration: Bool
             switch entry.hypervisorType {
@@ -251,9 +257,12 @@ extension Reconciler {
         desired: [DesiredVolumeState],
         present: [String: VolumePresence],
         lastApplied: [String: Int64],
-        tombstones: [DesiredWorkloadTombstone] = []
+        tombstones: [DesiredWorkloadTombstone] = [],
+        clearableFailures: [String: Int64] = [:]
     ) -> ReconcilePlan {
-        planCore(desired: desired, tombstones: tombstones, present: present, lastApplied: lastApplied)
+        planCore(
+            desired: desired, tombstones: tombstones, present: present, lastApplied: lastApplied,
+            clearableFailures: clearableFailures)
     }
 
     /// Compute the snapshot-artifact convergence plan for one sync (STR-150).
@@ -269,7 +278,8 @@ extension Reconciler {
         desired: [DesiredSnapshotState],
         present: [String: SnapshotPresence],
         lastApplied: [String: Int64],
-        tombstones: [DesiredWorkloadTombstone] = []
+        tombstones: [DesiredWorkloadTombstone] = [],
+        clearableFailures: [String: Int64] = [:]
     ) -> ReconcilePlan {
         var plan = ReconcilePlan()
         for family in SnapshotArtifactKind.knownCases {
@@ -281,7 +291,7 @@ extension Reconciler {
             guard !familyDesired.isEmpty || !familyPresent.isEmpty else { continue }
             let familyPlan = planFamily(
                 family, desired: familyDesired, present: familyPresent,
-                lastApplied: lastApplied, tombstones: tombstones)
+                lastApplied: lastApplied, tombstones: tombstones, clearableFailures: clearableFailures)
             plan.items += familyPlan.items
             plan.unrecognized += familyPlan.unrecognized
         }
@@ -293,12 +303,14 @@ extension Reconciler {
         desired: [DesiredSnapshotState],
         present: [String: SnapshotPresence],
         lastApplied: [String: Int64],
-        tombstones: [DesiredWorkloadTombstone]
+        tombstones: [DesiredWorkloadTombstone],
+        clearableFailures: [String: Int64]
     ) -> ReconcilePlan {
         func planned<F: SnapshotArtifactFamily>(_: F.Type) -> ReconcilePlan {
             planCore(
                 desired: desired.map { FamilyScopedSnapshot<F>(entry: $0) },
-                tombstones: tombstones, present: present, lastApplied: lastApplied)
+                tombstones: tombstones, present: present, lastApplied: lastApplied,
+                clearableFailures: clearableFailures)
         }
         switch family {
         case .volumeSnapshot: return planned(VolumeSnapshotFamily.self)
@@ -339,11 +351,12 @@ extension Reconciler {
         present: [String: SandboxPresence],
         lastApplied: [String: Int64],
         tombstones: [DesiredWorkloadTombstone] = [],
-        appliedEdges: [String: AppliedEdgeNonces] = [:]
+        appliedEdges: [String: AppliedEdgeNonces] = [:],
+        clearableFailures: [String: Int64] = [:]
     ) -> ReconcilePlan {
         planCore(
             desired: desired, tombstones: tombstones, present: present, lastApplied: lastApplied,
-            appliedEdges: appliedEdges)
+            appliedEdges: appliedEdges, clearableFailures: clearableFailures)
     }
 
     /// The kind-neutral diff. Rules, identical for every workload kind:
@@ -362,12 +375,19 @@ extension Reconciler {
     ///   like, and none of those is an instruction to destroy a guest.
     /// * Desired-and-satisfied workloads whose generation advanced yield an
     ///   empty-step item so the applied generation still catches up.
+    /// * So do satisfied workloads holding a failure at their own generation
+    ///   that an observation can clear (`clearableFailures`, STR-487): the
+    ///   empty-step item is what retires it.
+    /// * A managed workload whose status probe did not answer is left alone
+    ///   (STR-486): no steps, no generation recorded. Only a delete is still
+    ///   planned for it.
     private static func planCore<Desired: ReconcilableDesired>(
         desired: [Desired],
         tombstones: [DesiredWorkloadTombstone],
         present: [String: WorkloadPresence<Desired.ObservedStatus>],
         lastApplied: [String: Int64],
-        appliedEdges: [String: AppliedEdgeNonces] = [:]
+        appliedEdges: [String: AppliedEdgeNonces] = [:],
+        clearableFailures: [String: Int64] = [:]
     ) -> ReconcilePlan {
         var items: [ReconcileWorkItem] = []
         var desiredIds = Set<String>()
@@ -395,6 +415,13 @@ extension Reconciler {
             case .managed(let observed):
                 if entry.wantsAbsent {
                     steps = [.delete]
+                } else if Desired.isIndeterminate(observed) {
+                    // The status probe did not answer (STR-486). Nothing is
+                    // planned and the generation is not recorded, exactly as
+                    // for a workload this host cannot see: the next sync asks
+                    // again. A delete above needs no power state, so it still
+                    // goes ahead.
+                    continue
                 } else {
                     // Edges are planned only here, on a workload this host is
                     // actually managing, and only after the status steps. An
@@ -458,8 +485,15 @@ extension Reconciler {
             // adoption window exactly one sync (STR-151).
             let owesEdgeRecord =
                 presence?.isManaged == true && kind.carriesEdgeNonces && appliedEdges[id] == nil
+            //
+            // A failure is the other thing only an item can settle (STR-487).
+            // The reconciler drops one when an item for the workload completes,
+            // so a workload that failed a drift step once and was then observed
+            // back where it belongs would plan nothing here and keep reporting
+            // a failure at the generation it has converged at.
+            let owesFailureClear = clearableFailures[id] == entry.generation
             if steps.isEmpty, let applied = lastApplied[id], applied >= entry.generation,
-                !owesEdgeRecord
+                !owesEdgeRecord, !owesFailureClear
             {
                 continue
             }

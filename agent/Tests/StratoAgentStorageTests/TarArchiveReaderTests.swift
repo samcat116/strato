@@ -180,6 +180,41 @@ struct TarArchiveReaderTests {
         }
     }
 
+    @Test("an owner the kernel has no id for is rejected, not passed on (STR-484)")
+    func ownerOutOfRange() throws {
+        var negativeHeader = TarTestBuilder()
+        negativeHeader.addFileWithRawOwnerField("placeholder", uidField: "-000001")
+        var archives = [negativeHeader]
+        for records in [["uid": "99999999999"], ["gid": "-1"], ["uid": "4294967295"]] {
+            var builder = TarTestBuilder()
+            builder.addPax(records)
+            builder.addFile("placeholder", content: Data())
+            archives.append(builder)
+        }
+        for archive in archives {
+            let path = try writeArchive(archive.finish())
+            defer { try? FileManager.default.removeItem(atPath: path) }
+
+            let reader = try TarArchiveReader(path: path)
+            #expect(throws: TarArchiveReader.TarError.self) {
+                _ = try reader.nextEntry()
+            }
+        }
+    }
+
+    @Test("the largest owner id is accepted")
+    func largestOwner() throws {
+        var builder = TarTestBuilder()
+        builder.addPax(["uid": "4294967294", "gid": "4294967294"])
+        builder.addFile("placeholder", content: Data())
+        let path = try writeArchive(builder.finish())
+        defer { try? FileManager.default.removeItem(atPath: path) }
+
+        let entries = try readAll(path)
+        #expect(entries[0].entry.uid == 4_294_967_294)
+        #expect(entries[0].entry.gid == 4_294_967_294)
+    }
+
     @Test("trailing-slash names are directories even with a file type flag")
     func trailingSlashDirectory() throws {
         var builder = TarTestBuilder()

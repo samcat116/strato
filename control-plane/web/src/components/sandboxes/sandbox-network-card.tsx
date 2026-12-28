@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { WithInfo } from "@/components/ui/info-tip";
 import {
   Table,
   TableBody,
@@ -54,14 +55,11 @@ export function SandboxNetworkCard({ sandbox }: { sandbox: Sandbox }) {
           <div className="mb-3 flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
-              Security groups are <strong>not enforced</strong> on this
-              sandbox: its node cannot realize a sandbox network interface, so
-              this is an address reservation and the groups below filter
-              nothing. The node needs OVN networking, the sandbox jailer, and a
-              guest image new enough to configure the interface. The
-              memberships are recorded and apply to sandboxes created after it
-              does — an existing sandbox has to be recreated to get an
-              interface, since neither a restart nor a boot rebuilds it.
+              Security groups are <strong>not enforced</strong> on this sandbox.
+              It has an address but no network interface, because its host
+              can&apos;t give it one. The host needs OVN networking, the sandbox
+              jailer and a recent guest image. Once it has them, recreate this
+              sandbox to get an interface. A restart isn&apos;t enough.
             </span>
           </div>
         )}
@@ -161,17 +159,22 @@ export function SandboxNetworkCard({ sandbox }: { sandbox: Sandbox }) {
           </Table>
         )}
         {showSecurityGroups && interfaces.length > 0 && (
-          <p className="mt-3 text-xs text-muted-foreground">
-            Every interface belongs to at least one security group. Rules are
-            managed on the{" "}
-            <Link
-              href="/security-groups"
-              className="text-info hover:underline"
-            >
-              Security Groups
-            </Link>{" "}
-            page.
-          </p>
+          <WithInfo
+            label="security groups"
+            info="Every interface belongs to at least one security group."
+            className="mt-3"
+          >
+            <p className="text-xs text-muted-foreground">
+              Rules are managed on the{" "}
+              <Link
+                href="/security-groups"
+                className="text-info hover:underline"
+              >
+                Security Groups
+              </Link>{" "}
+              page.
+            </p>
+          </WithInfo>
         )}
         {securityGroupsFailed && (
           // A failed fetch must not silently hide the security-group UI as if

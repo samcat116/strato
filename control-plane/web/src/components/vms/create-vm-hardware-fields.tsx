@@ -2,6 +2,7 @@
 
 import type { Dispatch, SetStateAction } from "react";
 import { CheckboxField } from "@/components/ui/checkbox-field";
+import { WithInfo } from "@/components/ui/info-tip";
 
 interface VMHardwareFieldsProps {
   isLoading: boolean;
@@ -29,18 +30,23 @@ export function VMHardwareFields({
   return (
     <div className="space-y-3 rounded-md border border-border p-3">
       <div className="space-y-1">
-        <p className="text-sm font-medium">Virtual hardware</p>
-        <p className="text-xs text-muted-foreground">
-          {isQEMU
-            ? "Windows 11 and Server 2025 need both Secure Boot and TPM 2.0. Linux guests can leave these off."
-            : "Secure Boot, TPM and the graphics console are available only with QEMU."}
-        </p>
+        <WithInfo
+          label="Virtual hardware"
+          info="Windows 11 and Server 2025 need both Secure Boot and TPM 2.0. Linux guests can leave these off."
+        >
+          <p className="text-sm font-medium">Virtual hardware</p>
+        </WithInfo>
+        {!isQEMU && (
+          <p className="text-xs text-muted-foreground">
+            Available only with QEMU.
+          </p>
+        )}
       </div>
       <div className="grid gap-4 sm:grid-cols-3">
         <CheckboxField
           id="secureBoot"
           label="Secure Boot"
-          hint="Boots signed firmware with Microsoft's keys enrolled."
+          info="Boots signed firmware with Microsoft's keys enrolled."
           checked={isQEMU && secureBoot}
           onCheckedChange={setSecureBoot}
           disabled={isLoading || !isQEMU}
@@ -48,7 +54,7 @@ export function VMHardwareFields({
         <CheckboxField
           id="tpm"
           label="TPM 2.0"
-          hint={
+          info={
             <>
               Emulated per VM. Runs only on nodes with <code>swtpm</code>{" "}
               installed.
@@ -61,12 +67,8 @@ export function VMHardwareFields({
         <CheckboxField
           id="graphicsConsole"
           label="Graphics console"
-          hint={
-            <>
-              A virtual display over VNC, for graphical installers or a guest
-              with no network. <strong>This can&apos;t be changed later.</strong>
-            </>
-          }
+          hint="Can't be changed later."
+          info="A virtual display over VNC, for graphical installers or a guest with no network."
           checked={isQEMU && graphicsConsole}
           onCheckedChange={setGraphicsConsole}
           disabled={isLoading || !isQEMU}

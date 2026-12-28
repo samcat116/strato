@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -159,14 +158,9 @@ function PolicyForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>
+        <DialogTitle info="Cedar policies apply alongside roles. A permit gives access. A forbid takes it away, even if a role gives it.">
           {isEdit ? "Edit policy" : "Create policy"}
         </DialogTitle>
-        <DialogDescription className="text-muted-foreground">
-          Authored Cedar policies are compiled into the policy set alongside
-          role permits. A permit widens access; a forbid ceilings it — even over
-          a role grant. The effect is read from the text.
-        </DialogDescription>
       </DialogHeader>
 
       <form onSubmit={handleSubmit}>

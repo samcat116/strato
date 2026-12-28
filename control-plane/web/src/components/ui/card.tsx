@@ -1,5 +1,6 @@
 import * as React from "react"
 
+import { WithInfo } from "@/components/ui/info-tip"
 import { cn } from "@/lib/utils"
 
 function Card({ className, ...props }: React.ComponentProps<"div">) {
@@ -28,13 +29,22 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
+function CardTitle({
+  className,
+  info,
+  ...props
+}: React.ComponentProps<"div"> & {
+  /** What the card is for, behind an info icon beside the title. */
+  info?: React.ReactNode
+}) {
   return (
-    <div
-      data-slot="card-title"
-      className={cn("leading-none font-semibold", className)}
-      {...props}
-    />
+    <WithInfo label={props.children} info={info}>
+      <div
+        data-slot="card-title"
+        className={cn("leading-none font-semibold", className)}
+        {...props}
+      />
+    </WithInfo>
   )
 }
 
