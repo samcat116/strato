@@ -295,7 +295,7 @@ final class SecurityGroupControllerTests {
 
     /// OVN refuses a masked address with host bits set, so such a rule would be
     /// listed but never take effect.
-    @Test("A rule's CIDR loses its host bits, and an older row's is read without them")
+    @Test("A rule's CIDR is stored without host bits")
     func ruleCIDRIsCanonical() async throws {
         try await withSecurityGroupTestApp { app, _, _, project, token in
             let group = try await self.createGroup(app: app, project: project, token: token, name: "host-bits")
@@ -312,15 +312,6 @@ final class SecurityGroupControllerTests {
                     let rule = try res.content.decode(SecurityGroupRuleResponse.self)
                     #expect(rule.remoteCIDR == stored)
                 }
-            }
-            let older = SecurityGroupRule(
-                securityGroupID: group.id, direction: .ingress, ethertype: .ipv4, remoteCIDR: "10.9.0.7/16")
-            try await older.save(on: app.db)
-            try await app.test(.GET, "/api/security-groups/\(group.id)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                let rules = try res.content.decode(SecurityGroupResponse.self).rules
-                #expect(rules.first { $0.id == older.id }?.remoteCIDR == "10.9.0.0/16")
             }
         }
     }

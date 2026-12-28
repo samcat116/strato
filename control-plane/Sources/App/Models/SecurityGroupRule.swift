@@ -1,5 +1,4 @@
 import Fluent
-import StratoShared
 import Vapor
 
 /// One rule of a `SecurityGroup`, realized agent-side as one OVN ACL on the
@@ -103,13 +102,5 @@ final class SecurityGroupRule: Model, @unchecked Sendable {
         self.$remoteGroup.id = remoteGroupID
         self.log = log
         self.ruleDescription = description
-    }
-}
-
-extension SecurityGroupRule {
-    /// The peer range without host bits. New rows are stored this way; older
-    /// ones hold the text as it was typed, which OVN may refuse.
-    var canonicalRemoteCIDR: String? {
-        remoteCIDR.map { IPv4CIDR($0)?.description ?? IPv6CIDR($0)?.description ?? $0 }
     }
 }

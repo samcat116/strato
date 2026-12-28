@@ -396,7 +396,7 @@ extension DesiredStateAssembler {
                         protocolName: rule.protocolName,
                         portRangeMin: rule.portRangeMin,
                         portRangeMax: rule.portRangeMax,
-                        remoteCIDR: rule.canonicalRemoteCIDR,
+                        remoteCIDR: rule.remoteCIDR,
                         remoteGroupId: rule.$remoteGroup.id,
                         log: rule.log
                     )

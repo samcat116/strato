@@ -254,7 +254,7 @@ struct SecurityGroupRuleResponse: Content {
         self.protocolName = rule.protocolName
         self.portRangeMin = rule.portRangeMin
         self.portRangeMax = rule.portRangeMax
-        self.remoteCIDR = rule.canonicalRemoteCIDR
+        self.remoteCIDR = rule.remoteCIDR
         self.remoteGroupId = rule.$remoteGroup.id
         self.log = rule.log
         self.description = rule.ruleDescription
