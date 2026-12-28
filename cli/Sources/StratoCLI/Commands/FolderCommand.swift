@@ -32,8 +32,10 @@ struct FolderCommand: AsyncParsableCommand {
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.createFolder(path: .init(organizationID: org), body: .json(requestDocument(file))).ok.body
-                .json
+            try await client.createFolder(
+                path: .init(organizationID: org),
+                body: .json(requestDocument(file, optionalNullableIDs: ["parentOuId"]))
+            ).ok.body.json
         }
     }
 
@@ -122,7 +124,8 @@ struct FolderCommand: AsyncParsableCommand {
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
-            let document: Components.Schemas.CreateFolderRequest = try requestDocument(file)
+            let document: Components.Schemas.CreateFolderRequest = try requestDocument(
+                file, optionalNullableIDs: ["parentOuId"])
             if let parent = document.parentOuId {
                 guard let id = UUID(uuidString: parent), id == UUID(uuidString: folder) else {
                     throw ValidationError("parentOuId must match the parent folder argument.")

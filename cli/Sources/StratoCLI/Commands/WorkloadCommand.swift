@@ -99,27 +99,23 @@ extension VMCommand {
 
         struct Attach: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "Attach a new VM network interface.")
-            @OptionGroup var global: GlobalOptions
+            @OptionGroup var mutation: MutationOptions
             @Argument(help: "VM id.") var id: String
             @Option(name: .long, help: "Network UUID.") var network: String?
             @Option(name: .long, help: "Network name.") var networkName: String?
             @Option(name: .long, help: "Security group id. Repeat for more groups.") var securityGroup: [String] = []
             @Option(name: .long, help: "Interface MTU.") var mtu: Int?
-            @Flag(name: .long, help: "Return the operation id immediately.") var noWait = false
 
             func run() async throws {
-                try await runHandlingCLIErrors {
+                try await mutation.perform { client in
                     let nic = Components.Schemas.CreateVMNetworkInterfaceRequest(
                         networkId: network, networkName: networkName,
                         securityGroupIds: securityGroup.isEmpty ? nil : securityGroup, mtu: mtu)
                     try VMNetworkInput.validate(nic, path: "interface")
-                    let client = try CLIEnvironment.resolve(global).makeClient()
                     let result = try await client.attachVMNetworkInterface(
                         path: .init(vmID: id), body: .json(nic)
                     ).accepted.body.json
-                    try await handleMutation(
-                        AcceptedMutation(id: result.mutationId), client: client,
-                        noWait: noWait, format: global.output, successMessage: "Interface attached to VM \(id).")
+                    return (result.mutationId, id, "Interface attached to VM \(id).")
                 }
             }
         }
@@ -149,18 +145,14 @@ extension VMCommand {
         }
 
         struct InterfaceOptions: ParsableArguments {
-            @OptionGroup var global: GlobalOptions
+            @OptionGroup var mutation: MutationOptions
             @Argument(help: "VM id.") var vm: String
             @Argument(help: "Interface id.") var interface: String
-            @Flag(name: .long, help: "Return the operation id immediately.") var noWait = false
+
             func apply(_ action: (any APIProtocol) async throws -> Components.Schemas.AcceptedVMMutation) async throws {
-                try await runHandlingCLIErrors {
-                    let client = try CLIEnvironment.resolve(global).makeClient()
+                try await mutation.perform { client in
                     let result = try await action(client)
-                    try await handleMutation(
-                        AcceptedMutation(id: result.mutationId), client: client,
-                        noWait: noWait, format: global.output,
-                        successMessage: "Interface change completed for VM \(vm).")
+                    return (result.mutationId, vm, "Interface change completed for VM \(vm).")
                 }
             }
         }

@@ -153,10 +153,12 @@ type StratoCi {
     null
   }
 
-  """Compile the Linux CLI."""
+  """Compile the Linux CLI and run its loopback integration suites."""
   pub cliBuild(ws: Workspace!): Void @check {
     swiftEnv(ws, "cli", "swift-6.4-", ["cli/**", "shared/**", "clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
+      .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends python3"])
       .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions"])
+      .withExec(["bash", "Tests/Integration/run.sh", ".build/debug/strato"])
       .sync
     null
   }
