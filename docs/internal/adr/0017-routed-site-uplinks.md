@@ -9,9 +9,9 @@
   address
 - **Affects**: STR-383 and STR-433 to STR-448
 
-Nothing in this record is built yet. The
+LAN, BGP, and peered sites and announced private subnets are built. The
 [networking architecture](../../architecture/networking.md) page describes what
-runs today.
+runs today and has the outages measured at a BGP site.
 
 ## Summary
 

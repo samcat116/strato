@@ -532,6 +532,18 @@ final class VMSnapshotTests {
                 .all()
             #expect(events.count == 1)
             #expect(events.first?.targetGeneration == 2)
+
+            try await app.test(
+                .DELETE, "/api/vms/\(vm.id!)/snapshots/\(snapshot.id!)"
+            ) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .conflict)
+            }
+            let restored = try #require(stored)
+            restored.observedGeneration = restored.generation
+            try await restored.save(on: app.db)
+            #expect(try await SnapshotDeletionGuard.blocker(for: snapshot, on: app.db) == nil)
         }
     }
 

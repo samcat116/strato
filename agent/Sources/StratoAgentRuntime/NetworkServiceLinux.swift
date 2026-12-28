@@ -48,6 +48,8 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     var settledGatewayHosts: [String: GatewayHostWatch.Reachability]?
     /// Whether an unreachable gateway host was still in use, to log that once.
     var isUnreachableGatewayInUse = false
+    /// Whether BGP connects this host to an upstream router, if FRR says.
+    let hasUpstreamSession: @Sendable () async -> Bool?
     /// Keeps VMs away from this host's own services at a routed site (STR-444).
     let uplinkFirewall: UplinkFirewall
     /// Says when an operator is moving the host's only card (STR-440).
@@ -131,6 +133,7 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
         sysctlBinaryPath: String? = nil,
         linkLocalServiceRatePPS: Int = NetworkResolverDefaults.rateLimitPPS,
         resolverSupervisor: ResolverSupervisor? = nil,
+        hasUpstreamSession: @escaping @Sendable () async -> Bool? = { await FRRHost().hasSession() },
         logger: Logger
     ) {
         self.ovnNBConnection = nbConnection ?? "unix:/var/run/ovn/ovnnb_db.sock"
@@ -144,6 +147,7 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
         self.sysctlBinaryPath = sysctlBinaryPath
         self.linkLocalServiceRatePPS = linkLocalServiceRatePPS
         self.resolverSupervisor = resolverSupervisor
+        self.hasUpstreamSession = hasUpstreamSession
         self.uplinkFirewall = UplinkFirewall(host: UplinkFirewallHost(), logger: logger)
         self.logger = logger
 

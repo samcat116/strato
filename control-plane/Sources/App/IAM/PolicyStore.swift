@@ -4,8 +4,8 @@ import Vapor
 
 /// Reads and writes authored Cedar policies (issue #606).
 ///
-/// The write path is where an authored policy becomes real policy, so it is
-/// where the three things a write must prove converge:
+/// Preparation validates entity UUIDs and rejects unconditional forbids
+/// that could prevent policy administration. It also checks the following.
 ///
 ///   - its **effect** (`permit`/`forbid`) is read off the parsed text and
 ///     stored;
@@ -33,6 +33,8 @@ enum PolicyStore {
         /// The single principal a `permit` grants to, when named by `==`/`in`;
         /// nil for unconstrained / bare-type / non-resolvable principal scopes.
         let principalScope: AuthoredResourceScope?
+        /// Recheck placement inside the write transaction after preparation.
+        let resourceChain: [IAMNode]
     }
 
     /// Turn authored text into the row's stored fields, proving containment and
@@ -55,7 +57,7 @@ enum PolicyStore {
             throw PolicyError.emptyCedarText
         }
         let policyID = PolicyDescriptor.policyID(id)
-        let shape = try CedarAuthoredPolicyInspector.describe(cedarText: cedarText, policyID: policyID)
+        let shape = try CedarAuthoredPolicyInspector.describe(cedarText: cedarText, policyID: policyID, forWrite: true)
 
         // An owner's subtree never holds the platform, so listing a platform
         // action beside a live one would compile and do nothing.
@@ -64,12 +66,16 @@ enum PolicyStore {
         {
             throw PolicyError.platformAction
         }
-        try await requireContained(shape, ownerType: ownerType, ownerID: ownerID, on: db)
+        let chain = try await requireContained(shape, ownerType: ownerType, ownerID: ownerID, on: db)
+        if shape.unconditionallyForbidsPolicyAdministration {
+            throw PolicyError.locksOutPolicyAdministration
+        }
         try await compileCandidate(policyID: policyID, cedarText: cedarText, engine: engine, on: db)
 
         return Prepared(
             cedarText: cedarText, effect: shape.effect,
-            principalConstrained: shape.principalConstrained, principalScope: shape.principalScope)
+            principalConstrained: shape.principalConstrained, principalScope: shape.principalScope,
+            resourceChain: chain)
     }
 
     /// Prove the policy's resource scope names something inside the owner's
@@ -82,23 +88,14 @@ enum PolicyStore {
     /// requiring the owner node on the chain is the same containment the tree
     /// already expresses for bindings and ceilings.
     ///
-    /// **This is checked at write time only.** The compiled set evaluates every
-    /// enabled policy globally — ownership scopes nothing at evaluation time, so
-    /// the resource scope *is* the whole containment guarantee. That rests on a
-    /// load-bearing invariant: a resource a policy names by `==`/`in` never
-    /// leaves its owner's subtree. It holds today because folder moves are
-    /// same-org (`OrganizationalUnitController.move` rejects a cross-org
-    /// parent), so the org boundary can never be crossed. If a resource a policy
-    /// pins by id becomes re-parentable across projects, a policy would keep
-    /// reaching a resource its owner no longer administers — re-validating or
-    /// disabling affected policies on such a move belongs with the #484
-    /// symcc follow-up.
+    /// Enabled policies are evaluated globally. Cross-organization transfers
+    /// must therefore preserve containment, even for currently disabled rows.
     private static func requireContained(
         _ shape: AuthoredPolicyShape,
         ownerType: IAMRoleOwnerType,
         ownerID: UUID,
         on db: any Database
-    ) async throws {
+    ) async throws -> [IAMNode] {
         guard let ownerNodeType = ownerType.nodeType else {
             throw PolicyError.uncreatableOwnerType(ownerType.rawValue)
         }
@@ -118,6 +115,7 @@ enum PolicyStore {
                 owner: "\(ownerType.rawValue)/\(ownerID)",
                 resource: "\(scope.type.rawValue)/\(scope.id)")
         }
+        return chain
     }
 
     /// Compile the candidate against the schema the store would have, the same
@@ -197,6 +195,7 @@ enum PolicyStore {
         guard IAMRoleOwnerType.creatableOwners.contains(ownerType) else {
             throw PolicyError.uncreatableOwnerType(ownerType.rawValue)
         }
+        try await ProjectTransferIAM.lockForWrite(chain: prepared.resourceChain, on: db)
         let policy = IAMPolicy(
             id: id,
             name: name,
@@ -251,13 +250,14 @@ enum PolicyError: Error, AbortError, Equatable {
     case principalResourceScope(String)
     case outOfScope(owner: String, resource: String)
     case platformAction
+    case locksOutPolicyAdministration
     case duplicateName(String)
     case rejectedByCedar(String)
 
     var status: HTTPResponseStatus {
         switch self {
         case .emptyCedarText, .uncreatableOwnerType, .unscopedResource, .principalResourceScope,
-            .outOfScope, .platformAction, .rejectedByCedar:
+            .outOfScope, .platformAction, .locksOutPolicyAdministration, .rejectedByCedar:
             return .badRequest
         case .unknownOwner:
             return .notFound
@@ -286,6 +286,9 @@ enum PolicyError: Error, AbortError, Equatable {
                 "The policy's resource scope (\(resource)) is not inside its owner (\(owner)). An org or project admin can only author policies that reach their own subtree."
         case .duplicateName(let name):
             return "A policy named '\(name)' already exists for this owner."
+        case .locksOutPolicyAdministration:
+            return
+                "A policy cannot unconditionally forbid 'iam:setPolicy' for everyone. Narrow its principals or actions so an administrator can remove it."
         case .platformAction:
             return IAMRoleRegistry.platformActionReason
         case .rejectedByCedar(let detail):

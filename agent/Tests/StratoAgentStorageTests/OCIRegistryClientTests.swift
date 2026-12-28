@@ -119,6 +119,33 @@ struct OCIRegistryClientTests {
         #expect(manifestRequests.last?.headers["Authorization"] == "Bearer tok456")
     }
 
+    @Test("Only the same Basic credential reuses a cached pull token")
+    func tokenCacheIsolatesCredentials() async throws {
+        let transport = MockOCITransport()
+        let client = makeClient(transport)
+        let fixture = try manifestFixture()
+        await transport.script(
+            manifestURL,
+            .init(status: 401, headers: bearerChallenge),
+            .init(status: 200, body: fixture.data),
+            .init(status: 200, body: fixture.data),
+            .init(status: 401, headers: bearerChallenge),
+            .init(status: 200, body: fixture.data))
+        await transport.script(
+            tokenURL,
+            .init(status: 200, body: Data(#"{"token":"first"}"#.utf8)),
+            .init(status: 200, body: Data(#"{"token":"second"}"#.utf8)))
+
+        for password in ["one", "one", "two"] {
+            let credential = RegistryCredential(registry: ref.registry, username: "robot", password: password)
+            _ = try await client.resolveManifest(for: ref, credential: credential)
+        }
+
+        let requests = await transport.requests(to: manifestURL)
+        let authorizations = requests.map { $0.headers["Authorization"] }
+        #expect(authorizations == [nil, "Bearer first", "Bearer first", nil, "Bearer second"])
+    }
+
     @Test("control-plane-minted bearer tokens are presented directly")
     func directBearerCredential() async throws {
         let transport = MockOCITransport()

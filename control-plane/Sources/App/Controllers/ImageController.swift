@@ -118,7 +118,9 @@ struct ImageController: RouteCollection {
         let contentType = req.headers.contentType
 
         if contentType?.subType == "json" {
-            // JSON request - URL fetch
+            // This route streams multipart uploads. Collect only the JSON
+            // branch so validation sees every chunk, with the usual API cap.
+            _ = try await req.body.collect(max: req.application.routes.defaultMaxBodySize.value).get()
             return try await createFromURL(req: req, projectID: projectID, userID: userID)
         } else if contentType?.type == "multipart" {
             // Multipart upload

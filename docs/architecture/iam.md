@@ -404,11 +404,18 @@ directly: a permit or a forbid, any principal, any conditions. Policies live in
 compile into the policy set verbatim under `policy-<row uuid>`. The `effect`
 column is derived from the text (`CedarAuthoredPolicyInspector`).
 
-- **Containment is the one structural rule.** The resource scope must name a
+- **Containment.** The resource scope must name a
   concrete entity — `resource == X` or `resource in X` — whose ancestor chain
   includes the owner node. An unscoped `resource` is refused. This applies to
   permits and forbids alike.
-- The principal scope is unrestricted, cross-org included.
+- **Preserve policy administration.** Authored policies and guardrails reject
+  an unconditional `forbid` with an unrestricted principal and an action scope
+  that could include `iam:setPolicy`. This structural check does not analyze
+  `when` or `unless` conditions. Enabling a disabled row revalidates its text.
+- **Use lowercase UUIDs in Cedar entity references.** Cedar compares IDs as
+  strings. Policies, guardrails and roles reject uppercase or mixed-case UUIDs
+  with a `400`, including inside conditions. Convert UUIDs copied from API
+  responses to lowercase before inserting them into Cedar.
 - The candidate is compiled against the live schema at write time, so Cedar
   errors are a `400`. `POST /api/iam/policies/validate` runs the same
   preparation without saving.
@@ -438,6 +445,30 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
 - **Reaching a container is not reaching its contents.** An organization-level
   gate admits the caller to the container; each row inside it is still its own
   decision.
+
+### Project transfers
+
+Both the transfer endpoint and project edits return `409` for a move to
+another organization while any of the following remain:
+
+- Active role bindings on the project or its resources, including creator grants.
+- Policies, custom roles or guardrails attached directly to the project.
+- Source organization policies, custom roles or authored guardrails that
+  reference the project or its resources, including guardrails on folders.
+
+To review active grants on individual resources, call
+`GET /api/projects/{projectID}/resource-bindings`. The paged response identifies
+each binding, resource, principal and role. It requires `iam:readPolicy` on
+the project and filters out resources where you lack that permission.
+Use the binding's `id` with
+`DELETE /api/projects/{projectID}/resource-bindings/{bindingID}` to revoke that
+grant and keep the resource. This requires `iam:setPolicy` on both the project
+and the resource. Project membership is managed separately.
+
+Remove blocking grants before moving and grant access under the destination
+organization's rules afterward. Disabled rules still count. Expired bindings
+and rules inherited solely through the source hierarchy do not block the move.
+Moving between folders in the same organization preserves the existing grants.
 
 ### Cross-org access
 

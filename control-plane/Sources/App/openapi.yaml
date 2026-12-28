@@ -27,7 +27,9 @@ info:
       enables it, authenticating a registered service account or workload
       rather than a user (see below).
     - `cookieAuth` — the `vapor-session` cookie set after a WebAuthn/passkey
-      login.
+      login. HTTPS sign-ins offer Device Bound Session Credentials. Once enrolled,
+      the browser also supplies the short-lived `__Host-strato-dbsc` cookie.
+      Send bearer credentials separately from enrolled browser sessions.
 
     ### Workload credentials (JWT-SVID)
 
@@ -4319,6 +4321,81 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /auth/dbsc/start:
+    post:
+      operationId: registerDeviceSession
+      summary: Bind a signed-in HTTPS browser session to a public key
+      description: >-
+        The browser signs the one-time challenge from Secure-Session-Registration.
+        Browsers that ignore the offer retain ordinary cookie authentication.
+      tags: [Authentication]
+      security:
+        - cookieAuth: []
+      parameters:
+        - in: header
+          name: Secure-Session-Response
+          required: true
+          schema: { type: string }
+          description: A dbsc+jwt registration proof with an ES256 or RS256 public JWK.
+      responses:
+        "200":
+          description: The browser configuration and the first ten-minute companion cookie.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session_identifier, refresh_url, scope, credentials]
+                properties:
+                  session_identifier: { type: string }
+                  refresh_url: { type: string }
+                  scope:
+                    type: object
+                    required: [include_site]
+                    properties:
+                      include_site: { type: boolean }
+                  credentials:
+                    type: array
+                    items:
+                      type: object
+                      required: [type, name, attributes]
+                      properties:
+                        type: { type: string }
+                        name: { type: string }
+                        attributes: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: The session changed concurrently. }
+  /auth/dbsc/refresh:
+    post:
+      operationId: refreshDeviceSession
+      summary: Renew a device-bound browser credential
+      description: >-
+        The browser requests a challenge and signs it with the enrolled key.
+        The long-lived session cookie must still identify an active session.
+      tags: [Authentication]
+      security:
+        - cookieAuth: []
+      parameters:
+        - in: header
+          name: Sec-Secure-Session-Id
+          required: true
+          schema: { type: string }
+          description: The session identifier returned at enrollment.
+        - in: header
+          name: Secure-Session-Response
+          schema: { type: string }
+          description: A dbsc+jwt proof of the current challenge.
+      responses:
+        "200":
+          description: The browser receives a new ten-minute companion cookie.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: A new proof is required or access is forbidden.
+          headers:
+            Secure-Session-Challenge:
+              schema: { type: string }
+              description: A one-time challenge with the session ID when a new proof is required.
+        "409": { description: The session changed concurrently. }
   /auth/logout:
     post:
       operationId: logout
@@ -4327,7 +4404,9 @@ paths:
         Destroys the whole session (including any stored OIDC ID token). Succeeds
         even when no session is present. When the session was established through
         an OIDC provider that advertises an `end_session_endpoint`, `sloUrl`
-        carries the IdP logout URL the frontend should navigate to.
+        carries the IdP logout URL the frontend should navigate to. An enrolled
+        browser without a valid companion cookie signs out locally only and
+        receives no `sloUrl`.
       tags: [Authentication]
       security: []
       responses:
@@ -5792,7 +5871,8 @@ paths:
       summary: Update a project
       description: >-
         Requires project admin. Removing an environment that VMs or sandboxes
-        still use is rejected with `409`.
+        still use is rejected with `409`. Moving to another organization
+        on update applies the same IAM checks as the transfer endpoint.
       tags: [Projects]
       requestBody:
         required: true
@@ -5876,7 +5956,10 @@ paths:
         Requires admin on the project and on the destination organization.
         Exactly one destination must resolve: `organizationalUnitId` (a folder)
         or `organizationId`. Project-wide network quotas on the destination
-        hierarchy are enforced before the move commits.
+        hierarchy are enforced before the move commits. A cross-organization
+        move returns `409` while the project or its resources have active role
+        bindings, the project owns policies, roles or guardrails, or the source
+        organization's policies, roles or guardrails reference the subtree.
       tags: [Projects]
       requestBody:
         required: true
@@ -6097,6 +6180,57 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/IAMGrantWriteResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/projects/{projectID}/resource-bindings:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+    get:
+      operationId: listProjectResourceBindings
+      summary: List active grants on resources in a project
+      description: >-
+        Includes automatic creator grants. Excludes project membership and
+        inherited grants. Requires `iam:readPolicy` on the project and returns
+        only grants on resources where the caller also has `iam:readPolicy`.
+        Results are ordered by binding ID and paged after authorization.
+      tags: [Projects]
+      parameters:
+        - $ref: "#/components/parameters/ListLimitQuery"
+        - $ref: "#/components/parameters/ListOffsetQuery"
+      responses:
+        "200":
+          description: The caller's visible resource grants.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectResourceBindingListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/projects/{projectID}/resource-bindings/{bindingID}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+      - name: bindingID
+        in: path
+        required: true
+        description: The grant ID returned by listProjectResourceBindings.
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: revokeProjectResourceBinding
+      summary: Revoke one direct resource grant without deleting the resource
+      description: >-
+        Requires `iam:setPolicy` on the project and the resource. Only active
+        grants on resources in this project can be revoked here. Revoking an
+        external grant records an `iam.cross_org_revoke` event.
+      tags: [Projects]
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -8811,9 +8945,9 @@ paths:
         sent by the client. The resource scope must name a concrete entity
         (`resource == X` or `resource in X`) inside the owner's subtree —
         containment is checked against the resource tree, and applies equally
-        to forbids. The principal scope is unrestricted. The candidate is
-        compiled at write time; the row and the policy-set version bump commit
-        together.
+        to forbids. An unconditional forbid for all principals that could
+        cover `iam:setPolicy` is rejected with `400`. The server compiles the
+        candidate before committing the row and policy-set version together.
       tags: [IAM]
       requestBody:
         required: true
@@ -8881,10 +9015,9 @@ paths:
       operationId: updatePolicy
       summary: Update an authored policy
       description: >-
-        Partial update; omitted fields are left unchanged. Sending `cedarText`
-        re-derives the effect and re-checks containment under the same rules a
-        create applies. The owner is immutable. Every update bumps the
-        policy-set version — enabling or disabling changes the compiled set.
+        Sending `cedarText` or enabling a disabled policy runs the same
+        checks as creation. The owner is immutable. Every update bumps the
+        policy-set version.
       tags: [IAM]
       requestBody:
         required: true
@@ -15561,7 +15694,8 @@ components:
       type: object
       description: >-
         Logout result. `sloUrl` is the IdP's RP-initiated logout URL when the
-        session was OIDC-established and the provider supports it.
+        session was OIDC-established and the provider supports it. Omitted
+        during local logout after loss of a device credential.
       properties:
         sloUrl:
           type: string
@@ -17239,6 +17373,38 @@ components:
           type: string
           enum: [organization, organizational_unit, project]
 
+    ProjectResourceBinding:
+      type: object
+      required: [id, node, principal, roleId]
+      properties:
+        id:
+          type: string
+          format: uuid
+        node:
+          $ref: "#/components/schemas/IAMNode"
+        principal:
+          $ref: "#/components/schemas/IAMPrincipalRef"
+        roleId:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+    ProjectResourceBindingListPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectResourceBinding"
+        total:
+          type: integer
+          description: Number of visible grants before pagination.
+        limit:
+          type: integer
+        offset:
+          type: integer
     ProjectMembers:
       type: object
       description: A project's direct user, group, and workload role grants.
@@ -21024,7 +21190,8 @@ components:
         cedarText:
           type: string
           description: >-
-            Write the permit yourself. Mutually exclusive with `actions`.
+            Write the permit yourself. Use lowercase UUIDs in entity references.
+            Mutually exclusive with `actions`.
             Because the permit is conditioned on grants fields whose names
             embed the role id, a client supplying its own text supplies `id`
             too — `/api/iam/roles/validate` hands out one to build against.
@@ -21121,7 +21288,7 @@ components:
           type: string
           description: >-
             The policy in Cedar policy language, compiled verbatim.
-            Round-trips: this value is accepted as `cedarText` on a later write.
+            Older rows may need editing to meet current validation rules.
         effect:
           $ref: "#/components/schemas/IAMPolicyEffect"
         enabled:
@@ -21165,8 +21332,8 @@ components:
         cedarText:
           type: string
           description: >-
-            The Cedar permit or forbid. The effect is read off it; there is no
-            action-list shorthand — an authored policy is Cedar by definition.
+            A Cedar permit or forbid. Entity UUIDs must be lowercase throughout
+            the policy, including in conditions.
         enabled:
           type: boolean
           description: Defaults to true when omitted.
@@ -21461,6 +21628,7 @@ components:
           description: >-
             Advanced (#610): a hand-written Cedar `forbid`, held to the guardrail
             shape (forbid-only, contained to the attach node, not self-locking).
+            Use lowercase UUIDs in entity references, including in conditions.
             Sent instead of the matchers — the two together are a `400`.
         enabled:
           type: boolean

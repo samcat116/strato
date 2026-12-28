@@ -407,6 +407,17 @@ public struct FRRHost: FRRInstallation {
         return try FRRSession.parse(result.standardOutput)
     }
 
+    /// Whether any BGP session is up. Nil when FRR doesn't say, which is no
+    /// reason to believe that they are all down.
+    public func hasSession() async -> Bool? {
+        do {
+            return try await sessions().contains(where: \.isEstablished)
+        } catch {
+            guard let daemons = try? await runningDaemons() else { return nil }
+            return daemons.contains("bgpd") ? nil : false
+        }
+    }
+
     public func enabledDaemons() throws -> String {
         try String(contentsOfFile: Self.daemonsPath, encoding: .utf8)
     }

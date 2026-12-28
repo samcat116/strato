@@ -251,6 +251,106 @@ final class CrossOrgBindingTests {
         }
     }
 
+    @Test("Only the selected active resource grant can be revoked, with an audit event for an external user")
+    func revokeExternalResourceBinding() async throws {
+        try await withApp { app, fx in
+            let builder = TestDataBuilder(db: app.db)
+            let sibling = try await builder.createProject(name: "Sibling", description: "d", organization: fx.homeOrg)
+            let vm = try await builder.createVM(name: "VM", project: fx.project)
+            let vmID = try vm.requireID()
+            let projectID = try fx.project.requireID()
+            let path = "/api/projects/\(projectID)/resource-bindings"
+            let principal = try fx.externalUser.requireID()
+
+            let grant = RoleBinding(
+                principalType: .user, principalID: principal, role: .viewer, nodeType: .virtualMachine, nodeID: vmID)
+            let other = RoleBinding(
+                principalType: .user, principalID: principal, role: .editor, nodeType: .virtualMachine, nodeID: vmID)
+            let expired = RoleBinding(
+                principalType: .user, principalID: principal, role: .operator, nodeType: .virtualMachine, nodeID: vmID,
+                expiresAt: Date(timeIntervalSinceNow: -60))
+            let membership = RoleBinding(
+                principalType: .user, principalID: principal, role: .viewer, nodeType: .project, nodeID: projectID)
+            for row in [grant, other, expired, membership] { try await row.save(on: app.db) }
+            let id = try grant.requireID()
+
+            try await app.test(.GET, "\(path)?limit=1") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fx.actorToken)
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+                let page = try res.content.decode(PagedResponse<ProjectMemberController.ResourceBinding>.self)
+                #expect(page.total == 2)
+                #expect(page.items.count == 1)
+            }
+
+            func revoke(_ url: String, token: String, expecting status: HTTPResponseStatus) async throws {
+                try await app.test(.DELETE, url) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == status, "\(res.body.string)")
+                }
+            }
+            let externalToken = try await fx.externalUser.generateAPIKey(on: app.db)
+            try await revoke("\(path)/\(id)", token: externalToken, expecting: .forbidden)
+            try await revoke(
+                "/api/projects/\(try sibling.requireID())/resource-bindings/\(id)",
+                token: fx.actorToken, expecting: .notFound)
+            for row in [expired, membership] {
+                try await revoke("\(path)/\(try row.requireID())", token: fx.actorToken, expecting: .notFound)
+            }
+            try await revoke("\(path)/\(id)", token: fx.actorToken, expecting: .noContent)
+            try await revoke("\(path)/\(id)", token: fx.actorToken, expecting: .notFound)
+            #expect(try await RoleBinding.find(id, on: app.db) == nil)
+            for row in [other, expired, membership] {
+                #expect(try await RoleBinding.find(row.id, on: app.db) != nil)
+            }
+            let events = try await crossOrgAuditEvents(app, type: .crossOrgRevoke)
+            #expect(events.count == 1)
+            #expect(events.first?.resourceID == vmID.uuidString)
+            #expect(events.first?.metadata?["principalId"] == principal.uuidString)
+        }
+    }
+
+    @Test("Resource-specific policy denials filter the list and prevent revocation by a project administrator")
+    func resourceBindingCeiling() async throws {
+        try await withApp { app, fx in
+            let vm = try await TestDataBuilder(db: app.db).createVM(name: "Protected", project: fx.project)
+            let projectID = try fx.project.requireID()
+            let node = IAMNode(type: .virtualMachine, id: try vm.requireID())
+            let grant = RoleBinding(
+                principalType: .user, principalID: try fx.internalUser.requireID(), role: .viewer,
+                nodeType: node.type, nodeID: node.id)
+            try await grant.save(on: app.db)
+            let user = IAMNode(type: .user, id: try fx.actor.requireID())
+            let policy = IAMPolicy(
+                name: "protected", ownerType: .project, ownerID: projectID,
+                cedarText: """
+                    forbid(principal == \(user.cedarUID.cedarLiteral),
+                        action in [Action::"iam:readPolicy", Action::"iam:setPolicy"],
+                        resource == \(node.cedarUID.cedarLiteral));
+                    """, effect: .forbid)
+            try await policy.save(on: app.db)
+            let version = try await PolicySetVersionService.bump(reason: "protect VM", on: app.db)
+            await app.cedarPolicySet.rebuild(version: version, on: app.db)
+
+            let path = "/api/projects/\(projectID)/resource-bindings"
+            try await app.test(.GET, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fx.actorToken)
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+                let page = try res.content.decode(PagedResponse<ProjectMemberController.ResourceBinding>.self)
+                #expect(page.total == 0)
+                #expect(page.items.isEmpty)
+            }
+            try await app.test(.DELETE, "\(path)/\(try grant.requireID())") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fx.actorToken)
+            } afterResponse: { res in
+                #expect(res.status == .forbidden)
+            }
+            #expect(try await RoleBinding.find(grant.id, on: app.db) != nil)
+        }
+    }
+
     @Test("who-can marks principals from other orgs, and only those")
     func whoCanMarksExternal() async throws {
         try await withApp { app, fx in

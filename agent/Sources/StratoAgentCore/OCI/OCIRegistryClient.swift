@@ -49,7 +49,7 @@ public actor OCIRegistryClient {
     private let transport: any OCIHTTPTransport
     private let logger: Logger
     private let configuration: Configuration
-    private var tokenCache: [RegistryPullToken.CacheKey: RegistryPullToken] = [:]
+    private let tokenCache = RegistryPullToken.Cache()
 
     public init(
         transport: any OCIHTTPTransport = URLSessionOCITransport(),
@@ -283,8 +283,10 @@ public actor OCIRegistryClient {
             }
         }
 
-        let cacheKey = RegistryPullToken.CacheKey(reference: ref, username: credential?.username)
-        let initialAuthorization = validCachedToken(for: cacheKey).map { "Bearer \($0)" }
+        let cacheKey = RegistryPullToken.CacheKey(
+            reference: ref,
+            credential: credential.map { ($0.username, Data(SHA256.hash(data: Data($0.password.utf8)))) })
+        let initialAuthorization = await tokenCache.validToken(for: cacheKey).map { "Bearer \($0.token)" }
 
         let (result, status, challengeHeader) = try await perform(initialAuthorization)
         guard status == 401 else { return result }
@@ -305,26 +307,17 @@ public actor OCIRegistryClient {
         case .bearer(let realm, let service, let scope):
             let token = try await mintToken(
                 realm: realm, service: service, scope: scope, ref: ref, credential: credential)
-            tokenCache[cacheKey] = token
+            await tokenCache.store(token, for: cacheKey)
             retryAuthorization = "Bearer \(token.token)"
         }
 
         let (retryResult, retryStatus, _) = try await perform(retryAuthorization)
         guard retryStatus != 401 else {
-            tokenCache[cacheKey] = nil
+            await tokenCache.store(nil, for: cacheKey)
             throw OCIError.authenticationFailed(
                 registry: ref.registry, detail: "credentials were rejected after completing the auth flow")
         }
         return retryResult
-    }
-
-    private func validCachedToken(for key: RegistryPullToken.CacheKey) -> String? {
-        guard let token = tokenCache[key] else { return nil }
-        guard token.isReusable() else {
-            tokenCache[key] = nil
-            return nil
-        }
-        return token.token
     }
 
     /// Mints a pull token from a Bearer challenge's realm. Mirrors the control

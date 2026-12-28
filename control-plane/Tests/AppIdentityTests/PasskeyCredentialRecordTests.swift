@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import Vapor
 import WebAuthn
 
 @testable import App
@@ -10,6 +11,16 @@ import WebAuthn
 /// that has to be merged into the creation options by hand.
 @Suite("Passkey Credential Record")
 struct PasskeyCredentialRecordTests {
+
+    @Test("Signature counters must fit the stored integer without wrapping")
+    func signatureCounterRange() throws {
+        #expect(try WebAuthnService.storedSignCount(0) == 0)
+        #expect(try WebAuthnService.storedSignCount(UInt32(Int32.max)) == Int32.max)
+        for count in [UInt32(Int32.max) + 1, UInt32.max] {
+            let error = #expect(throws: Abort.self) { try WebAuthnService.storedSignCount(count) }
+            #expect(error?.status == .badRequest)
+        }
+    }
 
     // MARK: - Transports
 

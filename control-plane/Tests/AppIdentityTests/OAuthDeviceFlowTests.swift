@@ -291,6 +291,23 @@ struct OAuthDeviceFlowTests {
         }
     }
 
+    @Test("An unreadable approval leaves the device pending for a valid approval")
+    func malformedApprovalBody() async throws {
+        try await withTestApp { app in
+            let user = try await createTestUser(on: app.db)
+            let apiKey = try await user.generateAPIKey(on: app.db)
+            let start = try await startDeviceFlow(app)
+            try await app.test(.POST, "/api/oauth/device/\(start.userCode)/approve") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: apiKey)
+                req.headers.contentType = .json
+                req.body = ByteBuffer(string: "{")
+            } afterResponse: { res in
+                #expect((400..<500).contains(Int(res.status.code)))
+            }
+            #expect(try await approve(app, userCode: start.userCode, apiKey: apiKey) == .ok)
+        }
+    }
+
     @Test("Legacy scopes are rejected at authorization time")
     func testLegacyScopeRejected() async throws {
         try await withTestApp { app in

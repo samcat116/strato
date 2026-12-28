@@ -73,9 +73,39 @@ final class AuditLoggingTests {
 
     // MARK: - Middleware: API requests
 
+    @Test("OAuth and SCIM token writes record their own scope and outcome")
+    func credentialRoutesAreAudited() async throws {
+        try await withApp { app, user, org, token in
+            try await app.test(.POST, "/oauth/token") { req in
+                req.headers.contentType = .json
+                req.body = ByteBuffer(string: "{}")
+            } afterResponse: { res in
+                #expect(res.status == .badRequest)
+            }
+            let path = "/organizations/\(try org.requireID())/settings/scim-tokens"
+            try await app.test(.POST, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode(["name": "audit-test"])
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+            }
+
+            let records = try await self.events(ofType: "api.request", on: app.db)
+            let oauth = try #require(records.first { $0.path == "/oauth/token" })
+            #expect(oauth.action == "token")
+            #expect(oauth.organizationID == nil)
+            #expect(oauth.status == 400)
+            let scim = try #require(records.first { $0.path == path })
+            #expect(scim.userID == user.id)
+            #expect(scim.organizationID == org.id)
+            #expect(scim.resourceType == "scim-tokens")
+            #expect(scim.action == "create")
+        }
+    }
+
     @Test("API mutation is audited with actor, resource, and status")
     func apiMutationIsAudited() async throws {
-        try await withApp { app, user, org, token in
+        try await withApp { app, user, _, token in
             try await app.test(.POST, "/api/api-keys") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 try req.content.encode(["name": "audit-test-key"])
@@ -88,7 +118,7 @@ final class AuditLoggingTests {
             let event = try #require(recorded.first)
             #expect(event.userID == user.id)
             #expect(event.username == "audituser")
-            #expect(event.organizationID == org.id)
+            #expect(event.organizationID == nil)
             #expect(event.method == "POST")
             #expect(event.path == "/api/api-keys")
             #expect(event.status == 200)
@@ -1064,7 +1094,7 @@ final class AuditLoggingTests {
         #expect(
             updateOrg
                 == AuditResourceRef(
-                    type: "organizations", id: orgID.uuidString, action: "update", organizationID: nil))
+                    type: "organizations", id: orgID.uuidString, action: "update", organizationID: orgID))
 
         let list = parseResource(path: "/api/api-keys", method: .GET)
         #expect(list == AuditResourceRef(type: "api-keys", id: nil, action: "read"))

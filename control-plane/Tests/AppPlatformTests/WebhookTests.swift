@@ -953,6 +953,38 @@ struct WebhookOutboxTests {
         }
     }
 
+    @Test("A failed state-change delivery insert cannot roll back a VM observation")
+    func failedStatusEnqueueKeepsObservation() async throws {
+        try await withTestApp { app in
+            let fixture = try await makeFixture(app)
+            _ = try await makeSubscription(app, fixture: fixture, eventTypes: [.vmStateChanged])
+            let builder = TestDataBuilder(db: app.db)
+            let vm = try await builder.createVM(name: "observed-vm", project: fixture.project)
+            let siteID = try await builder.placementSite(for: fixture.project).requireID()
+            let agentID = try await builder.registerAgent(on: app, named: "observing-agent", siteID: siteID)
+            vm.hypervisorId = agentID
+            vm.setStatus(.shutdown)
+            vm.setFixtureDesiredStatus(.running)
+            try await vm.save(on: app.db)
+
+            let sql = try #require(app.db as? any SQLDatabase)
+            try await sql.raw(
+                "ALTER TABLE webhook_deliveries ADD CONSTRAINT refuse_status CHECK (event_type <> 'vm.state_changed')"
+            ).run()
+            let report = ObservedStateReport(
+                agentId: agentID,
+                vms: [ObservedVMState(vmId: try vm.requireID(), status: .running, observedGeneration: vm.generation)],
+                resources: AgentResources(
+                    totalCPU: 8, availableCPU: 6, totalMemory: 1 << 34, availableMemory: 1 << 33,
+                    totalDisk: 1 << 40, availableDisk: 1 << 39))
+            _ = try await app.observedStateApplier.apply(report)
+            let stored = try #require(try await VM.find(vm.id, on: app.db))
+            #expect(stored.status == .running)
+            #expect(stored.observedGeneration == vm.generation)
+            #expect(try await WebhookDelivery.query(on: app.db).count() == 0)
+        }
+    }
+
     @Test("VM state change events carry the transition")
     func vmStateChanged() async throws {
         try await withTestApp { app in

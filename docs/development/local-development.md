@@ -147,6 +147,26 @@ bun run dev      # dev server on http://localhost:3000
 `bun run dev` serves the UI only; it needs a control plane to talk to. Bring
 one up with the compose stack below.
 
+### Device-bound browser sessions
+
+Run `bun run test:device-session` in `control-plane/web` with Chrome 159,
+Node.js and OpenSSL installed. The test creates two accounts. Use a disposable
+control plane with its own PostgreSQL and Valkey stores, self-registration
+enabled, and the following settings.
+
+```bash
+HTTP_TLS_ENABLED=true
+WEBAUTHN_RELYING_PARTY_ID=strato.test
+WEBAUTHN_RELYING_PARTY_ORIGIN=https://strato.test:58443
+BASE_URL=https://strato.test:58443
+```
+
+Serve the control plane on `127.0.0.1:58083`. The test runs its own HTTPS
+proxy on port 58443, pins a temporary certificate in isolated Chrome profiles,
+and uses virtual passkeys and Chrome's software test keys. It shortens browser
+cookie expiry to exercise repeated renewal, then checks an unsupported browser
+by disabling DBSC in a second profile. Both profiles must sign out successfully.
+
 ## Formatting
 
 Both are enforced in CI:

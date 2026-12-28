@@ -95,6 +95,7 @@ enum CedarPolicyInspector {
     /// narrow what the gate already bounds.
     static func inspect(cedarText: String, roleID: UUID) throws -> CedarRoleInspection {
         let est = try parse(cedarText, roleID: roleID)
+        try CedarAuthoredPolicyInspector.validateEntityIDs(est)
 
         let effect = est["effect"]?.stringValue ?? "unknown"
         guard effect == "permit" else { throw CedarRoleTextError.notAPermit(effect) }

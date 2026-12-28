@@ -1,3 +1,4 @@
+import AsyncHTTPClient
 import Testing
 import Vapor
 import Fluent
@@ -852,6 +853,39 @@ final class ImageControllerTests {
                 try await RoleBinding.query(on: app.db)
                     .filter(\.$nodeType == IAMNodeType.image.rawValue)
                     .count() == 0)
+        }
+    }
+
+    @Test("Chunked JSON image creation collects the whole document on the streaming upload route")
+    func chunkedJSONCreate() async throws {
+        try await withImageTestApp { app, _, _, project, token, _ in
+            try await app.server.start(address: .hostname("127.0.0.1", port: 0))
+            do {
+                let port = try #require(app.http.server.shared.localAddress?.port)
+                var request = HTTPClientRequest(
+                    url: "http://127.0.0.1:\(port)/api/projects/\(try project.requireID())/images")
+                request.method = .POST
+                request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                request.headers.contentType = .json
+                let chunks = AsyncStream<ByteBuffer> { continuation in
+                    continuation.yield(ByteBuffer(string: #"{"name":"chunked","#))
+                    continuation.yield(ByteBuffer(string: #""architecture":"arm64"}"#))
+                    continuation.finish()
+                }
+                request.body = .stream(chunks, length: .unknown)
+                let response = try await app.http.client.shared.execute(request, timeout: .seconds(20))
+                let body = try await response.body.collect(upTo: 1 << 20)
+                #expect(response.status == .ok)
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+                let image = try decoder.decode(ImageResponse.self, from: Data(body.readableBytesView))
+                #expect(image.name == "chunked")
+                #expect(image.architecture == .arm64)
+            } catch {
+                await app.server.shutdown()
+                throw error
+            }
+            await app.server.shutdown()
         }
     }
 

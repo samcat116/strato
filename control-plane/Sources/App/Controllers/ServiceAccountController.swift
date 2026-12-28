@@ -229,6 +229,8 @@ struct ServiceAccountController: RouteCollection {
 
         let actorID = req.auth.get(User.self)?.id
         try await req.db.transaction { db in
+            try await ProjectTransferIAM.lockAuthorizedProject(
+                IAMNode(type: .project, id: projectID), cache: req.iamCache, on: db)
             // Replace, not accumulate: one project role per account, the same
             // shape the member endpoints keep for users.
             try await RoleBindingService.revoke(
