@@ -76,7 +76,8 @@ struct SandboxController: RouteCollection {
         _ = try req.requireActingPrincipal()
 
         // Scoped through the sandbox's project, as in VMController.index.
-        var query = Sandbox.query(on: req.db)
+        var query = try Sandbox.query(on: req.db)
+            .filter(req.metadataFilters())
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
         if let orgFilter = try await OrganizationAccessService.organizationListFilter(on: req) {

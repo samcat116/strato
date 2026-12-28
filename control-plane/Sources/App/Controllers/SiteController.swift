@@ -98,7 +98,7 @@ struct SiteController: RouteCollection {
         _ = try req.auth.require(User.self)
         let orgFilter = try await OrganizationAccessService.organizationListFilter(on: req)
 
-        var query = Site.query(on: req.db).sort(\.$name).sort(\.$id)
+        var query = try Site.query(on: req.db).filter(req.metadataFilters()).sort(\.$name).sort(\.$id)
         if let orgFilter {
             query = query.group(.or) { group in
                 group.filter(\.$organization.$id == orgFilter.organizationID)

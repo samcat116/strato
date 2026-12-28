@@ -345,7 +345,8 @@ struct FloatingIPController: RouteCollection {
         _ = try req.auth.require(User.self)
         let requestedProjectId = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
 
-        var query = FloatingIP.query(on: req.db)
+        var query = try FloatingIP.query(on: req.db)
+            .filter(req.metadataFilters())
             .with(\.$interface) { $0.with(\.$addresses) }
             .with(\.$loadBalancer) { $0.with(\.$logicalNetwork) }
             .sort(\.$createdAt, .descending)

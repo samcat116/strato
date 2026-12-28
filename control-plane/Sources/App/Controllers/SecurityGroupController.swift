@@ -44,7 +44,8 @@ struct SecurityGroupController: RouteCollection {
         _ = try req.auth.require(User.self)
         let requestedProjectId = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
 
-        var query = SecurityGroup.query(on: req.db)
+        var query = try SecurityGroup.query(on: req.db)
+            .filter(req.metadataFilters())
             .with(\.$rules)
             .sort(\.$name)
             .sort(\.$id)

@@ -50,6 +50,33 @@ List endpoints page by default. The `limit` (default 50, max 500) and `offset`
 `limit` and `offset` that were applied. Non-integer values are rejected with
 `400`.
 
+### Finding resources by label
+
+Lists of resources that carry [labels and annotations](./architecture/iam.md)
+take the `filter` query parameter:
+
+| Filter | Keeps resources |
+|---|---|
+| `label:<key>=<value>` | whose label has this value |
+| `label:<key>` | that have the label, whatever its value |
+| `!label:<key>` | that don't have the label |
+
+The same forms work with `annotation:`. Repeat the parameter to combine up to 20
+filters; all of them have to match. The first `=` ends the key, and the rest is
+the value, exactly as stored. For example, production VMs without an owner:
+
+```bash
+curl -G https://strato.example.com/api/vms \
+  -H "Authorization: Bearer $STRATO_TOKEN" \
+  --data-urlencode 'filter=label:tier=prod' \
+  --data-urlencode 'filter=!annotation:owner'
+```
+
+Filters look at the resource's own labels and annotations. Nothing is inherited,
+so a project's labels don't match the VMs in it. `total` counts what matches, and
+a filter never shows a resource that the caller can't read. Anything that isn't
+one of these forms is rejected with `400`.
+
 ### Idempotency
 
 VM, sandbox and volume lifecycle mutations accept an `Idempotency-Key` header

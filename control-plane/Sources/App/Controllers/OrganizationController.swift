@@ -35,6 +35,7 @@ struct OrganizationController: RouteCollection {
         try await req.requirePlatformAction("platform:readOrganizations", "System admin access required")
 
         let organizations = try await Organization.query(on: req.db)
+            .filter(req.metadataFilters())
             .sort(\.$name)
             .all()
         return organizations.map { OrganizationResponse(from: $0, userRole: nil) }
@@ -45,14 +46,14 @@ struct OrganizationController: RouteCollection {
         // Membership bounds the list; `org:read` decides each row, exactly as
         // `show` does. Membership grants that action, so a member loses a row
         // only to a guardrail or a restricted credential.
-        try await user.$organizations.load(on: req.db)
+        let memberOf = try await user.$organizations.query(on: req.db).filter(req.metadataFilters()).all()
         let readable = try await req.canFilter(
-            "org:read", on: user.organizations.compactMap { $0.id }.map { IAMNode(type: .organization, id: $0) })
-        let organizations = user.organizations.filter { organization in
+            "org:read", on: memberOf.compactMap { $0.id }.map { IAMNode(type: .organization, id: $0) })
+        let organizations = memberOf.filter { organization in
             organization.id.map { readable.contains(IAMNode(type: .organization, id: $0)) } ?? false
         }
 
-        // The roles come from the same pivot rows the load above walked, so
+        // The roles come from the same pivot rows the query above walked, so
         // read them once for the whole list rather than once per organization.
         let organizationIDs = organizations.compactMap { $0.id }
         var roles: [UUID: UUID] = [:]

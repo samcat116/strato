@@ -17,8 +17,8 @@ import Vapor
 /// told, so changing one must not advance a generation.
 ///
 /// To add a type: two columns in a migration, this conformance, `Validate` on
-/// its create and update bodies, and `Request.authorizedLabelChange` before the
-/// update is saved.
+/// its create and update bodies, `Request.authorizedLabelChange` before the
+/// update is saved, and `Request.metadataFilters` on its lists.
 protocol LabeledResource: AnyObject {
     var labels: [String: String] { get set }
     var annotations: [String: String] { get set }

@@ -302,6 +302,9 @@ enrolls without any, and gets them through `PATCH /api/agents/:id`.
   resource can write one. A guest reads its VM's annotations as instance tags,
   and never sees labels. What used to be a site's `labels` are its annotations.
 
+Lists can be [filtered by either](../api-reference.md#finding-resources-by-label).
+A filter narrows a list before each row is authorized, so it gives no access.
+
 Neither is part of what an agent realizes, so changing them advances no
 generation and starts no operation.
 

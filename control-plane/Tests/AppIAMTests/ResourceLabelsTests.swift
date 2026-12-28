@@ -220,6 +220,50 @@ final class ResourceLabelsTests {
         }
     }
 
+    // MARK: - Finding
+
+    @Test("Every list finds resources by their labels and annotations", arguments: Kind.allCases)
+    func listsAreFiltered(kind: Kind) async throws {
+        try await withFixture { fixture in
+            let organization = try fixture.path(.organization)
+            let folders = "\(organization)/ous"
+            let folder = try fixture.path(.folder)
+            let labels = Body(labels: metadataFilterLabels, annotations: metadataFilterAnnotations)
+            var item = try fixture.path(kind)
+            try await send(fixture, .PUT, item, as: fixture.admin, labels)
+            var lists: [String]
+            switch kind {
+            case .organization: lists = ["/api/organizations"]
+            case .folder: lists = [folders]
+            case .project: lists = ["/api/projects", "\(organization)/projects", "\(folder)/projects"]
+            case .vm: lists = ["/api/vms", "/api/vms?cursor="]
+            }
+            func check() async throws {
+                let id = try #require(item.split(separator: "/").last.flatMap { UUID(uuidString: String($0)) })
+                for list in lists {
+                    try await expectMetadataFilters(fixture.app, list: list, find: id, as: fixture.admin)
+                }
+            }
+            try await check()
+
+            if kind == .organization {
+                let system = try await TestDataBuilder(db: fixture.app.db).createUser(
+                    username: "labels-system", email: "labels-system@example.com", isSystemAdmin: true)
+                try await expectMetadataFilters(
+                    fixture.app, list: "/api/organizations/all", find: fixture.organization.requireID(),
+                    as: system.generateAPIKey(on: fixture.app.db))
+            }
+            if kind == .folder {
+                var child = labels
+                (child.name, child.description) = ("Child", "d")
+                let created = try await send(fixture, .POST, "\(folder)/ous", as: fixture.admin, child)
+                item = "\(folders)/\(try created.content.decode(Created.self).id)"
+                lists = ["\(folder)/ous"]
+                try await check()
+            }
+        }
+    }
+
     // MARK: - Creating
 
     @Test("Setting labels on a new resource takes the label permission on its container", arguments: Kind.allCases)

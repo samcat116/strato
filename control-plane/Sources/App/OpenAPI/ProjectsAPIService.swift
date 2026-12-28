@@ -35,7 +35,8 @@ struct ProjectsAPIService: APIProtocol {
         if try await visibility.listsNoRows(on: req) {
             return .ok(.init(body: .json([])))
         }
-        let candidates = try await Project.all(ids: visibility.candidateProjectIDs, on: req.db)
+        let candidates = try await Project.all(
+            ids: visibility.candidateProjectIDs, matching: req.metadataFilters(), on: req.db)
 
         return .ok(
             .init(body: .json(try await decidedSummaries(for: candidates, visibility: visibility, on: req))))
@@ -322,7 +323,7 @@ struct ProjectsAPIService: APIProtocol {
             .all()
         let ouIDs = ous.compactMap { $0.id }
         let projects = try await Project.all(
-            inOrganization: organizationID, folders: ouIDs, on: req.db)
+            inOrganization: organizationID, folders: ouIDs, matching: req.metadataFilters(), on: req.db)
 
         return .ok(.init(body: .json(try await readableSummaries(for: projects, on: req))))
     }
@@ -385,6 +386,7 @@ struct ProjectsAPIService: APIProtocol {
 
         let projects = try await Project.query(on: req.db)
             .filter(\.$organizationalUnit.$id == ouID)
+            .filter(req.metadataFilters())
             .sort(\.$name)
             .all()
 

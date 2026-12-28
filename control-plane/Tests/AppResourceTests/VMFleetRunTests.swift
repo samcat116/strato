@@ -154,18 +154,24 @@ struct VMFleetRunTests {
     @Test("Malformed or broad selectors never widen resolution")
     func selectorsFailClosed() throws {
         for selector in [
-            "", "environment=production", "tag:role=web", "project=bad", "all=true", "ids=", "ids=bad",
+            "", "environment=production", "tag:role=web", "label:role=web", "project=bad", "all=true", "ids=",
+            "ids=bad",
             "project=\(UUID()),project=\(UUID())", "project=\(UUID()),", "ids=\(UUID()),environment=prod",
         ] {
             #expect(throws: Abort.self) { try VMFleetSelector(selector) }
         }
         let id = UUID()
         #expect(throws: Abort.self) { try VMFleetSelector("ids=\(id);\(id)") }
-        let parsed = try VMFleetSelector("project=\(id),environment=prod,tag:role=web")
+        for term in ["tag:role=web", "label:role=web", "!label:role"] {
+            #expect(throws: Abort.self) { try VMFleetSelector("ids=\(id),\(term)") }
+        }
+        let parsed = try VMFleetSelector(
+            "project=\(id),environment=prod,tag:role=web,annotation:owner,label:team=web,!label:data")
         #expect(parsed.projectID == id)
         #expect(parsed.environment == "prod")
-        #expect(parsed.tag?.0 == "role")
-        #expect(parsed.tag?.1 == "web")
+        let expected = try ["annotation:role=web", "annotation:owner", "label:team=web", "!label:data"]
+            .compactMap { try MetadataFilter(parsing: $0) }
+        #expect(parsed.metadata == expected)
     }
 
     @Test("Concurrent workers cap active children and repeated advances do not replay")

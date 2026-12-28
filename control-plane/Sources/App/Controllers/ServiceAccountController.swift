@@ -119,6 +119,7 @@ struct ServiceAccountController: RouteCollection {
 
         let accounts = try await ServiceAccount.query(on: req.db)
             .filter(\.$project.$id == projectID)
+            .filter(req.metadataFilters())
             .sort(\.$name)
             .all()
         let rolesByAccount = try await projectRolesByAccount(

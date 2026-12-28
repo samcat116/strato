@@ -57,6 +57,7 @@ struct ImageController: RouteCollection {
         // Get all images for the project
         let images = try await Image.query(on: req.db)
             .filter(\.$project.$id == projectID)
+            .filter(req.metadataFilters())
             .with(\.$artifacts)
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)

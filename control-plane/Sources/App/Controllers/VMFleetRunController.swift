@@ -5,22 +5,34 @@ import StratoShared
 import Vapor
 
 /// Comma-separated intersecting filters, or an explicit semicolon-separated
-/// list. Environment/tag selectors require a project to keep resolution bounded
+/// list. `label:` and `annotation:` terms are `MetadataFilter`s, and `tag:` is
+/// the older name of `annotation:`; all of them can be repeated. Selecting by
+/// environment, label or annotation requires a project to keep resolution bounded
 /// to a tenant subtree. Unknown/duplicate filters fail closed.
 struct VMFleetSelector: Sendable {
     var projectID: UUID?
     var environment: String?
-    var tag: (String, String)?
+    var metadata: [MetadataFilter] = []
     var ids: [UUID]?
 
     init(_ raw: String) throws {
         guard raw.utf8.count <= 8192, !raw.isEmpty else { throw Abort(.badRequest, reason: "Invalid selector") }
         var seen = Set<String>()
         for term in raw.split(separator: ",", omittingEmptySubsequences: false) {
+            if let filter = try MetadataFilter(parsing: term) {
+                metadata.append(filter)
+                continue
+            }
             let pair = term.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             guard pair.count == 2, !pair[1].isEmpty else { throw Abort(.badRequest, reason: "Invalid selector term") }
             let key = String(pair[0])
-            guard seen.insert(key.hasPrefix("tag:") ? "tag" : key).inserted else {
+            if key.hasPrefix("tag:"), key.count > 4 {
+                metadata.append(
+                    MetadataFilter(
+                        kind: .annotation, key: String(key.dropFirst(4)), condition: .equals(String(pair[1]))))
+                continue
+            }
+            guard seen.insert(key).inserted else {
                 throw Abort(.badRequest, reason: "Duplicate selector filter")
             }
             switch key {
@@ -42,16 +54,17 @@ struct VMFleetSelector: Sendable {
                     return id
                 }
                 guard Set(ids!).count == ids!.count else { throw Abort(.badRequest, reason: "Duplicate VM ID") }
-            default:
-                guard key.hasPrefix("tag:"), key.count > 4 else {
-                    throw Abort(.badRequest, reason: "Unknown selector filter")
-                }
-                tag = (String(key.dropFirst(4)), String(pair[1]))
+            default: throw Abort(.badRequest, reason: "Unknown selector filter")
             }
         }
-        guard (ids != nil && seen.count == 1) || (ids == nil && projectID != nil) else {
+        guard metadata.count <= MetadataFilter.maxCount else {
+            throw Abort(.badRequest, reason: "At most \(MetadataFilter.maxCount) filters can be combined")
+        }
+        guard (ids != nil && seen.count == 1 && metadata.isEmpty) || (ids == nil && projectID != nil) else {
             throw Abort(
-                .badRequest, reason: "Use ids=<uuid;uuid> or project=<uuid>[,environment=<name>][,tag:<key>=<value>]")
+                .badRequest,
+                reason: "Use ids=<uuid;uuid> or project=<uuid>[,environment=<name>][,label:<key>=<value>]"
+                    + "[,annotation:<key>=<value>]")
         }
     }
 }
@@ -98,12 +111,8 @@ struct VMFleetRunController: RouteCollection {
             query = query.filter(\.$id ~~ permittedIDs)
         }
         if let environment = selector.environment { query = query.filter(\.$environment == environment) }
-        // A `tag:` selector matches annotations, which is what VM tags became.
-        // Apply it in SQL, before the target limit; an annotation is never an IAM claim.
-        if let (key, value) = selector.tag {
-            let tagJSON = String(decoding: try JSONEncoder().encode([key: value]), as: UTF8.self)
-            query = query.filter(.sql(embed: "annotations @> \(bind: tagJSON)::jsonb"))
-        }
+        // In SQL, before the target limit. Matching is no access decision.
+        try query.filter(selector.metadata)
         let vms = hasReadableExplicitTargets ? try await query.sort(\.$id).limit(Self.maxTargets + 1).all() : []
         guard vms.count <= Self.maxTargets else {
             throw Abort(.badRequest, reason: "Selector exceeds 100 VMs; narrow it")

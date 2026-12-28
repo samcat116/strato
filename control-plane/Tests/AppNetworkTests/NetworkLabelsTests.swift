@@ -266,6 +266,23 @@ struct NetworkLabelsTests {
         }
     }
 
+    // MARK: - Finding
+
+    @Test("Every list finds resources by their labels and annotations", arguments: Kind.allCases)
+    func listsAreFiltered(kind: Kind) async throws {
+        try await withFixture { fixture in
+            _ = try await fixture.update(
+                kind, as: fixture.admin, Body(labels: metadataFilterLabels, annotations: metadataFilterAnnotations))
+            let item = try fixture.path(kind)
+            let id = try #require(item.split(separator: "/").last.flatMap { UUID(uuidString: String($0)) })
+            let list =
+                kind == .serviceAccount
+                ? "/api/projects/\(try fixture.project.requireID())/service-accounts"
+                : item.split(separator: "/").dropLast().map { "/\($0)" }.joined()
+            try await expectMetadataFilters(fixture.app, list: list, find: id, as: fixture.admin)
+        }
+    }
+
     // MARK: - Creating
 
     /// Agents enroll by themselves, and their labels are set afterwards.
