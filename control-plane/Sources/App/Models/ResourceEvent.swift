@@ -38,6 +38,16 @@ struct MutationActor: Sendable, Equatable {
     /// The control plane acting with no principal behind it — the sandbox
     /// expiry sweep (issue #424).
     static let system = MutationActor(type: .system, id: nil)
+
+    /// The service account or workload that acted. Nil for a person and for the
+    /// control plane itself.
+    var machine: IAMPrincipal? {
+        switch (type, id) {
+        case (.serviceAccount, let id?): .serviceAccount(id)
+        case (.workload, let id?): .workload(id)
+        default: nil
+        }
+    }
 }
 
 /// Which half of a mutation's life a `ResourceEvent` row records.
@@ -97,6 +107,9 @@ final class ResourceEvent: Model, @unchecked Sendable {
 
     @OptionalField(key: "actor_id")
     var actorID: UUID?
+
+    /// Who performed the mutation.
+    var actor: MutationActor { MutationActor(type: actorType, id: actorID) }
 
     @Enum(key: "resource_kind")
     var resourceKind: OperationResourceKind

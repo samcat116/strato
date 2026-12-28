@@ -485,7 +485,7 @@ final class VMOperationTests {
         try await withVMTestApp { app, user, vm, token in
             let vmID = try vm.requireID()
             let execution = VMCommandExecution(
-                vmID: vmID, actorID: try user.requireID(), agentKey: "agent-key",
+                vmID: vmID, actor: try .user(user.requireID()), agentKey: "agent-key",
                 deadline: Date().addingTimeInterval(60))
             try await execution.create(command: ["/usr/bin/printenv"], on: app.db)
             let executionID = try execution.requireID()

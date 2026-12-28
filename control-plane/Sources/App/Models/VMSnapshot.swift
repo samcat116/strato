@@ -135,7 +135,7 @@ final class VMSnapshot: Model, @unchecked Sendable {
         environment: String,
         agentId: String?,
         expiresAt: Date? = nil,
-        createdByID: UUID
+        createdByID: UUID?
     ) {
         self.id = id
         self.name = name

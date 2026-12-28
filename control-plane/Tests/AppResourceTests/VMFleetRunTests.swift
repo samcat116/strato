@@ -138,7 +138,7 @@ struct VMFleetRunTests {
         var entries: [VMFleetEntry] = []
         for _ in 0..<count {
             let execution = VMCommandExecution(
-                vmID: UUID(), actorID: UUID(), agentKey: "test-agent",
+                vmID: UUID(), actor: .user(UUID()), agentKey: "test-agent",
                 deadline: Date().addingTimeInterval(7200))
             try await app.db.transaction { db in try await execution.create(command: ["/usr/bin/id"], on: db) }
             entries.append(VMFleetEntry(vmID: execution.vmID, state: "queued", operationID: try execution.requireID()))

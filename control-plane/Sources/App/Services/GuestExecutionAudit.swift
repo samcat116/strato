@@ -26,6 +26,8 @@ struct GuestExecutionAuditContext: Codable, Sendable {
     private(set) var apiKeyID: UUID?
     private(set) var sourceIP: String?
     private(set) var adminBypass: Bool
+    /// Names a machine caller. Empty for a person.
+    let actorMetadata: [String: String]
     let correlationID: String
     let argv: [String]
     /// The same id again for a VM, under the name it had when only VMs were
@@ -42,6 +44,7 @@ struct GuestExecutionAuditContext: Codable, Sendable {
         apiKeyID: UUID? = nil,
         sourceIP: String? = nil,
         adminBypass: Bool = false,
+        actorMetadata: [String: String] = [:],
         correlationID: String,
         argv: [String]
     ) {
@@ -53,6 +56,7 @@ struct GuestExecutionAuditContext: Codable, Sendable {
         self.apiKeyID = apiKeyID
         self.sourceIP = sourceIP
         self.adminBypass = adminBypass
+        self.actorMetadata = actorMetadata
         self.correlationID = correlationID
         self.argv = argv
         vmID = resource == .virtualMachine ? resourceID : nil
@@ -86,6 +90,7 @@ extension GuestExecutionAuditContext {
             apiKeyID: try values.decodeIfPresent(UUID.self, forKey: .apiKeyID),
             sourceIP: try values.decodeIfPresent(String.self, forKey: .sourceIP),
             adminBypass: try values.decode(Bool.self, forKey: .adminBypass),
+            actorMetadata: try values.decodeIfPresent([String: String].self, forKey: .actorMetadata) ?? [:],
             correlationID: try values.decode(String.self, forKey: .correlationID),
             argv: try values.decode([String].self, forKey: .argv))
     }
@@ -129,7 +134,7 @@ enum GuestExecutionAudit {
         correlationID: String,
         argv: [String],
         on request: Request
-    ) -> GuestExecutionAuditContext {
+    ) async -> GuestExecutionAuditContext {
         let projectNode = IAMNode(type: .project, id: projectID)
         let organizationID = request.iamCache.chain(of: projectNode)?.chain.first {
             $0.type == .organization
@@ -145,16 +150,16 @@ enum GuestExecutionAudit {
                 ])
         }
 
-        let user = request.auth.get(User.self)
         return GuestExecutionAuditContext(
             resource: resource,
             resourceID: resourceID,
             organizationID: organizationID,
-            userID: user?.id,
-            username: user?.username,
+            userID: request.actingUserID,
+            username: request.auditUsername,
             apiKeyID: request.apiKey?.id,
             sourceIP: request.auditClientIP,
             adminBypass: request.adminBypassUsed,
+            actorMetadata: await request.auditActorMetadata(),
             correlationID: correlationID,
             argv: argv)
     }
@@ -301,7 +306,7 @@ enum GuestExecutionAudit {
         if let correctsOutcome {
             metadata["correctsOutcome"] = correctsOutcome
         }
-        return metadata
+        return metadata.merging(context.actorMetadata) { own, _ in own }
     }
 
     private static func encodedArgv(_ argv: [String]) -> String {

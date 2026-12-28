@@ -11959,6 +11959,8 @@ export interface components {
             method?: string;
             /** @description The principal the check was made for. */
             subject: string;
+            /** @description The name of the service account, VM, sandbox or workload in `subject`. Absent for a person and for a machine that is gone. */
+            subjectName?: string;
             /** @description The canonical action Cedar evaluated. */
             action?: string;
             nodeType?: string;

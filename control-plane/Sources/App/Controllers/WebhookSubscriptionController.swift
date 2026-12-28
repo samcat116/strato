@@ -42,7 +42,7 @@ struct WebhookSubscriptionController: RouteCollection {
 
     func create(req: Request) async throws -> Response {
         let organizationID = try await authorizedOrganizationID("webhook:manage", on: req)
-        let user = try req.requireActingUser("Creating a webhook subscription")
+        _ = try req.requireActingUser("Creating a webhook subscription")
 
         let request = try req.content.decodeValidated(CreateWebhookSubscriptionRequest.self)
         try await validateTargetURL(request.url, on: req)
@@ -59,7 +59,7 @@ struct WebhookSubscriptionController: RouteCollection {
             url: request.url,
             eventTypes: eventTypes,
             signingSecret: try req.secretsEncryption.encrypt(secret),
-            createdByID: try user.requireID()
+            createdByID: req.actingUserID
         )
         try await subscription.save(on: req.db)
 

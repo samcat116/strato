@@ -36,7 +36,7 @@ struct OperationCredentialScopeTests {
 
         func command(on vm: VM, storingProject: Bool = true) async throws -> UUID {
             let execution = VMCommandExecution(
-                vmID: try vm.requireID(), actorID: try user.requireID(), agentKey: "agent-key",
+                vmID: try vm.requireID(), actor: try .user(user.requireID()), agentKey: "agent-key",
                 deadline: Date().addingTimeInterval(60),
                 projectID: storingProject ? vm.$project.id : nil)
             try await execution.create(command: ["/bin/true"], on: app.db)

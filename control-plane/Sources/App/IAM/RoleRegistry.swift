@@ -64,6 +64,19 @@ struct IAMPrincipal: Hashable, Sendable {
     }
 }
 
+// In an extension, so that the memberwise initializer stays.
+extension IAMPrincipal {
+    /// Reads a service account or workload back from `subject`. Nil for a user
+    /// and for anything else a retained decision may hold.
+    init?(machineSubject subject: String) {
+        let parts = subject.split(separator: ":", maxSplits: 1)
+        guard parts.count == 2, let type = IAMPrincipalType(rawValue: String(parts[0])),
+            type == .serviceAccount || type == .workload, let id = UUID(uuidString: String(parts[1]))
+        else { return nil }
+        self.init(type: type, id: id)
+    }
+}
+
 /// The tree nodes a role binding can attach to: the org hierarchy plus any
 /// individual resource. Raw values are the wire resource-type names (also the
 /// legacy check vocabulary's resource types).
