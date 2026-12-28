@@ -2902,8 +2902,9 @@ paths:
         Turns the announcement of the network's private subnets on or off, so
         that outside clients reach its VMs at their private addresses without a
         static route. Security groups still apply. Idempotent. Requires
-        `network:announce`, which no built-in role carries, because every
-        project at the site shares the outside's one routing table.
+        `network:announce` on the network and on its site. No built-in role
+        carries it, because every project at the site shares the outside's one
+        routing table.
 
 
         Turning it on is refused with `409` unless the network's site is of type
@@ -8652,7 +8653,8 @@ paths:
         `effective=true`, every enabled guardrail in force there — the node's
         own plus everything inherited from above — together with the ancestor
         chain the set was assembled from. Guardrails intersect: the effective
-        set is the whole list, not the nearest entry. Admin-gated on the node.
+        set is the whole list, not the nearest entry. Admin-gated on the node,
+        or on one above it.
       tags: [IAM]
       parameters:
         - $ref: "#/components/parameters/GuardrailNodeTypeQuery"
@@ -8699,7 +8701,7 @@ paths:
     get:
       operationId: getGuardrail
       summary: Get a guardrail
-      description: Admin-gated on the node the guardrail attaches to.
+      description: Admin-gated on the node the guardrail attaches to, or on one above it.
       tags: [IAM]
       responses:
         "200":
@@ -9006,7 +9008,7 @@ paths:
     get:
       operationId: getPolicy
       summary: Get an authored policy
-      description: Admin-gated on the policy's owner (`iam:readPolicy`).
+      description: Admin-gated on the policy's owner, or on a node above it (`iam:readPolicy`).
       tags: [IAM]
       responses:
         "200":

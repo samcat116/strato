@@ -67,7 +67,9 @@ struct AuthoredPolicyShape: Equatable, Sendable {
     let hasConditions: Bool
 
     /// Structural check shared by authored policies and guardrails. Conditions
-    /// are outside this check. Their presence alone does not prove recoverability.
+    /// are outside this check. Their presence alone does not prove recoverability,
+    /// which is why the admins above can always remove a rule
+    /// (`Request.requireRuleAdministration`).
     var unconditionallyForbidsPolicyAdministration: Bool {
         effect == .forbid && !principalConstrained && !hasConditions
             && actionScope.couldMatch(GuardrailStore.policyWriteAction)
