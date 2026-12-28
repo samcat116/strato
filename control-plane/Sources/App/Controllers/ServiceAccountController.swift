@@ -227,7 +227,7 @@ struct ServiceAccountController: RouteCollection {
             node: IAMNode(type: .project, id: projectID)
         )
 
-        let actorID = req.auth.get(User.self)?.id
+        let actorID = req.actingUserID
         try await req.db.transaction { db in
             try await ProjectTransferIAM.lockAuthorizedProject(
                 IAMNode(type: .project, id: projectID), cache: req.iamCache, on: db)
@@ -309,7 +309,7 @@ struct ServiceAccountController: RouteCollection {
             spiffeID: spiffeID,
             kind: .serviceAccount,
             serviceAccountID: accountID,
-            createdBy: req.auth.get(User.self)?.id
+            createdBy: req.actingUserID
         )
         do {
             try await registration.save(on: req.db)

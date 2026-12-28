@@ -950,7 +950,7 @@ struct ProjectsAPIService: APIProtocol {
         // Persist the project (two saves, for the path) and the creator's
         // explicit admin binding in one transaction, so a member-created project
         // always has an administrator besides org admins.
-        let creatorID = req.auth.get(User.self)?.id
+        let creatorID = req.actingUserID
         try await req.db.transaction { transaction in
             try await project.save(on: transaction)
             project.path = try await project.buildPath(on: transaction)

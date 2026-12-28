@@ -25,12 +25,13 @@ struct OperationController: RouteCollection {
     }
 
     func show(req: Request) async throws -> OperationResponse {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
 
         let operationID = try req.requireUUIDParameter("operationID", reason: "Invalid operation ID")
 
         if let execution = try await VMCommandExecution.find(operationID, on: req.db) {
-            try await authorizeCommandExecution(execution, for: user, req: req)
+            try await authorizeCommandExecution(execution, for: actor, req: req)
             return try await execution.operationResponse(on: req.db)
         }
 
@@ -47,7 +48,7 @@ struct OperationController: RouteCollection {
         try await authorize(
             resourceKind: event.resourceKind, resourceID: event.resourceID,
             projectID: event.projectID,
-            initiatedBy: event.actorType == .user && event.actorID == user.id,
+            initiatedBy: event.actor == actor,
             req: req)
         return try await OperationFacade.response(for: event, on: req.db)
     }
@@ -58,9 +59,9 @@ struct OperationController: RouteCollection {
     /// `vm:runCommand` where the command ran; every other caller must still hold
     /// `vm:runCommand` on the VM at read time.
     private func authorizeCommandExecution(
-        _ execution: VMCommandExecution, for user: User, req: Request
+        _ execution: VMCommandExecution, for actor: MutationActor, req: Request
     ) async throws {
-        if execution.actorType == .user, execution.actorID == user.id {
+        if execution.actor == actor {
             try await req.authorizeOwnOperation(
                 requiring: "vm:runCommand",
                 on: IAMNode(type: .virtualMachine, id: execution.vmID), projectID: execution.projectID)

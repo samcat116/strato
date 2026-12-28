@@ -39,7 +39,8 @@ extension SandboxController {
     /// Re-exporting is idempotent: uploads replace the objects at their
     /// deterministic keys.
     func exportSnapshot(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
         let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
         let snapshotID = try snapshot.requireID()
@@ -68,7 +69,6 @@ extension SandboxController {
         try await SnapshotArtifactMutation.requireCaptureCapableAgent(
             agentId, kind: .sandboxSnapshot, app: req.application)
 
-        let userID = try user.requireID()
         let accepted = try await req.db.transaction { db -> ResourceMutation.Accepted in
             try await Self.lockSnapshotLineage([snapshotID], on: db)
             guard let current = try await SandboxSnapshot.find(snapshotID, on: db), current.isReady
@@ -88,7 +88,7 @@ extension SandboxController {
                     size: current.exportSize ?? current.size ?? 0, on: db)
             }
             return try await SnapshotArtifactMutation.requestExport(
-                snapshot, actor: .user(userID), idempotencyContext: req.idempotencyContext,
+                snapshot, actor: actor, idempotencyContext: req.idempotencyContext,
                 on: db, app: req.application)
         }
 

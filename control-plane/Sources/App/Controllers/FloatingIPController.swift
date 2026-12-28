@@ -388,7 +388,7 @@ struct FloatingIPController: RouteCollection {
     /// POST /api/floating-ips — allocate the lowest free address in a pool.
     @Sendable
     func allocateFloatingIP(req: Request) async throws -> FloatingIPResponse {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let request = try req.content.decode(CreateFloatingIPRequest.self)
 
         let project = try await req.authorizedProjectForCreate(
@@ -408,7 +408,7 @@ struct FloatingIPController: RouteCollection {
             throw Abort(.conflict, reason: "Pool '\(pool.name)' does not serve this project's organization scope")
         }
 
-        let creatorID = user.id!
+        let creatorID = req.actingUserID
         let floatingIP: FloatingIP
         do {
             floatingIP = try await req.db.transaction { db -> FloatingIP in

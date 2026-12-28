@@ -17,7 +17,7 @@ extension SandboxController {
     /// Stores the request body as one file, or unpacks it into a directory if
     /// it is a tar archive (`Content-Type: application/x-tar`).
     func uploadFiles(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a sandbox")
+        _ = try req.requireActingUser("Mutating a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
         let query = try req.query.decode(FileQuery.self)
         let path = try Self.filePath(query)
@@ -33,7 +33,7 @@ extension SandboxController {
         }
 
         let stream = try await openFileStream(
-            to: .writeFiles(path: path, archive: isArchive, mode: mode), in: sandbox, for: user, req: req)
+            to: .writeFiles(path: path, archive: isArchive, mode: mode), in: sandbox, req: req)
         let upload: SandboxFileTransfer.Upload
         do {
             upload = try await SandboxFileTransfer(stream, limits: limits).upload(req.body)
@@ -58,10 +58,10 @@ extension SandboxController {
         // It wakes a suspended sandbox, which a page in a preview must not do
         // with its visitor's session.
         try CrossOriginRequestMiddleware(configuration: req.controlPlaneConfiguration).requireOwnPage(req)
-        let user = try req.requireActingUser("Reading files from a sandbox")
+        _ = try req.requireActingUser("Reading files from a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
         let path = try Self.filePath(try req.query.decode(FileQuery.self))
-        let stream = try await openFileStream(to: .readFiles(path: path), in: sandbox, for: user, req: req)
+        let stream = try await openFileStream(to: .readFiles(path: path), in: sandbox, req: req)
         let transfer = SandboxFileTransfer(stream, limits: req.application.sandboxFileTransferLimits)
         let download: SandboxFileTransfer.Download
         do {
@@ -104,9 +104,9 @@ extension SandboxController {
     // MARK: - Reaching the sandbox
 
     private func openFileStream(
-        to target: SandboxStreamTarget, in sandbox: Sandbox, for user: User, req: Request
+        to target: SandboxStreamTarget, in sandbox: Sandbox, req: Request
     ) async throws -> any SandboxByteStream {
-        try await Self.requireReady(sandbox, for: user, req: req)
+        try await Self.requireReady(sandbox, req: req)
         let slot = try req.application.sandboxFileTransferSlots.take(for: sandbox.requireID())
         do {
             let stream = try await req.application.openSandboxFileStream(sandbox.requireID(), target)
@@ -121,13 +121,13 @@ extension SandboxController {
     /// `Retry-After` says to clients that can retry, such as `curl --retry`. A
     /// suspended one is woken, as by exec. Exec's `202` would not do here: a
     /// download would look like it had worked.
-    private static func requireReady(_ sandbox: Sandbox, for user: User, req: Request) async throws {
+    private static func requireReady(_ sandbox: Sandbox, req: Request) async throws {
         func comeBack(_ reason: String) -> Abort {
             Abort(.serviceUnavailable, headers: ["Retry-After": "2"], reason: reason)
         }
         if sandbox.desiredStatus == .suspended {
             _ = try await req.resourceMutation.accept(
-                .boot, on: sandbox, actor: .user(try user.requireID()), dispatch: .stateSync,
+                .boot, on: sandbox, actor: try req.requireMutationActor(), dispatch: .stateSync,
                 on: req.db, app: req.application
             ) { @Sendable db in
                 try await SandboxSuspensionService.admitWake(sandbox, on: db)

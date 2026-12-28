@@ -99,11 +99,7 @@ struct ImageController: RouteCollection {
     // MARK: - Create Image (Upload or URL Fetch)
 
     func create(req: Request) async throws -> ImageResponse {
-        let user = try req.auth.require(User.self)
-
-        guard let userID = user.id else {
-            throw Abort(.unauthorized)
-        }
+        _ = try req.auth.require(User.self)
 
         // Verify project exists and user has create permission
         let projectID = try await req.requireProject().requireID()
@@ -121,10 +117,10 @@ struct ImageController: RouteCollection {
             // This route streams multipart uploads. Collect only the JSON
             // branch so validation sees every chunk, with the usual API cap.
             _ = try await req.body.collect(max: req.application.routes.defaultMaxBodySize.value).get()
-            return try await createFromURL(req: req, projectID: projectID, userID: userID)
+            return try await createFromURL(req: req, projectID: projectID)
         } else if contentType?.type == "multipart" {
             // Multipart upload
-            return try await createFromUpload(req: req, projectID: projectID, userID: userID)
+            return try await createFromUpload(req: req, projectID: projectID)
         } else {
             throw Abort(.badRequest, reason: "Expected multipart/form-data or application/json")
         }
@@ -134,8 +130,7 @@ struct ImageController: RouteCollection {
 
     private func createFromURL(
         req: Request,
-        projectID: UUID,
-        userID: UUID
+        projectID: UUID
     ) async throws -> ImageResponse {
         let createRequest = try req.content.decodeValidated(CreateImageRequest.self)
 
@@ -145,7 +140,7 @@ struct ImageController: RouteCollection {
         // Firecracker image, which has no single downloadable disk, is created.
         guard let sourceURL = createRequest.sourceURL else {
             return try await createEmpty(
-                req: req, projectID: projectID, userID: userID, createRequest: createRequest)
+                req: req, projectID: projectID, createRequest: createRequest)
         }
 
         // Validate URL. The scheme check is a fast client-error; the SSRF guard
@@ -182,7 +177,7 @@ struct ImageController: RouteCollection {
             projectID: projectID,
             architecture: createRequest.architecture ?? .x86_64,
             status: .pending,
-            uploadedByID: userID,
+            uploadedByID: req.actingUserID,
             defaultCpu: createRequest.defaultCpu,
             defaultMemory: createRequest.defaultMemory,
             defaultDisk: createRequest.defaultDisk,
@@ -267,7 +262,6 @@ struct ImageController: RouteCollection {
     private func createEmpty(
         req: Request,
         projectID: UUID,
-        userID: UUID,
         createRequest: CreateImageRequest
     ) async throws -> ImageResponse {
         let image = Image(
@@ -276,7 +270,7 @@ struct ImageController: RouteCollection {
             projectID: projectID,
             architecture: createRequest.architecture ?? .x86_64,
             status: .pending,
-            uploadedByID: userID,
+            uploadedByID: req.actingUserID,
             defaultCpu: createRequest.defaultCpu,
             defaultMemory: createRequest.defaultMemory,
             defaultDisk: createRequest.defaultDisk,
@@ -297,8 +291,7 @@ struct ImageController: RouteCollection {
 
     private func createFromUpload(
         req: Request,
-        projectID: UUID,
-        userID: UUID
+        projectID: UUID
     ) async throws -> ImageResponse {
         let store = req.application.imageObjectStore
 
@@ -308,7 +301,7 @@ struct ImageController: RouteCollection {
             description: "",
             projectID: projectID,
             status: .uploading,
-            uploadedByID: userID
+            uploadedByID: req.actingUserID
         )
         try await tempImage.save(on: req.db)
 
