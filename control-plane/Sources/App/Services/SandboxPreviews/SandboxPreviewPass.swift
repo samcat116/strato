@@ -1,6 +1,7 @@
 import Crypto
 import Fluent
 import Foundation
+import StratoShared
 import Vapor
 
 /// What a browser holds to see a preview: the port it is for and who asked for
@@ -74,13 +75,13 @@ struct SandboxPreviewSealer: Sendable {
         guard let sealed = try AES.GCM.seal(encoder.encode(pass), using: key).combined else {
             throw CryptoKitError.incorrectParameterSize
         }
-        return Self.base64URL(sealed)
+        return Base64URL.encode(sealed)
     }
 
     /// The pass in `token`, unless it is forged, of another kind or expired.
     func open(_ token: String, as kind: SandboxPreviewPass.Kind, now: Date = Date()) -> SandboxPreviewPass? {
         // One pass has one spelling, or a used ticket could be spelled anew.
-        guard let sealed = Self.data(base64URL: token), Self.base64URL(sealed) == token,
+        guard let sealed = Base64URL.decode(token), Base64URL.encode(sealed) == token,
             let box = try? AES.GCM.SealedBox(combined: sealed), let payload = try? AES.GCM.open(box, using: key)
         else { return nil }
         let decoder = JSONDecoder()
@@ -89,17 +90,6 @@ struct SandboxPreviewSealer: Sendable {
             pass.expiresAt > now
         else { return nil }
         return pass
-    }
-
-    private static func base64URL(_ data: Data) -> String {
-        data.base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-    }
-
-    private static func data(base64URL text: String) -> Data? {
-        let base64 = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        return Data(base64Encoded: base64 + String(repeating: "=", count: (4 - base64.count % 4) % 4))
     }
 }
 

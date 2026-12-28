@@ -902,6 +902,8 @@ struct DomainXMLBuilderTests {
     func kernelCommandLineConsoles() {
         let all = "console=tty0 console=ttyS0,115200 console=ttyAMA0,115200 console=hvc0"
         #expect(DomainXMLBuilder.kernelCommandLine(nil) == all)
+        #expect(DomainXMLBuilder.kernelCommandLine(all) == all)
+        #expect(DomainXMLBuilder.kernelCommandLine("console=ttyS0,9600") == "console=ttyS0,9600 " + all)
         #expect(DomainXMLBuilder.kernelCommandLine("   ") == all)
         #expect(DomainXMLBuilder.kernelCommandLine("root=/dev/vda1") == "root=/dev/vda1 " + all)
         #expect(

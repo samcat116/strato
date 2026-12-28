@@ -241,6 +241,14 @@ struct VMSpecBuilderTests {
         #expect(boot.cmdline == "vm cmdline console=tty0 console=ttyS0,115200 console=ttyAMA0,115200 console=hvc0")
     }
 
+    @Test("The control plane normalizes a supplied serial baud rate without appending another ttyS0")
+    func explicitBaudRate() throws {
+        let vm = createTestVM(kernelPath: "/vm/kernel", cmdline: "quiet console=ttyS0,9600")
+        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: createTestImage(), networkInterfaces: [])
+        let boot = try directKernel(spec)
+        #expect(boot.cmdline == "quiet console=ttyS0,115200 console=tty0 console=ttyAMA0,115200 console=hvc0")
+    }
+
     @Test("VMSpecBuilder falls back to image cmdline when the VM has none")
     func testImageCmdlineFallback() throws {
         let image = createTestImage(defaultCmdline: "image cmdline")

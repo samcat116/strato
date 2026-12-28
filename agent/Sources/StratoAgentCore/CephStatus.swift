@@ -3,17 +3,13 @@ import StratoShared
 
 /// Reads the JSON that Ceph's command line prints.
 enum CephOutput {
-    /// They stop new volumes, so the control plane needs them even if somebody
-    /// silenced them.
-    private static let capacityChecks: Set = ["OSD_NEARFULL", "OSD_BACKFILLFULL", "OSD_FULL"]
-
     /// `ceph status`.
     static func status(_ json: Data) throws -> ObservedCephStatus {
         let output = try decode(Status.self, from: json)
         var status = ObservedCephStatus()
         status.health = health(output.health.status)
         status.checks.values = output.health.checks.sorted { $0.key < $1.key }
-            .filter { $0.value.muted != true || capacityChecks.contains($0.key) }
+            .filter { $0.value.muted != true || CephCapacitySignal(code: $0.key) != nil }
             .map {
                 CephHealthCheck(
                     code: $0.key, severity: health($0.value.severity), summary: $0.value.summary.message)

@@ -364,7 +364,7 @@ public struct MTLSArtifactDownloader: Sendable {
         _ client: HTTPClient, url: URL, ifNoneMatch: String?, inventorySessionID: String, maximumBodyBytes: Int
     ) async throws -> DesiredStatePollResponse {
         var request = HTTPClientRequest(url: url.absoluteString)
-        request.headers.add(name: "Accept", value: "application/protobuf")
+        request.headers.add(name: "Accept", value: AgentTransport.desiredStateContentType)
         request.headers.add(name: AgentProtocolCompatibility.sessionHeader, value: inventorySessionID)
         request.headers.add(
             name: AgentUpdateBridgeResponse.wireVersionHeader, value: String(AgentProtocolCompatibility.major))
@@ -395,7 +395,7 @@ public struct MTLSArtifactDownloader: Sendable {
 
         guard
             response.headers.first(name: "Content-Type")?.split(separator: ";").first?
-                .trimmingCharacters(in: .whitespaces).lowercased() == "application/protobuf"
+                .trimmingCharacters(in: .whitespaces).lowercased() == AgentTransport.desiredStateContentType
         else {
             throw DownloadFailure(reason: "poll returned an unsupported content type", isTransient: false)
         }

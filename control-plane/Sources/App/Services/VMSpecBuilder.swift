@@ -67,30 +67,16 @@ struct VMSpecBuilder {
 
     private static func ensureSerialConsole(_ cmdline: String?) -> String {
         let trimmed = sanitized(cmdline)
-        if trimmed.isEmpty {
-            return "console=tty0 console=ttyS0,115200 console=ttyAMA0,115200 console=hvc0"
-        }
         var parts = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
-        var seen: Set<String> = []
-        for index in parts.indices {
-            if parts[index].hasPrefix("console=tty0") {
-                parts[index] = "console=tty0"
-                seen.insert("tty0")
-            } else if parts[index].hasPrefix("console=ttyS0") {
-                parts[index] = "console=ttyS0,115200"
-                seen.insert("ttyS0")
-            } else if parts[index].hasPrefix("console=ttyAMA0") {
-                parts[index] = "console=ttyAMA0,115200"
-                seen.insert("ttyAMA0")
-            } else if parts[index].hasPrefix("console=hvc0") {
-                parts[index] = "console=hvc0"
-                seen.insert("hvc0")
+        for argument in KernelConsole.arguments {
+            let prefix = argument.prefix { $0 != "," }
+            var seen = false
+            for index in parts.indices where parts[index].hasPrefix(prefix) {
+                parts[index] = argument
+                seen = true
             }
+            if !seen { parts.append(argument) }
         }
-        if !seen.contains("tty0") { parts.append("console=tty0") }
-        if !seen.contains("ttyS0") { parts.append("console=ttyS0,115200") }
-        if !seen.contains("ttyAMA0") { parts.append("console=ttyAMA0,115200") }
-        if !seen.contains("hvc0") { parts.append("console=hvc0") }
         return parts.joined(separator: " ")
     }
 

@@ -160,6 +160,17 @@ struct CephClusterHostTests {
 
     // MARK: What Ceph prints
 
+    @Test(
+        "Capacity checks reach admission whether muted or not",
+        arguments: ["OSD_NEARFULL", "OSD_BACKFILLFULL", "OSD_FULL"], [true, false])
+    func capacityChecks(code: String, muted: Bool) throws {
+        let sample = String(decoding: CephSamples.status, as: UTF8.self)
+            .replacingOccurrences(of: "OSD_NEARFULL", with: code)
+            .replacingOccurrences(of: #""muted":true"#, with: #""muted":\#(muted)"#)
+        let status = try CephOutput.status(Data(sample.utf8))
+        #expect(status.checks.values.contains { $0.code == code })
+    }
+
     @Test("Ceph's status keeps what matters, without what an operator muted unless it stops new volumes")
     func status() throws {
         let status = try CephOutput.status(CephSamples.status)

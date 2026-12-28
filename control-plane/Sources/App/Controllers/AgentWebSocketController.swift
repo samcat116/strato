@@ -10,12 +10,9 @@ import Fluent
 struct AgentWebSocketController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         let agentRoutes = routes.grouped("agent")
-        // Observed-state reports carry an entry per VM on the agent, so frames
-        // grow with placement count and the 16 KiB default would reject reports
-        // from an agent hosting a few hundred VMs. Must match the agent
-        // client's limit, which needs the same headroom for desired-state syncs.
         agentRoutes.webSocket(
-            "ws", maxFrameSize: .init(integerLiteral: 1 << 24), onUpgrade: websocketHandler)
+            "ws", maxFrameSize: .init(integerLiteral: AgentTransport.maxWebSocketFrameSize),
+            onUpgrade: websocketHandler)
     }
 
     /// Frames received before authentication completes are buffered here and
@@ -129,7 +126,7 @@ struct AgentWebSocketController: RouteCollection {
             if !state.value.buffer.isEmpty {
                 req.logger.info(
                     "Processing \(state.value.buffer.count) buffered messages",
-                    metadata: ["strato.agent.name": .string(agent.name)]
+                    metadata: [LogMetadata.Key.agentName: .string(agent.name)]
                 )
             }
             for data in state.value.buffer {
@@ -190,8 +187,8 @@ struct AgentWebSocketController: RouteCollection {
                 req.logger.info(
                     "Agent authenticated via XFCC header (Envoy mTLS)",
                     metadata: [
-                        "strato.agent.identity": .string(verified.uri),
-                        "strato.agent.name": .string(identity.name),
+                        LogMetadata.Key.agentIdentity: .string(verified.uri),
+                        LogMetadata.Key.agentName: .string(identity.name),
                     ])
 
                 // Continue with WebSocket setup using the validated identity.
@@ -264,12 +261,12 @@ struct AgentWebSocketController: RouteCollection {
             req.logger.trace(
                 "Processing WebSocket message",
                 metadata: [
-                    "strato.agent.name": .string(agentName),
+                    LogMetadata.Key.agentName: .string(agentName),
                     "messageLength": .stringConvertible(data.count),
                 ])
             req.logger.debug(
                 "Decoded message envelope",
-                metadata: ["type": .string("\(envelope.type)"), "strato.agent.name": .string(agentName)])
+                metadata: ["type": .string("\(envelope.type)"), LogMetadata.Key.agentName: .string(agentName)])
 
             if envelope.type != .agentRegister {
                 guard let negotiated = agreement.withLockedValue({ $0 }) else {
@@ -361,7 +358,7 @@ struct AgentWebSocketController: RouteCollection {
                     } catch {
                         req.logger.error(
                             "Failed to update heartbeat",
-                            metadata: ["strato.agent.name": .string(agentName), "error": .string("\(error)")])
+                            metadata: [LogMetadata.Key.agentName: .string(agentName), "error": .string("\(error)")])
                         self.sendErrorResponse(
                             ws: ws, requestId: message.requestID, error: "Failed to update heartbeat",
                             logger: req.logger)
@@ -383,7 +380,7 @@ struct AgentWebSocketController: RouteCollection {
                     } catch {
                         req.logger.error(
                             "Failed to unregister agent",
-                            metadata: ["strato.agent.name": .string(agentName), "error": .string("\(error)")])
+                            metadata: [LogMetadata.Key.agentName: .string(agentName), "error": .string("\(error)")])
                         self.sendErrorResponse(
                             ws: ws, requestId: message.requestID, error: "Failed to unregister agent",
                             logger: req.logger)
@@ -405,7 +402,7 @@ struct AgentWebSocketController: RouteCollection {
                 req.logger.debug(
                     "Ignoring an uncorrelated response frame from an agent",
                     metadata: [
-                        "strato.agent.name": .string(agentName),
+                        LogMetadata.Key.agentName: .string(agentName),
                         "type": .string(envelope.type.rawValue),
                     ])
 
@@ -435,8 +432,9 @@ struct AgentWebSocketController: RouteCollection {
                 req.logger.info(
                     "Console connected confirmation from agent",
                     metadata: [
-                        "strato.vm.id": .string(message.vmID),
-                        "strato.session.kind": .string("console"), "strato.session.id": .string(message.sessionID),
+                        LogMetadata.Key.vmID: .string(message.vmID),
+                        LogMetadata.Key.sessionKind: .string("console"),
+                        LogMetadata.Key.sessionID: .string(message.sessionID),
                     ])
                 // Notify the frontend that the console is ready for input
                 req.consoleSessionManager.notifyFrontendReady(
@@ -447,8 +445,9 @@ struct AgentWebSocketController: RouteCollection {
                 req.logger.info(
                     "Console disconnected from agent",
                     metadata: [
-                        "strato.vm.id": .string(message.vmID),
-                        "strato.session.kind": .string("console"), "strato.session.id": .string(message.sessionID),
+                        LogMetadata.Key.vmID: .string(message.vmID),
+                        LogMetadata.Key.sessionKind: .string("console"),
+                        LogMetadata.Key.sessionID: .string(message.sessionID),
                         "reason": .string(message.hasReason ? message.reason : "unknown"),
                     ])
                 // Close the browser socket as well as cleaning up: this is the
@@ -551,7 +550,7 @@ struct AgentWebSocketController: RouteCollection {
             req.logger.error(
                 "Failed to handle Protobuf WebSocket message",
                 metadata: [
-                    "strato.agent.name": .string(agentName),
+                    LogMetadata.Key.agentName: .string(agentName),
                     "type": .string(messageType ?? "undecoded"),
                     "frameBytes": .stringConvertible(data.count),
                     "reason": .string(reason),
@@ -582,7 +581,7 @@ struct AgentWebSocketController: RouteCollection {
             logger.error(
                 "Failed to send success response to agent",
                 metadata: [
-                    "strato.request.id": .string(requestId),
+                    LogMetadata.Key.requestID: .string(requestId),
                     "error": .string("\(error)"),
                 ])
         }
@@ -599,7 +598,7 @@ struct AgentWebSocketController: RouteCollection {
             logger.error(
                 "Failed to send error response to agent",
                 metadata: [
-                    "strato.request.id": .string(requestId),
+                    LogMetadata.Key.requestID: .string(requestId),
                     "error": .string("\(error)"),
                 ])
         }
@@ -638,7 +637,7 @@ struct AgentWebSocketController: RouteCollection {
             req.logger.info(
                 "Setting up WebSocket connection",
                 metadata: [
-                    "strato.agent.name": .string(agentName),
+                    LogMetadata.Key.agentName: .string(agentName),
                     "authMethod": .string(authMethod),
                 ])
 
@@ -697,14 +696,14 @@ struct AgentWebSocketController: RouteCollection {
                     req.logger.info(
                         "Agent WebSocket connection closed normally",
                         metadata: [
-                            "strato.agent.name": .string(agentName),
+                            LogMetadata.Key.agentName: .string(agentName),
                             "authMethod": .string(authMethod),
                         ])
                 case .failure(let error):
                     req.logger.error(
                         "Agent WebSocket connection closed with error: \(error)",
                         metadata: [
-                            "strato.agent.name": .string(agentName),
+                            LogMetadata.Key.agentName: .string(agentName),
                             "authMethod": .string(authMethod),
                         ])
                 }
@@ -721,7 +720,7 @@ struct AgentWebSocketController: RouteCollection {
                     else {
                         req.logger.debug(
                             "Closed WebSocket was already superseded; skipping agent cleanup",
-                            metadata: ["strato.agent.name": .string(agentName)])
+                            metadata: [LogMetadata.Key.agentName: .string(agentName)])
                         return
                     }
 
@@ -779,7 +778,7 @@ struct AgentWebSocketController: RouteCollection {
             req.logger.info(
                 "Agent WebSocket connection established via \(authMethod)",
                 metadata: [
-                    "strato.agent.name": .string(agentName)
+                    LogMetadata.Key.agentName: .string(agentName)
                 ])
         }
     }

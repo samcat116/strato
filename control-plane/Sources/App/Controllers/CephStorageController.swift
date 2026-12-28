@@ -104,55 +104,17 @@ private enum CephStorageInput {
                 throw Abort(
                     .badRequest, reason: "Each 'monEndpoints' entry must be a nonempty endpoint without whitespace")
             }
-            try validateMessengerV2Endpoint(endpoint)
+            do {
+                try CephMonitorEndpoint(endpoint).validateMessengerV2()
+            } catch {
+                throw Abort(.badRequest, reason: error.rawValue)
+            }
             if seen.insert(endpoint).inserted { endpoints.append(endpoint) }
         }
         guard !endpoints.isEmpty else {
             throw Abort(.badRequest, reason: "'monEndpoints' must contain at least one endpoint")
         }
         return endpoints
-    }
-
-    private static func validateMessengerV2Endpoint(_ endpoint: String) throws {
-        guard endpoint.hasPrefix("v2:") else {
-            throw Abort(.badRequest, reason: "Each monitor endpoint must use msgr2 syntax 'v2:host:port'")
-        }
-        let address = endpoint.dropFirst(3)
-        let host: Substring
-        let portText: Substring
-        if address.first == "[" {
-            guard let close = address.firstIndex(of: "]"),
-                address.index(after: close) < address.endIndex,
-                address[address.index(after: close)] == ":"
-            else {
-                throw Abort(.badRequest, reason: "IPv6 monitor endpoints must use 'v2:[address]:port'")
-            }
-            host = address[address.index(after: address.startIndex)..<close]
-            portText = address[address.index(close, offsetBy: 2)...]
-            guard host.contains(":"),
-                host.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." || $0 == "%" })
-            else {
-                throw Abort(.badRequest, reason: "IPv6 monitor endpoints must contain a bracketed IPv6 address")
-            }
-        } else {
-            guard let colon = address.lastIndex(of: ":"), colon != address.startIndex,
-                !address[..<colon].contains(":")
-            else {
-                throw Abort(.badRequest, reason: "Each monitor endpoint must use 'v2:host:port'")
-            }
-            host = address[..<colon]
-            portText = address[address.index(after: colon)...]
-            guard
-                host.allSatisfy({
-                    $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_"
-                })
-            else {
-                throw Abort(.badRequest, reason: "Monitor host names contain an invalid character")
-            }
-        }
-        guard !host.isEmpty, let port = UInt16(portText), port > 0 else {
-            throw Abort(.badRequest, reason: "Each monitor endpoint must contain a host and port from 1 through 65535")
-        }
     }
 
     static func clientName(_ raw: String) throws -> String {

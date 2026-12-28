@@ -480,12 +480,7 @@ public enum DomainXMLBuilder {
     /// command line, so a guest's early output reaches one of the sockets the
     /// agent is listening on whichever console its kernel picks.
     static func kernelCommandLine(_ cmdline: String?) -> String {
-        let consoleArgs = [
-            "console=tty0",
-            "console=ttyS0,115200",
-            "console=ttyAMA0,115200",
-            "console=hvc0",
-        ]
+        let consoleArgs = KernelConsole.arguments
         var result = cmdline ?? ""
         if result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return consoleArgs.joined(separator: " ")
@@ -955,21 +950,9 @@ public enum DomainXMLBuilder {
     /// Bracketed IPv6 and the common host:port spelling are split; an unbracketed
     /// IPv6 address remains a host with no invented port.
     private static func rbdMonitorNode(_ endpoint: String) -> DomainXMLNode {
-        let endpoint = endpoint.hasPrefix("v2:") ? String(endpoint.dropFirst(3)) : endpoint
-        if endpoint.hasPrefix("["), let closing = endpoint.firstIndex(of: "]") {
-            let name = String(endpoint[endpoint.index(after: endpoint.startIndex)..<closing])
-            let remainder = endpoint[endpoint.index(after: closing)...]
-            let port = remainder.hasPrefix(":") ? String(remainder.dropFirst()) : nil
-            return DomainXMLNode("host", [("name", name), ("port", port?.isEmpty == false ? port : nil)])
-        }
-
-        let colons = endpoint.filter { $0 == ":" }.count
-        if colons == 1, let separator = endpoint.lastIndex(of: ":") {
-            let name = String(endpoint[..<separator])
-            let port = String(endpoint[endpoint.index(after: separator)...])
-            return DomainXMLNode("host", [("name", name), ("port", port.isEmpty ? nil : port)])
-        }
-        return DomainXMLNode("host", [("name", endpoint)])
+        let monitor = CephMonitorEndpoint(endpoint)
+        let port = monitor.port.flatMap { $0.isEmpty ? nil : $0 }
+        return DomainXMLNode("host", [("name", monitor.host), ("port", port)])
     }
 
     static func interfaceNode(_ nic: ResolvedNetworkAttachment) throws -> DomainXMLNode {
