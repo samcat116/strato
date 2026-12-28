@@ -497,22 +497,9 @@ extension SandboxController {
     private static func requireNoRestoreInFlight(
         on source: Sandbox, on db: any Database
     ) async throws {
-        let sourceID = try source.requireID()
-        let restore = try await ResourceEvent.query(on: db)
-            .filter(\.$resourceKind == .sandbox)
-            .filter(\.$resourceID == sourceID)
-            .filter(\.$phase == .requested)
-            .filter(\.$mutation == .restore)
-            .sort(\.$createdAt, .descending)
-            .first()
-        guard let restore else { return }
-        // `requestRestore` bumps the sandbox's generation alongside its
-        // `restoreGeneration` (via `setDesiredStatus(.running)`), so the
-        // generation the restore was requested at is what the agent has to
-        // report before it can have applied it.
-        guard source.observedGeneration < (restore.targetGeneration ?? source.generation) else {
-            return
-        }
+        guard source.restoreSnapshotID != nil,
+            try await SnapshotDeletionGuard.restorePending(on: source, db: db)
+        else { return }
         throw Abort(.conflict, reason: "Snapshot is being restored in place")
     }
 

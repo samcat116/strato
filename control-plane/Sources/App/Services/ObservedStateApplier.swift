@@ -464,17 +464,25 @@ struct ObservedStateApplier {
             guard let vmID = vm.id else { continue }
             if let observed = reported[vmID] {
                 let interfaces = interfacesByVMID[vmID] ?? []
-                let desiredStateChanged = try await withLockedCurrent(
+                let result = try await withLockedCurrent(
                     vm, reportedBy: report.agentID, on: db
                 ) { vm, tx in
                     let generation = vm.generation
-                    try await applyObservedVMState(
+                    let transitions = try await applyObservedVMState(
                         vm: vm, observed: observed, interfaces: interfaces,
                         bootVolumes: !report.hasVolumes ? nil : bootVolumesByVMID[vmID] ?? [],
                         at: instant, on: tx)
-                    return vm.generation != generation
+                    return (changed: vm.generation != generation, transitions: transitions)
                 }
-                if desiredStateChanged == true { unrecognizedOutcome.desiredStateChanged = true }
+                if let result {
+                    if result.changed { unrecognizedOutcome.desiredStateChanged = true }
+                    // Best-effort webhook failures must not abort the observation transaction.
+                    for transition in result.transitions {
+                        await WebhookEvents.emitVMStateChanged(
+                            vm: vm, previous: transition.previous, current: transition.current,
+                            on: db, logger: app.logger)
+                    }
+                }
             } else {
                 try await withLockedCurrent(vm, reportedBy: report.agentID, on: db) { vm, tx in
                     try await handleReportedAbsence(

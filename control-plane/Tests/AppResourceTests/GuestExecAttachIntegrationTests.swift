@@ -468,6 +468,12 @@ struct GuestExecAttachIntegrationTests {
                 #expect(attachSuccess.metadata == nil)
             }
 
+            // The first maintenance tick must see an attached database lease,
+            // even before the agent has reported that the process started.
+            if resourceKind == .virtualMachine {
+                await app.guestExecSessionManager.maintainSessions()
+            }
+
             // Agent reports the spawn; the browser sees the ready frame.
             agent.send(
                 binary: try encodeEnvelope(

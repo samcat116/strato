@@ -709,6 +709,24 @@ final class SnapshotConvergenceTests {
     /// The `ttlSecondsAfterFinished` answer durable artifact objects need and
     /// fire-and-forget RPCs never raised. The expiry goes down the same path an
     /// operator's `DELETE` takes, attributed to the `system` actor.
+    @Test("Retention keeps an expired VM checkpoint until the restore is observed")
+    func retentionDuringRestore() async throws {
+        try await withSnapshotApp { app, builder, user, project in
+            let agentId = try await registerAgent(app: app, named: "restoring-agent")
+            let vm = try await placedVM(builder, project: project, agentId: agentId)
+            let expired = try await makeCheckpoint(
+                on: app, user: user, project: project, vm: vm, agentId: agentId,
+                name: "restoring", expiresAt: Date().addingTimeInterval(-60))
+            vm.requestFixtureRestore(snapshotID: try expired.requireID())
+            try await vm.save(on: app.db)
+            await SnapshotRetentionSweep.run(app: app)
+            #expect(try await VMSnapshot.find(expired.id, on: app.db)?.desiredStatus == .present)
+            vm.observedGeneration = vm.generation
+            try await vm.save(on: app.db)
+            #expect(try await SnapshotDeletionGuard.blocker(for: expired, on: app.db) == nil)
+        }
+    }
+
     @Test("The retention sweep marks an expired artifact absent, attributably")
     func retentionSweepExpiresArtifacts() async throws {
         try await withSnapshotApp { app, builder, user, project in

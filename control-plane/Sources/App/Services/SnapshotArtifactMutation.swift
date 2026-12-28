@@ -151,7 +151,7 @@ enum SnapshotArtifactMutation {
             applying: { @Sendable transaction in
                 // Read under the row lock that accepting a restore takes too, so
                 // of a restore and a delete at the same time only one succeeds.
-                if A.artifactKind == .volumeSnapshot,
+                if A.artifactKind != .sandboxSnapshot,
                     let blocker = try await SnapshotDeletionGuard.blocker(for: artifact, on: transaction)
                 {
                     throw Abort(.conflict, reason: blocker)
@@ -257,9 +257,8 @@ enum SnapshotArtifactMutation {
 /// through.
 ///
 /// Shared by the API delete handlers and the retention sweep so an artifact
-/// that a fork depends on is refused identically whether a human or a clock
-/// asked: a sandbox snapshot with live forks (issue #427), and a volume
-/// snapshot that its volume is being restored from (STR-12).
+/// needed by a fork or an in-flight restore is refused identically whether
+/// a human or the retention sweep asked.
 enum SnapshotDeletionGuard {
     static func blocker<A: SnapshotArtifactResource>(
         for artifact: A, on db: any Database
@@ -269,6 +268,19 @@ enum SnapshotDeletionGuard {
         case .sandboxSnapshot:
             guard try await SandboxController.liveForkCount(from: snapshotID, on: db) == 0 else {
                 return "Snapshot cannot be deleted while sandboxes forked from it still exist"
+            }
+            if let sandbox = try await Sandbox.find(artifact.parentID, on: db),
+                sandbox.restoreSnapshotID == snapshotID, sandbox.desiredStatus != .absent,
+                try await restorePending(on: sandbox, db: db)
+            {
+                return "Snapshot cannot be deleted while its sandbox is being restored from it"
+            }
+        case .vmCheckpoint:
+            if let vm = try await VM.find(artifact.parentID, on: db),
+                vm.restoreSnapshotID == snapshotID, vm.desiredStatus != .absent,
+                try await restorePending(on: vm, db: db)
+            {
+                return "Checkpoint cannot be deleted while its VM is being restored from it"
             }
         case .volumeSnapshot:
             let restoring = try await Volume.query(on: db)
@@ -282,5 +294,20 @@ enum SnapshotDeletionGuard {
             break
         }
         return nil
+    }
+
+    // The snapshot ID persists after completion. A later unrelated mutation
+    // must not pin an already consumed checkpoint again.
+    static func restorePending<R: ConvergingResource>(on resource: R, db: any Database) async throws -> Bool {
+        guard resource.observedGeneration < resource.generation else { return false }
+        let id = try resource.requireID()
+        let restore = try await ResourceEvent.query(on: db)
+            .filter(\.$resourceKind == R.operationResourceKind)
+            .filter(\.$resourceID == id)
+            .filter(\.$phase == .requested)
+            .filter(\.$mutation == .restore)
+            .sort(\.$createdAt, .descending)
+            .first()
+        return resource.observedGeneration < (restore?.targetGeneration ?? resource.generation)
     }
 }
