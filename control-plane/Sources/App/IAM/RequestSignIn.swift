@@ -72,15 +72,24 @@ struct RequestSignIn: Hashable, Sendable {
         ).allowed
     }
 
-    /// Returns once the sign-in is gone or may no longer do `action`.
-    ///
-    /// Not being able to find out is no reason to cut a connection.
+    /// How many checks in a row may fail to find out before the sign-in counts
+    /// as gone. A short restart of the database or the session store cuts
+    /// nobody off, and a longer outage doesn't keep a revoked sign-in going.
+    private static let toleratedFailures = 3
+
+    /// Returns once the sign-in is gone, may no longer do `action`, or can't be
+    /// confirmed for longer than a short outage.
     func lapse(of action: String, on node: IAMNode, path: String, app: Application) async throws {
-        while true {
+        var failures = 0
+        while failures <= Self.toleratedFailures {
             try await Task.sleep(for: app.openSessionCheckInterval)
-            let isAllowed = try? await allows(action, on: node, path: path, app: app)
+            do {
+                guard try await allows(action, on: node, path: path, app: app) else { return }
+                failures = 0
+            } catch {
+                failures += 1
+            }
             try Task.checkCancellation()
-            if isAllowed == false { return }
         }
     }
 }

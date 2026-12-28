@@ -2,6 +2,7 @@ import AppTestSupport
 import Fluent
 import Foundation
 import NIOCore
+import SQLKit
 import StratoShared
 import Testing
 import Vapor
@@ -64,6 +65,33 @@ struct OpenSessionAccessTests {
             #expect(frame.message == "You no longer have access to this sandbox")
             try await client.waitForClose()
             #expect(try await fixture.nextForAgent().type == .guestExecClose)
+        }
+    }
+
+    @Test("A shell survives a short outage of the store that knows its sign-in, but not a long one")
+    func outage() async throws {
+        try await withFixture { app, port, fixture, _ in
+            app.openSessionCheckInterval = .milliseconds(500)
+            let minted = try await fixture.mint(.sandbox, port: port, on: app)
+            let client = try await fixture.attach(
+                minted.content.decode(ExecMintResponse.self), port: port, on: app)
+            #expect(try await fixture.nextForAgent().type == .guestExecStart)
+            let database = try #require(app.db as? any SQLDatabase)
+
+            // Long enough for one or two checks, and four end it.
+            try await database.raw("ALTER TABLE api_keys RENAME TO away").run()
+            try await Task.sleep(for: .milliseconds(700))
+            try await database.raw("ALTER TABLE away RENAME TO api_keys").run()
+            try await Task.sleep(for: .seconds(2))
+
+            try await database.raw("ALTER TABLE api_keys RENAME TO away").run()
+            let untilEnd = try await ContinuousClock().measure {
+                #expect(
+                    try await client.nextControlFrame().message == "You no longer have access to this sandbox")
+            }
+            // It would be there at once if the short outage had ended it.
+            #expect(untilEnd > .seconds(1))
+            try await client.waitForClose()
         }
     }
 

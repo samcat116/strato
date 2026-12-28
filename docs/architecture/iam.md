@@ -530,7 +530,8 @@ establishes *who*; what they may do is looked up in the stores.
   seconds `RequestSignIn` asks the database again whether the user, the session
   or credential it was opened with, and the permission still exist, and closes it
   if not. `req.can` can't do this: it remembers its first answer. An error is no
-  answer and closes nothing.
+  answer, but the fourth in a row closes it too, so a restart of the database or
+  the session store cuts nobody off and an outage doesn't outlast a revocation.
 - SCIM- and OIDC-claim-driven group and role sync is **provisioning**: claims
   mutate persistent membership and bindings at login, and requests are
   evaluated from the store. The token is never a standing grant.
