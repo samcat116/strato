@@ -254,6 +254,7 @@ affected tables.
 | `CONTROL_PLANE_URL` | the browser origin | Published proxy origin; used as the `BASE_URL` default. |
 | `BASE_URL` | `CONTROL_PLANE_URL` | Public origin for OIDC redirect URIs; OIDC login refuses to start without it in production. |
 | `SELF_REGISTRATION_ENABLED` | `true` | Whether anyone can create an account from the sign-in screen. See [Self-registration](./overview.md#self-registration). |
+| `DEFAULT_ORGANIZATION_ID` | unset | UUID of the organization to join on first self-enrollment. Omit the setting to disable automatic membership. See [Self-registration](./iam.md#self-registration). |
 | `STRATO_VERSION` | `main` | Image tag of the control plane and frontend. See [Version pinning](#version-pinning). |
 | `LOG_LEVEL` | `info` | Control-plane log level. |
 | `DEFAULT_VM_CPU_TYPE` | `x86-64-v3` | [CPU type](../guide/cpu-types.md) of new x86 VMs that name none: `x86-64-v2`, `x86-64-v3`, `x86-64-v4` or `host`. |

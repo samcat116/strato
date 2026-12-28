@@ -176,6 +176,9 @@ WEBAUTHN_RELYING_PARTY_ORIGIN=${ORIGIN}
 # one" link disappears and /api/users/register is refused. The first account is
 # always creatable, so this is safe to turn off before the initial setup.
 SELF_REGISTRATION_ENABLED=true
+# To grant bare membership on first self-enrollment, uncomment and replace
+# the placeholder with an existing organization's UUID.
+# DEFAULT_ORGANIZATION_ID=<organization-uuid>
 # Where browsers see what listens on ports inside sandboxes, such as
 # https://*.previews.example.com. Empty turns that off. Use a domain that
 # Strato itself is not under; see docs/deployment/sandbox-previews.md.

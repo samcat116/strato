@@ -381,6 +381,9 @@ services:
       # "Create one" link and refuses /api/users/register — except for the very
       # first account, which is always allowed so a fresh install can be set up.
       SELF_REGISTRATION_ENABLED: ${SELF_REGISTRATION_ENABLED:-true}
+      # Pass through an optional UUID from .env or the shell. Leave it unset
+      # when absent because the control plane rejects an empty UUID.
+      DEFAULT_ORGANIZATION_ID:
       # CPU type of new x86 VMs that name none: x86-64-v3, x86-64-v2, x86-64-v4 or host.
       DEFAULT_VM_CPU_TYPE: ${DEFAULT_VM_CPU_TYPE:-x86-64-v3}
       # Agent-facing host:port — the Envoy mTLS listener, NOT the browser proxy.

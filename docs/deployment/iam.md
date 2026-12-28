@@ -21,6 +21,16 @@ protects that organization from deletion. Organization names have no special
 meaning. The bootstrap administrator, invite claims, subsequent logins and
 additional passkeys do not trigger automatic membership.
 
+For Docker Compose, add `DEFAULT_ORGANIZATION_ID` to the deployment's `.env`.
+For Helm, add an entry to the top-level `extraEnv` list in your values file.
+Replace the example UUID with the ID of your organization.
+
+```yaml
+extraEnv:
+  - name: DEFAULT_ORGANIZATION_ID
+    value: "1f2dacf3-9353-4bee-aca3-d21412636eb4"
+```
+
 ## WebAuthn (passkeys)
 
 Interactive sign-in is WebAuthn only; there is no password fallback.
