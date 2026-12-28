@@ -128,7 +128,7 @@ export function DNSRecordFormDialog({
       <Field
         id="record-ttl"
         label="TTL (seconds)"
-        info="Shared by every record with the same name and type."
+        hint="Shared by every record with the same name and type."
       >
         <Input
           id="record-ttl"

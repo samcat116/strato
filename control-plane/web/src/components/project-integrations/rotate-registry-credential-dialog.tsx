@@ -48,7 +48,7 @@ export function RotateRegistryCredentialDialog({
       <Field
         id="rotate-secret"
         label="New secret"
-        info="A password or access token. It can't be shown again."
+        hint="A password or access token. It can't be shown again."
       >
         <Input
           id="rotate-secret"

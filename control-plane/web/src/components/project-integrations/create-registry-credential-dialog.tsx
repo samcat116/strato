@@ -59,7 +59,7 @@ export function CreateRegistryCredentialDialog({
       <Field
         id="registry-secret"
         label="Secret"
-        info="A password or access token. It can't be shown again."
+        hint="A password or access token. It can't be shown again."
       >
         <Input
           id="registry-secret"
