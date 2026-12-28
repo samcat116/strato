@@ -450,7 +450,9 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
 - **Creating a resource inside a project grants nothing.** The creator reaches
   what they made through their role on the project, like everyone else, and
   loses it with that role. `created_by` columns are attribution, never an
-  authorization input.
+  authorization input. They name people only and stay empty when a service
+  account or a workload acted: the resource event (`actor_type`, `actor_id`)
+  and the audit log name the machine.
 - **Creating a project or an organization makes the creator its admin**, with an
   ordinary binding written in the same transaction: visible, listable,
   revocable. Without it nobody could manage the new container.
