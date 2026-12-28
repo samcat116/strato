@@ -305,6 +305,9 @@ final class CephStorageTests {
             let waiting = try await fixture.builder.createVolume(
                 name: "waiting", project: fixture.project, format: .raw, status: .creating,
                 generation: 1, poolID: pool, createdBy: fixture.user)
+            let now = try await ClusterClock.read(on: fixture.app.db)
+            waiting.convergenceDeadline = now.date.addingTimeInterval(900)
+            try await waiting.save(on: fixture.app.db)
             let vm = try await fixture.builder.createVM(name: "waiting-vm", project: fixture.project)
             let boot = try await fixture.builder.createVolume(
                 name: "boot", project: fixture.project, format: .raw, volumeType: .boot,
@@ -314,11 +317,43 @@ final class CephStorageTests {
                 name: "deleting", project: fixture.project, format: .raw, status: .creating,
                 desiredStatus: .absent, generation: 2, poolID: pool, createdBy: fixture.user)
             let agent = try await registerCephAgent(fixture, name: "late-client")
+            let claimed = try await VolumeService.assignInitialCephReconciler(
+                volumeID: waiting.requireID(), expectedGeneration: 1,
+                agentID: UUID().uuidString, on: fixture.app.db)
+            #expect(!claimed)
             await fixture.app.agentMaintenance.sweepUnplacedCephVolumes()
             let db = fixture.app.db
             #expect(try await Volume.find(waiting.id, on: db)?.reconcilerAgentId == agent)
             #expect(try await Volume.find(boot.id, on: db)?.reconcilerAgentId == nil)
             #expect(try await Volume.find(deleting.id, on: db)?.reconcilerAgentId == nil)
+        }
+    }
+
+    @Test("Late Ceph placement cannot reopen an expired or failed create", arguments: [false, true])
+    func expiredCephPlacement(settled: Bool) async throws {
+        try await withFixture { fixture in
+            try await registerCluster(fixture)
+            let pool = try #require(await configureAccess(fixture).storagePool.id)
+            let db = fixture.app.db
+            let volume = try await fixture.builder.createVolume(
+                name: "expired", project: fixture.project, format: .raw, status: .creating,
+                generation: 1, poolID: pool, createdBy: fixture.user)
+            let id = try volume.requireID()
+            let now = try await ClusterClock.read(on: db)
+            volume.convergenceDeadline = now.date.addingTimeInterval(-1)
+            try await volume.save(on: db)
+            if settled {
+                try await ResourceConvergence.recordExpiredDeadline(
+                    volume, mutation: .create, at: now, timeoutReason: "Create timed out", on: db)
+                #expect(try await Volume.find(id, on: db)?.failedGeneration == 1)
+            }
+            let agent = try await registerCephAgent(fixture, name: "late-client")
+            await fixture.app.agentMaintenance.sweepUnplacedCephVolumes()
+            #expect(try await Volume.find(id, on: db)?.reconcilerAgentId == nil)
+            // A dispatch that read its candidate before the timeout must also lose.
+            #expect(
+                try await !VolumeService.assignInitialCephReconciler(
+                    volumeID: id, expectedGeneration: 1, agentID: agent, on: db))
         }
     }
 
@@ -567,6 +602,22 @@ final class CephStorageTests {
             let desired = try #require(await desiredVolume(fixture, volumeID, agentID: agentID))
             #expect(importsImage(desired))
             #expect(!desired.source.hasImageBaseVolumeID)
+        }
+    }
+
+    @Test("Ceph cannot import an artifact incompatible with its image architecture")
+    func incompatibleArtifact() async throws {
+        try await withFixture { fixture in
+            let (poolID, image, agentID) = try await imageBaseFixture(fixture)
+            let id = try await createImageVolume(fixture, name: "original", image: image, poolID: poolID)
+            let artifact = try #require(
+                await ImageArtifact.query(on: fixture.app.db)
+                    .filter(\.$image.$id == image.requireID()).first())
+            artifact.architecture = image.architecture == .arm64 ? .x86_64 : .arm64
+            try await artifact.save(on: fixture.app.db)
+            let entry = try #require(await desiredVolume(fixture, id, agentID: agentID))
+            #expect(!importsImage(entry))
+            #expect(entry.source.kind == DesiredVolumeSource.clone)
         }
     }
 

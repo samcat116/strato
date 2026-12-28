@@ -454,9 +454,10 @@ struct DesiredStateAssembler {
 
             let idle = idleStates[sandboxId]?.idle
             let decodedFence = idle?.decodedFence
-            if idle?.fence != nil, decodedFence == nil, sandbox.desiredStatus != .absent {
+            if idle?.fence != nil, decodedFence == nil, sandbox.desiredStatus == .suspended {
                 // Never interpret an unreadable automatic suspension as a
-                // manual one. Explicit teardown does not require provenance.
+                // manual one. Other goals do not consume a fence and must
+                // still carry the NIC that keeps the local resolver running.
                 app.logger.error(
                     "Omitting a sandbox with unreadable automatic suspension provenance",
                     metadata: ["strato.sandbox.id": .string(sandboxId.uuidString)])

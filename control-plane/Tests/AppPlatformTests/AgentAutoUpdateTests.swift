@@ -215,8 +215,13 @@ final class AgentAutoUpdateTests {
             agent.lastHeartbeat = assignmentInstant.date.addingTimeInterval(-1)
             try await agent.save(on: app.db)
 
-            await self.sweep(
-                app, at: tickInstant, assignmentAt: assignmentInstant)
+            // With no assignments to verify, the first read is for eligibility.
+            // A second read after artifact resolution must date the assignment.
+            let clock = SweepClock(
+                evaluation: .testing(assignmentInstant.date.addingTimeInterval(-0.5)), assignment: assignmentInstant)
+            app.coordination = CoordinationService(store: InMemoryCoordinationStore(), logger: app.logger)
+            await app.agentMaintenance.sweepAgentAutoUpdates(
+                at: tickInstant, currentInstant: { _ in await clock.read() })
 
             let stored = try await self.reload(agent, on: app)
             #expect(stored.updateDesiredVersion == Self.target)
@@ -975,9 +980,18 @@ final class AgentAutoUpdateTests {
         }
     }
 
+    /// Inject the change while the sweep evaluates an earlier assignment,
+    /// after loading the fleet and before locking the agent under test.
+    private func addEarlierAssignment(app: Application, org: Organization, at now: Date) async throws {
+        let earlier = try await makeAgent(app: app, org: org, name: "00-first", autoUpdate: false)
+        earlier.assignUpdate(version: Self.target, source: .manual, at: .testing(now))
+        earlier.recordUpdateFailure("manual failure leaves rollout free to advance")
+        try await earlier.save(on: app.db)
+    }
+
     @Test(
         "Convergence rechecks reports and assignments committed after its snapshot",
-        arguments: ["failure", "inventory", "assignment"])
+        arguments: ["failure", "inventory", "assignment", "healthy"])
     func convergenceRechecksCurrentAgent(change: String) async throws {
         try await withAutoUpdateApp { app, _, org, _ in
             let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
@@ -991,20 +1005,25 @@ final class AgentAutoUpdateTests {
             self.targetHealth(first, at: now)
             try await first.save(on: app.db)
             let id = try first.requireID()
+            try await self.addEarlierAssignment(app: app, org: org, at: now)
             let injected = Mutex(false)
             app.coordination = CoordinationService(store: InMemoryCoordinationStore(), logger: app.logger)
             await app.agentMaintenance.sweepAgentAutoUpdates(
                 at: .testing(now),
                 currentInstant: { db in
-                    // This hook runs after candidates were loaded, before convergence.
                     let shouldInject = injected.withLock { value in
                         guard !value else { return false }
                         value = true
                         return true
                     }
-                    guard shouldInject else { return .testing(now) }
+                    guard shouldInject else { return .testing(now.addingTimeInterval(1)) }
                     let current = try #require(try await Agent.find(id, on: db))
                     switch change {
+                    case "healthy":
+                        let received = now.addingTimeInterval(1)
+                        current.lastHeartbeat = received
+                        current.updateInventoryReceivedAt = received
+                        current.dependencyObservationsReceivedAt = received
                     case "failure": current.recordUpdateFailure("late terminal failure")
                     case "inventory": current.manifestStatusReason = "late inventory degradation"
                     default: current.assignUpdate(version: "different-target", source: .manual, at: .testing(now))
@@ -1013,6 +1032,12 @@ final class AgentAutoUpdateTests {
                     return .testing(now)
                 })
             let retained = try await self.reload(first, on: app)
+            if change == "healthy" {
+                #expect(retained.updateFailureReason == nil)
+                #expect(retained.updateDesiredVersion == nil)
+                #expect(try await self.reload(second, on: app).updateDesiredVersion == Self.target)
+                return
+            }
             #expect(retained.updateDesiredVersion == (change == "assignment" ? "different-target" : Self.target))
             if change == "failure" { #expect(retained.updateFailureReason == "late terminal failure") }
             if change == "inventory" { #expect(retained.manifestStatusReason == "late inventory degradation") }
@@ -1031,6 +1056,7 @@ final class AgentAutoUpdateTests {
                 version: change == "reset" ? "0.9.0" : Self.target, source: .rollout,
                 at: .testing(now.addingTimeInterval(-3600)))
             try await agent.save(on: app.db)
+            try await self.addEarlierAssignment(app: app, org: org, at: now)
             let injected = Mutex(false)
             app.coordination = CoordinationService(store: InMemoryCoordinationStore(), logger: app.logger)
             await app.agentMaintenance.sweepAgentAutoUpdates(

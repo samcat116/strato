@@ -11,12 +11,14 @@ extension AgentMaintenanceLoop {
         else { return }
         do {
             let db = app.db
+            let cutoff = try await ClusterClock.read(on: db)
             let waiting = try await Volume.query(on: db)
                 .filter(\.$reconcilerAgentId == nil)
                 .filter(\.$desiredStatus == .present)
                 .filter(\.$volumeType == .data)
                 .filter(\.$vm.$id == nil)
                 .filter(\.$observedGeneration == 0)
+                .filter(\.$convergenceDeadline > cutoff.date)
                 .join(StoragePool.self, on: \Volume.$pool.$id == \StoragePool.$id)
                 .filter(StoragePool.self, \.$mode == .ceph)
                 .all()
@@ -29,7 +31,7 @@ extension AgentMaintenanceLoop {
             let instant = try await ClusterClock.read(on: db)
             for volume in waiting {
                 try checkTickPreconditions()
-                guard let id = volume.id else { continue }
+                guard volume.failedGeneration != volume.generation, let id = volume.id else { continue }
                 let pool = try volume.joined(StoragePool.self)
                 let eligible =
                     volume.sourceSnapshotID == nil

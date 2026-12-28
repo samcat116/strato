@@ -12,8 +12,12 @@ final class Agent: Model, Content, @unchecked Sendable {
     /// until the placement transaction commits, paired with deregistration.
     static func requirePlacementTarget(_ key: String, on db: any Database) async throws {
         guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
-        guard let id = UUID(uuidString: key),
-            try await sql.raw("SELECT id FROM agents WHERE id = \(bind: id) FOR KEY SHARE").first() != nil
+        guard let id = UUID(uuidString: key) else { throw Abort(.conflict, reason: "Invalid placement target") }
+        // Do not wait for an external SPIRE call. Ordinary row writers, such
+        // as health reports, must still be allowed to finish without a refusal.
+        guard try await AdvisoryLock.tryAcquireSharedTransactionLock(.object(.agentPlacement, id: id), on: db)
+        else { throw Abort(.conflict, reason: "The selected agent is being deregistered") }
+        guard try await sql.raw("SELECT id FROM agents WHERE id = \(bind: id) FOR KEY SHARE").first() != nil
         else { throw Abort(.conflict, reason: "The selected agent no longer exists") }
     }
 

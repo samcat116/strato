@@ -272,10 +272,19 @@ enum VolumeService {
         on db: any Database
     ) async throws -> Bool {
         return try await db.transaction { tx in
-            try await Agent.requirePlacementTarget(agentID, on: tx)
+            do {
+                try await Agent.requirePlacementTarget(agentID, on: tx)
+            } catch let error as Abort where error.status == .conflict {
+                // The chosen client left after selection. Another client can
+                // still claim this create within its original deadline.
+                return false
+            }
             guard let sql = tx as? any SQLDatabase else {
                 throw ConvergenceWriteError.unsupportedDatabase
             }
+            // The deadline can expire while this placement is waiting on
+            // another writer. Check wall time only after acquiring the row.
+            try await sql.raw("SELECT id FROM volumes WHERE id = \(bind: volumeID) FOR UPDATE").run()
             return try await sql.raw(
                 """
                 UPDATE volumes
@@ -285,6 +294,8 @@ enum VolumeService {
                   AND generation = \(bind: expectedGeneration)
                   AND reconciler_agent_id IS NULL
                   AND type = 'data' AND vm_id IS NULL AND observed_generation = 0
+                  AND convergence_deadline > clock_timestamp()
+                  AND failed_generation IS DISTINCT FROM generation
                 RETURNING id
                 """
             ).first() != nil

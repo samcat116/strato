@@ -199,7 +199,7 @@ extension DesiredStateAssembler {
                         volume.volumeType == .boot
                             && volume.$vm.id.flatMap { attachmentVMs[$0]?.hypervisorType } == .firecracker
                         ? .rootfs : .diskImage
-                    guard let artifactID = CephImageBaseService.artifact(of: image, kind: artifactKind)?.id,
+                    guard let artifactID = image.usableArtifact(of: artifactKind)?.id,
                         volume.createArtifactID == nil || volume.createArtifactID == artifactID
                     else { throw Abort(.conflict, reason: "The original image artifact is unavailable") }
                     let imageBase = volume.$pool.id.flatMap { poolID in

@@ -82,10 +82,6 @@ extension AgentMaintenanceLoop {
                 .sort(\.$name)
                 .all()
 
-            // Earlier sweeps can outlive the tick instant, and reports may
-            // arrive while they run. Read the database clock after loading the
-            // snapshot so valid newer receipts are not classified as future.
-            let evaluationInstant = try await currentInstant(db)
             var canAdvance = true
             for candidate in candidates where candidate.updateDesiredVersion != nil {
                 let id = try candidate.requireID()
@@ -101,6 +97,9 @@ extension AgentMaintenanceLoop {
                         current.updateAttemptedAt == candidate.updateAttemptedAt,
                         current.updateHealthBaseline?.assignedAt == candidate.updateHealthBaseline?.assignedAt
                     else { return .wait }
+                    // Reports can commit while this sweep waits for the row.
+                    // Sample after reload so their receipts cannot look future-dated.
+                    let evaluationInstant = try await currentInstant(transaction)
                     return try await Self.evaluateUpdate(
                         current, assigned: assigned, canonicalTarget: canonicalTarget,
                         at: evaluationInstant, on: transaction, logger: self.app.logger)

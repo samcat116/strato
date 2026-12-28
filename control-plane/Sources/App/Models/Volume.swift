@@ -229,7 +229,6 @@ final class Volume: Model, @unchecked Sendable {
     @OptionalField(key: "applied_block_policy")
     var appliedBlockPolicy: AppliedBlockDevicePolicy?
 
-    // Source tracking (for clones/volumes created from images)
     /// The FK was cleared after creation. Absence of a source now means
     /// that the original bytes are unavailable, never a blank create.
     @Field(key: "create_source_lost")

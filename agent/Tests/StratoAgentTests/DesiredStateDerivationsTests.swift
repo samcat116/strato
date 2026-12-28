@@ -69,6 +69,44 @@ struct DesiredStateDerivationsTests {
         #expect(try DesiredStateDerivations(message: message).portMemberships.count == 1)
     }
 
+    @Test("A held sandbox keeps network services until the control plane supersedes them")
+    func heldSandboxServices() throws {
+        let id = UUID()
+        let nic = NetworkSpec(
+            network: "held", networkId: networkA, securityGroupIds: [group], metadataEnabled: true,
+            resolverEnabled: true, resolverAddresses: ["169.254.1.1"])
+        let local = [id.uuidString: VMManifestEntry(sandboxSpec: sandbox(id: id, network: nic).spec)]
+        let held = try DesiredStateDerivations(
+            message: DesiredStateMessage(vms: [], networksAuthoritative: false), localSandboxes: local)
+        #expect(held.resolverNetworks?.map(\.networkId) == [networkA])
+        #expect(held.metadataNetworkIDs == [networkA])
+        #expect(held.portMemberships.isEmpty)
+
+        var topology = DesiredNetworkState(
+            networkId: networkA, name: "held", subnet: "10.0.0.0/24", gateway: nil, routerKey: "site",
+            externalAccess: false, resolverEnabled: true, resolverAddresses: ["169.254.1.2"], generation: 2)
+        let current = try DesiredStateDerivations(
+            message: DesiredStateMessage(vms: [], networks: [topology]), localSandboxes: local)
+        #expect(current.resolverNetworks?.first?.addresses == ["169.254.1.2"])
+        #expect(current.metadataNetworkIDs.isEmpty)
+        topology.resolverEnabled = false
+        let disabled = NetworkSpec(network: "held", networkId: networkA, resolverEnabled: false)
+        for message in [
+            DesiredStateMessage(vms: []),
+            DesiredStateMessage(vms: [], networks: [topology]),
+            DesiredStateMessage(
+                vms: [], sandboxes: [sandbox(id: UUID(), network: disabled)], networksAuthoritative: false),
+            DesiredStateMessage(
+                vms: [], networksAuthoritative: false,
+                tombstones: [.init(kind: .sandbox, workloadId: id, generation: 2)]),
+            DesiredStateMessage(vms: [], sandboxes: [sandbox(id: id, network: disabled)], networksAuthoritative: false),
+        ] {
+            let updated = try DesiredStateDerivations(message: message, localSandboxes: local)
+            #expect(updated.resolverNetworks == [])
+            #expect(updated.metadataNetworkIDs.isEmpty)
+        }
+    }
+
     @Test("An absent resolver opinion stays absent")
     func absentResolverOpinion() throws {
         let message = DesiredStateMessage(

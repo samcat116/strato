@@ -979,52 +979,42 @@ struct AgentController: RouteCollection {
 
         try await req.requireAgentAction("agent:manage", on: agent)
 
-        // Never delete a site's designated network controller while the site
-        // still has other members: the controller reference deliberately has
-        // no FK, so the site would keep pointing at a
-        // vanished agent, no member could ever match it, and reconciliation of
-        // the site's networks would silently stop. The site's *last* member is
-        // the exception — since the first node to join a site is designated
-        // automatically (issue #743), refusing there would make a single-node
-        // site's only agent undeletable, and once it is gone the site has
-        // nothing left to reconcile. Its designation is cleared below instead.
-        // Checked before SPIRE deprovisioning so the refusal has no side
-        // effects.
-        let controlledSites = try await Site.query(on: req.db)
-            .filter(\.$networkControllerAgent.$id == agentId)
-            .all()
-        for site in controlledSites {
-            let remainingMembers = try await Agent.query(on: req.db)
-                .filter(\.$site.$id == site.requireID())
-                .filter(\.$id != agentId)
-                .count()
-            guard remainingMembers == 0 else {
-                throw Abort(
-                    .conflict,
-                    reason:
-                        "Agent is a site's network controller; designate a replacement controller before deregistering it"
-                )
-            }
-        }
-
-        try await VMMigration.requireNoneActive(on: agent, before: "deregistering it", db: req.db)
-        try await ManagedCephCluster.requireNoPart(
-            of: agent, before: "deregistering it", mayBeLost: true, on: req.db)
-
         // Under the node's enrollment lock, so a credential renewal or a
         // redemption in progress can't add a SPIRE identity after this
         // withdrawal reports success.
         try await AgentEnrollment.withOperationLock(
             for: agent.identity, on: req.db, logger: req.logger
         ) { database in
-            // Hold the row across the final checks and revocation. A placement
-            // takes FOR KEY SHARE before committing a string reference, so it
-            // either becomes visible here or observes the removed agent.
+            // Wait for earlier placements and refuse new ones immediately.
+            // Releasing the locks before SPIRE responds could strand a new
+            // workload on a node whose credentials have just been withdrawn.
             try await PinnedTransactionConnection(database).transaction { db in
+                try await AdvisoryLock.acquireTransactionLock(.object(.agentPlacement, id: agentId), on: db)
                 try await Site.lockMembership(agent.$site.id, for: .update, on: db)
                 guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
-                guard try await sql.raw("SELECT id FROM agents WHERE id = \(bind: agentId) FOR UPDATE").first() != nil
+                guard
+                    let siteID = try await sql.raw("SELECT site_id FROM agents WHERE id = \(bind: agentId) FOR UPDATE")
+                        .first(decodingColumn: "site_id", as: UUID.self)
                 else { throw Abort(.notFound, reason: "Agent not found") }
+                // Read the designation under the membership lock. The last
+                // member can leave, but other members need a replacement.
+                guard siteID == agent.$site.id else {
+                    throw Abort(.conflict, reason: "The agent changed sites. Retry deregistration.")
+                }
+                let controlledSites = try await Site.query(on: db)
+                    .filter(\.$networkControllerAgent.$id == agentId)
+                    .all()
+                for site in controlledSites {
+                    let remaining = try await Agent.query(on: db)
+                        .filter(\.$site.$id == site.requireID())
+                        .filter(\.$id != agentId)
+                        .count()
+                    guard remaining == 0 else {
+                        throw Abort(
+                            .conflict,
+                            reason: "Designate a replacement network controller before deregistering this agent.")
+                    }
+                }
                 try await VMMigration.requireNoneActive(on: agent, before: "deregistering it", db: db)
                 try await ManagedCephCluster.requireNoPart(
                     of: agent, before: "deregistering it", mayBeLost: true, on: db)
