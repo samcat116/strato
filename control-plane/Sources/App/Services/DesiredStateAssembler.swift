@@ -582,10 +582,8 @@ struct DesiredStateAssembler {
             cephCluster: await cephCluster(for: agent, on: db),
             cephObserver: await cephObserver(for: agent, on: db))
         message.migrations.values = liveMigrations
-        if agent.agreedCapabilities?.contains(AgentProtocolCompatibility.requestTraces) == true {
-            let traces = await requestTraces(for: message, on: db)
-            if !traces.isEmpty { message.requestTraces.values = traces }
-        }
+        let traces = await requestTraces(for: message, to: agent, on: db)
+        if !traces.isEmpty { message.requestTraces.values = traces }
         return message
     }
 
@@ -605,11 +603,11 @@ struct DesiredStateAssembler {
     ///
     /// Never fails the assembly: without a trace the agent does the same work.
     private func requestTraces(
-        for message: DesiredStateMessage, on db: any Database
+        for message: DesiredStateMessage, to agent: Agent, on db: any Database
     ) async -> [WorkloadRequestTrace] {
-        guard app.controlPlaneConfiguration.bool(.otelTracesEnabled), let sql = db as? any SQLDatabase else {
-            return []
-        }
+        guard app.controlPlaneConfiguration.bool(.otelTracesEnabled), let sql = db as? any SQLDatabase,
+            let agentID = agent.id
+        else { return [] }
         var ids: [OperationResourceKind: [String]] = [
             .virtualMachine: message.vms.values.map(\.vmID),
             .sandbox: message.sandboxes.values.map(\.sandboxID),
@@ -622,6 +620,8 @@ struct DesiredStateAssembler {
         guard !ids.isEmpty else { return [] }
 
         // One index lookup per workload that is behind; an idle host has none.
+        // Whether the agent agreed to traces is the same for every workload, so
+        // Postgres checks it once and does no lookups when it didn't.
         let families: [SQLQueryString] = ids.map { kind, workloadIDs in
             """
             SELECT e.resource_kind, e.resource_id, e.target_generation, e.traceparent, e.created_at
@@ -630,6 +630,10 @@ struct DesiredStateAssembler {
               ON e.resource_kind = \(bind: kind.rawValue) AND e.resource_id = r.id
              AND e.target_generation = r.generation AND e.phase = 'requested' AND e.traceparent IS NOT NULL
             WHERE r.id = ANY(\(bind: workloadIDs.compactMap(UUID.init(uuidString:)))) AND r.observed_generation < r.generation
+              AND EXISTS (
+                SELECT 1 FROM agents WHERE id = \(bind: agentID)
+                    AND protocol_agreed_capabilities::jsonb
+                        @> to_jsonb(\(bind: AgentProtocolCompatibility.requestTraces)::text))
             """
         }
         struct Row: Decodable {
