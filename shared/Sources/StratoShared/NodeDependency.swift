@@ -22,6 +22,8 @@ extension Strato_Agent_V1_NodeDependencyID: Codable {
         case .firecracker: return "firecracker"
         case .sandboxGuestImage: return "sandbox_guest_image"
         case .siteUplink: return "site_uplink"
+        case .coredns: return "coredns"
+        case .alloy: return "alloy"
         case .unspecified, .UNRECOGNIZED: return ""
         }
     }
@@ -40,6 +42,8 @@ extension Strato_Agent_V1_NodeDependencyID: Codable {
         case "firecracker": self = .firecracker
         case "sandbox_guest_image": self = .sandboxGuestImage
         case "site_uplink": self = .siteUplink
+        case "coredns": self = .coredns
+        case "alloy": self = .alloy
         default: return nil
         }
     }
@@ -47,7 +51,7 @@ extension Strato_Agent_V1_NodeDependencyID: Codable {
     public static var knownCases: [Self] {
         [
             .spire, .libvirt, .ovnOvs, .frr, .cephClient, .cephCluster, .hostMemoryProfile, .hostStorage, .qemuImg,
-            .firecracker, .sandboxGuestImage, .siteUplink,
+            .firecracker, .sandboxGuestImage, .siteUplink, .coredns, .alloy,
         ]
     }
 
@@ -78,6 +82,7 @@ extension Strato_Agent_V1_NodeDependencyRole: Codable {
         case .networking: return "networking"
         case .routing: return "routing"
         case .storage: return "storage"
+        case .telemetry: return "telemetry"
         case .unspecified, .UNRECOGNIZED: return ""
         }
     }
@@ -89,6 +94,7 @@ extension Strato_Agent_V1_NodeDependencyRole: Codable {
         case "networking": self = .networking
         case "routing": self = .routing
         case "storage": self = .storage
+        case "telemetry": self = .telemetry
         default: return nil
         }
     }
@@ -525,6 +531,7 @@ extension Strato_Agent_V1_NodeDependencyObservation {
     /// dependencies and of the capabilities they affect are closed.
     public var requiredProtocolCapability: String? {
         if _jsonId == .siteUplink { return AgentProtocolCompatibility.siteUplinkDependency }
+        if [.coredns, .alloy].contains(_jsonId) { return AgentProtocolCompatibility.companionDependencies }
         if _jsonId == .cephCluster { return AgentProtocolCompatibility.cephCluster }
         let needsHostRuntime =
             NodeDependencyID.hostRuntimeCases.contains(_jsonId)

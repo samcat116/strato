@@ -57,7 +57,9 @@ observed status needs no capability. The first such capability is
 `host_storage`, `qemu_img`, `firecracker`, and `sandbox_guest_image` dependency
 IDs and the `firecracker_placement` and `sandbox_placement` capabilities on
 heartbeats. Registration precedes the agreement, so it never carries them.
-`node-dependency/site-uplink-v1` (STR-434) does the same for `site_uplink`.
+`node-dependency/site-uplink-v1` (STR-434) does the same for `site_uplink`,
+and `node-dependency/companion-software-v1` for `coredns`, `alloy` and the
+`telemetry` role.
 `storage/ceph-image-base-v1` (STR-160) says the agent can import and remove the
 stored images that Ceph volumes are cloned from. An agent without it is given
 none, and ignores a volume source's `image_base_volume_id`: it imports the image.

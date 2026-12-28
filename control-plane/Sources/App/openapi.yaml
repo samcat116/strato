@@ -17891,10 +17891,10 @@ components:
       properties:
         id:
           type: string
-          enum: [spire, libvirt, ovn_ovs, frr, ceph_client, ceph_cluster, host_memory_profile, host_storage, qemu_img, firecracker, sandbox_guest_image, site_uplink]
+          enum: [spire, libvirt, ovn_ovs, frr, ceph_client, ceph_cluster, host_memory_profile, host_storage, qemu_img, firecracker, sandbox_guest_image, site_uplink, coredns, alloy]
         role:
           type: string
-          enum: [identity, compute, networking, routing, storage]
+          enum: [identity, compute, networking, routing, storage, telemetry]
         desiredState:
           type: string
           enum: [disabled, required]

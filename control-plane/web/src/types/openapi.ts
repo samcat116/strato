@@ -9999,9 +9999,9 @@ export interface components {
         };
         NodeDependencyObservation: {
             /** @enum {string} */
-            id: "spire" | "libvirt" | "ovn_ovs" | "frr" | "ceph_client" | "ceph_cluster" | "host_memory_profile" | "host_storage" | "qemu_img" | "firecracker" | "sandbox_guest_image" | "site_uplink";
+            id: "spire" | "libvirt" | "ovn_ovs" | "frr" | "ceph_client" | "ceph_cluster" | "host_memory_profile" | "host_storage" | "qemu_img" | "firecracker" | "sandbox_guest_image" | "site_uplink" | "coredns" | "alloy";
             /** @enum {string} */
-            role: "identity" | "compute" | "networking" | "routing" | "storage";
+            role: "identity" | "compute" | "networking" | "routing" | "storage" | "telemetry";
             /** @enum {string} */
             desiredState: "disabled" | "required";
             /** @enum {string} */

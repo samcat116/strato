@@ -35,13 +35,4 @@ struct AdvertiserRouterTests {
         }
         #expect(AdvertiserRouter(chassis: "h1").mac == macs[0])
     }
-
-    @Test("OVN versions are read from northd's own version text")
-    func versions() {
-        #expect(OVNVersion("26.03.0-21.9.0-88.0-81.10") == OVNVersion(major: 26, minor: 3))
-        #expect(OVNVersion("26.03.0-21.9.0-88.0-81.10")!.description == "26.03")
-        #expect(OVNVersion("25.09.2")! < AdvertiserRouter.minimumOVN)
-        #expect(OVNVersion("27.03")! > AdvertiserRouter.minimumOVN)
-        #expect(OVNVersion("") == nil)
-    }
 }

@@ -13,7 +13,7 @@ public enum AgentProtocolCompatibility {
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
             bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles, cephImageBase, cephLiveClone, volumeRestore,
-            volumeSnapshotExport, cephCluster, cephObserver, sandboxDiskSize,
+            volumeSnapshotExport, cephCluster, cephObserver, sandboxDiskSize, companionDependencies,
         ]
         return offer
     }
@@ -28,6 +28,11 @@ public enum AgentProtocolCompatibility {
     /// The agent may report the `site_uplink` dependency on heartbeats (STR-434).
     /// A peer without this capability would reject a report that carries it.
     public static let siteUplinkDependency = "node-dependency/site-uplink-v1"
+
+    /// The agent may report the `coredns` and `alloy` dependencies, and the
+    /// `telemetry` role, on heartbeats. A peer without this capability would
+    /// reject a report that carries them.
+    public static let companionDependencies = "node-dependency/companion-software-v1"
 
     /// The agent puts a network's `uplink_address` and `uplink_address6` on its
     /// project router (STR-425). An agent without this capability ignores both
