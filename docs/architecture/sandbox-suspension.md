@@ -53,9 +53,13 @@ awaiting and established sessions through their lifetime.
 Retained checkpoint evidence and restore duration are exposed in sandbox detail.
 Control-plane restart/failover reads the same durable database ledger; no local
 replica owns the reservation. Local checkpoint state remains pinned to its agent.
-If journal/artifacts are unavailable or a resumed guest may have progressed,
-recovery blocks instead of silently replaying old memory or creating fresh OCI
-state. Cross-host checkpoint transport is not provided by this local lifecycle.
+If the journal or its artifacts are unavailable, or a guest was lost while it was
+being captured or resumed, recovery blocks instead of silently replaying old
+memory or creating fresh OCI state. A sandbox that has fully resumed and then
+loses its microVM boots from its own disk, which is newer than the checkpoint
+(see [sandboxes](sandboxes.md#when-the-firecracker-process-is-gone)). Stopping a
+sandbox without a microVM fails, because there is no memory left to save, and it
+stays stopped. Cross-host checkpoint transport is not provided by this local lifecycle.
 
 ## Implemented checkpoint foundation
 
@@ -145,7 +149,7 @@ builds.
 Internal artifacts live under `<sandbox>/hibernation/<id>`; retiring a previous
 internally owned checkpoint cannot delete a user snapshot. Cold recreation is
 refused when a suspension journal represents the only copy or a guest that may
-have advanced past the checkpoint.
+have advanced past the checkpoint. Such a guest boots from its own disk instead.
 
 STR-313 supplies eligibility but must request the desired `Suspended` generation
 and admitted storage budget through the control plane before actuation. A

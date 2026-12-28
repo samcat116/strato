@@ -1,0 +1,230 @@
+#if os(Linux)
+import Foundation
+import Logging
+import StratoAgentCore
+import StratoShared
+import Testing
+
+@testable import StratoAgentRuntime
+@testable import SwiftFirecracker
+
+/// These sandboxes never had a process, so what is under test is what the
+/// runtime makes of one that is proven gone. The proof reads other processes'
+/// roots, which a container may not, and the new microVM needs KVM.
+@Suite("Sandboxes that lost their microVM")
+struct SandboxLostMicroVMTests {
+    /// The files get another owner only for root. Anyone else keeps their own.
+    fileprivate static let uid: UInt32 = geteuid() == 0 ? 100001 : geteuid()
+
+    @Test("A sandbox whose process is gone is stopped, or exited if it had finished", arguments: [nil, 3])
+    func lostProcessIsNotUnknown(exitCode: Int?) async throws {
+        try await withRuntime { runtime, _ in
+            let id = UUID().uuidString
+            try await runtime.seedLostForTest(id, exitCode: exitCode)
+            #expect(try await runtime.getSandboxStatus(sandboxId: id) == (exitCode == nil ? .stopped : .exited))
+            #expect(await runtime.hasLostMicroVM(sandboxId: id))
+            try await runtime.shutdownSandbox(sandboxId: id)
+        }
+    }
+
+    @Test("A checkpoint or suspension in flight replaces the process on purpose")
+    func busySandboxIsNotLost() async throws {
+        try await withRuntime { runtime, _ in
+            let id = UUID().uuidString
+            try await runtime.seedLostForTest(id)
+            await runtime.setBusyForTest(id, true)
+            #expect(await runtime.hasLostMicroVM(sandboxId: id) == false)
+            #expect(try await runtime.getSandboxStatus(sandboxId: id) == .unknown)
+            await runtime.setBusyForTest(id, false)
+            #expect(await runtime.hasLostMicroVM(sandboxId: id))
+        }
+    }
+
+    @Test("A new process is not taken for the lost one")
+    func newProcessIsNotLost() async throws {
+        try await withRuntime { runtime, _ in
+            let id = UUID().uuidString
+            let plan = try await runtime.seedLostForTest(id)
+            await runtime.replaceManagerForTest(id, plan: plan)
+            #expect(await runtime.sandboxes[id]?.processConfirmedGone == false)
+        }
+    }
+
+    @Test(
+        "Only a sandbox that has resumed boots from its disk; before that its checkpoint is the newer state",
+        arguments: [
+            SandboxSuspensionRecord.Phase.capturing, .verified, .destroying, .suspended, .restoring, .resuming,
+            .resumed,
+        ])
+    func checkpointComesFirst(phase: SandboxSuspensionRecord.Phase) async throws {
+        try await withRuntime { runtime, _ in
+            let id = UUID()
+            try await runtime.seedLostForTest(id.uuidString)
+            try await runtime.saveSuspension(Self.record(id, phase: phase))
+            #expect(await runtime.hasLostMicroVM(sandboxId: id.uuidString) == (phase == .resumed))
+
+            let adopted = try await runtime.adoptLostForTest(id.uuidString)
+            #expect(adopted == (phase == .resumed ? .stopped : nil))
+        }
+    }
+
+    @Test("A rebuild that fails keeps the disk, and the sandbox can be started again")
+    func failedRebuildKeepsTheDisk() async throws {
+        try await withRuntime { runtime, root in
+            let id = UUID().uuidString
+            let plan = try await runtime.seedLostForTest(id)
+            // There is no jailer here, so the new process can't start. By then
+            // the old jail is gone.
+            for _ in 0..<2 {
+                await #expect(throws: (any Error).self) {
+                    try await runtime.rebuildSandbox(sandboxId: id, networkAttachments: [])
+                }
+                #expect(!FileManager.default.fileExists(atPath: plan.jailDirectory))
+                let kept = SandboxKeptDisk(baseDirectory: root.path + "/jails", sandboxId: id)
+                #expect(try Data(contentsOf: URL(fileURLWithPath: kept.rootfsPath)) == Data("disk".utf8))
+                #expect(await runtime.hasLostMicroVM(sandboxId: id))
+                #expect(try await runtime.getSandboxStatus(sandboxId: id) == .stopped)
+            }
+            // The agent restarts before the next attempt.
+            #expect(try await runtime.adoptLostForTest(id) == .stopped)
+            #expect(await runtime.sandboxes[id]?.identityNonce == "the-first-nonce")
+        }
+    }
+
+    @Test("After a host reboot a sandbox is stopped and keeps its disk")
+    func adoptedWithoutAProcess() async throws {
+        try await withRuntime { runtime, _ in
+            let id = UUID().uuidString
+            let plan = try await runtime.seedLostForTest(id)
+            #expect(try await runtime.adoptLostForTest(id) == .stopped)
+            #expect(await runtime.hasLostMicroVM(sandboxId: id))
+            #expect(try await runtime.adoptSandbox(sandboxId: id, spec: Self.spec, jailUID: Self.uid) == .stopped)
+            let disk = URL(fileURLWithPath: plan.hostPath(forInJail: SandboxJailPlan.rootfsPathInJail))
+            #expect(try Data(contentsOf: disk) == Data("disk".utf8))
+        }
+    }
+
+    @Test("A sandbox that may still have a process is not adopted without one")
+    func unprovenProcessBlocksAdoption() async throws {
+        struct StillRunning: Error {}
+        try await withRuntime { runtime, _ in
+            let id = UUID().uuidString
+            try await runtime.seedLostForTest(id)
+            await #expect(throws: StillRunning.self) {
+                try await runtime.adoptLostForTest(id) { throw StillRunning() }
+            }
+            #expect(await runtime.sandboxes[id] == nil)
+        }
+    }
+
+    @Test("Without its own disk a sandbox is left to be created again", arguments: ["missing", "foreign", "planted"])
+    func unusableDiskIsNotAdopted(problem: String) async throws {
+        try await withRuntime { runtime, _ in
+            let id = UUID().uuidString
+            let plan = try await runtime.seedLostForTest(id, configFor: problem == "foreign" ? UUID().uuidString : nil)
+            let rootfs = plan.hostPath(forInJail: SandboxJailPlan.rootfsPathInJail)
+            if problem != "foreign" { try FileManager.default.removeItem(atPath: rootfs) }
+            if problem == "planted" {
+                try FileManager.default.createSymbolicLink(atPath: rootfs, withDestinationPath: "/etc/passwd")
+            }
+            #expect(try await runtime.adoptLostForTest(id) == nil)
+        }
+    }
+
+    fileprivate static func record(_ id: UUID, phase: SandboxSuspensionRecord.Phase) -> SandboxSuspensionRecord {
+        var record = SandboxSuspensionRecord(
+            sandboxId: id, snapshotId: UUID(), generation: 3, activityEpoch: 0, jailUID: uid, spec: spec)
+        record.phase = phase
+        return record
+    }
+
+    fileprivate static let spec = SandboxSpec(image: "fixture", cpus: 1, memoryBytes: 128 * 1024 * 1024)
+
+    private func withRuntime(_ body: (FirecrackerSandboxRuntime, URL) async throws -> Void) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let guest = root.path + "/guest"
+        try Self.writeGuestImage(at: guest)
+        let logger = Logger(label: "lost-microvm-test")
+        let binary = root.path + "/missing-firecracker"
+        let sockets = root.path + "/sockets"
+        let runtime = try FirecrackerSandboxRuntime(
+            logger: logger,
+            client: FirecrackerClient(firecrackerBinaryPath: binary, socketDirectory: sockets, logger: logger),
+            imageService: SandboxImageService(logger: logger, cacheRootPath: root.path + "/images"),
+            socketDirectory: sockets, sandboxStoragePath: root.path + "/sandboxes", guestImagePath: guest,
+            firecrackerBinaryPath: binary,
+            jailer: SandboxJailerConfig(
+                jailerBinaryPath: root.path + "/missing-jailer", chrootBaseDir: root.path + "/jails", uidBase: 100000),
+            jailUIDAllocator: SandboxJailUIDAllocator(uidBase: 100000), legacyJailerUIDBase: 100000,
+            jailNewSandboxes: true, warmStartEnabled: false)
+        try await body(runtime, root)
+    }
+
+    private static func writeGuestImage(at directory: String) throws {
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        for name in ["vmlinux", "initramfs"] {
+            try Data(name.utf8).write(to: URL(fileURLWithPath: directory + "/" + name))
+        }
+        let manifest: [String: Any] = [
+            "schemaVersion": SandboxGuestImage.supportedSchemaVersion, "version": "test", "capabilities": [String](),
+            "artifacts": [
+                [
+                    "arch": CPUArchitecture.current == .arm64 ? "aarch64" : "x86_64", "kernel": "vmlinux",
+                    "initramfs": "initramfs",
+                    "bootArgs": "",
+                ]
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: manifest)
+            .write(to: URL(fileURLWithPath: directory + "/" + SandboxGuestImage.manifestName))
+    }
+}
+
+extension FirecrackerSandboxRuntime {
+    @discardableResult
+    fileprivate func seedLostForTest(
+        _ id: String, exitCode: Int? = nil, configFor: String? = nil
+    ) throws -> SandboxJailPlan {
+        let uid = SandboxLostMicroVMTests.uid
+        let plan = try jailPlan(for: id, recordedUID: uid)
+        let rootfs = plan.hostPath(forInJail: SandboxJailPlan.rootfsPathInJail)
+        let config = plan.hostPath(forInJail: SandboxJailPlan.configPathInJail)
+        try FileManager.default.createDirectory(atPath: plan.jailRoot, withIntermediateDirectories: true)
+        try Data("disk".utf8).write(to: URL(fileURLWithPath: rootfs))
+        try SandboxConfigDrive(
+            sandboxId: configFor ?? id, identityNonce: "the-first-nonce",
+            guestConfig: SandboxGuestConfig(entrypoint: ["/bin/true"], cmd: [], env: [], workingDir: "/", user: "0:0"),
+            spec: SandboxLostMicroVMTests.spec
+        ).blockImage(minimumBytes: SandboxConfigDrive.standardBlockImageBytes).write(to: URL(fileURLWithPath: config))
+        if geteuid() == 0 {
+            for path in [rootfs, config] { try chownPath(path, uid: uid, gid: uid) }
+        }
+        sandboxes[id] = Managed(
+            spec: SandboxLostMicroVMTests.spec, rootfsPath: rootfs, configPath: config,
+            vsockUdsPath: plan.vsockUDSHostPath, identityNonce: "the-first-nonce", jail: plan,
+            manager: FirecrackerManager(socketPath: plan.jailRoot + "/missing-api"), lastExitCode: exitCode,
+            processConfirmedGone: true)
+        return plan
+    }
+
+    /// A later agent life that finds this sandbox without a process.
+    fileprivate func adoptLostForTest(
+        _ id: String, confirmGone: () async throws -> Void = {}
+    ) async throws -> SandboxStatus? {
+        sandboxes.removeValue(forKey: id)
+        _ = await reserveJailUID(SandboxLostMicroVMTests.uid, for: id)
+        return try await adoptSandboxWithoutProcess(
+            sandboxId: id, spec: SandboxLostMicroVMTests.spec, jailUID: SandboxLostMicroVMTests.uid,
+            confirmGone: confirmGone)
+    }
+
+    fileprivate func replaceManagerForTest(_ id: String, plan: SandboxJailPlan) {
+        sandboxes[id]?.manager = FirecrackerManager(socketPath: plan.jailRoot + "/another-api")
+    }
+
+    fileprivate func setBusyForTest(_ id: String, _ busy: Bool) {
+        if busy { checkpointing.insert(id) } else { checkpointing.remove(id) }
+    }
+}
+#endif

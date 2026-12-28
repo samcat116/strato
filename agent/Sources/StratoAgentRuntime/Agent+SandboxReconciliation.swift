@@ -537,6 +537,20 @@ extension Agent {
                 throw SandboxRuntimeError.snapshotIOFailed("could not persist resumed sandbox reservations")
             }
         } else {
+            if await runtime.hasLostMicroVM(sandboxId: item.id) {
+                // The host may have rebooted, which takes the sandbox's network
+                // namespace too. As for a restore, a network that can't be
+                // realized leaves what is there alone.
+                let networks = currentSpec.hasNetwork ? [currentSpec.network] : []
+                let placement =
+                    networks.isEmpty
+                    ? NICPlacement.hostNamespace
+                    : try sandboxNICPlacement(
+                        sandboxId: item.id, jailUID: manifestEntry?.jailUID, existingJail: true)
+                let attachments = try await networkOrchestrator.prepareAttachments(
+                    vmId: item.id, networks: networks, placement: placement, rollsBackOnFailure: false)
+                try await runtime.rebuildSandbox(sandboxId: item.id, networkAttachments: attachments)
+            }
             try await runtime.bootSandbox(sandboxId: item.id)
         }
     }

@@ -80,6 +80,15 @@ public protocol SandboxRuntimeService: SandboxStreamOpener {
 
     func bootSandbox(sandboxId: String) async throws
 
+    /// Whether a managed sandbox's microVM is proven gone while its disk is
+    /// still here, as after a crash or a host reboot. `bootSandbox` can't start
+    /// such a sandbox until `rebuildSandbox` has given it a new microVM.
+    func hasLostMicroVM(sandboxId: String) async -> Bool
+
+    /// Give a sandbox that lost its microVM a new one on the disk it has. Ends
+    /// "exists, not running", like `createSandbox`.
+    func rebuildSandbox(sandboxId: String, networkAttachments: [ResolvedNetworkAttachment]) async throws
+
     func shutdownSandbox(sandboxId: String) async throws
 
     /// Publish current intent before reconciliation awaits network/storage.
@@ -237,6 +246,12 @@ public protocol SandboxRuntimeService: SandboxStreamOpener {
 /// fact out of every mock while the real Firecracker runtime overrides all
 /// four operations with its manifest-backed allocator.
 extension SandboxRuntimeService {
+    public func hasLostMicroVM(sandboxId: String) async -> Bool { false }
+    public func rebuildSandbox(
+        sandboxId: String, networkAttachments: [ResolvedNetworkAttachment]
+    ) async throws {
+        throw SandboxRuntimeError.unsupportedStep("rebuild")
+    }
     public func suspensionValidationReservations() async throws -> [String: HostReservation] { [:] }
     public func noteSandboxIdleControlPlane(_ desired: DesiredSandboxState) async {}
     public func sampleSandboxIdleActivity(sandboxId: String) async -> SandboxIdleActivityReport? { nil }

@@ -24,15 +24,18 @@ import SwiftFirecracker
 /// level: the `Agent` accounts for sandbox vCPU/memory straight from the
 /// manifest, so this runtime intentionally exposes no `reservedResources()`.
 ///
-/// **Lifecycle model.** A non-deleted sandbox always has a live Firecracker
-/// process (Firecracker has no stop-that-keeps-state), so the states map onto
-/// the microVM as: created ⇒ `Not started`, running ⇒ `Running`, stopped ⇒
-/// `Paused`. Booting starts or resumes; stopping pauses; deleting tears the
-/// process down. Keeping the process alive means NIC and vsock wiring are
-/// configured exactly once (at create) and re-adoption after an agent restart
-/// is uniform. A stopped sandbox therefore still holds its reserved memory —
-/// consistent with the manifest-based, state-independent reservation model.
-/// Cold-boot stop (releasing memory) is future work.
+/// **Lifecycle model.** A sandbox that is neither deleted nor suspended is meant
+/// to have a live Firecracker process (Firecracker has no stop-that-keeps-state),
+/// so the states map onto the microVM as: created ⇒ `Not started`, running ⇒
+/// `Running`, stopped ⇒ `Paused`. Booting starts or resumes; stopping pauses;
+/// deleting tears the process down. Keeping the process alive means NIC and
+/// vsock wiring are configured exactly once (at create) and re-adoption after an
+/// agent restart is uniform. A stopped sandbox therefore still holds its reserved
+/// memory — consistent with the manifest-based, state-independent reservation
+/// model. Cold-boot stop (releasing memory) is future work.
+///
+/// A process that dies anyway leaves a stopped sandbox. Starting it builds a new
+/// microVM on its own disk (`FirecrackerSandboxRuntime+LostMicroVM.swift`).
 actor FirecrackerSandboxRuntime: SandboxRuntimeService {
     nonisolated let requiresJailUID: Bool
 
@@ -197,8 +200,10 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         /// and for adopted sandboxes (where the binding is unrecoverable and
         /// the held-state check alone gates the launch).
         var warmHeldIdentity: (templateId: String, templateNonce: String)? = nil
-        /// The live Firecracker session, present for the sandbox's whole life.
-        var manager: FirecrackerManager
+        /// The Firecracker session. It answers nothing once the process is gone.
+        var manager: FirecrackerManager {
+            didSet { processConfirmedGone = false }
+        }
         /// The workload's exit code once it has ended, cached so it survives a
         /// guest that later stops answering.
         var lastExitCode: Int?
@@ -208,6 +213,10 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         /// instead of being registered against a stopped sandbox (where it
         /// would never receive a terminal event).
         var execSweepEpoch: UInt64 = 0
+        /// Whether the process behind `manager` was proven gone. It can't come
+        /// back, so the host's processes are searched once and not on every
+        /// status report. Read it through `hasLostMicroVM`.
+        var processConfirmedGone = false
     }
 
     var sandboxes: [String: Managed] = [:]
@@ -443,6 +452,7 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
 
         try removePathForJailUIDRelease(
             sandboxDirectory(sandboxId), description: "sandbox storage")
+        try removeKeptDisks(sandboxId: sandboxId)
         if let plan {
             try await removeJailArtifactsForUIDRelease(plan)
         }
