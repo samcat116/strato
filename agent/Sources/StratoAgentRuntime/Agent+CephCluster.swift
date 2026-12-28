@@ -19,7 +19,7 @@ extension Agent {
             logger: logger,
             onChange: { [weak self] in await self?.sendObservedStateReport() })
         cephObserver = CephObserver(logger: logger)
-        let version = NodeDependencyProbeCache<String?>()
+        let version = NodeDependencyProbeCache<String>()
         return CephClusterDependencyModule(
             version: {
                 await version.value(maxAge: 300) {

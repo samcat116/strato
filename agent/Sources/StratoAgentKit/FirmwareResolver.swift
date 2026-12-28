@@ -295,11 +295,11 @@ public enum FirmwareResolver {
                     vars: "/usr/share/edk2/aarch64/vars-template-pflash.raw"),
             ]
         case (.arm64, true):
+            // Not Fedora's and RHEL's `QEMU_EFI-silent-pflash.raw`: that is the
+            // ordinary firmware without debug output, and its descriptor lists
+            // no Secure Boot feature. The guest would boot unprotected.
             return [
-                Pair(code: "/usr/share/AAVMF/AAVMF_CODE.secboot.fd", vars: "/usr/share/AAVMF/AAVMF_VARS.ms.fd"),
-                Pair(
-                    code: "/usr/share/edk2/aarch64/QEMU_EFI-silent-pflash.raw",
-                    vars: "/usr/share/edk2/aarch64/vars-template-pflash.raw"),
+                Pair(code: "/usr/share/AAVMF/AAVMF_CODE.secboot.fd", vars: "/usr/share/AAVMF/AAVMF_VARS.ms.fd")
             ]
         case (.unspecified, _), (.UNRECOGNIZED, _):
             return []

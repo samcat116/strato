@@ -11,8 +11,10 @@
 # Covers helpers with real logic and real consequences: the qemu.conf writer
 # (which edits a 0600 root-owned file that can hold VNC/TLS secrets), the
 # version comparison behind the libvirt floor, the default-off SPIRE delegate
-# grant, the one-token bootstrap response parser, credential renewal, and the
-# spire-agent upgrade.
+# grant, the one-token bootstrap response parser, credential renewal, the
+# spire-agent upgrade, and the files that hold back Ubuntu's automatic restarts.
+# One part runs the whole script, to see that it refuses a host before it uses
+# the enrollment token.
 #
 #   bash deploy/agent/tests/install-sh-test.sh
 
@@ -67,6 +69,14 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function renew_credentials
   extract_function restart_spire_agent
   extract_function upgrade_spire_agent
+  extract_function protect_host_services
+  extract_function move_old_alloy
+  extract_function fetch
+  extract_function download_spire_agent
+  extract_function install_spire_agent
+  extract_function install_alloy
+  extract_function install_spiffe_helper
+  extract_function install_coredns
 } > "$HARNESS"
 # shellcheck source=/dev/null
 . "$HARNESS"
@@ -633,6 +643,174 @@ earlier_alloy
 echo 'otelcol.exporter.prometheus "strato_agent" { }' >> "$WORK_DIR/earlier.alloy"
 check "nor where only its exporter is left" 0 "$(receivers "$WORK_DIR/earlier.alloy" 1)"
 check "and not to a file of the operator's own" 0 "$(receivers "$WORK_DIR/old.alloy" 1)"
+
+# --- refusing a host before the token is used ---------------------------------
+# The control plane accepts the token once. These run the real script with
+# stand-ins for what it calls, and look at which requests it made.
+
+echo "install.sh: a host that can't be installed keeps its enrollment token"
+REFUSAL_BIN="$WORK_DIR/refusal-bin"
+mkdir -p "$REFUSAL_BIN"
+cat > "$REFUSAL_BIN/curl" << 'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$REQUESTS"
+case "$*" in *enroll_v1*) exit 22 ;; esac
+[ "${AGENT_EXISTS:-1}" -eq 1 ]
+EOF
+printf '#!/bin/sh\necho "${FAKE_UID:-0}"\n' > "$REFUSAL_BIN/id"
+printf '#!/bin/sh\nexit 0\n' > "$REFUSAL_BIN/apt-get"
+printf '#!/bin/sh\nprintf "libvirt-daemon-system:\\n  Installed: (none)\\n  Candidate: %%s\\n" "$LIBVIRT"\n' \
+  > "$REFUSAL_BIN/apt-cache"
+chmod +x "$REFUSAL_BIN"/*
+export REQUESTS="$WORK_DIR/requests"
+
+# refusal <flag...>: "used" when the token was sent, and otherwise the error.
+refusal() {
+  : > "$REQUESTS"
+  local output
+  output="$(PATH="$REFUSAL_BIN:$PATH" bash "$INSTALL_SH" --enrollment-token enroll_v1_test \
+    --enrollment-api-url https://cp.example.com/bootstrap "$@" 2>&1)"
+  if grep -q enroll_v1_test "$REQUESTS"; then echo used; else printf '%s\n' "$output" | sed -n 's/^error: //p'; fi
+}
+export LIBVIRT=12.0.0-1ubuntu5
+check "a supported host uses it" used "$(refusal)"
+check "without root" "must run as root: add sudo before bash in the install command" "$(FAKE_UID=1000 refusal)"
+check "on Ubuntu 24.04" 1 "$(LIBVIRT=10.0.0-2ubuntu8.6 refusal | grep -c '^apt offers libvirt 10.0.0-2ubuntu8.6 here, and Strato needs 11.5.0')"
+check "where apt has no libvirt" 1 "$(LIBVIRT='(none)' refusal | grep -c '^apt offers libvirt (none) here')"
+check "an epoch isn't the version" 1 "$(LIBVIRT=99:10.0.0-1 refusal | grep -c '^apt offers libvirt 99:10.0.0-1')"
+check "unless the operator installs the packages" used "$(LIBVIRT=10.0.0-2ubuntu8.6 refusal --no-deps)"
+check "when the version has no build" 1 \
+  "$(AGENT_EXISTS=0 refusal --version main-aaaaaaaaaaaa | grep -c "^no strato-agent to download for .* at version 'main-aaaaaaaaaaaa'")"
+check "with a trust bundle that isn't there" "trust bundle not found: /nonexistent.pem" \
+  "$(refusal --trust-bundle /nonexistent.pem)"
+check "with an unknown network mode" "--network-mode must be 'ovn' or 'user' (got 'bridge')" \
+  "$(refusal --network-mode bridge)"
+unset LIBVIRT REQUESTS
+
+# --- protect_host_services ---------------------------------------------------
+
+echo "protect_host_services: automatic updates don't restart the agent or the VMs' network"
+NEEDRESTART_CONF_DIR="$WORK_DIR/needrestart"
+APT_CONF_DIR="$WORK_DIR/apt.conf.d"
+NEEDRESTART_CONF="$NEEDRESTART_CONF_DIR/50-strato.conf"
+UPDATES_CONF="$APT_CONF_DIR/52strato-unattended-upgrades"
+# protect <INSTALL_DEPS> <NETWORK_MODE>: "held" when package updates are too.
+protect() {
+  rm -rf "$NEEDRESTART_CONF_DIR" "$APT_CONF_DIR"
+  (
+    apt-get() { :; }
+    INSTALL_DEPS="$1" NETWORK_MODE="$2" protect_host_services
+  )
+  [ -f "$UPDATES_CONF" ] && echo held || echo free
+}
+check "a node with SDN also holds back the packages" held "$(protect 1 ovn)"
+# As needrestart reads it: a Perl snippet that is evaluated beside its own list.
+restarted() { # <service>
+  # shellcheck disable=SC2016  # Perl's variables
+  perl -e '
+    our %nrconf = (override_rc => { qr(^libvirt) => 0 });
+    open(my $file, "<", $ARGV[0]) or die; local $/; eval <$file>; die $@ if $@;
+    print((grep { $ARGV[1] =~ /$_/ && !$nrconf{override_rc}{$_} } keys %{$nrconf{override_rc}}) ? "no" : "yes");
+  ' "$NEEDRESTART_CONF" "$1.service"
+}
+if command -v perl >/dev/null 2>&1; then
+  for service in strato-agent strato-alloy spire-agent openvswitch-switch ovs-vswitchd ovsdb-server ovn-controller; do
+    check "$service isn't restarted" no "$(restarted "$service")"
+  done
+  check "Ubuntu's own list still applies" no "$(restarted libvirtd)"
+  check "other services are restarted as before" yes "$(restarted ssh)"
+fi
+if command -v apt-config >/dev/null 2>&1; then
+  check "apt reads the held packages" 'openvswitch- ovn- frr' \
+    "$(APT_CONFIG="$UPDATES_CONF" apt-config dump | sed -n 's/^Unattended-Upgrade::Package-Blacklist:: "\(.*\)";/\1/p' | xargs)"
+fi
+check "--no-deps leaves updates to the operator" free "$(protect 0 ovn)"
+check "but still stops the restarts" yes "$([ -f "$NEEDRESTART_CONF" ] && echo yes)"
+check "without SDN there is nothing to hold back" free "$(protect 1 user)"
+
+# --- companion binaries ------------------------------------------------------
+
+echo "companion binaries: only one where the unit runs it counts, and only a verified one"
+COMPANION_DIR="$WORK_DIR/companions"
+ELSEWHERE="$WORK_DIR/elsewhere"
+mkdir -p "$COMPANION_DIR" "$ELSEWHERE"
+# shellcheck disable=SC2034  # read by functions sourced from install.sh
+{
+  SPIRE_VERSION=1.16.1 ALLOY_VERSION=v1.17.1 SPIFFE_HELPER_VERSION=v0.11.0 COREDNS_VERSION=1.12.0
+  GOARCH=amd64 ARCH=x86_64 BIN_DIR="$COMPANION_DIR" ALLOY_BIN="$COMPANION_DIR/alloy"
+}
+printf '#!/bin/sh\necho 1.16.1\n' > "$ELSEWHERE/spire-agent"
+printf '#!/bin/sh\necho "alloy, version v1.17.1 (branch: HEAD)"\n' > "$ELSEWHERE/alloy"
+printf '#!/bin/sh\necho "0.11.0"\n' > "$ELSEWHERE/spiffe-helper"
+printf '#!/bin/sh\necho "CoreDNS-1.12.0"\n' > "$ELSEWHERE/coredns"
+printf '#!/bin/sh\nexit 0\n' > "$ELSEWHERE/unzip"
+chmod +x "$ELSEWHERE"/*
+# companion <install function> <file that can't be downloaded>: the error, or
+# "installed" when it went on or needed no download.
+companion() {
+  (
+    PATH="$ELSEWHERE:$PATH"
+    set -e
+    curl() {
+      case "$2" in *"$MISSING") return 22 ;; esac
+      echo something > "$4"
+    }
+    MISSING="$2"
+    "$1" 2>&1 && echo installed
+  ) | sed 's/^error: //'
+}
+check "a spire-agent elsewhere on PATH is not enough" 1 \
+  "$(companion install_spire_agent musl.tar.gz | grep -c '^download failed: .*musl.tar.gz (spire-agent)$')"
+check "nor an Alloy" 1 "$(companion install_alloy amd64.zip | grep -c '^download failed: .*amd64.zip (alloy)$')"
+check "nor a spiffe-helper" 1 \
+  "$(companion install_spiffe_helper x86_64.tar.gz | grep -c '^download failed: .*x86_64.tar.gz (spiffe-helper)$')"
+check "a missing Alloy checksum is an error that says so" 1 \
+  "$(companion install_alloy SHA256SUMS | grep -c '^download failed: .*SHA256SUMS (alloy checksums)$')"
+check "and a missing CoreDNS checksum too" 1 \
+  "$(companion install_coredns .sha256 | grep -c '^download failed: .*tgz.sha256 (coredns checksum)$')"
+check "a changed spiffe-helper is refused" \
+  "checksum verification failed for spiffe-helper_v0.11.0_Linux-x86_64.tar.gz" \
+  "$(companion install_spiffe_helper nothing | grep "^checksum")"
+cp "$ELSEWHERE"/{spire-agent,alloy,spiffe-helper,coredns} "$COMPANION_DIR/"
+for name in spire_agent alloy spiffe_helper coredns; do
+  check "an installed $name isn't downloaded again" installed "$(companion "install_$name" "")"
+done
+check "the pinned spiffe-helper has a checksum for both architectures" 2 \
+  "$(grep -cE "^    $(sed -n 's/^SPIFFE_HELPER_VERSION="\(.*\)"$/\1/p' "$INSTALL_SH")/(x86_64|arm64)\) +expected=[0-9a-f]{64} ;;$" "$INSTALL_SH")"
+
+# --- move_old_alloy ----------------------------------------------------------
+
+echo "move_old_alloy: Strato's Alloy moves to its own service, and an operator's stays"
+# old_alloy <unit description> <config line>: a host as an earlier installer left
+# it, after the move. Prints what became of the unit and of the config.
+# shellcheck disable=SC2034  # read by functions sourced from install.sh
+old_alloy() {
+  local root; root="$(mktemp -d "$WORK_DIR/old-alloy.XXXXXX")"
+  OLD_ALLOY_UNIT_FILE="$root/alloy.service" OLD_ALLOY_CONF_DIR="$root/etc/alloy" OLD_ALLOY_DATA_DIR="$root/lib/alloy"
+  ALLOY_UNIT_FILE="$root/strato-alloy.service" ALLOY_CONF_DIR="$root/etc/strato/alloy" ALLOY_DATA_DIR="$root/lib/strato/alloy"
+  mkdir -p "$OLD_ALLOY_CONF_DIR" "$OLD_ALLOY_DATA_DIR/certs"
+  echo positions > "$OLD_ALLOY_DATA_DIR/positions"
+  printf '[Unit]\nDescription=%s\n' "$1" > "$OLD_ALLOY_UNIT_FILE"
+  printf '%s\ncert_file = "%s/certs/svid.pem"\n' "$2" "$OLD_ALLOY_DATA_DIR" > "$OLD_ALLOY_CONF_DIR/config.alloy"
+  (
+    systemctl() { echo "$*" >> "$root/systemctl"; }
+    move_old_alloy
+    move_old_alloy
+  )
+  [ -f "$OLD_ALLOY_UNIT_FILE" ] && echo -n "unit kept, " || echo -n "unit removed, "
+  [ -f "$OLD_ALLOY_CONF_DIR/config.alloy" ] && echo -n "config kept, " || echo -n "config moved, "
+  grep -qsxF "cert_file = \"$ALLOY_DATA_DIR/certs/svid.pem\"" "$ALLOY_CONF_DIR/config.alloy" \
+    && [ -f "$ALLOY_DATA_DIR/positions" ] && echo "in use" || echo "not in use"
+}
+OURS='Grafana Alloy (Strato host telemetry)'
+check "Strato's own moves with its data" "unit removed, config moved, in use" \
+  "$(old_alloy "$OURS" '// Written by install.sh; edit freely')"
+check "also when the operator rewrote the config" "unit removed, config moved, in use" \
+  "$(old_alloy "$OURS" 'url = "https://cp.example.com:8443/ingest/metrics"')"
+check "a config that Strato's service took over is given back" "unit removed, config kept, not in use" \
+  "$(old_alloy "$OURS" '// mine')"
+check "an operator's service is left alone" "unit kept, config kept, not in use" \
+  "$(old_alloy 'Vendor-agnostic OpenTelemetry Collector' '// mine')"
 
 # --- render_spire_guest_identity_config -------------------------------------
 # Enabling this widens the node's trust boundary, so absence is as important as

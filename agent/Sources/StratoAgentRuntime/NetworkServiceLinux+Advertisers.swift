@@ -80,13 +80,18 @@ extension NetworkServiceLinux {
     }
 
     private func checkOVNVersion() async throws {
-        if let text = try await ovnManager?.getNBGlobal()?.options?["northd_internal_version"],
-            let version = OVNVersion(text), version < AdvertiserRouter.minimumOVN
+        if let version = try await centralOVNVersion().flatMap(SoftwareVersion.init(parsing:)),
+            version < AdvertiserRouter.minimumOVN
         {
             throw NetworkError.invalidConfiguration(
                 "Hosts at a routed site need OVN \(AdvertiserRouter.minimumOVN) or later to announce their "
                     + "addresses, and this site's central service runs \(version)")
         }
+    }
+
+    /// The version of the running `ovn-northd`, like `26.03.0-21.9.0-88.0-81.10`.
+    func centralOVNVersion() async throws -> String? {
+        try await ovnManager?.getNBGlobal()?.options?["northd_internal_version"]
     }
 
     /// Make OVN look again at which host each floating IP is on.

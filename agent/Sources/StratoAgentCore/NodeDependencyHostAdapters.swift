@@ -187,6 +187,10 @@ public struct SystemdHostAdapter: SystemdControlling {
 
 /// Cache for expensive version probes. Functional probes remain live; modules
 /// use this only for information that cannot change without a package upgrade.
+///
+/// A probe that found nothing is not kept. Replaying one timed-out command for
+/// the whole cache lifetime would turn a single miss into a run of failures and
+/// withdraw a working capability; the next pass has to ask the host again.
 public actor NodeDependencyProbeCache<Value: Sendable> {
     private var cached: (value: Value, at: Date)?
 
@@ -195,10 +199,11 @@ public actor NodeDependencyProbeCache<Value: Sendable> {
     public func value(
         maxAge: TimeInterval,
         now: Date = Date(),
-        load: @Sendable () async -> Value
-    ) async -> Value {
+        load: @Sendable () async -> Value?
+    ) async -> Value? {
         if let cached, now.timeIntervalSince(cached.at) < maxAge { return cached.value }
-        let value = await load()
+        cached = nil
+        guard let value = await load() else { return nil }
         cached = (value, now)
         return value
     }

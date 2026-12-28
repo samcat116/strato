@@ -585,4 +585,16 @@ struct LibvirtDomainTests {
         let total = LibvirtDomain.reservation(from: [maximal, maximal])
         #expect(total.memoryBytes == .max)
     }
+
+    @Test("An attach covers exactly the definitions that lack the device")
+    func attachCoversMissingDefinitions() {
+        // Not in a running guest at all, then in the guest but never saved.
+        #expect(LibvirtDomain.attachFlags(inLive: false, inConfig: false) == LibvirtDomain.affectLiveAndConfig)
+        #expect(LibvirtDomain.attachFlags(inLive: true, inConfig: false) == LibvirtDomain.affectConfig)
+        #expect(LibvirtDomain.attachFlags(inLive: false, inConfig: true) == LibvirtDomain.affectLive)
+        #expect(LibvirtDomain.attachFlags(inLive: true, inConfig: true) == nil)
+        // A stopped domain has only its definition.
+        #expect(LibvirtDomain.attachFlags(inLive: nil, inConfig: false) == LibvirtDomain.affectConfig)
+        #expect(LibvirtDomain.attachFlags(inLive: nil, inConfig: true) == nil)
+    }
 }

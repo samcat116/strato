@@ -1350,7 +1350,17 @@ public actor FirecrackerClient {
                 "could not open \(path) (errno \(savedErrno))")
         }
         defer { _ = Glibc.close(descriptor) }
+        return try readProcFile(descriptor: descriptor, path: path)
+        #else
+        throw FirecrackerError.processInspectionFailed(
+            "the Linux /proc process table is unavailable on this platform")
+        #endif
+    }
 
+    #if os(Linux)
+    /// The process can be reaped after its file was opened; the read then fails
+    /// with `ESRCH`, which is the same `nil` as a file that was never there.
+    static func readProcFile(descriptor: Int32, path: String) throws -> Data? {
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 4096)
         while true {
@@ -1363,15 +1373,13 @@ public actor FirecrackerClient {
                 return data
             } else if errno != EINTR {
                 let savedErrno = errno
+                if savedErrno == ESRCH { return nil }
                 throw FirecrackerError.processInspectionFailed(
                     "could not read \(path) (errno \(savedErrno))")
             }
         }
-        #else
-        throw FirecrackerError.processInspectionFailed(
-            "the Linux /proc process table is unavailable on this platform")
-        #endif
     }
+    #endif
 
     /// Reads one procfs symlink without following it. A disappearing process
     /// is normal; permission and I/O failures are not proof of absence.

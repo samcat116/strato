@@ -160,6 +160,18 @@ public actor SVIDManager {
     }
 
     private func handleNewSVID(_ svid: X509SVID) async {
+        // Build the configuration first and publish both together. An SVID that
+        // cannot serve TLS must not replace one that does, or the identity reads
+        // as healthy while connections keep presenting the expiring certificate.
+        let tlsConfig: TLSConfiguration
+        do {
+            tlsConfig = try SPIFFETLSConfig.makeClientConfiguration(
+                svid: svid, peerTrustDomain: peerTrustDomain)
+        } catch {
+            logger.error("Ignoring a rotated SVID that cannot be used for TLS: \(error)")
+            return
+        }
+
         logger.info(
             "SVID rotated",
             metadata: [
@@ -168,14 +180,7 @@ public actor SVIDManager {
             ])
 
         currentSVID = svid
-
-        // Update TLS config
-        do {
-            currentTLSConfig = try SPIFFETLSConfig.makeClientConfiguration(
-                svid: svid, peerTrustDomain: peerTrustDomain)
-        } catch {
-            logger.error("Failed to update TLS config after rotation: \(error)")
-        }
+        currentTLSConfig = tlsConfig
 
         // Notify callbacks
         for callback in rotationCallbacks {

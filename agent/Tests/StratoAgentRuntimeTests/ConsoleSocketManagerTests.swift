@@ -177,4 +177,86 @@ struct ConsoleSocketManagerTests {
         await manager.disconnectAll()
         try await server.close().get()
     }
+
+    /// Holds the connect open until the server's close has reached this side.
+    private final class ConnectAfterClose: ChannelOutboundHandler, Sendable {
+        typealias OutboundIn = Never
+
+        func connect(context: ChannelHandlerContext, to address: SocketAddress, promise: EventLoopPromise<Void>?) {
+            let connected = context.eventLoop.makePromise(of: Void.self)
+            context.connect(to: address, promise: connected)
+            let closed = context.channel.closeFuture
+            connected.futureResult.whenFailure { promise?.fail($0) }
+            connected.futureResult.flatMap { closed }.whenSuccess { promise?.succeed(()) }
+        }
+    }
+
+    @Test("a console that closes while it is being opened is reported, not registered", .timeLimit(.minutes(1)))
+    func closeDuringConnectFailsTheConnect() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let group = MultiThreadedEventLoopGroup.singleton
+        let server = try await ServerBootstrap(group: group)
+            .childChannelInitializer { $0.eventLoop.makeSucceededVoidFuture() }
+            .childChannelOption(ChannelOptions.autoRead, value: true)
+            .serverChannelInitializer { $0.pipeline.addHandler(CloseAccepted()) }
+            .bind(unixDomainSocketPath: path).get()
+        let manager = ConsoleSocketManager(
+            logger: Logger(label: "console-test"), eventLoopGroup: group.next(),
+            initializeChannel: { $0.pipeline.addHandler(ConnectAfterClose()) })
+
+        await #expect(throws: ConsoleError.self) {
+            try await manager.connect(vmId: "vm", sessionId: "session", stream: .serial, socketPath: path)
+        }
+        #expect(await manager.getSessionsForVM(vmId: "vm", stream: .serial).isEmpty)
+        try await server.close().get()
+    }
+
+    /// Hangs up on every client, as a QEMU that is exiting does.
+    private final class CloseAccepted: ChannelInboundHandler, Sendable {
+        typealias InboundIn = Channel
+
+        func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+            let child = unwrapInboundIn(data)
+            context.fireChannelRead(data)
+            child.eventLoop.execute { child.close(promise: nil) }
+        }
+    }
+
+    @Test("reconnecting a session closes its old channel and keeps the new one", .timeLimit(.minutes(1)))
+    func reconnectReplacesTheChannel() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let peers = AsyncStream<Channel>.makeStream()
+        let group = MultiThreadedEventLoopGroup.singleton
+        let server = try await ServerBootstrap(group: group)
+            .childChannelInitializer { channel in
+                peers.continuation.yield(channel)
+                return channel.eventLoop.makeSucceededVoidFuture()
+            }
+            .bind(unixDomainSocketPath: path).get()
+        let manager = ConsoleSocketManager(logger: Logger(label: "console-test"), eventLoopGroup: group.next())
+        let closed = Mutex<[String]>([])
+        await manager.setOnConsoleClosed { _, sessionId, _ in closed.withLock { $0.append(sessionId) } }
+        var peerIterator = peers.stream.makeAsyncIterator()
+
+        try await manager.connect(vmId: "vm", sessionId: "session", stream: .serial, socketPath: path)
+        let first = try #require(await peerIterator.next())
+        try await manager.connect(vmId: "vm", sessionId: "session", stream: .serial, socketPath: path)
+        let second = try #require(await peerIterator.next())
+
+        // The old channel is closed from this side, and its close must not take
+        // the session that replaced it.
+        for _ in 0..<300 where first.isActive { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!first.isActive)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(second.isActive)
+        #expect(closed.withLock { $0.isEmpty })
+        #expect(await manager.getSessionsForVM(vmId: "vm", stream: .serial) == ["session"])
+        try await manager.write(sessionId: "session", data: Data("x".utf8))
+
+        await manager.disconnectAll()
+        try? await first.close().get()
+        try await server.close().get()
+    }
 }
