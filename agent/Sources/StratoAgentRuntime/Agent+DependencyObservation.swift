@@ -201,7 +201,7 @@ extension Agent {
     }
 
     func coreDNSDependencyModule() -> CoreDNSDependencyModule {
-        let versionCache = NodeDependencyProbeCache<String?>()
+        let versionCache = NodeDependencyProbeCache<String>()
         let configured = configuration.resolverConfig?.corednsBinaryPath
         return CoreDNSDependencyModule(
             version: {
@@ -228,7 +228,7 @@ extension Agent {
     }
 
     func alloyDependencyModule(systemd: any SystemdControlling) -> AlloyDependencyModule {
-        let versionCache = NodeDependencyProbeCache<String?>()
+        let versionCache = NodeDependencyProbeCache<String>()
         return AlloyDependencyModule(
             systemd: systemd,
             isOldServiceOurs: {
@@ -265,7 +265,7 @@ extension Agent {
             QemuImgDependencyModule(path: FileSystemStorageBackend.defaultQemuImgPath),
         ]
         if hypervisorServices[.firecracker] != nil || sandboxRuntime != nil {
-            let versionCache = NodeDependencyProbeCache<String?>()
+            let versionCache = NodeDependencyProbeCache<String>()
             let binaryPath = configuration.firecrackerBinaryPath
             modules.append(
                 FirecrackerDependencyModule(
