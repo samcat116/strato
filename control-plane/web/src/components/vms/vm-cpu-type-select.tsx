@@ -16,7 +16,7 @@ export function cpuTypeLabel(type: string): string {
 }
 
 /** What a CPU type means for moving the VM. */
-export function cpuTypeHint(type: string): string {
+export function cpuTypeInfo(type: string): string {
   return type === HOST_CPU_TYPE
     ? "Every feature of the host's CPU. The VM can only move live to an identical one."
     : "The VM can move live between different CPUs from the same vendor.";

@@ -189,6 +189,7 @@ struct FRRDependencyModuleTests {
             let state: NodeDependencyFunctionalState = required ? .unhealthy : .healthy
             let stopped = await inspect(active: "inactive", required: required)
             #expect(stopped.functionalState == state)
+            #expect(stopped.isNeeded == required)
             #expect(stopped.reason?.code == .inactiveUnit)
             #expect(stopped.supervisorState == .inactive)
             let missing = await inspect(load: "not-found", active: "inactive", version: nil, required: required)

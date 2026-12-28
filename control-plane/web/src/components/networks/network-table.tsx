@@ -46,7 +46,7 @@ export function NetworkTable({
 
   const handleDelete = async (network: Network) => {
     if (!network.id) return;
-    if (!await confirmAction(`Delete network "${network.name}"? This cannot be undone.`)) {
+    if (!await confirmAction(`Delete network "${network.name}"? This can't be undone.`)) {
       return;
     }
     setBusyId(network.id);

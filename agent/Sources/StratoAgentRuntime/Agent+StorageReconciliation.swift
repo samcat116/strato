@@ -1439,16 +1439,18 @@ extension Agent {
                 // re-reclaims harmlessly. `reclaimVMDirectory` reports its own
                 // outcome — success and failure both — so nothing is claimed
                 // about the removal here.
-                if adoption == .processGone, let service {
+                if let service, entry.hypervisorType == .firecracker {
+                    // The Firecracker driver finds and kills the process by the
+                    // VM's exact id, so it needs no session, and it throws
+                    // unless none is left. That settles an indeterminate
+                    // adoption too: a VMM that stopped answering must not
+                    // outlive its record on this host. The same call releases
+                    // the durable krbd mapping adoption acquired.
+                    try await service.deleteVM(vmId: item.id)
+                } else if adoption == .processGone, let service {
                     // Nothing is running from this VM's disks, so its whole
-                    // directory — boot disk included — goes with it. A
-                    // Firecracker adoption acquired the durable krbd mapping,
-                    // so use its throwing delete path before forgetting it.
-                    if entry.hypervisorType == .firecracker {
-                        try await service.deleteVM(vmId: item.id)
-                    } else {
-                        await service.reclaimVMDirectory(vmId: item.id)
-                    }
+                    // directory — boot disk included — goes with it.
+                    await service.reclaimVMDirectory(vmId: item.id)
                 } else {
                     logger.warning(
                         "Deleting an orphaned VM this agent could not re-adopt; any surviving hypervisor process and the VM's files must be cleaned up manually",

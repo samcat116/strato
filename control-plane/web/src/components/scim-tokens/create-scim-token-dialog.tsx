@@ -81,14 +81,20 @@ export function CreateSCIMTokenDialog({
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="bg-card border-border text-foreground max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle
+            info={
+              createdToken
+                ? undefined
+                : "Your identity provider uses it to add and remove users over SCIM."
+            }
+          >
             {createdToken ? "SCIM Token Created" : "Create SCIM Token"}
           </DialogTitle>
-          <DialogDescription className="text-muted-foreground">
-            {createdToken
-              ? "Copy your token now — it won't be shown again"
-              : "Create a bearer token for your identity provider's SCIM provisioning integration"}
-          </DialogDescription>
+          {createdToken && (
+            <DialogDescription>
+              Copy your token now — it won&apos;t be shown again
+            </DialogDescription>
+          )}
         </DialogHeader>
 
         {createdToken ? (
@@ -102,9 +108,9 @@ export function CreateSCIMTokenDialog({
 
             <div className="p-4 bg-info/10 rounded-lg border border-info/30">
               <p className="text-sm text-info">
-                <strong>Important:</strong> Configure this token in your
-                identity provider now. For security reasons, it cannot be
-                retrieved again after you close this dialog.
+                <strong>Important:</strong> Add this token to your identity
+                provider now. You can&apos;t see it again after you close this
+                dialog.
               </p>
               {createdToken.expiresAt && (
                 <p className="text-sm text-muted-foreground mt-2">

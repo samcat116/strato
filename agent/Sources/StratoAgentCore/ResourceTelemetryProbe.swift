@@ -123,8 +123,8 @@ public struct ResourceTelemetryProbe: Sendable {
         let vmstat = keyValues(read("\(procRoot)/vmstat"), separator: nil)
         let majorFaults = integerValue(vmstat["pgmajfault"])
         let oomKills = integerValue(vmstat["oom_kill"])
-        let reclaimScanned = sumValues(vmstat, whoseKeyHasPrefix: "pgscan")
-        let reclaimReclaimed = sumValues(vmstat, whoseKeyHasPrefix: "pgsteal")
+        let reclaimScanned = reclaimTotal(vmstat, counter: "pgscan")
+        let reclaimReclaimed = reclaimTotal(vmstat, counter: "pgsteal")
 
         let mglruEnabled: ResourceTelemetryFlag
         if let raw = read("\(sysRoot)/kernel/mm/lru_gen/enabled")?
@@ -292,9 +292,22 @@ public struct ResourceTelemetryProbe: Sendable {
             guard parts.count == 3, parts[0] == "0", parts[1].isEmpty else { continue }
             let relative = String(parts[2])
             guard relative.hasPrefix("/"), !relative.contains("..") else { return nil }
-            return "\(sysRoot)/fs/cgroup\(relative)"
+            return "\(sysRoot)/fs/cgroup\(Self.domainCgroup(ofEmulator: relative))"
         }
         return nil
+    }
+
+    /// The cgroup that holds a whole libvirt domain, from the one its QEMU
+    /// process reports.
+    ///
+    /// libvirt moves QEMU's main thread into an `emulator` leaf beside one leaf
+    /// per vCPU, so that leaf carries no guest CPU time and, being threaded, no
+    /// memory accounting at all. On a systemd host the leaves sit in a `libvirt`
+    /// subgroup of the machine's scope.
+    static func domainCgroup(ofEmulator path: String) -> String {
+        guard path.hasSuffix("/emulator") else { return path }
+        let parent = path.dropLast("/emulator".count)
+        return String(parent.hasSuffix(".scope/libvirt") ? parent.dropLast("/libvirt".count) : parent)
     }
 
     // MARK: - Parsing
@@ -398,10 +411,16 @@ public struct ResourceTelemetryProbe: Sendable {
         return .available(value)
     }
 
-    private func sumValues(
-        _ values: [String: String], whoseKeyHasPrefix prefix: String
+    /// Adds up a `/proc/vmstat` reclaim counter over what triggered the reclaim
+    /// (kswapd, direct, khugepaged, proactive). The kernel also breaks the same
+    /// pages down by type (`_anon`, `_file`) and counts throttle events under
+    /// the same prefix; adding those would report the pages twice.
+    private func reclaimTotal(
+        _ values: [String: String], counter: String
     ) -> ResourceTelemetryValue {
-        let matching = values.filter { $0.key.hasPrefix(prefix) }.compactMap { Int64($0.value) }
+        let excluded: Set = ["\(counter)_anon", "\(counter)_file", "\(counter)_direct_throttle"]
+        let matching = values.filter { $0.key.hasPrefix(counter + "_") && !excluded.contains($0.key) }
+            .compactMap { Int64($0.value) }
         guard !matching.isEmpty else { return .unavailable }
         var total: Int64 = 0
         for value in matching {

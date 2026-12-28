@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Loader2, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { UserAvatar } from "@/components/ui/user-avatar";
@@ -83,14 +84,22 @@ export function ProfileForm() {
               name={form.displayName || form.username}
               size={44}
             />
-            <p className="text-sm text-muted-foreground">
-              Your avatar comes from Gravatar, based on your email address.
-            </p>
+            <WithInfo
+              label="Avatar"
+              info="Your avatar comes from Gravatar, based on your email address."
+            >
+              <p className="text-sm font-medium">Avatar</p>
+            </WithInfo>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="username">Username</Label>
+              <WithInfo
+                label="Username"
+                info="Used to sign in. Letters, numbers, dots, underscores and hyphens."
+              >
+                <Label htmlFor="username">Username</Label>
+              </WithInfo>
               <Input
                 id="username"
                 value={form.username}
@@ -99,9 +108,6 @@ export function ProfileForm() {
                   setForm((prev) => ({ ...prev, username: e.target.value }))
                 }
               />
-              <p className="text-xs text-muted-foreground">
-                Used to sign in. Letters, numbers, dots, underscores and hyphens.
-              </p>
             </div>
 
             <div className="space-y-2">

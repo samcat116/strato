@@ -8,8 +8,8 @@ export function ProjectRequiredState({ resource }: { resource: string }) {
       <FolderPlus className="mb-4 h-10 w-10 text-muted-foreground" />
       <h3 className="font-medium text-foreground">Select a project first</h3>
       <p className="mt-1 max-w-md text-sm text-muted-foreground">
-        {resource} belong to a project. Create one or select an existing project
-        from the sidebar before continuing.
+        {resource} belong to a project. Choose one in the sidebar, or create
+        one.
       </p>
       <Button asChild variant="outline" className="mt-4">
         <Link href="/projects">Manage projects</Link>

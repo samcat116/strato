@@ -32,7 +32,7 @@ function InstallationAudit() {
         description={
           organizationId
             ? `API activity in ${currentOrg?.name}`
-            : "Authentication and API activity across this Strato installation"
+            : "All activity on this Strato installation"
         }
         actions={
           currentOrg && (

@@ -21,9 +21,12 @@ class BinaryInstallTests(unittest.TestCase):
                 curl = root / "curl"
                 curl.write_text('#!/bin/sh\necho called > "$ACTION_LOG"\nexit 22\n')
                 curl.chmod(0o755)
+                identity = root / "id"
+                identity.write_text("#!/bin/sh\necho 0\n")
+                identity.chmod(0o755)
                 action_log = root / "actions"
                 result = subprocess.run(
-                    ["bash", str(ROOT / "install.sh"), "--version", version, "--sandbox-guest",
+                    ["bash", str(ROOT / "install.sh"), "--version", version, "--sandbox-guest", "--no-deps",
                      "--enrollment-token", "enroll_v1_fixture", "--enrollment-api-url",
                      "https://control.example/api/agent-enrollments/bootstrap"],
                     env=dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
@@ -35,7 +38,7 @@ class BinaryInstallTests(unittest.TestCase):
     def test_requires_verified_runnable_binary_before_replacing_old_one(self):
         source = (ROOT / "install.sh").read_text()
         helpers = "\n".join(re.search(r"^" + name + r"\(\) \{\n.*?^\}", source, re.M | re.S)[0]
-                            for name in ("sha256_verify", "install_binary"))
+                            for name in ("release_url", "sha256_verify", "install_binary"))
         for mode in ("valid", "missing-checksum", "bad-checksum", "bad-binary"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)

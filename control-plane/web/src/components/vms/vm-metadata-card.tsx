@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { KeyRound, Pencil, Plus, Tags, Trash2 } from "lucide-react";
 import { changedFields } from "@/lib/changed-fields";
 import { Field } from "@/components/ui/field";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -148,7 +149,8 @@ function VMMetadataDialog({
       onOpenChange={onOpenChange}
       size="lg"
       title="Edit Instance Metadata"
-      description={`Replace the tags and authorized keys published for ${vm.name}. Empty fields clear the corresponding list.`}
+      description="Empty fields clear the corresponding list."
+      info={`Replaces the tags and SSH keys published to ${vm.name}.`}
       submitLabel="Save Metadata"
       successMessage={`Instance metadata for "${vm.name}" updated`}
       errorFallback="Failed to update instance metadata"
@@ -165,7 +167,12 @@ function VMMetadataDialog({
     >
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-sm leading-none font-medium">Tags</span>
+          <WithInfo
+            label="Tags"
+            info="Up to 64 key/value pairs. Values may span more than one line."
+          >
+            <span className="text-sm leading-none font-medium">Tags</span>
+          </WithInfo>
           <Button
             type="button"
             variant="outline"
@@ -239,9 +246,6 @@ function VMMetadataDialog({
         ) : (
           <p className="text-sm text-muted-foreground">No tags</p>
         )}
-        <p className="text-xs text-muted-foreground">
-          Up to 64 key/value pairs. Values may span more than one line.
-        </p>
       </div>
 
       <Field
@@ -262,17 +266,16 @@ function VMMetadataDialog({
       <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-foreground">
         {usesIMDS ? (
           <>
-            Strato publishes these changes to instance metadata without
-            restarting the VM. cloud-init does not apply a rotated key inside an
-            already-running guest; reboot it or explicitly run cloud-init clean
-            and re-run cloud-init. Live rotation requires the VM guest agent.
+            The VM&apos;s metadata changes without a restart, but cloud-init
+            doesn&apos;t apply a new SSH key to a running guest. Reboot it, or
+            run cloud-init clean and then cloud-init again. Changing keys live
+            needs the VM guest agent.
           </>
         ) : (
           <>
-            This VM bootstraps from an immutable seed ISO. Strato updates its
-            stored and link-local metadata, but cloud-init keeps using the ISO,
-            so an SSH key edit will not take effect even after a normal reboot.
-            Live rotation requires the VM guest agent.
+            The VM&apos;s metadata changes, but cloud-init reads a seed ISO that
+            can&apos;t change. A new SSH key has no effect, even after a reboot.
+            Changing keys live needs the VM guest agent.
           </>
         )}
       </div>

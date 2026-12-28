@@ -29,6 +29,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import styles from "./vm-detail-page.module.css";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DetailQueryError } from "@/components/ui/detail-query-error";
 import {
@@ -478,7 +479,7 @@ export function VMDetailPage({ id }: { id: string }) {
                     {vm.guestAgentEnabled === false ? (
                       <>
                         <p>Strato guest agent channel is disabled for this VM.</p>
-                        <p>Recreation is required to enable it. Create a Linux/QEMU VM with the guest agent opt-in; cloud-init installs it at first boot. {supportsConsole ? "Use Console to access this VM." : "Serial console is unavailable for Apple Virtualization."}</p>
+                        <p>It can&apos;t be turned on later. Create a new Linux VM on QEMU with the guest agent. {supportsConsole ? "Use Console to access this VM." : "Serial console is unavailable for Apple Virtualization."}</p>
                       </>
                     ) : (
                       <>
@@ -489,9 +490,15 @@ export function VMDetailPage({ id }: { id: string }) {
                   </div>
                 ) : (
                   <>
-                    <p className="p-3 text-sm text-muted-foreground">
-                      Interactive guest terminal. Closing this tab ends the process. Reconnecting starts a new session.
-                    </p>
+                    <WithInfo
+                      label="the guest terminal"
+                      info="An interactive terminal in the guest. Reconnecting starts a new session."
+                      className="p-3"
+                    >
+                      <p className="text-sm text-muted-foreground">
+                        Closing this tab ends the process.
+                      </p>
+                    </WithInfo>
                     <GuestTerminal key={id} resourceId={id} resourceKind="vm" className="h-[500px] rounded-lg overflow-hidden" />
                   </>
                 )}
@@ -529,9 +536,8 @@ export function VMDetailPage({ id }: { id: string }) {
                       This VM was created without a display.
                     </p>
                     <p className="text-muted-foreground text-sm mt-2">
-                      The display device is fixed when the VM is created, so it
-                      cannot be added later. Create a new VM with the display
-                      enabled to use a graphical console.
+                      A display can&apos;t be added later. For a graphical
+                      console, create a new VM with one.
                     </p>
                   </>
                 )}

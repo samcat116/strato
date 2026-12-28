@@ -63,7 +63,7 @@ export function NicSecurityGroupNames({
       <Badge
         variant="secondary"
         className="font-normal text-warning"
-        title="No groups recorded. The port keeps its existing dataplane membership until a group is attached."
+        title="No groups recorded. The interface keeps the groups it already has on its host until you attach one."
       >
         no groups
       </Badge>

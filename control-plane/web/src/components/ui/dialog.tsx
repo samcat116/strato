@@ -4,6 +4,7 @@ import * as React from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { XIcon } from "lucide-react"
 
+import { WithInfo } from "@/components/ui/info-tip"
 import { cn } from "@/lib/utils"
 
 function Dialog({
@@ -57,6 +58,29 @@ const dialogSizes = {
 }
 
 /**
+ * Radix focuses the first control of a dialog as it opens. When that is an
+ * info icon, its text would pop up unasked, so focus the control after it.
+ */
+function focusPastInfoTips(event: Event) {
+  const content = event.currentTarget as HTMLElement
+  const controls = Array.from(
+    content.querySelectorAll<HTMLElement>(
+      "button, input, select, textarea, [tabindex]"
+    )
+  ).filter((control) => control.tabIndex >= 0)
+  if (controls[0]?.dataset.slot !== "info-tip") return
+  for (const control of controls) {
+    if (control.dataset.slot === "info-tip") continue
+    control.focus({ preventScroll: true })
+    // A disabled or hidden control doesn't take the focus.
+    if (document.activeElement !== control) continue
+    if (control instanceof HTMLInputElement) control.select()
+    event.preventDefault()
+    return
+  }
+}
+
+/**
  * Never taller than the window: content that doesn't fit scrolls, so its
  * buttons always stay reachable. Put forms in a `DialogForm`, which keeps the
  * buttons in view while only the fields scroll.
@@ -76,6 +100,7 @@ function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        onOpenAutoFocus={focusPastInfoTips}
         className={cn(
           "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] flex-col gap-4 overflow-y-auto rounded-lg border p-6 shadow-lg duration-200 outline-none",
           dialogSizes[size],
@@ -123,14 +148,24 @@ function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
 
 function DialogTitle({
   className,
+  info,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Title>) {
+}: React.ComponentProps<typeof DialogPrimitive.Title> & {
+  /** A longer explanation, behind an info icon beside the title. */
+  info?: React.ReactNode
+}) {
   return (
-    <DialogPrimitive.Title
-      data-slot="dialog-title"
-      className={cn("text-lg leading-none font-semibold", className)}
-      {...props}
-    />
+    <WithInfo
+      label={props.children}
+      info={info}
+      className="justify-center sm:justify-start"
+    >
+      <DialogPrimitive.Title
+        data-slot="dialog-title"
+        className={cn("text-lg leading-none font-semibold", className)}
+        {...props}
+      />
+    </WithInfo>
   )
 }
 

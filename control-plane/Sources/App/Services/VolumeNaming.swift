@@ -33,6 +33,10 @@ struct VolumeNaming {
     /// attachment. The result is free by construction, and
     /// `VolumeAttachmentService.claim`'s uniqueness check is what covers a name
     /// that is not of this shape.
+    ///
+    /// Callers choose names too, so the highest number can be `Int.max`, which
+    /// has no successor. The lowest free slot is used then: adding one would
+    /// trap and take the whole process down (STR-521).
     static func nextDeviceName(existingDeviceNames: [String?]) -> VolumeDeviceName {
         var maxDiskNum = -1
         for name in existingDeviceNames {
@@ -46,6 +50,14 @@ struct VolumeNaming {
                 maxDiskNum = max(maxDiskNum, num)
             }
         }
-        return .disk(maxDiskNum + 1)
+        let (next, overflowed) = maxDiskNum.addingReportingOverflow(1)
+        guard overflowed else { return .disk(next) }
+
+        let taken = Set(existingDeviceNames.compactMap { $0 })
+        var slot = 0
+        while taken.contains(VolumeDeviceName.disk(slot).rawValue) {
+            slot += 1
+        }
+        return .disk(slot)
     }
 }

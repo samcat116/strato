@@ -26,7 +26,9 @@ enum DependencyVersionProbe {
 
     static func parse(_ output: String) -> String? {
         for token in output.split(whereSeparator: { $0.isWhitespace || $0 == "," || $0 == ")" || $0 == "(" }) {
-            let value = token.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            // CoreDNS writes its version as `CoreDNS-1.12.0`.
+            let number = token.hasPrefix("CoreDNS-") ? token.dropFirst("CoreDNS-".count) : token
+            let value = number.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
             let components = value.split(separator: ".", omittingEmptySubsequences: false)
             if (2...4).contains(components.count), components.allSatisfy({ Int($0) != nil }) {
                 return value

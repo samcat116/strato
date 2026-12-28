@@ -136,7 +136,7 @@ test.describe("in a 1280×720 window", () => {
     test(`${button} shows the whole form at once`, async ({ page }) => {
       await fixture(page);
       const dialog = await openDialog(page, path, button, tab);
-      await expect(dialog.getByRole("button", { name: submit })).toBeInViewport({ ratio: 1 });
+      await expect(dialog.getByRole("button", { name: submit, exact: true })).toBeInViewport({ ratio: 1 });
       expect(await scrolledParts(dialog)).toEqual([]);
     });
   }
@@ -183,18 +183,18 @@ test("a VM's maximum size can't be below the size it starts with", async ({ page
   const { writes } = await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");
   await dialog.getByLabel("Name", { exact: true }).fill("web-1");
-  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
-  await dialog.getByLabel("Maximum CPU (optional)").fill("8");
-  await dialog.getByLabel("Maximum memory (GiB, optional)").fill("2");
+  await dialog.getByLabel("Maximum CPU (optional)", { exact: true }).fill("8");
+  await dialog.getByLabel("Maximum memory (GiB, optional)", { exact: true }).fill("2");
   await dialog.getByRole("button", { name: "Create VM" }).click();
 
   await expect(page.getByText("Maximum memory must be a whole number from 4 to 65536")).toBeVisible();
-  await expect(dialog.getByLabel("Maximum memory (GiB, optional)")).toBeFocused();
+  await expect(dialog.getByLabel("Maximum memory (GiB, optional)", { exact: true })).toBeFocused();
   expect(writes).toEqual([]);
 
-  await dialog.getByLabel("Maximum memory (GiB, optional)").fill("16");
+  await dialog.getByLabel("Maximum memory (GiB, optional)", { exact: true }).fill("16");
   const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
   await dialog.getByRole("button", { name: "Create VM" }).click();
   expect((await request).postDataJSON()).toMatchObject({ cpu: 2, maxCpu: 8, memory: 4 * 1024 ** 3, maxMemory: 16 * 1024 ** 3 });
@@ -203,14 +203,14 @@ test("a VM's maximum size can't be below the size it starts with", async ({ page
 test("a VM is created in the chosen environment", async ({ page }) => {
   await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");
-  await expect(dialog.getByLabel("Environment")).toHaveValue("development");
-  await dialog.getByLabel("Environment").selectOption("production");
+  await expect(dialog.getByLabel("Environment", { exact: true })).toHaveValue("development");
+  await dialog.getByLabel("Environment", { exact: true }).selectOption("production");
   await dialog.getByLabel("Name", { exact: true }).fill("web-1");
-  await dialog.getByLabel("Hostname (optional)").fill("web-prod");
-  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Hostname (optional)", { exact: true }).fill("web-prod");
+  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
-  await expect(dialog.getByLabel("Kernel command line (optional)")).toHaveCount(0);
+  await expect(dialog.getByLabel("Kernel command line (optional)", { exact: true })).toHaveCount(0);
   const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
   await dialog.getByRole("button", { name: "Create VM" }).click();
   const body = (await request).postDataJSON();
@@ -222,10 +222,10 @@ test("a VM names a CPU type only when one is chosen", async ({ page }) => {
   await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");
   await dialog.getByLabel("Name", { exact: true }).fill("web-1");
-  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
-  const cpuType = dialog.getByLabel("CPU type");
+  const cpuType = dialog.getByLabel("CPU type", { exact: true });
   await expect(cpuType.getByRole("option", { name: "Default (x86-64-v3)" })).toBeAttached();
 
   const create = async () => {
@@ -242,10 +242,10 @@ test("a VM is created with the identity daemon only when asked", async ({ page }
   await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");
   await dialog.getByLabel("Name", { exact: true }).fill("web-1");
-  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Guest Setup" }).click();
-  const daemon = dialog.getByLabel(/Install Strato identity daemon/);
+  const daemon = dialog.getByLabel(/^Install Strato identity daemon/);
   await expect(daemon).not.toBeChecked();
   await daemon.click();
   await expect(daemon).toBeChecked();
@@ -258,11 +258,11 @@ test("a Firecracker VM can replace its image's kernel command line", async ({ pa
   await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");
   await dialog.getByLabel("Name", { exact: true }).fill("micro-1");
-  await dialog.getByLabel("Disk Image").selectOption("image-2");
-  await expect(dialog.getByLabel("Memory (GiB)")).toHaveValue("2");
+  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-2");
+  await expect(dialog.getByLabel("Memory (GiB)", { exact: true })).toHaveValue("2");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
-  const cmdline = dialog.getByLabel("Kernel command line (optional)");
+  const cmdline = dialog.getByLabel("Kernel command line (optional)", { exact: true });
   await expect(cmdline).toHaveAttribute("placeholder", "console=ttyS0 image=1");
   await cmdline.fill("console=ttyS0 quiet");
   const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
@@ -274,15 +274,16 @@ test("a VM is created as burstable at a site that can enforce it", async ({ page
   await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");
   await dialog.getByLabel("Name", { exact: true }).fill("dev-1");
-  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
-  const resourceClass = dialog.getByLabel("Resource class");
+  const resourceClass = dialog.getByLabel("Resource class", { exact: true });
   await expect(resourceClass).toHaveText("Guaranteed · any site");
   await resourceClass.click();
   await expect(page.getByRole("option", { name: "Burstable · lab (unavailable)" })).toBeDisabled();
   await page.getByRole("option", { name: "Burstable · west" }).click();
-  await expect(dialog.getByText("shares each host CPU between up to 4 vCPUs")).toBeVisible();
+  await dialog.getByRole("button", { name: "About Resource class" }).hover();
+  await expect(page.getByRole("tooltip")).toContainText("shares each host CPU between up to 4 vCPUs");
   const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
   await dialog.getByRole("button", { name: "Create VM" }).click();
   expect((await request).postDataJSON()).toMatchObject({
@@ -293,15 +294,15 @@ test("a VM is created as burstable at a site that can enforce it", async ({ page
 test("a Firecracker VM can't be burstable", async ({ page }) => {
   await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");
-  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
-  await dialog.getByLabel("Resource class").click();
+  await dialog.getByLabel("Resource class", { exact: true }).click();
   await page.getByRole("option", { name: "Burstable · east" }).click();
   await dialog.getByRole("tab", { name: "General" }).click();
-  await dialog.getByLabel("Disk Image").selectOption("image-2");
+  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-2");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
   await expect(dialog.getByText("Burstable needs a QEMU VM")).toBeVisible();
-  await dialog.getByLabel("Resource class").click();
+  await dialog.getByLabel("Resource class", { exact: true }).click();
   await expect(page.getByRole("option", { name: "Burstable · east (unavailable)" })).toBeDisabled();
   await expect(page.getByRole("option", { name: "Guaranteed · east" })).toBeEnabled();
 });
@@ -311,8 +312,8 @@ test("a sandbox is burstable only where hosts can jail it", async ({ page }) => 
   const dialog = await openDialog(page, "/sandboxes", "Create Sandbox");
   await dialog.getByLabel("Name", { exact: true }).fill("job-1");
   await dialog.getByLabel("Environment", { exact: true }).selectOption("production");
-  await dialog.getByLabel("Start after creation").check();
-  await dialog.getByLabel("Resource class").click();
+  await dialog.getByLabel("Start after creation", { exact: true }).check();
+  await dialog.getByLabel("Resource class", { exact: true }).click();
   await expect(page.getByRole("option", { name: "Burstable · west (unavailable)" })).toBeDisabled();
   await page.getByRole("option", { name: "Burstable · east" }).click();
   await dialog.getByLabel(/^(OCI )?Image/).first().fill("alpine:3");
@@ -329,10 +330,10 @@ test("a volume is created with its environment and I/O limits", async ({ page })
   await fixture(page);
   const dialog = await openDialog(page, "/storage/volumes", "Create Volume");
   await dialog.getByLabel("Name", { exact: true }).fill("data");
-  await expect(dialog.getByLabel("Environment")).toHaveValue("development");
-  await dialog.getByLabel("Environment").selectOption("production");
-  await dialog.getByLabel("Operations per second").fill("500");
-  await dialog.getByLabel("Throughput (MiB/s)").fill("2");
+  await expect(dialog.getByLabel("Environment", { exact: true })).toHaveValue("development");
+  await dialog.getByLabel("Environment", { exact: true }).selectOption("production");
+  await dialog.getByLabel("Operations per second", { exact: true }).fill("500");
+  await dialog.getByLabel("Throughput (MiB/s)", { exact: true }).fill("2");
   const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/volumes"));
   await dialog.getByRole("button", { name: "Create Volume" }).click();
   expect((await request).postDataJSON()).toMatchObject({ environment: "production", iopsTotal: 500, bpsTotal: 2 * 1024 ** 2 });
@@ -352,7 +353,7 @@ test("Create VM locks its fields while the request is in flight", async ({ page 
   const dialog = await openDialog(page, "/vms", "Create VM");
   const name = dialog.getByLabel("Name", { exact: true });
   await name.fill("web-1");
-  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("button", { name: "Create VM" }).click();
 

@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -142,9 +141,6 @@ function MembersManager({
     <>
       <DialogHeader>
         <DialogTitle>Manage Members — {group.name}</DialogTitle>
-        <DialogDescription className="text-muted-foreground">
-          Add or remove organization members from this group.
-        </DialogDescription>
       </DialogHeader>
 
       <div className="space-y-4 py-2">

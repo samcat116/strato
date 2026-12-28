@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { DialogForm } from "@/components/ui/dialog-form";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
+import { InfoTip } from "@/components/ui/info-tip";
 import { WorkloadResourceClassField } from "@/components/ui/workload-resource-class-field";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -308,8 +309,9 @@ export function CreateSandboxDialog({
                 hint={
                   networks.length === 0
                     ? "This project has no networks yet. The sandbox will be created without an interface."
-                    : "With a network, an IP is allocated automatically. Without one, there is no interface."
+                    : undefined
                 }
+                info="On a network, the sandbox gets an address. Without one, it has no network access."
               >
                 <NativeSelect
                   id="network"
@@ -333,8 +335,12 @@ export function CreateSandboxDialog({
               </Field>
               {formData.networkId && securityGroups.length > 0 && (
                 <fieldset className="space-y-2">
-                  <legend className="text-sm font-medium">
+                  <legend className="mb-2 flex items-center gap-1.5 text-sm font-medium">
                     Security Groups
+                    <InfoTip label="Security Groups">
+                      Up to {MAX_SECURITY_GROUPS_PER_NIC} groups. If you choose
+                      none, it gets the default group.
+                    </InfoTip>
                   </legend>
                   <div className="grid max-h-24 gap-x-3 gap-y-1.5 overflow-y-auto sm:grid-cols-2">
                     {securityGroups.map((group) => {
@@ -361,10 +367,6 @@ export function CreateSandboxDialog({
                       );
                     })}
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    Default group is used when none selected. Up to{" "}
-                    {MAX_SECURITY_GROUPS_PER_NIC} groups.
-                  </p>
                 </fieldset>
               )}
               {formData.networkId && securityGroupsFailed && (
@@ -387,7 +389,7 @@ export function CreateSandboxDialog({
             </div>
 
             <div className="space-y-4">
-              <Field id="image" label="OCI Image" hint="Private registries use the pull credentials configured for the project.">
+              <Field id="image" label="OCI Image" info="Private images use the project's registry credentials.">
                 <Input
                   id="image"
                   placeholder="ghcr.io/acme/worker:v3"
@@ -422,7 +424,7 @@ export function CreateSandboxDialog({
                   />
                 </Field>
               </div>
-              <Field id="cmd" label="Command (optional)" hint="Arguments passed to the entrypoint, split on spaces.">
+              <Field id="cmd" label="Command (optional)" info="Arguments passed to the entrypoint, split on spaces.">
                 <Input
                   id="cmd"
                   placeholder="--flag value"
@@ -436,10 +438,10 @@ export function CreateSandboxDialog({
               <Field
                 id="env"
                 label="Environment variables (optional)"
-                hint={
+                info={
                   <>
-                    One <code>KEY=value</code> per line. Merged over the
-                    image&apos;s environment.
+                    One <code>KEY=value</code> per line. These override the
+                    image&apos;s own values.
                   </>
                 }
               >

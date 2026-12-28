@@ -77,7 +77,9 @@ export function CreateSecurityGroupDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border text-foreground">
         <DialogHeader>
-          <DialogTitle>Create Security Group</DialogTitle>
+          <DialogTitle info="A new group allows no traffic until you add rules.">
+            Create Security Group
+          </DialogTitle>
           <DialogDescription className="text-muted-foreground">
             {currentProject
               ? `Create a new security group in ${currentProject.name}`
@@ -119,10 +121,6 @@ export function CreateSecurityGroupDialog({
                 className="bg-background border-border text-foreground"
                 disabled={isLoading}
               />
-              <p className="text-xs text-muted-foreground">
-                A new group starts with no rules, so it allows no traffic until
-                you add some.
-              </p>
             </div>
           </div>
           <DialogSubmitFooter

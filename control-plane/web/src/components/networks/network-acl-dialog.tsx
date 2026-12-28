@@ -130,7 +130,7 @@ function NetworkACLManager({
     if (
       !(await confirmAction({
         title: "Create network ACL",
-        description: `Create an empty ACL for "${networkName}"? Unmatched ingress and egress IP traffic will be denied immediately.`,
+        description: `Create an empty ACL for "${networkName}"? It blocks all IP traffic in both directions until you add rules.`,
         confirmLabel: "Create ACL",
       }))
     ) {
@@ -152,7 +152,7 @@ function NetworkACLManager({
     if (
       !(await confirmAction({
         title: "Delete network ACL",
-        description: `Delete the ACL for "${networkName}"? Network-level filtering and all of its rules will be removed; NIC security groups will continue to apply.`,
+        description: `Delete the ACL for "${networkName}"? Its rules stop filtering traffic. Security groups still apply.`,
         confirmLabel: "Delete",
       }))
     ) {
@@ -174,7 +174,7 @@ function NetworkACLManager({
     if (
       !(await confirmAction({
         title: "Delete ACL rule",
-        description: `Delete ${rule.direction} rule #${rule.ruleNumber}? The next matching rule, or the default deny, will take effect.`,
+        description: `Delete ${rule.direction} rule #${rule.ruleNumber}? The next matching rule takes over. If there is none, the traffic is denied.`,
         confirmLabel: "Delete",
       }))
     ) {
@@ -300,8 +300,7 @@ function NetworkACLManager({
         <DialogHeader>
           <DialogTitle>Network ACL for {networkName}</DialogTitle>
           <DialogDescription>
-            This network has no network-level ACL. NIC security groups still
-            apply normally.
+            This network has no ACL. Security groups still apply.
           </DialogDescription>
         </DialogHeader>
 
@@ -309,12 +308,11 @@ function NetworkACLManager({
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
           <div className="space-y-1 text-sm">
             <p className="font-medium text-foreground">
-              An empty ACL is default-deny in both directions
+              An empty ACL blocks all IP traffic in both directions
             </p>
             <p className="text-muted-foreground">
-              Creating the ACL immediately blocks unmatched ingress and egress
-              IP traffic. Add explicit rules to permit the traffic this network
-              needs. Lower rule numbers run first.
+              IP traffic stops as soon as you create it. Then add rules for the
+              traffic this network needs.
             </p>
           </div>
         </div>
@@ -335,8 +333,7 @@ function NetworkACLManager({
           </Button>
         ) : (
           <p className="text-sm text-muted-foreground">
-            Read-only access: you can inspect this network&apos;s ACL but cannot
-            create or change it.
+            You can view this network&apos;s ACL but not create or change it.
           </p>
         )}
       </>
@@ -358,7 +355,7 @@ function NetworkACLManager({
       <p className="text-sm font-medium text-foreground">{label}</p>
       {rules.length === 0 ? (
         <p className="rounded-md border border-dashed border-border p-3 text-sm text-muted-foreground">
-          No {label.toLowerCase()} rules — this direction denies all IP traffic.
+          No {label.toLowerCase()} rules, so all IP traffic in this direction is denied.
         </p>
       ) : (
         <ul className="divide-y divide-border rounded-md border border-border">
@@ -408,12 +405,18 @@ function NetworkACLManager({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Network ACL for {networkName}</DialogTitle>
-        <DialogDescription>
-          Stateless ordered filtering, generation {acl.generation}. Lower rule
-          numbers run first; unmatched traffic is denied. An allow must also
-          pass the applicable NIC security groups.
-        </DialogDescription>
+        <DialogTitle
+          info={
+            <>
+              Rules are stateless and checked in order, lowest number first.
+              Traffic that no rule matches is denied. Allowed traffic must also
+              pass the security groups.
+            </>
+          }
+        >
+          Network ACL for {networkName}
+        </DialogTitle>
+        <DialogDescription>Generation {acl.generation}</DialogDescription>
       </DialogHeader>
 
       <div
@@ -425,13 +428,13 @@ function NetworkACLManager({
         <div className="min-w-0 space-y-4 sm:overflow-y-auto">
           {!canManage && (
             <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-              Read-only access: rule and ACL mutations are unavailable.
+              You can view this ACL but not change it.
             </p>
           )}
           <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-muted-foreground">
-            New flows are evaluated against the applicable rule in each
-            direction. Return traffic already tracked by a security group&apos;s
-            stateful connection is not re-evaluated by this network ACL.
+            New connections are checked in each direction. A changed rule
+            can&apos;t stop return traffic on a connection that a security group
+            already tracks.
           </div>
           {renderRuleList("Ingress", ingressRules)}
           {renderRuleList("Egress", egressRules)}
@@ -555,6 +558,11 @@ function NetworkACLManager({
                     <Field
                       id="naclPortMin"
                       label={isIcmp ? "ICMP type" : "Port from"}
+                      info={
+                        isIcmp
+                          ? "Leave both empty for all ICMP. You can give a type without a code."
+                          : "Leave both empty for all ports. One value matches one port."
+                      }
                     >
                       <Input
                         id="naclPortMin"
@@ -584,11 +592,6 @@ function NetworkACLManager({
                         }
                       />
                     </Field>
-                    <p className="-mt-2 text-xs text-muted-foreground col-span-2">
-                      {isIcmp
-                        ? "Leave both empty for all ICMP; a type may be supplied without a code."
-                        : "Leave both empty for all ports; one value matches a single port."}
-                    </p>
                   </div>
                 )}
 

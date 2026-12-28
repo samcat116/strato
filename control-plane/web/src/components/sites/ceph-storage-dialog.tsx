@@ -17,10 +17,10 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -440,7 +440,7 @@ function CephStorageDialogEditor({
     if (
       !(await confirmAction({
         title: "Remove project Ceph access",
-        description: `Remove Ceph access for ${project?.name ?? "this project"}? Its pool must contain no volumes, and you must already have revoked this cephx identity in the external Ceph cluster. Strato will remove only its stored configuration.`,
+        description: `Remove Ceph access for ${project?.name ?? "this project"}? Its pool must have no volumes, and you must already have revoked its cephx user in the Ceph cluster. Strato only removes its own settings.`,
         confirmLabel: "Remove",
       }))
     ) {
@@ -454,7 +454,15 @@ function CephStorageDialogEditor({
   };
 
   const projectPicker = (
-    <Field id="ceph-project" label="Project">
+    <Field
+      id="ceph-project"
+      label="Project"
+      info={
+        cluster?.managed
+          ? "A project with access gets a storage pool in this cluster, and a Ceph user that only reaches its own volumes."
+          : undefined
+      }
+    >
       <NativeSelect
         id="ceph-project"
         value={selectedProjectId}
@@ -487,14 +495,17 @@ function CephStorageDialogEditor({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent size="xl">
         <DialogHeader>
-          <DialogTitle>Ceph storage · {site?.name}</DialogTitle>
-          <DialogDescription>
-            {!cluster
-              ? "Disks that every host of the site can reach, so a VM isn't tied to one host."
-              : cluster.managed
-                ? "Strato runs this cluster on the site's hosts."
-                : "Give each project its own RBD namespace and scoped cephx identity. Agents are only clients of this cluster."}
-          </DialogDescription>
+          <DialogTitle
+            info={
+              !cluster
+                ? "Disks that every host of the site can reach, so a VM isn't tied to one host."
+                : cluster.managed
+                  ? "Strato runs this cluster on the site's hosts."
+                  : "Give each project its own RBD namespace and cephx user. Strato uses this cluster but doesn't run it."
+            }
+          >
+            Ceph storage · {site?.name}
+          </DialogTitle>
         </DialogHeader>
 
         {clusterQuery.isLoading ? (
@@ -655,7 +666,7 @@ function CephStorageDialogEditor({
                   <Field
                     id="ceph-monitors"
                     label="Monitor endpoints"
-                    hint="One explicit v2 endpoint per line. Agents force secure messenger mode."
+                    info="One v2 endpoint per line. Agents always use encrypted connections."
                   >
                     <Textarea
                       id="ceph-monitors"
@@ -680,7 +691,7 @@ function CephStorageDialogEditor({
                         ? "Observer keyring (leave blank to keep current)"
                         : "Observer keyring"
                     }
-                    hint="Encrypted at rest and write-only; it is never returned by the API."
+                    info="Stored encrypted. It is never shown again."
                   >
                     <Textarea
                       id="ceph-observer-keyring"
@@ -734,14 +745,18 @@ function CephStorageDialogEditor({
                   }
                 >
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <div className="text-sm font-semibold">Project isolation</div>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        Each project gets a fixed RBD namespace and a cephx user scoped
-                        to that namespace. Changing namespaces after images exist is not
-                        supported.
-                      </p>
-                    </div>
+                    <WithInfo
+                      label="Project isolation"
+                      info="Each project gets its own RBD namespace and a cephx user that only reaches it."
+                      className="self-start"
+                    >
+                      <div>
+                        <div className="text-sm font-semibold">Project isolation</div>
+                        <p className="text-xs text-muted-foreground">
+                          A namespace can&apos;t be changed once it has images.
+                        </p>
+                      </div>
+                    </WithInfo>
                     {projectPicker}
                   </div>
 
@@ -822,16 +837,14 @@ function CephStorageDialogEditor({
                             ? "Project keyring (leave blank to keep current)"
                             : "Project keyring"
                         }
-                        hint={
+                        info={
                           <>
-                            Paste the complete <code>ceph auth get</code> output.
-                            Strato requires exactly <code>profile rbd</code> for
-                            monitors and pool-and-namespace-scoped{" "}
-                            <code>profile rbd</code> caps for both managers and
-                            OSDs. Create the namespace in Ceph before saving this
-                            configuration; Strato does not create pools,
-                            namespaces, users, or caps in a bring-your-own
-                            cluster.
+                            Paste the full output of <code>ceph auth get</code>.
+                            The user needs exactly <code>profile rbd</code> on
+                            monitors, and <code>profile rbd</code> limited to
+                            this pool and namespace on managers and OSDs. Create
+                            the pool, namespace and user in Ceph first. Strato
+                            doesn&apos;t do that here.
                           </>
                         }
                       >

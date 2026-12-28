@@ -1793,6 +1793,14 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyID: SwiftProtobuf.Enum, Sw
   /// its network card and OVN's mapping to it. Sent only under the
   /// `node-dependency/site-uplink-v1` protocol capability.
   case siteUplink // = 12
+
+  /// CoreDNS, which the agent runs as the networks' DNS resolver. Sent only under
+  /// the `node-dependency/companion-software-v1` protocol capability, as is the ID
+  /// below.
+  case coredns // = 13
+
+  /// Grafana Alloy, which sends the host's metrics and logs.
+  case alloy // = 14
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -1814,6 +1822,8 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyID: SwiftProtobuf.Enum, Sw
     case 10: self = .firecracker
     case 11: self = .sandboxGuestImage
     case 12: self = .siteUplink
+    case 13: self = .coredns
+    case 14: self = .alloy
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -1833,6 +1843,8 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyID: SwiftProtobuf.Enum, Sw
     case .firecracker: return 10
     case .sandboxGuestImage: return 11
     case .siteUplink: return 12
+    case .coredns: return 13
+    case .alloy: return 14
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -1852,6 +1864,8 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyID: SwiftProtobuf.Enum, Sw
     .firecracker,
     .sandboxGuestImage,
     .siteUplink,
+    .coredns,
+    .alloy,
   ]
 
 }
@@ -1913,6 +1927,10 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyRole: SwiftProtobuf.Enum, 
   case networking // = 3
   case routing // = 4
   case storage // = 5
+
+  /// Sent only under the `node-dependency/companion-software-v1` protocol
+  /// capability.
+  case telemetry // = 6
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -1927,6 +1945,7 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyRole: SwiftProtobuf.Enum, 
     case 3: self = .networking
     case 4: self = .routing
     case 5: self = .storage
+    case 6: self = .telemetry
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -1939,6 +1958,7 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyRole: SwiftProtobuf.Enum, 
     case .networking: return 3
     case .routing: return 4
     case .storage: return 5
+    case .telemetry: return 6
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -1951,6 +1971,7 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyRole: SwiftProtobuf.Enum, 
     .networking,
     .routing,
     .storage,
+    .telemetry,
   ]
 
 }
@@ -21530,7 +21551,7 @@ nonisolated extension Strato_Agent_V1_NodeDependencyFunctionalState: SwiftProtob
 }
 
 nonisolated extension Strato_Agent_V1_NodeDependencyID: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0NODE_DEPENDENCY_ID_UNSPECIFIED\0\u{1}NODE_DEPENDENCY_ID_SPIRE\0\u{1}NODE_DEPENDENCY_ID_LIBVIRT\0\u{1}NODE_DEPENDENCY_ID_OVN_OVS\0\u{1}NODE_DEPENDENCY_ID_FRR\0\u{1}NODE_DEPENDENCY_ID_CEPH_CLIENT\0\u{1}NODE_DEPENDENCY_ID_CEPH_CLUSTER\0\u{1}NODE_DEPENDENCY_ID_HOST_MEMORY_PROFILE\0\u{1}NODE_DEPENDENCY_ID_HOST_STORAGE\0\u{1}NODE_DEPENDENCY_ID_QEMU_IMG\0\u{1}NODE_DEPENDENCY_ID_FIRECRACKER\0\u{1}NODE_DEPENDENCY_ID_SANDBOX_GUEST_IMAGE\0\u{1}NODE_DEPENDENCY_ID_SITE_UPLINK\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0NODE_DEPENDENCY_ID_UNSPECIFIED\0\u{1}NODE_DEPENDENCY_ID_SPIRE\0\u{1}NODE_DEPENDENCY_ID_LIBVIRT\0\u{1}NODE_DEPENDENCY_ID_OVN_OVS\0\u{1}NODE_DEPENDENCY_ID_FRR\0\u{1}NODE_DEPENDENCY_ID_CEPH_CLIENT\0\u{1}NODE_DEPENDENCY_ID_CEPH_CLUSTER\0\u{1}NODE_DEPENDENCY_ID_HOST_MEMORY_PROFILE\0\u{1}NODE_DEPENDENCY_ID_HOST_STORAGE\0\u{1}NODE_DEPENDENCY_ID_QEMU_IMG\0\u{1}NODE_DEPENDENCY_ID_FIRECRACKER\0\u{1}NODE_DEPENDENCY_ID_SANDBOX_GUEST_IMAGE\0\u{1}NODE_DEPENDENCY_ID_SITE_UPLINK\0\u{1}NODE_DEPENDENCY_ID_COREDNS\0\u{1}NODE_DEPENDENCY_ID_ALLOY\0")
 }
 
 nonisolated extension Strato_Agent_V1_NodeDependencyOwnership: SwiftProtobuf._ProtoNameProviding {
@@ -21538,7 +21559,7 @@ nonisolated extension Strato_Agent_V1_NodeDependencyOwnership: SwiftProtobuf._Pr
 }
 
 nonisolated extension Strato_Agent_V1_NodeDependencyRole: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0NODE_DEPENDENCY_ROLE_UNSPECIFIED\0\u{1}NODE_DEPENDENCY_ROLE_IDENTITY\0\u{1}NODE_DEPENDENCY_ROLE_COMPUTE\0\u{1}NODE_DEPENDENCY_ROLE_NETWORKING\0\u{1}NODE_DEPENDENCY_ROLE_ROUTING\0\u{1}NODE_DEPENDENCY_ROLE_STORAGE\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0NODE_DEPENDENCY_ROLE_UNSPECIFIED\0\u{1}NODE_DEPENDENCY_ROLE_IDENTITY\0\u{1}NODE_DEPENDENCY_ROLE_COMPUTE\0\u{1}NODE_DEPENDENCY_ROLE_NETWORKING\0\u{1}NODE_DEPENDENCY_ROLE_ROUTING\0\u{1}NODE_DEPENDENCY_ROLE_STORAGE\0\u{1}NODE_DEPENDENCY_ROLE_TELEMETRY\0")
 }
 
 nonisolated extension Strato_Agent_V1_NodeDependencySupervisorState: SwiftProtobuf._ProtoNameProviding {

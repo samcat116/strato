@@ -13,6 +13,7 @@ import {
 import { DialogForm } from "@/components/ui/dialog-form";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { Field } from "@/components/ui/field";
+import { InfoTip, WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
@@ -55,12 +56,20 @@ export function SiteFormDialog({
     <Dialog open={open} onOpenChange={(nextOpen) => (nextOpen ? onOpen() : onClose())}>
       <DialogContent size={editingSite ? "xl" : "lg"}>
         <DialogHeader>
-          <DialogTitle>{editingSite ? `Edit ${editingSite.name}` : "New site"}</DialogTitle>
-          <DialogDescription>
-            {editingSite
-              ? "Update this availability zone. Changes affect where agents and site-pinned networks operate."
-              : `Create an availability zone${organizationName ? ` in ${organizationName}` : ""} for agents that share one network fabric.`}
-          </DialogDescription>
+          <DialogTitle
+            info={
+              editingSite
+                ? undefined
+                : `An availability zone${organizationName ? ` in ${organizationName}` : ""} for agents that share one network.`
+            }
+          >
+            {editingSite ? `Edit ${editingSite.name}` : "New site"}
+          </DialogTitle>
+          {editingSite && (
+            <DialogDescription>
+              Changes affect the agents and networks in this site.
+            </DialogDescription>
+          )}
         </DialogHeader>
         <DialogForm
           onSubmit={onSubmit}
@@ -180,9 +189,14 @@ export function SiteFormDialog({
           </div>
           {editingSite && (
             <fieldset className="space-y-3 rounded-md border px-4 pt-1 pb-4">
-              <legend className="px-1 text-sm font-medium">Workload resource classes</legend>
+              <legend className="flex items-center gap-1.5 px-1 text-sm font-medium">
+                Workload resource classes
+                <InfoTip label="Workload resource classes">
+                  Guaranteed is the default and reserves CPU and memory 1:1. Burstable workloads share host CPUs, and memory too if its ratio is above 1. These settings are for burstable. Not every value you can enter is safe. Changes only affect new and growing workloads.
+                </InfoTip>
+              </legend>
               <p className="text-xs text-muted-foreground">
-                Guaranteed is the fixed default, with 1:1 CPU and memory accounting. Burstable lets workloads share host CPUs, and memory above a ratio of 1. These settings set its policy; the allowed ranges are not a recommendation for safe overcommit. A workload above the memory high threshold is slowed down, to a near standstill on hosts without swap, so lower it only if you raise the memory ratio. Changes apply to new placement and growth, and existing workloads keep what they have.
+                A workload above the memory high threshold slows down, almost to a stop on hosts without swap. Lower it only if you raise the memory ratio.
               </p>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {([
@@ -220,14 +234,19 @@ export function SiteFormDialog({
           )}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-3">
-              <p className="text-sm font-medium">
-              Labels{" "}
-              <span className="text-xs font-normal text-muted-foreground">
-                {form.labels.length === 0
-                  ? "None configured."
-                  : "Keys and values are saved exactly as entered."}
-              </span>
-            </p>
+              <WithInfo
+                label="Labels"
+                info="Keys and values are saved exactly as entered."
+              >
+                <p className="text-sm font-medium">
+                  Labels{" "}
+                  {form.labels.length === 0 && (
+                    <span className="text-xs font-normal text-muted-foreground">
+                      None configured.
+                    </span>
+                  )}
+                </p>
+              </WithInfo>
               <Button
                 type="button"
                 variant="outline"

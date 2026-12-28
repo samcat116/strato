@@ -19,12 +19,17 @@ afterEach(() => {
 });
 it("checks eligible agents in a batch and only offers updates on permitted hosts", () => {
   state.permissions.mockReturnValue({ permissions: { a1: true, a2: false } });
-  const host = {
+  const host: Agent = {
     ...agent,
     updateAvailable: true,
     status: "online",
-    resources: { totalCPU: 2, availableCPU: 1, totalMemory: 4096, availableMemory: 2048 },
-  } as Agent;
+    dependencyObservations: [],
+    resources: {
+      totalCPU: 2, availableCPU: 1,
+      totalMemory: 4096, availableMemory: 2048,
+      totalDisk: 8192, availableDisk: 4096, physicalFreeDisk: 4096,
+    },
+  };
   render(
     <AgentTable agents={[host, { ...host, id: "a2" }, { ...host, id: "a3", isOnline: false }]} />
   );

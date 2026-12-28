@@ -36,7 +36,7 @@ export function DNSZoneFormDialog({
       open
       onOpenChange={(open) => !open && onClose()}
       title={zone ? "Edit DNS Zone" : "Create DNS Zone"}
-      description="Names in a zone resolve inside the networks it is attached to."
+      info="Names in a zone resolve inside the networks it is attached to."
       submitLabel={zone ? "Save Changes" : "Create DNS Zone"}
       pendingLabel={zone ? "Saving…" : "Creating…"}
       disabled={!name.trim()}

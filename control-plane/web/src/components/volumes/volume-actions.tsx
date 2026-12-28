@@ -264,8 +264,8 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
           <DialogHeader>
             <DialogTitle>Delete {volume.name}?</DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              This will permanently delete the volume and all of its
-              snapshots. This action cannot be undone.
+              This permanently deletes the volume and all of its snapshots, and
+              can&apos;t be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

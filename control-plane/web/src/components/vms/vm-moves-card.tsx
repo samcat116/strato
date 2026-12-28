@@ -164,13 +164,12 @@ export function VMMovesCard({ vm }: { vm: VM }) {
       )}
       <Card className="bg-card border-border">
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle className="text-lg font-semibold text-foreground">Host moves</CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Move this VM to another host of its site while it runs. Its disks
-              must be in a Ceph pool.
-            </p>
-          </div>
+          <CardTitle
+            className="text-lg font-semibold text-foreground"
+            info="Move this VM to another host of its site while it runs. Its disks must be in a Ceph pool."
+          >
+            Host moves
+          </CardTitle>
           {permissions.migrate && (
             <Button
               size="sm"
@@ -275,7 +274,7 @@ export function VMMovesCard({ vm }: { vm: VM }) {
         <Field
           id="vm-move-target"
           label="New host"
-          hint="It must be able to run this VM's CPU type."
+          info="It must be able to run this VM's CPU type."
         >
           <NativeSelect
             id="vm-move-target"

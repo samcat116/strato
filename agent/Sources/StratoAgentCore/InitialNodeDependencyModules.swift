@@ -71,6 +71,11 @@ public struct SPIRENodeDependencyModule: NodeDependencyModule {
     }
 
     public func inspect() async -> NodeDependencyInspection {
+        let inspection = await inspectService()
+        return inspection.judged(by: .spireAgent, version: inspection.installedVersion)
+    }
+
+    private func inspectService() async -> NodeDependencyInspection {
         if source == .files {
             return identityInspection(
                 supervisorState: .notApplicable,
@@ -307,17 +312,21 @@ public struct OVNOVSNodeDependencyModule: NodeDependencyModule {
     private let systemd: any SystemdControlling
     private let ovsVersion: @Sendable () async -> String?
     private let ovnVersion: @Sendable () async -> String?
+    private let centralVersion: @Sendable () async -> String?
     private let functional: @Sendable () async -> NodeDependencyFunctionalHealth
 
+    /// - Parameter centralVersion: The version of the site's running `ovn-northd`.
     public init(
         systemd: any SystemdControlling,
         ovsVersion: @escaping @Sendable () async -> String?,
         ovnVersion: @escaping @Sendable () async -> String?,
+        centralVersion: @escaping @Sendable () async -> String? = { nil },
         functional: @escaping @Sendable () async -> NodeDependencyFunctionalHealth
     ) {
         self.systemd = systemd
         self.ovsVersion = ovsVersion
         self.ovnVersion = ovnVersion
+        self.centralVersion = centralVersion
         self.functional = functional
     }
 
@@ -363,10 +372,14 @@ public struct OVNOVSNodeDependencyModule: NodeDependencyModule {
                         : aggregate == .failed ? .failedUnit : .inactiveUnit,
                     message: "OVS/OVN supervisor is \(aggregate.protocolValue)"))
         }
+        let central = health.state == .healthy ? await centralVersion() : nil
         return NodeDependencyInspection(
             supervisorState: .active, installedVersion: combinedVersion,
             compatibility: .compatible, functionalState: health.state,
-            reason: health.reason)
+            reason: health.reason
+        )
+        .judged(by: .ovnHost, version: ovn)
+        .judged(by: .ovnCentral, version: central)
     }
 }
 

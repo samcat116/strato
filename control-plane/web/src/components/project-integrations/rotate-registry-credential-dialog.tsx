@@ -27,7 +27,8 @@ export function RotateRegistryCredentialDialog({
       open
       onOpenChange={onOpenChange}
       title="Rotate Registry Credential"
-      description={`Replaces the secret for ${credential.registry}. Later image pulls use the new one.`}
+      description={`Replaces the secret for ${credential.registry}.`}
+      info="Later image pulls use the new one."
       submitLabel="Rotate Credential"
       pendingLabel="Rotating…"
       successMessage={`Credential for ${credential.registry} rotated`}

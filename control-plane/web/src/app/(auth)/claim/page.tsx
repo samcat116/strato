@@ -160,8 +160,7 @@ function ClaimCard() {
       <CardContent className="space-y-4">
         {!webAuthnSupported && (
           <div className="p-3 bg-destructive/10 border border-destructive/40 rounded-md text-sm text-destructive">
-            WebAuthn is not supported in this browser. Please use a modern
-            browser with passkey support.
+            This browser doesn&apos;t support passkeys. Use one that does.
           </div>
         )}
 
@@ -189,9 +188,8 @@ function ClaimCard() {
               <p className="text-sm text-muted-foreground">@{info?.username}</p>
             </div>
             <p className="text-sm text-muted-foreground">
-              Click below to create a passkey. You&apos;ll be prompted to use
-              your device&apos;s biometric authentication (Face ID, Touch ID,
-              Windows Hello) or a security key.
+              Click below to create a passkey with Face ID, Touch ID, Windows
+              Hello or a security key.
             </p>
             <Button
               type="button"

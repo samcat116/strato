@@ -11,7 +11,7 @@ export default function RolesPage() {
   return (
     <OrgAccessPage
       title="Roles"
-      description="Define roles and the permissions they grant."
+      info="Named sets of actions. Give one to a member here or on a project."
     >
       {({ orgId, canManage }) => (
         <>
