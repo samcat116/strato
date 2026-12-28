@@ -281,8 +281,8 @@ final class OVNAdvertiserRouterTests {
                 networkId: id, name: "web", subnet: "10.0.0.0/24", gateway: "10.0.0.1", routerKey: "web",
                 externalAccess: true, dhcpEnabled: true, generation: generation)
             _ = await agent.reconcileNetworks(
-                [network], authoritative: true, networkControllerEpoch: 1, securityGroups: nil, portMemberships: [],
-                metadataNetworks: nil, resolverNetworks: nil, dnsZones: nil, siteUplink: site)
+                [network], authoritative: true, networkController: .init(epoch: 1), securityGroups: nil,
+                portMemberships: [], metadataNetworks: nil, resolverNetworks: nil, dnsZones: nil, siteUplink: site)
             return await agent.siteUplink?.announcedNetworks.values.map(\.networkID) ?? []
         }
         #expect(await sync(generation: 2, announced: true) == [id.uuidString])

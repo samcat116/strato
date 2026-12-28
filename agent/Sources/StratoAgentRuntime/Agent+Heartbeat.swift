@@ -200,7 +200,8 @@ extension Agent {
             uplinkReady: uplinkReady,
             hostAddresses: hostAddresses,
             guestIdentityHealth: guestIdentityHealth,
-            networkPorts: networkPorts
+            networkPorts: networkPorts,
+            networkDatabaseSiteId: networkDatabaseSite
         )
 
         guard protocolAgreement?.inventorySessionID == agreement.inventorySessionID else { return }

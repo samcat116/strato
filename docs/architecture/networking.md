@@ -139,7 +139,9 @@ lowered. The controller's sync carries it. The agent then:
    with a compare-and-swap that never lowers a stored value. If a larger value is
    there, a successor has taken over: the pass writes no topology and reports its
    networks `blocked`. If the claim fails (NB unreachable), it writes nothing and
-   reports them failed.
+   reports them failed. The claim also records the site in
+   `external_ids["strato:site-id"]`. A database that names another site isn't
+   claimed: epochs only order the controllers of one site.
 2. **Fences** every topology write: each OVSDB transaction carries a `wait`
    asserting that the NB still holds exactly this epoch, evaluated atomically
    with the writes. Once a successor claims, ovsdb-server rejects everything the
@@ -149,11 +151,24 @@ Per-host work is not fenced: a host's own VM ports, their port-group membership,
 and its link-local service ports. The network-wide rows a controller writes while
 attaching a VM (the logical switch and its `DHCP_Options`) are fenced.
 
-::: warning Moving a host to another site
-The first host of a site becomes its network controller. If the host still points
-at the old site's OVN databases then, it takes them over and deletes the old site's
-networks from them. Stop its agent before you assign it to the new site, and change
-`ovn_remote` and `ovn_northbound` before you start it again.
+#### Moving a host to another site
+
+After `POST /api/sites/:id/agents/:agentId`, change `ovn_remote` and
+`ovn_northbound` in the host's configuration to the new site's databases and
+restart its agent. Until then, a moved host that is the new site's network
+controller writes no topology, and the new site's networks are `blocked` with an
+error that names the database's site. The old site's networks stay as they are.
+
+A site's only host can bring its own databases along, without a configuration
+change. Every agent reports which site its northbound database names. If that site
+has no agents left, the controller's sync says so (`vacated_network_site_id`), and
+the controller replaces the old topology with its new site's.
+
+::: warning Agents from before this check
+An older agent doesn't record its site and doesn't look at the record. A database
+is protected once an updated agent has been the controller there, and only from
+updated agents. Update the agents of both sites before you move a host, or stop the
+host's agent before you assign it and start it again with the new configuration.
 :::
 
 ::: warning Restoring the control-plane database

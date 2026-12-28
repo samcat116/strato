@@ -285,7 +285,7 @@ final class OVNGatewayHostsTests {
     @Test("A replaced network controller can't move a gateway anymore")
     func replacedControllerMovesNothing() async throws {
         try await withTwoHosts { agent, manager in
-            #expect(await agent.admitTopologyWriter(epoch: 1) == .fenced(epoch: 1))
+            #expect(await agent.admitTopologyWriter(.init(epoch: 1)) == .fenced(epoch: 1))
             await agent.setTopologyEpoch(1)
             _ = try await manager.claimWriterEpoch(2, key: NetworkServiceLinux.topologyEpochKey)
             let start = ContinuousClock.now

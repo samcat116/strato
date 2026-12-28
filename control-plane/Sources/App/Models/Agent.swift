@@ -176,6 +176,13 @@ final class Agent: Model, Content, @unchecked Sendable {
     @OptionalField(key: "host_addresses")
     var hostAddresses: [String]?
 
+    /// The site that the OVN northbound database the host is configured with
+    /// belongs to, as recorded there. Nil until the agent has reported one. It
+    /// isn't the host's own site while a host that was moved between sites still
+    /// uses the database of the old one.
+    @OptionalField(key: "network_database_site_id")
+    var networkDatabaseSiteID: UUID?
+
     /// The network ports of the host's cards, for operators to look at. Nil until
     /// the agent has reported them.
     @OptionalField(key: "network_ports")

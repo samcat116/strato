@@ -467,7 +467,8 @@ extension AgentService {
         if changesUplink { await syncDesiredState(agentId: agentID.uuidString) }
     }
 
-    /// Returns whether the site's uplink settings may have changed with it.
+    /// Returns whether what agents are sent about their site's network may have
+    /// changed with it.
     private func applyFencedHeartbeat(
         _ message: AgentHeartbeatMessage, fromAgentKey agentKey: String, on db: any Database
     ) async throws -> Bool {
@@ -558,12 +559,16 @@ extension AgentService {
         let chassisName = message.optionalChassisName ?? agent.ovnChassisName
         let uplinkReady = message.optionalUplinkReady ?? agent.uplinkReady
         let addresses = message.hasHostAddresses ? message.hostAddresses.values : agent.hostAddresses
+        let databaseSite =
+            message.optionalNetworkDatabaseSiteID.flatMap(UUID.init(uuidString:)) ?? agent.networkDatabaseSiteID
         guard
             chassisName != agent.ovnChassisName || uplinkReady != agent.uplinkReady || addresses != agent.hostAddresses
+                || databaseSite != agent.networkDatabaseSiteID
         else { return false }
         agent.ovnChassisName = chassisName
         agent.uplinkReady = uplinkReady
         agent.hostAddresses = addresses
+        agent.networkDatabaseSiteID = databaseSite
         return true
     }
 

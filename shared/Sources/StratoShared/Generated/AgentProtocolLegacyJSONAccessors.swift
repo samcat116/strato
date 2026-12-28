@@ -105,6 +105,16 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             }
         }
     }
+    var _jsonNetworkDatabaseSiteId: UUID? {
+        get { hasNetworkDatabaseSiteID ? (legacyProtocolUUID(networkDatabaseSiteID)) : nil }
+        set {
+            if let value = newValue {
+                self.networkDatabaseSiteID = value.uuidString
+            } else {
+                clearNetworkDatabaseSiteID()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_AgentRegisterMessage {
@@ -1937,6 +1947,26 @@ extension Strato_Agent_V1_DesiredStateMessage {
                 self.requestTraces = Strato_Agent_V1_DesiredStateMessageRequestTracesSection.with { $0.values = value }
             } else {
                 clearRequestTraces()
+            }
+        }
+    }
+    var _jsonNetworkSiteId: UUID? {
+        get { hasNetworkSiteID ? (legacyProtocolUUID(networkSiteID)) : nil }
+        set {
+            if let value = newValue {
+                self.networkSiteID = value.uuidString
+            } else {
+                clearNetworkSiteID()
+            }
+        }
+    }
+    var _jsonVacatedNetworkSiteId: UUID? {
+        get { hasVacatedNetworkSiteID ? (legacyProtocolUUID(vacatedNetworkSiteID)) : nil }
+        set {
+            if let value = newValue {
+                self.vacatedNetworkSiteID = value.uuidString
+            } else {
+                clearVacatedNetworkSiteID()
             }
         }
     }
