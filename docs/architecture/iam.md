@@ -43,6 +43,12 @@ Org
   `App reparent-folder --folder <id> (--parent <id> | --root)`, which runs the
   same validated move without an authorization decision. Nothing picks a new
   parent automatically.
+- **A folder is changed by whoever has the role on it.** Renaming, deleting and
+  adding folders inside each take the `folder:*` action on that folder (the
+  organization, for the top level) and nothing above it. A move takes
+  `folder:update` on the folder and on the place it leaves, and `folder:create`
+  where it goes: the folder stops inheriting from its old place, so its admin
+  alone can't move it out from under a guardrail set there.
 - **Org, folder, and project are themselves resources.** Permissions to
   manipulate them (`project:create`, `iam:setPolicy`, `project:transfer`) flow
   through the same evaluator as `vm:start`.

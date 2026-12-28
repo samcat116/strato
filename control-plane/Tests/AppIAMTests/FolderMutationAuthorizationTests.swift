@@ -11,10 +11,10 @@ import AppTestSupport
 /// Folder create, update, move and delete decide their own `folder:*` action,
 /// not `org:update` (the folder half of STR-370).
 ///
-/// The scope is unchanged: the action is still decided at the organization, so
-/// a grant on one folder does not let its holder restructure the tree. It is
-/// also decided on the folder being changed, so a ceiling on part of the tree
-/// is consulted.
+/// The action is decided on the folder being changed and nowhere above it, so a
+/// role on one folder is enough to change that folder and what is in it, and a
+/// ceiling on part of the tree is consulted. A move is also decided on the place
+/// the folder leaves and the place it goes.
 @Suite("Folder Mutation Authorization", .serialized, .postgresFixture)
 final class FolderMutationAuthorizationTests {
 
@@ -97,7 +97,7 @@ final class FolderMutationAuthorizationTests {
             await app.iamDecisionRecorder.flush()
             let actions = Set(
                 try await IAMDecisionLog.query(on: app.db)
-                    .filter(\.$nodeID == (try fixture.organization.requireID()))
+                    .filter(\.$nodeID ~~ [try fixture.organization.requireID(), try fixture.child.requireID()])
                     .all()
                     .compactMap(\.action))
             #expect(actions.isSuperset(of: ["folder:create", "folder:update", "folder:delete"]))
@@ -147,27 +147,106 @@ final class FolderMutationAuthorizationTests {
         }
     }
 
-    @Test("An admin role on a folder alone does not let its holder change the folder tree")
-    func folderAdminIsNotBroadened() async throws {
+    /// A member of the organization whose only role is admin of Platform.
+    private func platformAdmin(_ app: Application, _ fixture: Fixture, name: String) async throws -> User {
+        let builder = TestDataBuilder(db: app.db)
+        let delegate = try await builder.createUser(username: name, email: "\(name)@example.com")
+        try await builder.addUserToOrganization(user: delegate, organization: fixture.organization, role: "member")
+        try await grantAdmin(delegate, on: fixture.parent, app)
+        return delegate
+    }
+
+    private func grantAdmin(_ user: User, on folder: OrganizationalUnit, _ app: Application) async throws {
+        try await RoleBindingService.grant(
+            principalType: .user, principalID: try user.requireID(), role: .admin,
+            nodeType: .organizationalUnit, nodeID: try folder.requireID(), createdBy: nil, on: app.db)
+    }
+
+    @Test("A folder's admin changes it and what is in it without a role on the organization")
+    func folderAdminChangesTheirFolder() async throws {
         try await withApp { app in
             let fixture = try await makeFixture(app, prefix: "fold-delegate")
+            let token = try await platformAdmin(app, fixture, name: "fold-delegate").generateAPIKey(on: app.db)
+            let base = try base(fixture)
+            let platform = "\(base)/\(try fixture.parent.requireID())"
+            let child = "\(base)/\(try fixture.child.requireID())"
+            let sibling = "\(base)/\(try fixture.sibling.requireID())"
+            let nested = ["name": "Nested", "description": "d"]
+
+            #expect(try await send(app, .PUT, platform, token: token, body: ["name": "Renamed"]) == .ok)
+            #expect(try await send(app, .POST, "\(platform)/ous", token: token, body: nested) == .ok)
+            let viaParentID = [
+                "name": "Second", "description": "d", "parentOuId": try fixture.parent.requireID().uuidString,
+            ]
+            #expect(try await send(app, .POST, base, token: token, body: viaParentID) == .ok)
+            #expect(try await send(app, .DELETE, platform, token: token) == .conflict)
+            #expect(try await send(app, .DELETE, child, token: token) == .noContent)
+
+            // Neither the top level nor another folder is theirs.
+            #expect(try await send(app, .POST, base, token: token, body: nested) == .forbidden)
+            #expect(try await send(app, .PUT, sibling, token: token, body: ["name": "Mine"]) == .forbidden)
+            #expect(try await send(app, .POST, "\(sibling)/ous", token: token, body: nested) == .forbidden)
+            #expect(try await send(app, .DELETE, sibling, token: token) == .forbidden)
+        }
+    }
+
+    @Test("A move needs a role on the folder, on the place it leaves, and on the place it goes")
+    func moveIsDecidedAtBothEnds() async throws {
+        try await withApp { app in
+            let fixture = try await makeFixture(app, prefix: "fold-move")
+            let delegate = try await platformAdmin(app, fixture, name: "fold-mover")
+            let token = try await delegate.generateAPIKey(on: app.db)
+            let base = try base(fixture)
+            let toSibling = ["newParentOuId": try fixture.sibling.requireID().uuidString]
+            let moveChild = "\(base)/\(try fixture.child.requireID())/move"
+            let movePlatform = "\(base)/\(try fixture.parent.requireID())/move"
+
+            // No role where it would go: another folder, or the top level.
+            #expect(try await send(app, .POST, moveChild, token: token, body: toSibling) == .forbidden)
+            #expect(try await send(app, .POST, moveChild, token: token, body: [:]) == .forbidden)
+
+            // With a role there, a folder inside Platform can go. Platform itself
+            // can't: the top level it would leave belongs to the organization.
+            try await grantAdmin(delegate, on: fixture.sibling, app)
+            #expect(try await send(app, .POST, movePlatform, token: token, body: toSibling) == .forbidden)
+            #expect(try await send(app, .POST, moveChild, token: token, body: toSibling) == .ok)
+            #expect(
+                try await OrganizationalUnit.find(fixture.child.id, on: app.db)?.$parentOU.id == fixture.sibling.id)
+        }
+    }
+
+    @Test("A folder's admin can't move it out from under a guardrail set above them")
+    func moveDoesNotEscapeTheParent() async throws {
+        try await withApp { app in
+            let fixture = try await makeFixture(app, prefix: "fold-escape")
             let builder = TestDataBuilder(db: app.db)
-            let delegate = try await builder.createUser(username: "fold-delegate", email: "fold-delegate@example.com")
+            let delegate = try await builder.createUser(username: "fold-escape", email: "fold-escape@example.com")
             try await builder.addUserToOrganization(user: delegate, organization: fixture.organization, role: "member")
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: try delegate.requireID(), role: .admin,
-                nodeType: .organizationalUnit, nodeID: try fixture.parent.requireID(), createdBy: nil, on: app.db)
+            try await grantAdmin(delegate, on: fixture.child, app)
+            try await grantAdmin(delegate, on: fixture.sibling, app)
             let token = try await delegate.generateAPIKey(on: app.db)
 
-            let child = "\(try base(fixture))/\(try fixture.child.requireID())"
-            #expect(try await send(app, .PUT, child, token: token, body: ["name": "Renamed"]) == .forbidden)
-            #expect(try await send(app, .DELETE, child, token: token) == .forbidden)
-            let platform = "\(try base(fixture))/\(try fixture.parent.requireID())"
-            #expect(
-                try await send(
-                    app, .POST, "\(platform)/ous", token: token, body: ["name": "Nested", "description": "d"])
-                    == .forbidden)
-            #expect(try await OrganizationalUnit.find(fixture.child.id, on: app.db)?.name == "Child")
+            let move = "\(try base(fixture))/\(try fixture.child.requireID())/move"
+            let toSibling = ["newParentOuId": try fixture.sibling.requireID().uuidString]
+            #expect(try await send(app, .POST, move, token: token, body: toSibling) == .forbidden)
+            #expect(try await OrganizationalUnit.find(fixture.child.id, on: app.db)?.$parentOU.id == fixture.parent.id)
+        }
+    }
+
+    @Test("A stranger can't tell which folder ids exist")
+    func strangerLearnsNothing() async throws {
+        try await withApp { app in
+            let fixture = try await makeFixture(app, prefix: "fold-stranger")
+            let stranger = try await TestDataBuilder(db: app.db).createUser(
+                username: "fold-stranger", email: "fold-stranger@example.com")
+            let token = try await stranger.generateAPIKey(on: app.db)
+
+            let base = try base(fixture)
+            for id in [try fixture.child.requireID(), UUID()] {
+                #expect(try await send(app, .DELETE, "\(base)/\(id)", token: token) == .forbidden)
+                let nested = ["name": "Nested", "description": "d", "parentOuId": id.uuidString]
+                #expect(try await send(app, .POST, base, token: token, body: nested) == .forbidden)
+            }
         }
     }
 }
