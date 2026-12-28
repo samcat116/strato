@@ -49,14 +49,16 @@ enum GuardrailText {
         // travels under, so a denial names the ceiling and the cache can
         // pre-screen the row.
         let id = GuardrailRendering.policyID(guardrailID)
-        let shape = try CedarAuthoredPolicyInspector.describe(cedarText: trimmed, policyID: id)
+        let shape = try CedarAuthoredPolicyInspector.describe(cedarText: trimmed, policyID: id, forWrite: true)
 
         guard shape.effect == .forbid else {
             throw GuardrailError.authoredMustForbid(shape.effect.rawValue)
         }
         try validateReachable(shape)
         try await requireContained(shape, attachNode: attachNode, on: db)
-        try validateNotSelfLocking(shape)
+        if shape.unconditionallyForbidsPolicyAdministration {
+            throw GuardrailError.locksOutPolicyAdministration
+        }
         try await compileCandidate(policyID: id, cedarText: trimmed, engine: engine, on: db)
 
         return Prepared(cedarText: trimmed)
@@ -97,24 +99,7 @@ enum GuardrailText {
                 attach: "\(attachNode.type.rawValue)/\(attachNode.id)",
                 resource: "\(scope.type.rawValue)/\(scope.id)")
         }
-    }
-
-    /// Refuse the one unremovable ceiling: an *unconditional* forbid over
-    /// `iam:setPolicy` for every principal.
-    ///
-    /// Structural and deliberately conservative — it fires only on the clearest
-    /// self-lock (unconstrained principal, no `when`/`unless`, an action scope
-    /// that could reach `iam:setPolicy`). A cleverly conditioned forbid can
-    /// still fence out policy administration, but a guardrail is managed by
-    /// admins of its attach node *or any container above it*, so a lower one is
-    /// always removable from above; only one at the organization root is truly
-    /// stuck, and that is the case this catches most directly. The matcher path
-    /// keeps its own exact check for matcher-built rows.
-    private static func validateNotSelfLocking(_ shape: AuthoredPolicyShape) throws {
-        guard !shape.principalConstrained, !shape.hasConditions,
-            shape.actionScope.couldMatch(GuardrailStore.policyWriteAction)
-        else { return }
-        throw GuardrailError.locksOutPolicyAdministration
+        try await ProjectTransferIAM.lockForWrite(chain: chain, on: db)
     }
 
     /// Compile the candidate against the schema the store would have — the same

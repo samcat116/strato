@@ -244,6 +244,7 @@ struct GuardrailController: RouteCollection {
         // exists under a version nobody bumped is a ceiling the replicas never
         // recompile against.
         let guardrail = try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
+            try await ProjectTransferIAM.lockAuthorizedProject(node, cache: req.iamCache, on: db)
             let guardrail: Guardrail
             if let cedarText = payload.cedarText {
                 guardrail = try await GuardrailStore.createAuthored(

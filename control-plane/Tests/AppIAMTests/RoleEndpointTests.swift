@@ -153,6 +153,17 @@ final class RoleEndpointTests {
         }
     }
 
+    @Test("A hand-written role checks entity UUIDs inside additional conditions")
+    func roleEntityIDs() throws {
+        let roleID = UUID()
+        let permit = RoleDescriptor.canonicalPermitText(id: roleID, actions: ["vm:read"])
+        let id = "ABCDEFAB-1234-4567-89AB-123456789ABC"
+        let text = String(permit.dropLast()) + "\nwhen { resource in Project::\"\(id)\" };"
+        #expect(throws: CedarAuthoredPolicyTextError.noncanonicalUUID(id)) {
+            try CedarPolicyInspector.inspect(cedarText: text, roleID: roleID)
+        }
+    }
+
     @Test("Sending both input modes, or neither, is a 400")
     func inputModesAreExclusive() async throws {
         try await withApp { app, fixture in

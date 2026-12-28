@@ -284,6 +284,34 @@ final class GuardrailEndpointTests {
         }
     }
 
+    @Test("An authored guardrail rejects uppercase entity UUIDs in its scope and conditions")
+    func rejectUppercaseEntities() async throws {
+        try await withApp { app, fixture in
+            let project = try fixture.project.requireID()
+            let resource = IAMNode(type: .project, id: project).cedarUID.cedarLiteral
+            let id = "ABCDEFAB-1234-4567-89AB-123456789ABC"
+            let head = "forbid(principal, action == Action::\"vm:delete\", resource in "
+            for text in [
+                head + "Project::\"\(id)\");",
+                head + "\(resource)) unless { principal == User::\"\(id)\" };",
+            ] {
+                let body = GuardrailController.CreateGuardrailRequest(
+                    name: "uppercase", description: nil, effect: nil,
+                    nodeType: "project", nodeId: project.uuidString,
+                    actions: nil, principalMatch: nil, resourceMatch: nil,
+                    cedarText: text, enabled: nil)
+                try await app.test(.POST, "/api/iam/guardrails") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                    try req.content.encode(body)
+                } afterResponse: { res in
+                    #expect(res.status == .badRequest)
+                    #expect(res.body.string.contains("lowercase"))
+                }
+            }
+            #expect(try await Guardrail.query(on: app.db).count() == 0)
+        }
+    }
+
     @Test("Sending both matchers and cedarText is a 400 that writes nothing")
     func ambiguousInputRejected() async throws {
         try await withApp { app, fixture in

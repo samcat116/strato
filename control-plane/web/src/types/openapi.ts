@@ -3938,7 +3938,7 @@ export interface paths {
         get: operations["getProject"];
         /**
          * Update a project
-         * @description Requires project admin. Removing an environment that VMs or sandboxes still use is rejected with `409`.
+         * @description Requires project admin. Removing an environment that VMs or sandboxes still use is rejected with `409`. Moving to another organization on update applies the same IAM checks as the transfer endpoint.
          */
         put: operations["updateProject"];
         post?: never;
@@ -4012,7 +4012,7 @@ export interface paths {
         put?: never;
         /**
          * Move a project to another organization or folder
-         * @description Requires admin on the project and on the destination organization. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits.
+         * @description Requires admin on the project and on the destination organization. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits. A cross-organization move returns `409` while the project or its resources have active role bindings, the project owns policies, roles or guardrails, or the source organization's policies, roles or guardrails reference the subtree.
          */
         post: operations["transferProject"];
         delete?: never;
@@ -5694,7 +5694,7 @@ export interface paths {
         put?: never;
         /**
          * Create an authored policy
-         * @description Stores a permit or forbid written directly in Cedar, owned by an organization or project. The effect is read off the parsed text, not sent by the client. The resource scope must name a concrete entity (`resource == X` or `resource in X`) inside the owner's subtree — containment is checked against the resource tree, and applies equally to forbids. The principal scope is unrestricted. The candidate is compiled at write time; the row and the policy-set version bump commit together.
+         * @description Stores a permit or forbid written directly in Cedar, owned by an organization or project. The effect is read off the parsed text, not sent by the client. The resource scope must name a concrete entity (`resource == X` or `resource in X`) inside the owner's subtree — containment is checked against the resource tree, and applies equally to forbids. An unconditional forbid for all principals that could cover `iam:setPolicy` is rejected with `400`. The server compiles the candidate before committing the row and policy-set version together.
          */
         post: operations["createPolicy"];
         delete?: never;
@@ -5749,7 +5749,7 @@ export interface paths {
         head?: never;
         /**
          * Update an authored policy
-         * @description Partial update; omitted fields are left unchanged. Sending `cedarText` re-derives the effect and re-checks containment under the same rules a create applies. The owner is immutable. Every update bumps the policy-set version — enabling or disabling changes the compiled set.
+         * @description Sending `cedarText` or enabling a disabled policy runs the same checks as creation. The owner is immutable. Every update bumps the policy-set version.
          */
         patch: operations["updatePolicy"];
         trace?: never;
@@ -11559,7 +11559,7 @@ export interface components {
             ownerId: string;
             /** @description Pick actions and the server writes the canonical permit. Mutually exclusive with `cedarText`; exactly one is required. */
             actions?: string[];
-            /** @description Write the permit yourself. Mutually exclusive with `actions`. Because the permit is conditioned on grants fields whose names embed the role id, a client supplying its own text supplies `id` too — `/api/iam/roles/validate` hands out one to build against. */
+            /** @description Write the permit yourself. Use lowercase UUIDs in entity references. Mutually exclusive with `actions`. Because the permit is conditioned on grants fields whose names embed the role id, a client supplying its own text supplies `id` too — `/api/iam/roles/validate` hands out one to build against. */
             cedarText?: string;
             /**
              * Format: uuid
@@ -11610,7 +11610,7 @@ export interface components {
              * @description The owning organization or project.
              */
             ownerId: string;
-            /** @description The policy in Cedar policy language, compiled verbatim. Round-trips: this value is accepted as `cedarText` on a later write. */
+            /** @description The policy in Cedar policy language, compiled verbatim. Older rows may need editing to meet current validation rules. */
             cedarText: string;
             effect: components["schemas"]["IAMPolicyEffect"];
             /** @description Disabled policies stay in the table but are left out of the compiled set. */
@@ -11631,7 +11631,7 @@ export interface components {
             ownerType: components["schemas"]["IAMRoleOwnerType"];
             /** Format: uuid */
             ownerId: string;
-            /** @description The Cedar permit or forbid. The effect is read off it; there is no action-list shorthand — an authored policy is Cedar by definition. */
+            /** @description A Cedar permit or forbid. Entity UUIDs must be lowercase throughout the policy, including in conditions. */
             cedarText: string;
             /** @description Defaults to true when omitted. */
             enabled?: boolean;
@@ -11763,7 +11763,7 @@ export interface components {
             principalMatch?: components["schemas"]["IAMGuardrailPrincipalMatch"];
             /** @description Defaults to `any`. */
             resourceMatch?: components["schemas"]["IAMGuardrailResourceMatch"];
-            /** @description Advanced (#610): a hand-written Cedar `forbid`, held to the guardrail shape (forbid-only, contained to the attach node, not self-locking). Sent instead of the matchers — the two together are a `400`. */
+            /** @description Advanced (#610): a hand-written Cedar `forbid`, held to the guardrail shape (forbid-only, contained to the attach node, not self-locking). Use lowercase UUIDs in entity references, including in conditions. Sent instead of the matchers — the two together are a `400`. */
             cedarText?: string;
             /** @default true */
             enabled: boolean;

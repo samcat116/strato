@@ -16,9 +16,10 @@ enum RoleBindingService {
         roleID: UUID,
         node: IAMNode,
         createdBy: UUID?,
+        authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
-        try await withMembershipNodeLocked(node, on: db) { transaction in
+        try await withMembershipNodeLocked(node, authorization: authorization, on: db) { transaction in
             let existing = try await activeBindings(
                 principalType: principalType, principalID: principalID,
                 nodeType: node.type, nodeID: node.id, on: transaction)
@@ -39,9 +40,10 @@ enum RoleBindingService {
         roleID: UUID,
         node: IAMNode,
         createdBy: UUID?,
+        authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
-        try await withMembershipNodeLocked(node, on: db) { transaction in
+        try await withMembershipNodeLocked(node, authorization: authorization, on: db) { transaction in
             let existing = try await activeBindings(
                 principalType: principalType, principalID: principalID,
                 nodeType: node.type, nodeID: node.id, on: transaction)
@@ -66,9 +68,10 @@ enum RoleBindingService {
         roleID: UUID?,
         node: IAMNode,
         createdBy: UUID?,
+        authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
-        try await withMembershipNodeLocked(node, on: db) { transaction in
+        try await withMembershipNodeLocked(node, authorization: authorization, on: db) { transaction in
             try await revoke(
                 principalType: principalType, principalID: principalID, roleID: nil,
                 nodeType: node.type, nodeID: node.id, on: transaction)
@@ -108,6 +111,7 @@ enum RoleBindingService {
     /// checks atomic with the membership and binding writes.
     static func withMembershipNodeLocked<T: Sendable>(
         _ node: IAMNode,
+        authorization: IAMRequestCache? = nil,
         on db: Database,
         _ body: @Sendable @escaping (any Database) async throws -> T
     ) async throws -> T {
@@ -129,6 +133,9 @@ enum RoleBindingService {
                 "SELECT id FROM \(ident: table) WHERE id = \(bind: node.id) FOR UPDATE"
             ).all()
             guard !rows.isEmpty else { throw Abort(.notFound, reason: "Grant target not found") }
+            if let authorization {
+                try await ProjectTransferIAM.lockAuthorizedProject(node, cache: authorization, on: transaction)
+            }
             return try await body(transaction)
         }
     }
