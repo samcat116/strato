@@ -88,9 +88,10 @@ extension DesiredStateAssembler {
             // the control plane's object store". Upload slots are
             // control-plane-relative paths presented with the agent's SVID, so
             // — like image downloads since v13 — nothing here expires and the
-            // entry is safe to sit in a sync indefinitely.
+            // entry is safe to sit in a sync indefinitely. Gone once the copy
+            // is complete: the upload route takes nothing after that.
             var export: DesiredSnapshotExport?
-            if snapshot.exportDesired {
+            if snapshot.exportDesired && !snapshot.isExported {
                 export = DesiredSnapshotExport(
                     uploads: SandboxSnapshotArtifactKind.knownCases.map { kind in
                         SandboxSnapshotArtifactUploadTarget(

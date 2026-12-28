@@ -1229,7 +1229,7 @@ export interface paths {
         put?: never;
         /**
          * Fork a sandbox snapshot into one or more new sandboxes
-         * @description Creates up to 32 running sandboxes from one checkpoint, each with its own identity and addresses. All of them are accepted or none are: a quota or address shortage refuses the whole request. They are placed and restored separately after that, so read the `conditions` of each one. Needs `sandbox:read` on the snapshot and `sandbox:create` on the project the forks land in.
+         * @description Creates up to 32 running sandboxes from one checkpoint, each with its own identity and addresses. All of them are accepted or none are: a quota or address shortage refuses the whole request. They are placed and restored separately after that, so read the `conditions` of each one. Needs `sandbox:export` on the snapshot, because a fork holds everything the source had in memory and on disk, and `sandbox:create` on the project the forks land in.
          */
         post: operations["forkSandboxSnapshot"];
         delete?: never;
@@ -7433,7 +7433,7 @@ export interface components {
             image?: string;
             /**
              * Format: uuid
-             * @description Snapshot id to fork from. Of the machine and process fields, only `env` can be combined with it. A fork inherits the checkpoint's NIC shape: it takes the source sandbox's network unless `networkId`/`networkName` names one, and is refused if it names a network the checkpoint has no device for. A checkpoint whose guest held an identity credential is refused with `409` and a `Retry-After` header until that credential has expired.
+             * @description Snapshot id to fork from. Needs `sandbox:export` on the snapshot, like the fork endpoint. Of the machine and process fields, only `env` can be combined with it. A fork inherits the checkpoint's NIC shape: it takes the source sandbox's network unless `networkId`/`networkName` names one, and is refused if it names a network the checkpoint has no device for. A checkpoint whose guest held an identity credential is refused with `409` and a `Retry-After` header until that credential has expired.
              */
             restoreFrom?: string;
             /** Format: uuid */

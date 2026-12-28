@@ -24,14 +24,18 @@ vi.mock("@/lib/hooks", () => ({
     ],
   }),
 }));
+const denied = vi.hoisted(() => new Set<string>());
 vi.mock("@/lib/hooks/use-permissions", () => ({
-  usePermissions: (checks: { key: string }[]) => ({
-    permissions: Object.fromEntries(checks.map((check) => [check.key, true])),
+  usePermissions: (checks: { key: string; action: string }[]) => ({
+    permissions: Object.fromEntries(
+      checks.map((check) => [check.key, !denied.has(check.action)])
+    ),
   }),
 }));
 
 afterEach(() => {
   cleanup();
+  denied.clear();
   vi.restoreAllMocks();
 });
 
@@ -140,6 +144,16 @@ describe("SandboxSnapshotsCard", () => {
     fireEvent.keyDown(buttons[0], { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Root filesystem" }));
     await waitFor(() => expect(download).toHaveBeenCalledWith("sb-1", "s-2", "rootfs"));
+  });
+
+  it("hides exporting, downloading and forking from people who may not export", () => {
+    denied.add("sandbox:export");
+    render(<SandboxSnapshotsCard sandbox={{ id: "sb-1", name: "ci" } as Sandbox} />);
+
+    for (const name of ["Export", "Download", "Fork"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    expect(screen.getAllByRole("button", { name: "Restore" })).toHaveLength(2);
   });
 
   it("keeps the default fork name whole and short enough", () => {
