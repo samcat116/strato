@@ -464,6 +464,27 @@ struct VolumeAttachmentTests {
         }
     }
 
+    @Test("An attach after a device name at the integer limit still gets a free name")
+    func anExtremeDeviceNameDoesNotBreakTheNextAttach() async throws {
+        try await withAttachmentApp { app, _, admin, project, vm, token in
+            let first = try await makeVolume(
+                named: "integer-limit", on: app, user: admin, project: project)
+            let second = try await makeVolume(
+                named: "after-integer-limit", on: app, user: admin, project: project)
+
+            // Incrementing this number traps, which would end the process
+            // rather than fail the request (STR-521).
+            try await attach(
+                first, to: vm, deviceName: "disk\(Int.max)",
+                token: token, on: app, expecting: .accepted)
+            try await attach(second, to: vm, token: token, on: app, expecting: .accepted)
+
+            let reloaded = try #require(try await Volume.find(second.id, on: app.db))
+            #expect(reloaded.$vm.id == vm.id)
+            #expect(reloaded.deviceName == "disk0")
+        }
+    }
+
     @Test("An attach against a stale snapshot loses to the one that committed first")
     func aStaleSnapshotCannotMoveAnAttachment() async throws {
         try await withAttachmentApp { app, builder, admin, project, vm, _ in
