@@ -21,7 +21,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          ref: 53f4bcb9d3a88314904cd78a76ac276e2f399a64
+          ref: 8aa8dafab34f476f571e812d00298df52017e94f
       - name: Install Swift 6.4.0 toolchain on macOS
         run: bash .github/scripts/install-swift-macos.sh
       - name: Verify Swift toolchain
