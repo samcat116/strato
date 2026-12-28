@@ -418,8 +418,8 @@ the kernel drops one, and waiting for it to work only delays every delete.
 
 **Policy: `sandbox_jailer_mode`.** `auto` (default) jails when the host can —
 agent running as root, the jailer binary present (it ships in the
-Firecracker release tarball; `task install-firecracker` and the agent's
-default binary probe both know it), and the `ip` tool available — and otherwise
+Firecracker release tarball, and the agent's
+default binary probe looks for it), and the `ip` tool available — and otherwise
 logs a prominent warning and runs unjailed, keeping dev hosts working.
 Preflight also checks the complete configured uid/gid range against every uid
 in `/etc/passwd`, every gid in `/etc/group`, and every delegation in

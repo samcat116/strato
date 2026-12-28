@@ -4143,6 +4143,12 @@ enum NodeDependencyID {
   // its network card and OVN's mapping to it. Sent only under the
   // `node-dependency/site-uplink-v1` protocol capability.
   NODE_DEPENDENCY_ID_SITE_UPLINK = 12;
+  // CoreDNS, which the agent runs as the networks' DNS resolver. Sent only under
+  // the `node-dependency/companion-software-v1` protocol capability, as is the ID
+  // below.
+  NODE_DEPENDENCY_ID_COREDNS = 13;
+  // Grafana Alloy, which sends the host's metrics and logs.
+  NODE_DEPENDENCY_ID_ALLOY = 14;
 }
 
 // The latest level-triggered observation of one node dependency.
@@ -4199,6 +4205,9 @@ enum NodeDependencyRole {
   NODE_DEPENDENCY_ROLE_NETWORKING = 3;
   NODE_DEPENDENCY_ROLE_ROUTING = 4;
   NODE_DEPENDENCY_ROLE_STORAGE = 5;
+  // Sent only under the `node-dependency/companion-software-v1` protocol
+  // capability.
+  NODE_DEPENDENCY_ROLE_TELEMETRY = 6;
 }
 
 // Open: an unrecognized value from a newer peer decodes as NODE_DEPENDENCY_SUPERVISOR_STATE_UNKNOWN.

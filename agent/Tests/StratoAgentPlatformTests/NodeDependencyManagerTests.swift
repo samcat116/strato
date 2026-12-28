@@ -544,7 +544,7 @@ struct InitialNodeDependencyModuleTests {
 
         let timeout = OVNOVSNodeDependencyModule(
             systemd: FakeSystemd(defaultObservation: active),
-            ovsVersion: { "3.5.0" }, ovnVersion: { "25.03.0" },
+            ovsVersion: { "3.5.0" }, ovnVersion: { "26.03.0" },
             functional: { .unhealthy("controller timed out", code: .commandTimedOut) })
         let timeoutInspection = await timeout.inspect()
         #expect(timeoutInspection.functionalState == .unhealthy)
@@ -555,7 +555,7 @@ struct InitialNodeDependencyModuleTests {
     func missingOVNDiagnosticIsAdvisory() async {
         let module = OVNOVSNodeDependencyModule(
             systemd: FakeSystemd(defaultObservation: active),
-            ovsVersion: { "3.5.0" }, ovnVersion: { "25.03.0" },
+            ovsVersion: { "3.5.0" }, ovnVersion: { "26.03.0" },
             functional: {
                 .advisory(
                     "ovn-appctl is missing; ovn-controller connection status cannot be verified",
@@ -606,7 +606,7 @@ struct DependencyProbeDescriptorStressTests {
         let networking = OVNOVSNodeDependencyModule(
             systemd: systemd,
             ovsVersion: { await commandOutput(executor, value: "3.5.0") },
-            ovnVersion: { await commandOutput(executor, value: "25.03.0") },
+            ovnVersion: { await commandOutput(executor, value: "26.03.0") },
             functional: { await commandHealth(executor) })
         let manager = try NodeDependencyManager(
             modules: [libvirt, networking],

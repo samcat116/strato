@@ -66,13 +66,17 @@ private func stuckProbeInspection(_ what: String) -> NodeDependencyInspection {
             message: "the previous \(what) check has not returned; the filesystem may be hung"))
 }
 
-private func inspection(failures: [String], code: NodeDependencyFailureCode) -> NodeDependencyInspection {
+private func inspection(
+    failures: [String], code: NodeDependencyFailureCode, installedVersion: String? = nil
+) -> NodeDependencyInspection {
     guard !failures.isEmpty else {
         return NodeDependencyInspection(
-            supervisorState: .notApplicable, compatibility: .compatible, functionalState: .healthy)
+            supervisorState: .notApplicable, installedVersion: installedVersion, compatibility: .compatible,
+            functionalState: .healthy)
     }
     return NodeDependencyInspection(
         supervisorState: .notApplicable,
+        installedVersion: installedVersion,
         compatibility: .compatible,
         functionalState: .unhealthy,
         reason: NodeDependencyFailureReason(code: code, message: failures.joined(separator: "; ")))
@@ -272,7 +276,8 @@ public struct QemuImgDependencyModule: NodeDependencyModule {
 
 /// The Firecracker binary, KVM access, and the directory Firecracker API
 /// sockets live in. Firecracker VMs and sandboxes both need all three; QEMU
-/// needs none of them, so a failure here leaves QEMU placement alone.
+/// needs none of them, so a failure here leaves QEMU placement alone. A version
+/// that is too old counts as a failure.
 public struct FirecrackerDependencyModule: NodeDependencyModule {
     public let id: NodeDependencyID = .firecracker
     public let role: NodeDependencyRole = .compute
@@ -281,6 +286,7 @@ public struct FirecrackerDependencyModule: NodeDependencyModule {
     private let binaryPath: String
     private let kvmPath: String
     private let socketDirectory: String?
+    private let version: @Sendable () async -> String?
     private let fileSystem: any HostRuntimeFileSystem
     private let gate: BlockingProbeGate
 
@@ -288,12 +294,14 @@ public struct FirecrackerDependencyModule: NodeDependencyModule {
         binaryPath: String,
         kvmPath: String = "/dev/kvm",
         socketDirectory: String?,
+        version: @escaping @Sendable () async -> String? = { nil },
         fileSystem: any HostRuntimeFileSystem = LiveHostRuntimeFileSystem(),
         gate: BlockingProbeGate = BlockingProbeGate(label: "strato.dependency.firecracker")
     ) {
         self.binaryPath = binaryPath
         self.kvmPath = kvmPath
         self.socketDirectory = socketDirectory
+        self.version = version
         self.fileSystem = fileSystem
         self.gate = gate
     }
@@ -323,8 +331,11 @@ public struct FirecrackerDependencyModule: NodeDependencyModule {
                 return (failures, missingBinary)
             })
         else { return stuckProbeInspection("Firecracker") }
+        let installedVersion = result.missingBinary ? nil : await version()
         return inspection(
-            failures: result.failures, code: result.missingBinary ? .missingBinary : .functionalProbeFailed)
+            failures: result.failures, code: result.missingBinary ? .missingBinary : .functionalProbeFailed,
+            installedVersion: installedVersion
+        ).judged(by: .firecracker, version: installedVersion)
     }
 }
 
