@@ -17,6 +17,18 @@ struct AgentProtobufEnumBehaviorTests {
         #expect(DiskFormat(volumePath: "/volume/disk.raw") == .raw)
     }
 
+    @Test("Legacy JSON keeps strict desired values and type-specific decoding policies")
+    func legacyEnumDecoding() throws {
+        #expect(try decodeJSON([DesiredVolumeStatus].self, from: #"["Present","Absent"]"#) == [.present, .absent])
+        #expect(throws: DecodingError.self) {
+            try decodeJSON([DesiredSnapshotStatus].self, from: #"["present"]"#)
+        }
+        #expect(throws: GuestConfigValidationError.self) {
+            try decodeJSON(GuestPackageState.self, from: #""invalid""#)
+        }
+        #expect(try decodeJSON([SandboxStatus].self, from: #"["FutureState"]"#) == [.unknown])
+    }
+
     @Test func unknownEnumValuesCannotBecomeDurablePolicy() {
         #expect(throws: EncodingError.self) {
             try JSONEncoder().encode(ArtifactKind.UNRECOGNIZED(999))
