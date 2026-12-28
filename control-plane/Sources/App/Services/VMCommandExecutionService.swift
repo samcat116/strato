@@ -37,9 +37,7 @@ actor VMCommandExecutionService {
     private struct Capture {
         let agentKey: String
         var deadline: Date
-        var stdout = Data()
-        var stderr = Data()
-        var truncated = false
+        var output = GuestExecOutputBuffer(byteLimit: VMCommandExecutionService.outputLimitBytes)
         /// Highest full agent snapshot represented by these bytes, used to
         /// reject delayed local running frames.
         var authoritativeRevision: Int64? = nil
@@ -52,18 +50,6 @@ actor VMCommandExecutionService {
         mutating func prepareForUnversionedClose() {
             if case .authoritative(let revision) = revisionPolicy {
                 revisionPolicy = .unversioned(expectedRevision: revision)
-            }
-        }
-
-        mutating func append(_ data: Data, stream: String) {
-            let remaining = max(0, VMCommandExecutionService.outputLimitBytes - stdout.count - stderr.count)
-            if data.count > remaining { truncated = true }
-            guard remaining > 0 else { return }
-            let accepted = data.prefix(remaining)
-            if stream == "stderr" {
-                stderr.append(contentsOf: accepted)
-            } else {
-                stdout.append(contentsOf: accepted)
             }
         }
     }
@@ -176,10 +162,10 @@ actor VMCommandExecutionService {
         }
 
         var capture = unstampedCapture
-        let existingBytes = captures[id].map(Self.capturedByteCount) ?? 0
+        let existingBytes = captures[id]?.output.byteCount ?? 0
         let aggregateRemaining = max(
             0, Self.aggregateOutputLimitBytes - (liveCapturedByteCount - existingBytes))
-        let captureBytes = Self.capturedByteCount(capture)
+        let captureBytes = capture.output.byteCount
         if captureBytes > aggregateRemaining {
             // Retaining a compacted actor-local copy would let the timeout
             // sweep replace a fuller durable row at the same revision.
@@ -214,12 +200,8 @@ actor VMCommandExecutionService {
         }
     }
 
-    private static func capturedByteCount(_ capture: Capture) -> Int {
-        capture.stdout.count + capture.stderr.count
-    }
-
     private var liveCapturedByteCount: Int {
-        captures.values.reduce(into: 0) { $0 += Self.capturedByteCount($1) }
+        captures.values.reduce(into: 0) { $0 += $1.output.byteCount }
     }
 
     func bufferStats() -> BufferStats {
@@ -274,7 +256,7 @@ actor VMCommandExecutionService {
                 agentKey: agentKey,
                 deadline: Date().addingTimeInterval(Self.completionBudget))
         capture.prepareForUnversionedClose()
-        capture.truncated = true
+        capture.output.markTruncated()
 
         do {
             let outcome = try await persistClosed(
@@ -347,7 +329,7 @@ actor VMCommandExecutionService {
             }
             malformedCapture.authoritativeRevision = message.revision
             malformedCapture.revisionPolicy = .authoritative(message.revision)
-            malformedCapture.truncated = true
+            malformedCapture.output.markTruncated()
             do {
                 let outcome = try await persistClosed(
                     id: id,
@@ -445,7 +427,7 @@ actor VMCommandExecutionService {
             return true
 
         case .closed:
-            capture.truncated = true
+            capture.output.markTruncated()
             do {
                 let outcome = try await persistClosed(
                     id: id, capture: capture,
@@ -542,7 +524,7 @@ actor VMCommandExecutionService {
                     }
                     guard ownsTimedOutRow else { continue }
                     evictableCaptureIDs.insert(id)
-                    capture.truncated = true
+                    capture.output.markTruncated()
                     _ = try await self.recordPayload(
                         id: id, capture: capture, exitCode: nil, on: db)
                 }
@@ -711,10 +693,10 @@ actor VMCommandExecutionService {
             let advanced = try await sql.raw(
                 """
                 UPDATE vm_command_payloads
-                SET stdout = \(bind: capture.stdout),
-                    stderr = \(bind: capture.stderr),
+                SET stdout = \(bind: capture.output.stdout),
+                    stderr = \(bind: capture.output.stderr),
                     exit_code = NULL,
-                    truncated = \(bind: capture.truncated),
+                    truncated = \(bind: capture.output.truncated),
                     result_revision = \(bind: revision)
                 WHERE execution_id = \(bind: id)
                   AND (result_revision IS NULL OR result_revision < \(bind: revision))
@@ -750,9 +732,9 @@ actor VMCommandExecutionService {
             deadline: Date().addingTimeInterval(Self.completionBudget))
         capture.authoritativeRevision = message.revision
         capture.revisionPolicy = .authoritative(message.revision)
-        capture.append(stdout, stream: "stdout")
-        capture.append(stderr, stream: "stderr")
-        capture.truncated = capture.truncated || message.truncated
+        capture.output.append(stdout, to: .stdout)
+        capture.output.append(stderr, to: .stderr)
+        if message.truncated { capture.output.markTruncated() }
         return capture
     }
 
@@ -770,10 +752,10 @@ actor VMCommandExecutionService {
             updated = try await sql.raw(
                 """
                 UPDATE vm_command_payloads
-                SET stdout = \(bind: capture.stdout),
-                    stderr = \(bind: capture.stderr),
+                SET stdout = \(bind: capture.output.stdout),
+                    stderr = \(bind: capture.output.stderr),
                     exit_code = \(bind: exitCode),
-                    truncated = \(bind: capture.truncated),
+                    truncated = \(bind: capture.output.truncated),
                     result_revision = \(bind: revision)
                 WHERE execution_id = \(bind: id)
                   AND (
@@ -786,7 +768,7 @@ actor VMCommandExecutionService {
                     )
                     OR (
                         result_revision = \(bind: revision)
-                        AND \(bind: capture.truncated) = TRUE
+                        AND \(bind: capture.output.truncated) = TRUE
                         AND truncated IS DISTINCT FROM TRUE
                     )
                   )
@@ -800,10 +782,10 @@ actor VMCommandExecutionService {
             updated = try await sql.raw(
                 """
                 UPDATE vm_command_payloads
-                SET stdout = \(bind: capture.stdout),
-                    stderr = \(bind: capture.stderr),
+                SET stdout = \(bind: capture.output.stdout),
+                    stderr = \(bind: capture.output.stderr),
                     exit_code = \(bind: exitCode),
-                    truncated = \(bind: capture.truncated)
+                    truncated = \(bind: capture.output.truncated)
                 WHERE execution_id = \(bind: id)
                   AND result_revision IS NOT DISTINCT FROM \(bind: expectedRevision)
                 RETURNING execution_id AS id

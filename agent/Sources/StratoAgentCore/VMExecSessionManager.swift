@@ -105,41 +105,20 @@ public actor VMExecSessionManager {
 
     private struct RecordedCapture {
         var revision: Int64 = 0
-        var stdout = Data()
-        var stderr = Data()
+        var output = GuestExecOutputBuffer(byteLimit: VMExecSessionManager.recordedOutputLimitBytes)
         var status = GuestExecRecordedStatus.running
         var exitCode: Int?
         var reason: String?
-        var truncated = false
-
-        var capturedByteCount: Int { stdout.count + stderr.count }
 
         mutating func append(_ data: Data, stream: String, aggregateRemaining: Int) {
             guard status == .running else { return }
-            guard stream == "stdout" || stream == "stderr" else {
-                if !truncated {
-                    truncated = true
-                    advanceRevision()
-                }
+            guard let stream = GuestExecOutputBuffer.Stream(rawValue: stream) else {
+                if output.markTruncated() { advanceRevision() }
                 return
             }
-            let remaining = min(
-                max(0, aggregateRemaining),
-                max(0, VMExecSessionManager.recordedOutputLimitBytes - capturedByteCount))
-            let wasTruncated = truncated
-            if data.count > remaining { truncated = true }
-            guard remaining > 0 else {
-                if truncated != wasTruncated { advanceRevision() }
-                return
+            if output.append(data, to: stream, availableBytes: aggregateRemaining) {
+                advanceRevision()
             }
-            let accepted = data.prefix(remaining)
-            guard !accepted.isEmpty || truncated != wasTruncated else { return }
-            if stream == "stderr" {
-                stderr.append(contentsOf: accepted)
-            } else {
-                stdout.append(contentsOf: accepted)
-            }
-            advanceRevision()
         }
 
         mutating func finish(_ terminal: SandboxExecEvent) {
@@ -152,7 +131,7 @@ public actor VMExecSessionManager {
                 status = .closed
                 self.reason = reason ?? VMExecSessionManager.missingRecordedExitReason
                 // There is no exit record proving the capture is complete.
-                truncated = true
+                output.markTruncated()
             case .started, .output:
                 return
             }
@@ -168,11 +147,11 @@ public actor VMExecSessionManager {
                 sessionId: sessionId,
                 revision: revision,
                 status: status,
-                stdout: stdout,
-                stderr: stderr,
+                stdout: output.stdout,
+                stderr: output.stderr,
                 exitCode: exitCode,
                 reason: reason,
-                truncated: truncated)
+                truncated: output.truncated)
         }
     }
 
@@ -190,7 +169,7 @@ public actor VMExecSessionManager {
     private var acceptingInteractiveSessions = true
 
     private var recordedCapturedByteCount: Int {
-        recordedCaptures.values.reduce(0) { $0 + $1.capturedByteCount }
+        recordedCaptures.values.reduce(0) { $0 + $1.output.byteCount }
     }
 
     private var hasRecordedCaptureCapacity: Bool {

@@ -296,6 +296,7 @@ struct VMExecSessionManagerTests {
             request: request(tty: false), placementIsCurrent: { true },
             events: { events.append($0) })
 
+        var stdoutChunks: Int64 = 0
         var stdoutBytesRemaining = VMExecSessionManager.recordedOutputLimitBytes - 3
         let stderr = Data(repeating: 66, count: 6)
         while stdoutBytesRemaining > 0 {
@@ -305,9 +306,13 @@ struct VMExecSessionManagerTests {
             await connection.enqueue(
                 #"{"type":"output","nonce":"boot-1","stream":"stdout","data":"\#(chunk.base64EncodedString())"}"#)
             stdoutBytesRemaining -= chunk.count
+            stdoutChunks += 1
         }
         await connection.enqueue(
             #"{"type":"output","nonce":"boot-1","stream":"stderr","data":"\#(stderr.base64EncodedString())"}"#)
+        // Already truncated. A fully dropped chunk must leave the revision alone.
+        await connection.enqueue(
+            #"{"type":"output","nonce":"boot-1","stream":"stderr","data":"QQ=="}"#)
         await connection.enqueue(
             #"{"type":"exec_exit","nonce":"boot-1","exit_code":19}"#)
 
@@ -320,6 +325,7 @@ struct VMExecSessionManagerTests {
             await manager.recordedSessionSnapshot(sessionId: "recorded-command"))
         #expect(snapshot.stdout.count == VMExecSessionManager.recordedOutputLimitBytes - 3)
         #expect(snapshot.stderr == Data(repeating: 66, count: 3))
+        #expect(snapshot.revision == stdoutChunks + 2)  // Partial stderr chunk and exit.
         #expect(snapshot.exitCode == 19)
         #expect(snapshot.reason == nil)
         #expect(snapshot.truncated)
