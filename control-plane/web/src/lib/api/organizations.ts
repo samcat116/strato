@@ -4,6 +4,7 @@ import { api } from "./client";
 import type {
   Organization,
   OrganizationMember,
+  OrganizationInvitation,
   CreateOrganizationRequest,
   GrantWriteResponse,
   UpdateOrganizationRequest,
@@ -45,7 +46,20 @@ export const organizationsApi = {
     return api.get<OrganizationMember[]>(`/api/organizations/${orgId}/members`, undefined, signal);
   },
 
-  /** A null role adds the user to the organization without granting anything. */
+  listInvitations(orgId?: string, signal?: AbortSignal): Promise<OrganizationInvitation[]> {
+    const base = orgId ? `/api/organizations/${orgId}` : "/api/organizations";
+    return api.get(`${base}/invitations`, undefined, signal);
+  },
+
+  acceptInvitation({ organizationID, id }: OrganizationInvitation): Promise<void> {
+    return api.post(`/api/organizations/${organizationID}/invitations/${id}/accept`);
+  },
+
+  cancelInvitation({ organizationID, id }: OrganizationInvitation): Promise<void> {
+    return api.delete(`/api/organizations/${organizationID}/invitations/${id}`);
+  },
+
+  /** Creates a pending invitation. The role applies only after acceptance. */
   addMember(
     orgId: string,
     userEmail: string,

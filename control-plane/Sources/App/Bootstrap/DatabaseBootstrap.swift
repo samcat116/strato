@@ -342,5 +342,6 @@ extension Application {
         // STR-460: why a mutation failed, kept after its resource settles.
         migrations.add(AddResourceEventFailureReason())
         migrations.add(AddTraceToResourceEvents())
+        migrations.add(AddIdentityOwnershipAndInvitations())
     }
 }

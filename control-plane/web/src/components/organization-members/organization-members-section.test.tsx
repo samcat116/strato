@@ -4,12 +4,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { iamApi } from "@/lib/api/iam";
 import { organizationsApi } from "@/lib/api/organizations";
 import { confirmAction } from "@/providers/confirmation-provider";
+import { OrganizationInvitations } from "./organization-invitations";
 import { OrganizationMembersSection } from "./organization-members-section";
 
 const organization = vi.hoisted(() => ({ refresh: vi.fn(), switchOrg: vi.fn() }));
 vi.mock("@/providers", () => ({
   useAuth: () => ({ user: { id: "me" } }),
   useOrganization: () => organization,
+}));
+vi.mock("@/components/layout/org-access-page", () => ({
+  PageActions: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock("@/providers/confirmation-provider", () => ({ confirmAction: vi.fn() }));
 
@@ -25,9 +29,19 @@ function renderSection(canManage = true) {
   );
 }
 
+const invite = {
+  id: "invite",
+  organizationID: "org",
+  organizationName: "Example Team",
+  userEmail: "alice@example.com",
+  roleDisplayName: "viewer",
+  expiresAt: "2030-05-20T00:00:00Z",
+};
+
 describe("OrganizationMembersSection", () => {
   beforeEach(() => {
     confirm.mockReset().mockResolvedValue(true);
+    vi.spyOn(organizationsApi, "listInvitations").mockResolvedValue([]);
     vi.spyOn(organizationsApi, "listMembers").mockResolvedValue([
       { id: "me", username: "me", displayName: "Me", email: "me@example.com", role: "admin", roleDisplayName: "admin" },
       { id: "ana", username: "ana", displayName: "Ana", email: "ana@example.com", role: "retired", roleDisplayName: "auditor" },
@@ -42,6 +56,51 @@ describe("OrganizationMembersSection", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("invites a user without adding them to the member list and lets the admin withdraw", async () => {
+    const send = vi.spyOn(organizationsApi, "addMember").mockResolvedValue({ ceilings: [] });
+    const cancel = vi.spyOn(organizationsApi, "cancelInvitation").mockResolvedValue(undefined);
+    vi.mocked(organizationsApi.listInvitations).mockResolvedValueOnce([]).mockResolvedValueOnce([invite]);
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Invite Member" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("Email"), { target: { value: invite.userEmail } });
+    await dialog.findByRole("option", { name: "viewer" });
+    fireEvent.change(dialog.getByLabelText("Role"), { target: { value: "viewer" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Invite Member" }));
+    expect(await screen.findByText(invite.userEmail)).toBeInTheDocument();
+    expect(send).toHaveBeenCalledWith("org", invite.userEmail, "viewer");
+    expect(organizationsApi.listMembers).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Withdraw" }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith(invite));
+    await waitFor(() => expect(screen.queryByText(invite.userEmail)).not.toBeInTheDocument());
+  });
+
+  it.each(["Accept", "Decline"])("waits for the invitee to choose %s", async (action) => {
+    const accept = vi.spyOn(organizationsApi, "acceptInvitation").mockResolvedValue(undefined);
+    const cancel = vi.spyOn(organizationsApi, "cancelInvitation").mockResolvedValue(undefined);
+    vi.mocked(organizationsApi.listInvitations).mockResolvedValueOnce([invite]);
+    organization.refresh.mockReset().mockResolvedValue([]);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <OrganizationInvitations />
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText(invite.organizationName)).toBeInTheDocument();
+    expect(accept).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    await waitFor(() => expect(screen.queryByText(invite.organizationName)).not.toBeInTheDocument());
+    if (action === "Accept") {
+      expect(accept).toHaveBeenCalledWith(invite);
+      expect(organization.refresh).toHaveBeenCalledOnce();
+      expect(cancel).not.toHaveBeenCalled();
+    } else {
+      expect(cancel).toHaveBeenCalledWith(invite);
+      expect(accept).not.toHaveBeenCalled();
+      expect(organization.refresh).not.toHaveBeenCalled();
+    }
   });
 
   it("changes a role, and can take it away without removing the member", async () => {
@@ -101,7 +160,8 @@ describe("OrganizationMembersSection", () => {
 
     expect(await screen.findByText("ana@example.com")).toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Add Member" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Invite Member" })).not.toBeInTheDocument();
     expect(iamApi.listBindableRoles).not.toHaveBeenCalled();
+    expect(organizationsApi.listInvitations).not.toHaveBeenCalled();
   });
 });

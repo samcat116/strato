@@ -160,6 +160,17 @@ actor AgentMaintenanceLoop {
         }
 
         try checkTickPreconditions()
+        if tick % 120 == 0, instant.permitsDestructiveSweeps {
+            do {
+                try await OrganizationInvitation.query(on: app.db)
+                    .filter(\.$expiresAt <= instant.date)
+                    .delete()
+            } catch {
+                app.logger.error("Organization invitation cleanup failed: \(error)")
+            }
+        }
+
+        try checkTickPreconditions()
         await sweepAgentAutoUpdates(at: instant)
         try checkTickPreconditions()
         do { try await VMExecSessionLimits.prune(on: app.db) } catch {

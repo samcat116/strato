@@ -78,6 +78,162 @@ final class OrganizationMemberRoleTests {
             .map(\.roleID)
     }
 
+    private func acceptInvitation(in org: Organization, as target: User, on app: Application) async throws {
+        let userID = try target.requireID()
+        let orgID = try org.requireID()
+        #expect(try await membership(userID, orgID, on: app.db) == nil)
+        #expect(try await orgBindings(userID, orgID, on: app.db).isEmpty)
+
+        let token = try await target.generateAPIKey(on: app.db)
+        try await app.test(.GET, "/api/organizations/invitations") { req in
+            req.headers.bearerAuthorization = BearerAuthorization(token: token)
+        } afterResponse: { res in
+            #expect(res.status == .ok)
+            let inbox = try res.content.decode([OrganizationInvitationResponse].self)
+            #expect(inbox.map(\.organizationID) == [orgID])
+            #expect(inbox.first?.userEmail == target.email)
+        }
+
+        let invite = try #require(try await OrganizationInvitation.query(on: app.db).first())
+        let path = "/api/organizations/\(orgID)/invitations/\(try invite.requireID())/accept"
+        for status in [HTTPStatus.noContent, .notFound] {
+            try await app.test(.POST, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == status)
+            }
+        }
+        #expect(try await User.find(userID, on: app.db)?.currentOrganizationId == orgID)
+        #expect(try await membership(userID, orgID, on: app.db) != nil)
+    }
+
+    @Test("An invitation can only be accepted by its target and can be declined or withdrawn")
+    func invitationConsent() async throws {
+        try await withApp { app, org, _, token, target in
+            let orgID = try org.requireID()
+            let targetToken = try await target.generateAPIKey(on: app.db)
+            let path = "/api/organizations/\(orgID)"
+            for cancelToken in [targetToken, token] {
+                for status in [HTTPStatus.created, .conflict] {
+                    try await app.test(.POST, "\(path)/members") { req in
+                        req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                        try req.content.encode(AddRequest(userEmail: target.email, role: IAMRole.admin.seededID))
+                    } afterResponse: { res in
+                        #expect(res.status == status)
+                    }
+                }
+                let invite = try #require(try await OrganizationInvitation.query(on: app.db).first())
+                try await app.test(.GET, "\(path)/invitations") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .ok)
+                    let sent = try res.content.decode([OrganizationInvitationResponse].self)
+                    #expect(sent.first?.id == invite.id)
+                    #expect(sent.first?.roleDisplayName == "admin")
+                }
+                let invitationPath = "\(path)/invitations/\(try invite.requireID())"
+                try await app.test(.POST, "\(invitationPath)/accept") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .notFound)
+                }
+                try await app.test(.DELETE, invitationPath) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: cancelToken)
+                } afterResponse: { res in
+                    #expect(res.status == .noContent)
+                }
+                try await app.test(.POST, "\(invitationPath)/accept") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: targetToken)
+                } afterResponse: { res in
+                    #expect(res.status == .notFound)
+                }
+                #expect(try await membership(target.id!, orgID, on: app.db) == nil)
+                #expect(try await orgBindings(target.id!, orgID, on: app.db).isEmpty)
+            }
+        }
+    }
+
+    @Test("Concurrent declines and withdrawals serialize without a second pool connection")
+    func concurrentCancellation() async throws {
+        try await withApp { app, org, admin, token, target in
+            let orgID = try org.requireID()
+            let invite = OrganizationInvitation(
+                userID: target.id!, organizationID: orgID, invitedBy: admin.id!, roleID: nil)
+            try await invite.save(on: app.db)
+            let path = "/api/organizations/\(orgID)/invitations/\(try invite.requireID())"
+            let outsider = try await TestDataBuilder(db: app.db).createUser()
+            let outsiderToken = try await outsider.generateAPIKey(on: app.db)
+            try await app.test(.DELETE, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: outsiderToken)
+            } afterResponse: { res in
+                #expect(res.status == .forbidden)
+            }
+
+            let targetToken = try await target.generateAPIKey(on: app.db)
+            let statuses = try await withThrowingTaskGroup(of: HTTPStatus.self) { group in
+                for caller in [token, targetToken, token, targetToken] {
+                    group.addTask {
+                        try await app.sendRequest(.DELETE, path) { req in
+                            req.headers.bearerAuthorization = BearerAuthorization(token: caller)
+                        }.status
+                    }
+                }
+                return try await group.reduce(into: [HTTPStatus]()) { $0.append($1) }
+            }
+            #expect(statuses.filter { $0 == .noContent }.count == 1)
+            #expect(statuses.filter { $0 == .notFound }.count == 3)
+            #expect(try await OrganizationInvitation.find(invite.id, on: app.db) == nil)
+        }
+    }
+
+    @Test("Periodic maintenance removes expired invitations and preserves pending ones")
+    func invitationRetention() async throws {
+        try await withApp { app, org, admin, _, target in
+            let other = try await TestDataBuilder(db: app.db).createOrganization(name: "Other")
+            let expired = OrganizationInvitation(
+                userID: target.id!, organizationID: org.id!, invitedBy: admin.id!, roleID: nil)
+            expired.expiresAt = Date().addingTimeInterval(-60)
+            try await expired.save(on: app.db)
+            let pending = OrganizationInvitation(
+                userID: target.id!, organizationID: other.id!, invitedBy: admin.id!, roleID: nil)
+            try await pending.save(on: app.db)
+
+            try await app.agentMaintenance.runTick(number: 120)
+            #expect(try await OrganizationInvitation.find(expired.id, on: app.db) == nil)
+            #expect(try await OrganizationInvitation.find(pending.id, on: app.db) != nil)
+        }
+    }
+
+    @Test("Expired invitations and invitations from former admins cannot create membership")
+    func staleInvitation() async throws {
+        try await withApp { app, org, admin, _, target in
+            let orgID = try org.requireID()
+            let token = try await target.generateAPIKey(on: app.db)
+            let invite = OrganizationInvitation(
+                userID: target.id!, organizationID: orgID, invitedBy: admin.id!, roleID: IAMRole.admin.seededID)
+            invite.expiresAt = Date().addingTimeInterval(-60)
+            try await invite.save(on: app.db)
+            let path = "/api/organizations/\(orgID)/invitations/\(try invite.requireID())/accept"
+            try await app.test(.POST, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .notFound)
+            }
+            invite.expiresAt = Date().addingTimeInterval(600)
+            try await invite.save(on: app.db)
+            try await RoleBindingService.setExclusiveGrant(
+                principalType: .user, principalID: admin.id!, roleID: nil,
+                node: IAMNode(type: .organization, id: orgID), createdBy: nil, on: app.db)
+            try await app.test(.POST, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .forbidden)
+            }
+            #expect(try await membership(target.id!, orgID, on: app.db) == nil)
+            #expect(try await orgBindings(target.id!, orgID, on: app.db).isEmpty)
+        }
+    }
+
     @Test("Bare membership stores no role UUID and creates no binding")
     func bareMembership() async throws {
         try await withApp { app, org, _, token, target in
@@ -87,6 +243,7 @@ final class OrganizationMemberRoleTests {
             } afterResponse: { res in
                 #expect(res.status == .created)
             }
+            try await acceptInvitation(in: org, as: target, on: app)
             #expect(try await membership(target.id!, org.id!, on: app.db)?.roleID == nil)
             #expect(try await orgBindings(target.id!, org.id!, on: app.db).isEmpty)
         }
@@ -114,6 +271,7 @@ final class OrganizationMemberRoleTests {
             } afterResponse: { res in
                 #expect(res.status == .created)
             }
+            try await acceptInvitation(in: org, as: target, on: app)
             #expect(try await membership(target.id!, org.id!, on: app.db)?.roleID == IAMRole.admin.seededID)
             #expect(try await orgBindings(target.id!, org.id!, on: app.db) == [IAMRole.admin.seededID])
         }
@@ -129,6 +287,7 @@ final class OrganizationMemberRoleTests {
             } afterResponse: { res in
                 #expect(res.status == .created)
             }
+            try await acceptInvitation(in: org, as: target, on: app)
             #expect(try await membership(target.id!, org.id!, on: app.db)?.roleID == role.id!)
             #expect(try await orgBindings(target.id!, org.id!, on: app.db) == [role.id!])
         }
@@ -158,6 +317,7 @@ final class OrganizationMemberRoleTests {
             } afterResponse: { res in
                 #expect(res.status == .created)
             }
+            try await acceptInvitation(in: org, as: target, on: app)
             try await app.test(.GET, "/api/organizations/\(org.id!)/members") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
             } afterResponse: { res in

@@ -1,5 +1,7 @@
 "use client";
 
+import { OrganizationInvitations } from "@/components/organization-members/organization-invitations";
+
 import { errorMessage } from "@/lib/errors";
 
 import { useEffect, useState } from "react";
@@ -91,6 +93,7 @@ export default function OnboardingPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          <OrganizationInvitations />
           {isComplete ? (
             <div className="text-center space-y-4">
               <div className="flex justify-center">
