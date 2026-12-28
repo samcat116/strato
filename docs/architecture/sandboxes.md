@@ -442,7 +442,9 @@ disk is not, so it is treated like a machine after a power cut:
   guest had written them out. The sandbox keeps its id, address, jail uid and
   identity nonce, so its checkpoints can still be restored in place.
 - After a host reboot, adoption finds the disk and does the same. It creates the
-  sandbox again from its image only when there is no usable disk left.
+  sandbox again from its image only when there is no usable disk left. Its
+  checkpoints survive that too: only deleting the sandbox, or the checkpoint
+  itself, removes them.
 - A checkpoint is used only by a sandbox that is suspended. Once a sandbox has
   been woken, its disk is newer than the checkpoint.
 
@@ -858,7 +860,8 @@ rather than assuming one it never stopped.
 Jailed sandboxes stage the snapshot files inside the chroot (the
 jailed VMM writes them) and the runtime moves them out to the host-owned
 archive at `<sandbox storage>/<id>/snapshots/<snapshotId>/` — agent-owned
-paths beside the sandbox (the volume-snapshot precedent), removed with it.
+paths beside the sandbox (the volume-snapshot precedent), removed when the
+sandbox is deleted.
 
 **Restore in place** (`DesiredSandboxState.restore`, same identity): drain →
 destroy the current Firecracker process → re-stage the layout from the

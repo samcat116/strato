@@ -450,8 +450,7 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
             try await client.confirmNoHostProcess(effectiveUID: jailUID)
         }
 
-        try removePathForJailUIDRelease(
-            sandboxDirectory(sandboxId), description: "sandbox storage")
+        try removeStorageKeepingCheckpoints(sandboxId: sandboxId)
         try removeKeptDisks(sandboxId: sandboxId)
         if let plan {
             try await removeJailArtifactsForUIDRelease(plan)

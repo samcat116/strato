@@ -22,11 +22,12 @@ extension FirecrackerSandboxRuntime {
     }
 
     /// Host-owned archive directory for one snapshot. Lives under the
-    /// sandbox's storage directory, so snapshot artifacts are removed with
-    /// the sandbox (same-agent restore only in v1 — the volume-snapshot
-    /// precedent).
+    /// sandbox's storage directory, so snapshot artifacts are removed when the
+    /// sandbox is deleted (same-agent restore only in v1 — the volume-snapshot
+    /// precedent). Creating the sandbox again keeps them; see
+    /// ``removeStorageKeepingCheckpoints(sandboxId:)``.
     func snapshotDirectory(_ sandboxId: String, snapshotId: String) -> String {
-        sandboxDirectory(sandboxId) + "/snapshots/" + snapshotId
+        sandboxDirectory(sandboxId) + "/\(Self.snapshotsDirectoryName)/" + snapshotId
     }
 
     func snapshotSandbox(
