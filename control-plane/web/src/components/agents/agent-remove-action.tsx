@@ -34,7 +34,7 @@ export function AgentRemoveAction({ agent }: { agent: Agent }) {
       {open && (
         <RevokeIdentityDialog
           title={`Remove ${agent.name}?`}
-          description="This removes the host from Strato and revokes its identity. Workloads still on it keep running, but Strato can't manage them. To bring the host back, enroll it again."
+          description="This removes the host from Strato and revokes its identity. Move or delete its VMs, sandboxes and volumes first. For a permanently lost host, follow the lost-host procedure in the observability runbook. To bring the host back, enroll it again."
           submitLabel="Remove Agent"
           successMessage={`Agent "${agent.name}" removed`}
           errorFallback="Failed to remove agent"

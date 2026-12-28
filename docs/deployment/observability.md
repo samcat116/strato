@@ -712,7 +712,9 @@ plane that has tracing off.
 comes before the workloads, is a trace of its own too: one pass serves every
 request that a sync delivers.
 
-An agent records traces only when its own configuration names a receiver, with
+Agents opt in to receiving request traces at registration. The control plane
+skips the trace lookup for agents without this capability. An agent opts in
+when its configuration names a receiver with
 [`traces_endpoint`](agents.md#agent-traces). With it, the lines the agent logs
 while it works on a request carry `trace_id` and `span_id`, like
 [those of the control plane](#correlating-traces-with-logs).
@@ -870,8 +872,16 @@ starting points; tune to your fleet size and SLOs.
   from memory, so it never climbs to a 5-minute threshold. `strato_agent_up` keeps
   reporting `0` after the sweep, so the alert actually fires.
 - **Severity:** warning at 5 min, page at 15 min (capacity loss / VMs unmanaged).
-- **If the host is gone for good:** force it offline or deregister it, which also
-  ends the alert.
+- **If the host is gone for good**, fence it against returning to service and
+  force it offline. This ends the alert. Move or delete its VMs, sandboxes and
+  volumes before deregistration. For a detached local data volume whose only
+  copy is permanently lost, use
+  `strato volume delete <volumeId> --lost-agent-id <agentId>` or
+  `DELETE /api/volumes/{volumeId}?lostAgentId={agentId}` with both
+  `volume:delete` and `agent:manage`. This also releases a pending deletion.
+  **This discards the volume and its snapshots without verifying erasure.**
+  Wipe recovered media before reuse. Wait for deletion to finish, then
+  deregister the agent to withdraw its SPIRE identity.
 - **First checks:** is the agent process alive on the node? Network path to the
   control plane? Look at `strato_agent_registration_failures_total` (an agent
   stuck in a reconnect loop that keeps being rejected shows rising

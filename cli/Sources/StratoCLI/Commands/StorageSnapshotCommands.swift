@@ -2,25 +2,6 @@ import ArgumentParser
 import StratoAPIClient
 import StratoCLICore
 
-/// Both snapshot lifecycles return a mutation to track. Restore tracks the owning
-/// VM or volume, while capture, export and deletion track the snapshot itself.
-private struct SnapshotOptions: ParsableArguments {
-    @OptionGroup var global: GlobalOptions
-    @Flag(name: .long, help: "Return immediately instead of waiting.") var noWait = false
-
-    func perform(
-        _ request: (any APIProtocol) async throws -> (mutation: String, resource: String?, message: String)
-    ) async throws {
-        try await runHandlingCLIErrors {
-            let client = try CLIEnvironment.resolve(global).makeClient()
-            let result = try await request(client)
-            try await handleMutation(
-                .init(id: result.mutation), client: client, noWait: noWait, format: global.output,
-                successMessage: result.message, resourceID: result.resource)
-        }
-    }
-}
-
 extension VMCommand {
     struct Snapshot: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
@@ -60,7 +41,7 @@ extension VMCommand {
         struct Create: AsyncParsableCommand {
             static let configuration = CommandConfiguration(
                 abstract: "Checkpoint a running or paused VM. Writable disks must use qcow2.")
-            @OptionGroup private var options: SnapshotOptions
+            @OptionGroup private var options: MutationOptions
             @Argument(help: "VM id.") var vm: String
             @Option(name: .long, help: "Checkpoint name.") var name: String?
             @Option(name: .long, help: "Checkpoint description.") var description: String?
@@ -79,7 +60,7 @@ extension VMCommand {
         struct Restore: AsyncParsableCommand {
             static let configuration = CommandConfiguration(
                 abstract: "Rewind a VM to a checkpoint and resume it. Later writes will be lost.")
-            @OptionGroup private var options: SnapshotOptions
+            @OptionGroup private var options: MutationOptions
             @Argument(help: "VM id.") var vm: String
             @Argument(help: "Checkpoint id.") var snapshot: String
 
@@ -95,7 +76,7 @@ extension VMCommand {
 
         struct Delete: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "Delete a VM checkpoint.")
-            @OptionGroup private var options: SnapshotOptions
+            @OptionGroup private var options: MutationOptions
             @Argument(help: "VM id.") var vm: String
             @Argument(help: "Checkpoint id.") var snapshot: String
 
@@ -167,7 +148,7 @@ extension VolumeCommand {
         struct Create: AsyncParsableCommand {
             static let configuration = CommandConfiguration(
                 abstract: "Snapshot a volume. Detach local volumes first. Ceph snapshots are crash consistent.")
-            @OptionGroup private var options: SnapshotOptions
+            @OptionGroup private var options: MutationOptions
             @Argument(help: "Volume id.") var volume: String
             @Option(name: .long, help: "Snapshot name.") var name: String
             @Option(name: .long, help: "Snapshot description.") var description: String?
@@ -187,7 +168,7 @@ extension VolumeCommand {
         struct Restore: AsyncParsableCommand {
             static let configuration = CommandConfiguration(
                 abstract: "Replace a volume's contents with a snapshot. Later writes will be lost.")
-            @OptionGroup private var options: SnapshotOptions
+            @OptionGroup private var options: MutationOptions
             @Argument(help: "Volume id.") var volume: String
             @Argument(help: "Snapshot id.") var snapshot: String
 
@@ -204,7 +185,7 @@ extension VolumeCommand {
         struct Export: AsyncParsableCommand {
             static let configuration = CommandConfiguration(
                 abstract: "Copy a volume snapshot to project storage for use with 'volume create --source-snapshot'.")
-            @OptionGroup private var options: SnapshotOptions
+            @OptionGroup private var options: MutationOptions
             @Argument(help: "Volume id.") var volume: String
             @Argument(help: "Snapshot id.") var snapshot: String
 
@@ -220,7 +201,7 @@ extension VolumeCommand {
 
         struct Delete: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "Delete a volume snapshot and its export.")
-            @OptionGroup private var options: SnapshotOptions
+            @OptionGroup private var options: MutationOptions
             @Argument(help: "Volume id.") var volume: String
             @Argument(help: "Snapshot id.") var snapshot: String
 

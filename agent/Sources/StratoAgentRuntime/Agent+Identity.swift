@@ -423,6 +423,7 @@ extension Agent {
             architecture: CPUArchitecture.current,
             hypervisors: hypervisors,
             networkCapability: networkCapability,
+            protocolOffer: configuration.protocolOffer,
             sandboxCapable: sandboxCapable,
             sandboxNetworkingCapable: sandboxNetworkingCapable,
             tpmCapable: tpmAvailable,
@@ -549,7 +550,7 @@ extension Agent {
         do {
             guard response.hasAgreement else { throw AgentProtocolCompatibility.Failure.missingMajor }
             try AgentProtocolCompatibility.validate(
-                response.agreement, offered: AgentProtocolCompatibility.localOffer)
+                response.agreement, offered: configuration.protocolOffer)
         } catch {
             let reason = "Control plane returned an incompatible Protobuf registration agreement"
             logger.error("Registration rejected: \(reason)")

@@ -188,6 +188,9 @@ struct VolumeCommand: AsyncParsableCommand {
         @Argument(help: "Volume id.")
         var id: String
 
+        @Option(name: .long, help: "Abandon the only local copy on this force-offline agent UUID. Data will be lost.")
+        var lostAgentId: String?
+
         @Flag(name: .long, help: "Return immediately instead of waiting for the volume to be removed.")
         var noWait = false
 
@@ -198,7 +201,9 @@ struct VolumeCommand: AsyncParsableCommand {
                 // A delete's success is the row's absence, so it is followed
                 // through the operations façade with the mutation id rather
                 // than by refetching the volume (backend STR-148).
-                let accepted = try await client.deleteVolume(path: .init(volumeId: id)).accepted.body.json
+                let accepted = try await client.deleteVolume(
+                    path: .init(volumeId: id), query: .init(lostAgentId: lostAgentId)
+                ).accepted.body.json
                 try await handleMutation(
                     AcceptedMutation(id: accepted.mutationId), client: client, noWait: noWait,
                     format: global.output, successMessage: "Volume \(id) deleted.")

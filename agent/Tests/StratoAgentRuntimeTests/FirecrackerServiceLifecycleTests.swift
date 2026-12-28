@@ -139,7 +139,7 @@ struct FirecrackerServiceLifecycleTests {
 /// and underscores, reads a drive's size only when it is configured, and exits
 /// when the guest is told to shut down. It writes the size its guest started
 /// with to `<binary>.disk-size`.
-private let fakeFirecrackerScript = """
+let fakeFirecrackerScript = """
     #!/usr/bin/env python3
     import json, os, re, socket, sys, threading
     path = sys.argv[sys.argv.index("--api-sock") + 1]
@@ -167,6 +167,8 @@ private let fakeFirecrackerScript = """
             action = body.get("action_type")
             resource = re.match(rb"/(?:drives|network-interfaces)/(.*)", request[1])
             invalid_id = resource and not re.fullmatch(rb"[A-Za-z0-9_]+", resource[1])
+            if request[1] == b"/boot-source":
+                open(sys.argv[0] + ".boot-source", "w").close()
             if "path_on_host" in body:
                 disk_size = os.path.getsize(body["path_on_host"])
             if action == "InstanceStart":
@@ -286,6 +288,26 @@ struct FirecrackerServiceProcessEvidenceTests {
             #expect(await realizer.counts().references == 1)
             try await service.deleteVM(vmId: host.vmId)
             #expect(await realizer.counts().references == 0)
+        }
+    }
+
+    @Test("An inherited VMM that never started is replaced before boot")
+    func interruptedRestart() async throws {
+        try await withAgent { host, agent, item in
+            let previous = FirecrackerClient(
+                firecrackerBinaryPath: host.binary, socketDirectory: host.directory, logger: Logger(label: "previous"))
+            // Stop at spawn, before even the boot source is installed.
+            _ = try await previous.createVM(vmId: host.vmId)
+            let service = host.service()
+            try await agent.install(service, spec: host.spec, storagePath: host.directory)
+            await agent.seedOrphan(vmId: host.vmId, spec: host.spec)
+            #expect(try await agent.adoptVM(item([.adopt])) == .created)
+            // The inherited process was never configured. Only a fresh
+            // create can have sent it a boot source.
+            #expect(FileManager.default.fileExists(atPath: host.binary + ".boot-source"))
+            try await agent.reconcileBoot(item([.boot]))
+            #expect(try await service.getVMStatus(vmId: host.vmId) == .running)
+            try await agent.reconcileDelete(item([.delete]))
         }
     }
 

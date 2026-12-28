@@ -5,7 +5,7 @@ import Testing
 
 @Suite("FRR config")
 struct FRRConfigTests {
-    private let version = FRRVersion(major: 10, minor: 5)
+    private let version: SoftwareVersion = "10.5"
 
     private func site(
         _ type: SiteUplinkType = .bgp, asNumber: UInt32? = 64512, pools: [String] = ["203.0.113.0/24"]
@@ -21,7 +21,7 @@ struct FRRConfigTests {
     }
 
     private func render(
-        _ site: DesiredSiteUplink, _ host: HostUplinkConfig, version: FRRVersion? = nil
+        _ site: DesiredSiteUplink, _ host: HostUplinkConfig, version: SoftwareVersion? = nil
     ) throws -> [String] {
         let config = try #require(try FRRConfig(site: site, host: host))
         return FRRConfigRenderer.render(config, version: version ?? self.version)
@@ -100,7 +100,7 @@ struct FRRConfigTests {
     func olderRelease() throws {
         let line = " no neighbor eth0 capability link-local"
         #expect(try render(site(), host()).contains(line))
-        #expect(try !render(site(), host(), version: FRRVersion(major: 10, minor: 3)).contains(line))
+        #expect(try !render(site(), host(), version: "10.3").contains(line))
     }
 
     @Test("Sites that aren't BGP sites have no config")
@@ -141,13 +141,13 @@ struct FRRConfigTests {
 
     @Test("FRR's version comes from its running config")
     func versions() {
-        func parse(_ line: String) -> FRRVersion? {
-            FRRVersion(runningConfig: "Building configuration...\n\nCurrent configuration:\n!\n\(line)\nfrr defaults\n")
+        func parse(_ line: String) -> SoftwareVersion? {
+            SoftwareVersion(
+                runningConfig: "Building configuration...\n\nCurrent configuration:\n!\n\(line)\nfrr defaults\n")
         }
-        #expect(parse("frr version 10.5.1") == FRRVersion(major: 10, minor: 5))
-        #expect(parse("frr version 10.6-dev") == FRRVersion(major: 10, minor: 6))
+        #expect(parse("frr version 10.5.1") == "10.5.1")
+        #expect(parse("frr version 10.6-dev") == "10.6")
         #expect(parse("hostname frr") == nil)
-        #expect(FRRVersion(major: 8, minor: 4) < .minimum)
     }
 
     @Test("A file is Strato's, untouched, or the operator's")

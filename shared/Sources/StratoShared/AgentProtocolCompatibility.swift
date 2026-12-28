@@ -5,6 +5,9 @@ public enum AgentProtocolCompatibility {
     public static let major: UInt32 = 1
     public static let sessionHeader = "Strato-Agent-Session"
 
+    /// Opt in to receiving request trace context at registration.
+    public static let requestTraces = "observability/request-traces-v1"
+
     /// Every feature existing at the hard cutover belongs to major 1. Future
     /// independently deployable behavior adds immutable capability identifiers.
     public static var localOffer: Strato_Agent_V1_ProtocolOffer {
@@ -13,7 +16,7 @@ public enum AgentProtocolCompatibility {
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
             bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles, cephImageBase, cephLiveClone, volumeRestore,
-            volumeSnapshotExport, cephCluster, cephObserver, sandboxDiskSize, companionDependencies,
+            volumeSnapshotExport, cephCluster, cephObserver, sandboxDiskSize, companionDependencies, requestTraces,
         ]
         return offer
     }

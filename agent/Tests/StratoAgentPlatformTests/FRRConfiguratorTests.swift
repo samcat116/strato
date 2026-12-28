@@ -26,7 +26,7 @@ struct FRRConfiguratorTests {
     func convergence() async throws {
         let host = FakeFRR(saved: "log syslog informational\n")
         let configurator = configurator(host)
-        let text = try FRRConfigRenderer.render(config(), version: FRRVersion(major: 10, minor: 5))
+        let text = try FRRConfigRenderer.render(config(), version: "10.5")
         for _ in 0..<3 { await configurator.reconcile(try config()) }
         #expect(await host.events == [.load(text), .save(text)])
         #expect(await host.routesAreProtected)
@@ -35,7 +35,7 @@ struct FRRConfiguratorTests {
 
     @Test("A restarted agent loads its config again but doesn't rewrite the file")
     func restart() async throws {
-        let text = try FRRConfigRenderer.render(config(), version: FRRVersion(major: 10, minor: 5))
+        let text = try FRRConfigRenderer.render(config(), version: "10.5")
         let host = FakeFRR(saved: text)
         await configurator(host).reconcile(try config())
         #expect(await host.events == [.load(text)])

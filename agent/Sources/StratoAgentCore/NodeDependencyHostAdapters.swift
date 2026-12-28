@@ -202,8 +202,9 @@ public actor NodeDependencyProbeCache<Value: Sendable> {
         load: @Sendable () async -> Value?
     ) async -> Value? {
         if let cached, now.timeIntervalSince(cached.at) < maxAge { return cached.value }
-        cached = nil
-        guard let value = await load() else { return nil }
+        // Keep the previous timestamp on failure so the next pass retries.
+        guard let value = await load() else { return cached?.value }
+        if let cached, cached.at > now { return cached.value }
         cached = (value, now)
         return value
     }

@@ -74,6 +74,6 @@ include screenshots for UI changes. Consult [code review](docs/development/code-
 - Say **folder** in UI; database/wire retain `OrganizationalUnit`.
 
 <!-- entire-agent:begin -->
-Read .entire/agent-guide.md for this repository's workflow, source inspection, and verification guidance.
-@.entire/agent-guide.md
+If present, read the locally generated `.entire/agent-guide.md` for additional workflow guidance.
+Fresh clones can follow the repository guidance above.
 <!-- entire-agent:end -->

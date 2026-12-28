@@ -8,9 +8,9 @@ import Testing
 @testable import StratoAgentRuntime
 @testable import SwiftFirecracker
 
-/// These sandboxes never had a process, so what is under test is what the
-/// runtime makes of one that is proven gone. The proof reads other processes'
-/// roots, which a container may not, and the new microVM needs KVM.
+/// The flat-layout fixture uses real process discovery and a Firecracker
+/// API stand-in. Jailed disk tests start after proof, since reading other
+/// processes' roots requires privileges the test runner may not have.
 @Suite("Sandboxes that lost their microVM")
 struct SandboxLostMicroVMTests {
     /// The files get another owner only for root. Anyone else keeps their own.
@@ -24,6 +24,35 @@ struct SandboxLostMicroVMTests {
             #expect(try await runtime.getSandboxStatus(sandboxId: id) == (exitCode == nil ? .stopped : .exited))
             #expect(await runtime.hasLostMicroVM(sandboxId: id))
             try await runtime.shutdownSandbox(sandboxId: id)
+        }
+    }
+
+    @Test("A missing socket is insufficient until the process exits, then rebuild preserves the disk")
+    func proveLossAndRebuild() async throws {
+        try await withRuntime(jailed: false) { runtime, root in
+            let id = UUID().uuidString
+            try await runtime.seedLostForTest(id)
+            let process = try Process.run(
+                URL(fileURLWithPath: "/bin/sh"),
+                arguments: [
+                    "-c", "while :; do sleep 0.1; done", "firecracker", "--api-sock", root.path + "/api", "--id", id,
+                ])
+            let lostWhileLive = await runtime.hasLostMicroVM(sandboxId: id)
+            process.terminate()
+            process.waitUntilExit()
+            #expect(!lostWhileLive)
+            #expect(await runtime.sandboxes[id]?.processConfirmedGone == false)
+            try #require(await runtime.hasLostMicroVM(sandboxId: id))
+            #expect(await runtime.sandboxes[id]?.processConfirmedGone == true)
+            try await runtime.rebuildSandbox(sandboxId: id, networkAttachments: [])
+            let rebuilt = try #require(await runtime.sandboxes[id])
+            #expect(!rebuilt.processConfirmedGone)
+            #expect(try await rebuilt.manager.getInstanceInfo().state == .notStarted)
+            #expect(try Data(contentsOf: URL(fileURLWithPath: rebuilt.rootfsPath)) == Data("disk".utf8))
+            let config = try Data(contentsOf: URL(fileURLWithPath: rebuilt.configPath))
+            #expect(try SandboxConfigDrive.decode(fromBlockImage: config).identityNonce == "the-first-nonce")
+            #expect(try await !runtime.keptDisk(sandboxId: id, jailed: false).isComplete)
+            try await runtime.deleteSandbox(sandboxId: id)
         }
     }
 
@@ -169,13 +198,19 @@ struct SandboxLostMicroVMTests {
 
     fileprivate static let spec = SandboxSpec(image: "fixture", cpus: 1, memoryBytes: 128 * 1024 * 1024)
 
-    private func withRuntime(_ body: (FirecrackerSandboxRuntime, URL) async throws -> Void) async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private func withRuntime(
+        jailed: Bool = true, _ body: (FirecrackerSandboxRuntime, URL) async throws -> Void
+    ) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("fc-" + UUID().uuidString.prefix(8))
         defer { try? FileManager.default.removeItem(at: root) }
         let guest = root.path + "/guest"
         try Self.writeGuestImage(at: guest)
         let logger = Logger(label: "lost-microvm-test")
-        let binary = root.path + "/missing-firecracker"
+        let binary = root.path + "/firecracker"
+        if !jailed {
+            try fakeFirecrackerScript.write(toFile: binary, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary)
+        }
         let sockets = root.path + "/sockets"
         let runtime = try FirecrackerSandboxRuntime(
             logger: logger,
@@ -186,7 +221,7 @@ struct SandboxLostMicroVMTests {
             jailer: SandboxJailerConfig(
                 jailerBinaryPath: root.path + "/missing-jailer", chrootBaseDir: root.path + "/jails", uidBase: 100000),
             jailUIDAllocator: SandboxJailUIDAllocator(uidBase: 100000), legacyJailerUIDBase: 100000,
-            jailNewSandboxes: true, warmStartEnabled: false)
+            jailNewSandboxes: jailed, warmStartEnabled: false)
         try await body(runtime, root)
     }
 
@@ -226,14 +261,14 @@ extension FirecrackerSandboxRuntime {
             guestConfig: SandboxGuestConfig(entrypoint: ["/bin/true"], cmd: [], env: [], workingDir: "/", user: "0:0"),
             spec: SandboxLostMicroVMTests.spec
         ).blockImage(minimumBytes: SandboxConfigDrive.standardBlockImageBytes).write(to: URL(fileURLWithPath: config))
-        if geteuid() == 0 {
+        if jailNewSandboxes && geteuid() == 0 {
             for path in [rootfs, config] { try chownPath(path, uid: uid, gid: uid) }
         }
         sandboxes[id] = Managed(
             spec: SandboxLostMicroVMTests.spec, rootfsPath: rootfs, configPath: config,
-            vsockUdsPath: plan.vsockUDSHostPath, identityNonce: "the-first-nonce", jail: plan,
+            vsockUdsPath: plan.vsockUDSHostPath, identityNonce: "the-first-nonce", jail: jailNewSandboxes ? plan : nil,
             manager: FirecrackerManager(socketPath: plan.jailRoot + "/missing-api"), lastExitCode: exitCode,
-            processConfirmedGone: true)
+            processConfirmedGone: jailNewSandboxes)
         return plan
     }
 

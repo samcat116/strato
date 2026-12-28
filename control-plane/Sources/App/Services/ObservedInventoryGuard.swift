@@ -216,19 +216,9 @@ extension AgentService {
     }
 
     private func revokeObservedInventorySession(for agentKey: String) async {
-        let session = observedInventorySessions.removeValue(forKey: agentKey)
-        acceptedInventorySections.removeValue(forKey: agentKey)
-        guard let session, let id = await agentId(forKey: agentKey), let agentID = UUID(uuidString: id) else { return }
+        guard let session = observedInventorySessions[agentKey] else { return }
         do {
-            try await InventorySessionFence.withLock(agentID: agentID, on: app.db, logger: app.logger) { db in
-                // A delayed disconnect from an old replica cannot revoke its successor.
-                if try await InventorySessionFence.current(agentID: agentID, on: db) == session {
-                    try await db.transaction { tx in
-                        try await InventorySessionFence.replace(UUID(), agentID: agentID, on: tx)
-                        try await ResourceAdmissionService.invalidateSession(agentID: agentID, on: tx)
-                    }
-                }
-            }
+            _ = try await endQueuedInventorySession(session: session, for: agentKey, reason: .revoked)
         } catch {
             app.logger.error("Failed to revoke inventory session: \(error)")
         }

@@ -1553,7 +1553,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a volume
-         * @description The volume is marked absent. A never-placed volume needs no agent confirmation. For a placed volume, its row survives until its agents confirm removal. A client follows the delete through `GET /api/operations/{operationID}` with the returned `mutationId`, because a volume that is deleted and one that never existed both answer `404`.
+         * @description The volume is marked absent. A never-placed volume needs no agent confirmation. For a placed volume, its row survives until its agents confirm removal, unless explicitly abandoned with lostAgentId. A client follows the delete through `GET /api/operations/{operationID}` with the returned `mutationId`, because a volume that is deleted and one that never existed both answer `404`.
          */
         delete: operations["deleteVolume"];
         options?: never;
@@ -15690,7 +15690,10 @@ export interface operations {
     };
     deleteVolume: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Abandon the sole local replica of a detached data volume on this permanently lost, force-offline agent. Requires agent:manage in addition to volume:delete. No physical erasure is confirmed. */
+                lostAgentId?: string;
+            };
             header?: {
                 /** @description Opaque caller-generated token for replay-safe mutation retries on this explicitly participating operation only. Unsupported mutation routes reject this header with `400` before handler side effects. Scoped to the authenticated principal and retained for 24 hours. Reuse with a different method, path, or JSON body is rejected with `422`. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];

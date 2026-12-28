@@ -37,8 +37,8 @@ public enum FRRError: Error, Equatable, CustomStringConvertible, LocalizedError 
         case .daemonsNotRunning(let names):
             "FRR isn't running \(names.joined(separator: ", ")). Turn on bgpd, bfdd and, at a peered site, "
                 + "vrrpd in /etc/frr/daemons and start FRR"
-        case .unsupportedVersion(let version):
-            "This host has FRR \(version), and Strato needs \(FRRVersion.minimum) or later"
+        case .unsupportedVersion(let message):
+            message
         case .operatorConfig:
             "FRR already has a config that Strato didn't write, so Strato leaves it alone. Remove "
                 + "/etc/frr/frr.conf to let Strato manage FRR, or set manage = false under [frr]"
@@ -145,10 +145,12 @@ public actor FRRConfigurator {
         guard missing.isEmpty else { throw FRRError.daemonsNotRunning(missing.sorted()) }
 
         let running = try await host.runningConfig()
-        guard let version = FRRVersion(runningConfig: running) else {
+        guard let version = SoftwareVersion(runningConfig: running) else {
             throw FRRError.unavailable("FRR didn't print its version")
         }
-        guard version >= .minimum else { throw FRRError.unsupportedVersion(version.description) }
+        if let failure = DependencyVersionPolicy.frr.incompatibility(of: version) {
+            throw FRRError.unsupportedVersion(failure.message)
+        }
 
         try await host.protectRoutes()
         if config.peering != nil { await allowVRRP() }
