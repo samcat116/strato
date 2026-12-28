@@ -556,13 +556,12 @@ struct AgentConfigTests {
 
     @Test("The checked-in example is a valid agent configuration")
     func loadCheckedInExample() async throws {
-        let repositoryRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
+        let packageRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let config = try await loadConfig(
-            from: repositoryRoot.appendingPathComponent("config.toml.example").path)
+            from: packageRoot.appendingPathComponent("config.toml.example").path)
 
         #expect(config.controlPlaneURL == "wss://localhost:8080/agent/ws")
     }

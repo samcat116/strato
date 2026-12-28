@@ -7,10 +7,10 @@ Ordinary Swift builds require neither Buf nor a code-generation step.
 ## Reproduce the contract checks
 
 ```sh
-bash scripts/install-agent-protocol-tools.sh
+bash scripts/protocol/install-agent-protocol-tools.sh
 source .build/agent-protocol-tools/env.sh
-bash scripts/agent-protocol.sh generate
-bash scripts/check-agent-protocol.sh origin/main
+bash scripts/protocol/agent-protocol.sh generate
+bash scripts/protocol/check-agent-protocol.sh origin/main
 ```
 
 The installer uses task-local storage, pinned checksums for Buf 1.73.0, and the

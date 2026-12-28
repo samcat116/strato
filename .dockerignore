@@ -14,6 +14,6 @@ tests/
 Dockerfile*
 docker-compose*
 skaffold.yaml
-helm/
+deploy/helm/
 .gitignore
 README*

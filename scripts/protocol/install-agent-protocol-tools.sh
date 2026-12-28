@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs only into the selected task-local directory; never changes global PATH.
 set -euo pipefail
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 destination="${1:-$root/.build/agent-protocol-tools}"
 mkdir -p "$destination/bin"
 destination="$(cd "$destination" && pwd)"

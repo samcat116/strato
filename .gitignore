@@ -19,20 +19,20 @@ node_modules/
 .claude/settings.local.json
 .claude/worktrees/
 charts
-/helm/strato-control-plane/Chart.lock
+/deploy/helm/strato-control-plane/Chart.lock
 .specify
 /tls.crt
 /tls.key
 /strato-control-plane-0.1.0.tgz
 
-# Local agent config, copied from config.toml.example
+# Local agent config, copied from agent/config.toml.example
 /config.toml
 
 Package.resolved
 !/agent/Package.resolved
 !/shared/Package.resolved
 !/control-plane/Package.resolved
-!/SwiftFirecracker/Package.resolved
+!/vendor/SwiftFirecracker/Package.resolved
 !/cli/Package.resolved
 !/clients/swift/Package.resolved
 !/tests/agent-protocol-peers/Package.resolved

@@ -13,7 +13,7 @@ The host and its VMs then share the card. Only an operator starts this. The agen
 never moves a card that the host uses.
 
 Hosts with a second card, or with a VLAN interface that the host doesn't use itself,
-don't need it. Set [`[host_uplink] interface`](https://github.com/samcat116/strato/blob/main/config.toml.example)
+don't need it. Set [`[host_uplink] interface`](https://github.com/samcat116/strato/blob/main/agent/config.toml.example)
 there instead.
 
 ## What you need

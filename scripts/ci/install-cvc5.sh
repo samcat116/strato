@@ -12,7 +12,7 @@
 # ones. Checksums are verified: this binary decides whether policy writes are
 # accepted, so an unverified download would be a poor thing to trust.
 #
-# Usage: scripts/install-cvc5.sh [install-dir]   (default /usr/local/bin)
+# Usage: scripts/ci/install-cvc5.sh [install-dir]   (default /usr/local/bin)
 set -euo pipefail
 
 VERSION=1.3.1

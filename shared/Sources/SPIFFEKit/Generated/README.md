@@ -9,7 +9,7 @@ The SPIRE protos are vendored from `spiffe/spire-api-sdk` at commit
 `b47aae818391451b49e329e05a8888276b493150`. `workload.proto` is vendored from
 `spiffe/go-spiffe` with the local `swift_prefix` option retained.
 
-Run `scripts/regen-spire-protos.sh` from anywhere in the repository after
+Run `scripts/protocol/regen-spire-protos.sh` from anywhere in the repository after
 updating a vendored proto. The script regenerates this shared target first,
 then each service-specific consumer target using the shared proto directory
 as an import path.

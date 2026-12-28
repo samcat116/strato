@@ -30,7 +30,7 @@ and the agent finds them without configuration. For arm64 guests, install
 The agent auto-detects the usual distro locations. Override them only if your
 files live elsewhere — see `firmware_code_path`, `firmware_vars_template`,
 `secure_boot_firmware_code_path` and `secure_boot_firmware_vars_template` in
-[`config.toml.example`](https://github.com/samcat116/strato/blob/main/config.toml.example).
+[`agent/config.toml.example`](https://github.com/samcat116/strato/blob/main/agent/config.toml.example).
 There is no `swtpm` path to configure: libvirt starts and supervises swtpm per
 domain, and the agent asks libvirt whether it can.
 Each firmware pair must be set together or the agent refuses to start: a 4MB

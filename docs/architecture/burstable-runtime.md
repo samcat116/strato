@@ -58,7 +58,7 @@ parses memory limits in pages; [kernel documentation](https://docs.kernel.org/ad
 also warns about page-size quantization. Readback must check the actual aligned
 values and fail closed if a backend/kernel does not realize them.
 
-The read-only `scripts/check-burstable-cgroup.py` checks effective files
+The read-only `scripts/tests/check-burstable-cgroup.py` checks effective files
 at an explicitly supplied owned cgroup path (for QEMU, the machine scope) against expected values and captures
 memory events, memory/CPU PSI, and CPU statistics. It does not establish
 ownership, ancestor restrictions, delegation, lifecycle application, reclaim,

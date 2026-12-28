@@ -18,5 +18,5 @@ manual `MethodDescriptor`s, so no gRPC codegen plugin is required and CI needs
 no protoc.
 
 After updating the vendored protos, run
-`scripts/regen-spire-protos.sh` from anywhere in the repository. It regenerates
+`scripts/protocol/regen-spire-protos.sh` from anywhere in the repository. It regenerates
 the shared and consumer targets together.

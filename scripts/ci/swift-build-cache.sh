@@ -2,8 +2,8 @@
 # Reuse a prebuilt SwiftPM .build folder in a fresh Claude cloud checkout, so the
 # first `swift build --build-tests` compiles only what differs from main.
 #
-#   scripts/swift-build-cache.sh restore [package...]   download and unpack
-#   scripts/swift-build-cache.sh pack <dir> [package...] archive after a build
+#   scripts/ci/swift-build-cache.sh restore [package...]   download and unpack
+#   scripts/ci/swift-build-cache.sh pack <dir> [package...] archive after a build
 #
 # Packages default to `agent control-plane`. The Swift Build Cache workflow runs
 # `pack` on main and publishes the result to the `swift-build-cache` prerelease.
@@ -17,7 +17,7 @@
 # newer time and is recompiled, so a stale archive costs time, never correctness.
 set -euo pipefail
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 base_url="${SWIFT_BUILD_CACHE_URL:-https://github.com/samcat116/strato/releases/download/swift-build-cache}"
 usage() { sed -n '2,8s/^# \{0,1\}//p' "$0" >&2; exit 64; }
 

@@ -3,7 +3,7 @@
 Strato is developed as independent Swift packages plus a Next.js frontend.
 Four packages see active development — `control-plane/`, `agent/`, `shared/`,
 and `cli/` — alongside the generated API client (`clients/swift/`) and the
-vendored `SwiftFirecracker/` package. Most package tests need no running
+vendored `vendor/SwiftFirecracker/` package. Most package tests need no running
 services; control-plane tests require PostgreSQL. Running the full stack uses the same Docker Compose deployment
 operators use.
 
@@ -121,7 +121,7 @@ harness installs a permissive analyzer, so writing a binding in an unrelated
 test needs no solver.
 
 ```bash
-./scripts/install-cvc5.sh ~/.local/bin
+./scripts/ci/install-cvc5.sh ~/.local/bin
 IAM_SYMCC_SOLVER_PATH=~/.local/bin/cvc5 swift test --package-path control-plane
 ```
 
@@ -218,7 +218,7 @@ plane configured for SPIRE (`SPIRE_ENABLED=true` plus
 `SPIRE_SERVER_API_ADDRESS`); `deploy/compose` sets this up for you.
 
 To run an agent from source against a local control plane, copy
-`config.toml.example` (at the repository root) and point `control_plane_url`
+`agent/config.toml.example` to `./config.toml` and point `control_plane_url`
 at your stack:
 
 ```bash
@@ -281,7 +281,7 @@ To develop against the Helm chart, install it into a local cluster:
 
 ```bash
 minikube start --memory=4096 --cpus=2
-cd helm/strato-control-plane
+cd deploy/helm/strato-control-plane
 helm dependency build
 helm install strato . \
   --set image.repository=ghcr.io/samcat116/strato-control-plane \
@@ -303,8 +303,9 @@ Iterating means rebuilding images and running `helm upgrade`. See the
 The docs are a [VitePress](https://vitepress.dev) site:
 
 ```bash
-npm ci              # docs toolchain uses npm; the frontend uses Bun
-npm run docs:dev     # from the repo root
+cd docs
+npm ci
+npm run docs:dev
 npm run docs:build
 ```
 

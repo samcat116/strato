@@ -18,8 +18,8 @@ A cold `swift build --build-tests` takes about 6 minutes for the agent and
 10 or more for the control plane. Start from main's build instead:
 
 ```bash
-scripts/swift-build-cache.sh restore                # both packages
-scripts/swift-build-cache.sh restore control-plane  # one
+scripts/ci/swift-build-cache.sh restore                # both packages
+scripts/ci/swift-build-cache.sh restore control-plane  # one
 ```
 
 It needs the checkout at `/home/user/strato`, and it skips a package that already
@@ -33,7 +33,7 @@ Only files survive from setup, so start what you need:
 
 ```bash
 service postgresql start                          # control-plane tests
-source /opt/strato-protocol-tools/env.sh          # scripts/check-agent-protocol.sh
+source /opt/strato-protocol-tools/env.sh          # scripts/protocol/check-agent-protocol.sh
 (dockerd >/tmp/dockerd.log 2>&1 &)                # compose stack, Dagger
 ```
 

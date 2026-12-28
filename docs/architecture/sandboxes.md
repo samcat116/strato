@@ -170,7 +170,7 @@ one deliberate asymmetry:
 ## Agent runtime
 
 The agent side is all native Swift, extending the vendored
-`SwiftFirecracker/` package and the agent's existing Firecracker machinery.
+`vendor/SwiftFirecracker/` package and the agent's existing Firecracker machinery.
 **firecracker-containerd was considered and rejected**: it brings a Go daemon
 and a devmapper thin-pool host dependency, and fits poorly with the Swift
 agent's driver registry, manifest, and reconciler. OCI pull/unpack, image

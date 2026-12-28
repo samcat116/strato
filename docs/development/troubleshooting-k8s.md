@@ -137,7 +137,7 @@ change means rebuilding the image and rolling the deployment:
 ```bash
 eval $(minikube docker-env)
 docker build -t strato-control-plane:dev -f control-plane/Dockerfile .
-helm upgrade strato helm/strato-control-plane -f my-values.yaml
+helm upgrade strato deploy/helm/strato-control-plane -f my-values.yaml
 kubectl rollout restart deployment/strato-strato-control-plane
 ```
 
@@ -181,22 +181,22 @@ WebSockets terminate). Full setup details:
 ### Template rendering errors
 
 ```bash
-helm template strato helm/strato-control-plane
-helm lint helm/strato-control-plane
+helm template strato deploy/helm/strato-control-plane
+helm lint deploy/helm/strato-control-plane
 ```
 
-The chart ships example values files under `helm/strato-control-plane/ci/`
+The chart ships example values files under `deploy/helm/strato-control-plane/ci/`
 (`default-values.yaml`, `minimal-values.yaml`, `production-values.yaml`,
 `external-db-values.yaml`, `external-monitoring-values.yaml`,
 `session-valkey-values.yaml`) — the same ones CI templates against:
 
 ```bash
-helm template strato helm/strato-control-plane \
-  --values helm/strato-control-plane/ci/minimal-values.yaml
+helm template strato deploy/helm/strato-control-plane \
+  --values deploy/helm/strato-control-plane/ci/minimal-values.yaml
 ```
 
 If templating fails on a missing subchart, run `helm dependency build` in
-`helm/strato-control-plane` first.
+`deploy/helm/strato-control-plane` first.
 
 ## Database backup and restore
 
@@ -225,7 +225,7 @@ helm uninstall strato
 kubectl delete pvc -l app.kubernetes.io/instance=strato   # drops all data
 kubectl delete secret strato-strato-credentials           # kept on uninstall by design
 
-cd helm/strato-control-plane
+cd deploy/helm/strato-control-plane
 helm dependency build
 helm install strato .
 ```

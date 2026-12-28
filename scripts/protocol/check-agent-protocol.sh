@@ -9,7 +9,7 @@
 # Dagger check passes one so that its result depends on the base schemas alone,
 # not on repository history.
 set -euo pipefail
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 base='' base_dir=''
 case "$#:${1:-}" in
     0:) ;;
@@ -19,11 +19,11 @@ case "$#:${1:-}" in
     *) echo "Usage: $0 [<commit> | --against-dir <tree>]" >&2; exit 2 ;;
 esac
 cd "$root"
-bash -n scripts/agent-protocol.sh scripts/check-agent-protocol.sh scripts/install-agent-protocol-tools.sh
+bash -n scripts/protocol/agent-protocol.sh scripts/protocol/check-agent-protocol.sh scripts/protocol/install-agent-protocol-tools.sh
 swift format lint --strict --recursive tests/agent-protocol-peers/Package.swift tests/agent-protocol-peers/Sources \
     tests/agent-protocol-peers/Tests
 python3 scripts/tests/test_agent_protocol_accessors.py
-bash scripts/agent-protocol.sh check
+bash scripts/protocol/agent-protocol.sh check
 if [[ -n "$base_dir" ]]; then
     if [[ ! -f "$base_dir/shared/proto/strato/agent/v1/workload.proto" ]]; then
         echo "$base_dir has no workload schema; refusing to skip compatibility" >&2

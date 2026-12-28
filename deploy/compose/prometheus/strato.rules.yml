@@ -1,5 +1,5 @@
 # Alerts on Strato's own metrics, for the Compose deployment and the Helm chart
-# (helm/strato-control-plane/files/strato.rules.yml links here). The runbook is
+# (deploy/helm/strato-control-plane/files/strato.rules.yml links here). The runbook is
 # docs/deployment/observability.md: each `runbook` annotation names its section.
 # Tests: deploy/compose/tests/prometheus-rules-test.sh.
 #

@@ -3,7 +3,7 @@
 The agent is the Swift service that runs on every hypervisor node: it
 connects out to the control plane over a WebSocket, converges on the desired
 state it receives, and drives VMs and sandboxes through hypervisor drivers.
-This page maps the code under `agent/` (plus the vendored `SwiftFirecracker/`
+This page maps the code under `agent/` (plus the vendored `vendor/SwiftFirecracker/`
 package) for contributors; the protocol it speaks is documented in
 [wire-protocol](./wire-protocol.md).
 
@@ -1775,7 +1775,7 @@ refuses to self-update inside a container. The rollout design is in
 
 ## SwiftFirecracker (vendored)
 
-`SwiftFirecracker/` at the repo root is a standalone package wrapping the
+`vendor/SwiftFirecracker/` is a standalone package wrapping the
 Firecracker API: `FirecrackerClient` (actor — process spawning/tracking,
 deterministic per-VM API socket layout, jailer support, re-adoption of
 surviving processes) and `FirecrackerManager` (per-VM API wrapper over a

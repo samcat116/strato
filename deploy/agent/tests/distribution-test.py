@@ -114,7 +114,7 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(image_versions, ["${{ steps.meta.outputs.version }}"] * 2)
         compose = (ROOT.parents[1] / "deploy/compose/docker-compose.yml").read_text()
         self.assertIsNone(re.search(r"^\s+STRATO_VERSION:", compose, re.M))
-        helm = (ROOT.parents[1] / "helm/strato-control-plane/templates/deployment.yaml").read_text()
+        helm = (ROOT.parents[1] / "deploy/helm/strato-control-plane/templates/deployment.yaml").read_text()
         self.assertNotIn("- name: STRATO_VERSION", helm)
 
     def test_rejects_wrong_binary_identity(self):

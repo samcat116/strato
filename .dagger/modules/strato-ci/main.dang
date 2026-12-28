@@ -71,7 +71,7 @@ type StratoCi {
   pub openapi(ws: Workspace!): Void @check {
     container.from("redocly/cli:1.34.5")
       .withWorkdir("/work")
-      .withFile("redocly.yaml", ws.file("/redocly.yaml"))
+      .withFile("redocly.yaml", ws.file("/control-plane/redocly.yaml"))
       .withFile("openapi.yaml", ws.file("/control-plane/Sources/App/openapi.yaml"))
       .withExec(["redocly", "lint", "--config", "redocly.yaml", "openapi.yaml"])
       .sync
@@ -81,11 +81,11 @@ type StratoCi {
   """Build VitePress and check its internal page links."""
   pub docs(ws: Workspace!): Void @check {
     container.from("node:22.16.0-bookworm")
-      .withWorkdir("/work")
+      .withWorkdir("/work/docs")
       .withMountedCache("/root/.npm", cacheVolume("npm-downloads"))
-      .withDirectory(".", ws.directory("/", include: ["package.json", "package-lock.json"]))
+      .withDirectory(".", ws.directory("/docs", include: ["package.json", "package-lock.json"]))
       .withExec(["npm", "ci"])
-      .withDirectory("docs", ws.directory("/docs", exclude: [".vitepress/cache", ".vitepress/dist"]))
+      .withDirectory(".", ws.directory("/docs", exclude: ["node_modules", ".vitepress/cache", ".vitepress/dist"]))
       .withExec(["npm", "run", "docs:build"])
       .sync
     null
@@ -106,7 +106,7 @@ type StratoCi {
   """
   let swiftEnv(ws: Workspace!, package: String!, cache: String!, inputs: [String!]!): Container! {
     swiftBase
-      .withFile("/usr/local/bin/dagger-refresh-changed-inputs", ws.file("/scripts/dagger-refresh-changed-inputs.sh"))
+      .withFile("/usr/local/bin/dagger-refresh-changed-inputs", ws.file("/scripts/ci/dagger-refresh-changed-inputs.sh"))
       .withDirectory(".", ws.directory("/", include: inputs, exclude: ["**/.build", "**/.swiftpm", "**/node_modules", "control-plane/web", "**/.env", "**/.env.*"]))
       .withWorkdir("/work/" + package)
       .withMountedCache(".build", cacheVolume(cache + package), sharing: CacheSharingMode.LOCKED)
@@ -133,21 +133,21 @@ type StratoCi {
   """Pinned agent schemas, breaking changes since main, generated output, and independent binary compatibility peers."""
   pub agentProtocol(ws: Workspace!): Void @check {
     swiftBase
-      .withFile("/usr/local/bin/dagger-refresh-changed-inputs", ws.file("/scripts/dagger-refresh-changed-inputs.sh"))
+      .withFile("/usr/local/bin/dagger-refresh-changed-inputs", ws.file("/scripts/ci/dagger-refresh-changed-inputs.sh"))
       .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends python3 curl git ca-certificates"])
-      .withDirectory(".", ws.directory("/", include: [".swift-format", "buf.yaml", "buf.gen.yaml", "scripts/*agent-protocol*.sh", "scripts/generate-agent-protocol-*.py", "scripts/agent_protocol_model.py", "scripts/tests/test_agent_protocol_accessors.py", "tests/agent-protocol-peers/**", "shared/**", "agent/Package.resolved", "control-plane/Package.resolved"], exclude: ["**/.build", "**/.swiftpm"]))
+      .withDirectory(".", ws.directory("/", include: [".swift-format", "buf.yaml", "buf.gen.yaml", "scripts/protocol/*agent-protocol*.sh", "scripts/protocol/*.py", "scripts/tests/test_agent_protocol_accessors.py", "tests/agent-protocol-peers/**", "shared/**", "agent/Package.resolved", "control-plane/Package.resolved"], exclude: ["**/.build", "**/.swiftpm"]))
       .withMountedCache(".build/agent-protocol-tools", cacheVolume("agent-protocol-tools-1.73.0-1.38.1"), sharing: CacheSharingMode.LOCKED)
       .withMountedCache("shared/.build", cacheVolume("agent-protocol-shared-tests"), sharing: CacheSharingMode.LOCKED)
-      .withExec(["bash", "scripts/install-agent-protocol-tools.sh"])
+      .withExec(["bash", "scripts/protocol/install-agent-protocol-tools.sh"])
       .withMountedDirectory("/agent-protocol-base", agentProtocolBase(ws))
-      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", "shared/.build/.dagger-inputs.sha256", "bash", "-ec", "source .build/agent-protocol-tools/env.sh; bash scripts/check-agent-protocol.sh --against-dir /agent-protocol-base"])
+      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", "shared/.build/.dagger-inputs.sha256", "bash", "-ec", "source .build/agent-protocol-tools/env.sh; bash scripts/protocol/check-agent-protocol.sh --against-dir /agent-protocol-base"])
       .sync
     null
   }
 
   """Compile the Linux agent and its path dependencies."""
   pub agentBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "agent", "swift-6.4-nodebug-", ["agent/**", "shared/**", "SwiftFirecracker/**"])
+    swiftEnv(ws, "agent", "swift-6.4-nodebug-", ["agent/**", "shared/**", "vendor/SwiftFirecracker/**"])
       .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions", "-debug-info-format", "none"])
       .sync
     null
@@ -191,10 +191,9 @@ type StratoCi {
     if (package == "control-plane") {
       raise "Use the manual Full Test Suite workflow for control-plane tests with PostgreSQL and cvc5."
     }
-    swiftEnv(ws, package, "swift-6.4-test-", [package + "/**", "shared/**", "SwiftFirecracker/**", "clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
+    swiftEnv(ws, package, "swift-6.4-test-", [package + "/**", "shared/**", "vendor/SwiftFirecracker/**", "clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
       .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends python3"])
-      .withFile("/work/scripts/test-guest-daemon-bootstrap.py", ws.file("/scripts/test-guest-daemon-bootstrap.py"))
-      .withFile("/work/config.toml.example", ws.file("/config.toml.example"))
+      .withFile("/work/scripts/tests/test-guest-daemon-bootstrap.py", ws.file("/scripts/tests/test-guest-daemon-bootstrap.py"))
       .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "test", "-j", "4", "--force-resolved-versions"])
   }
 }

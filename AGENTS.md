@@ -9,10 +9,10 @@ tests need no repeated approval; report packages, platforms, and blockers.
 ## Project structure
 
 Independent Swift packages: `control-plane/`, `agent/`, `shared/`, `cli/`,
-`clients/swift/` (generated client), and `SwiftFirecracker/` (vendored).
+`clients/swift/` (generated client), and `vendor/SwiftFirecracker/` (vendored).
 Each uses `Sources/` and `Tests/`. Next.js UI: `control-plane/web/src/`;
 browser tests: `control-plane/web/e2e/`; Rust guests: `sandbox-guest/`;
-deployment assets: `deploy/` and `helm/`; documentation: `docs/`.
+deployment assets: `deploy/`; documentation: `docs/`.
 
 ## Build, test, and development
 
@@ -23,7 +23,7 @@ fixtures, solver-dependent tests, and full-stack setup.
 - `swift test --package-path shared --filter <SuiteName>`: run focused Swift tests.
 - In `control-plane/web/`, use Bun: `bun install`, `bun run dev`,
   `bun run lint`, `bun run test`, `bun run test:e2e`, `bun run build`.
-- Root: `npm ci`, `npm run docs:build` build/check VitePress.
+- In `docs/`: `npm ci`, `npm run docs:build` build/check VitePress.
 
 Use Swift Testing (`@Test`, `#expect`), scenario names, and `*Tests.swift` files;
 frontend tests use Vitest (`*.test.ts[x]`) and Playwright.

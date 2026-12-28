@@ -2,7 +2,7 @@
 # Reproducible generation and schema checks. No hosted registry is required.
 set -euo pipefail
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 buf_bin="${STRATO_BUF:-buf}"
 generator="${STRATO_PROTOC_GEN_SWIFT:-protoc-gen-swift}"
@@ -56,8 +56,8 @@ generate() {
     local input="$1" destination="$2" output="$scratch/output-$3"
     "$buf_bin" generate "$input" --template "$scratch/template.json" --output "$output"
     if [[ "$3" == workload ]]; then
-        python3 scripts/generate-agent-protocol-validation.py "$output"
-        python3 scripts/generate-agent-protocol-accessors.py "$output"
+        python3 scripts/protocol/generate-agent-protocol-validation.py "$output"
+        python3 scripts/protocol/generate-agent-protocol-accessors.py "$output"
     fi
     if [[ "$mode" == generate ]]; then
         mkdir -p "$destination"

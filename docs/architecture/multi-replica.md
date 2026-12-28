@@ -280,7 +280,7 @@ gated by negotiated capabilities rather than by a version match.
 
 ## Scaling
 
-Set `replicaCount` in the Helm chart (`helm/strato-control-plane/values.yaml`).
+Set `replicaCount` in the Helm chart (`deploy/helm/strato-control-plane/values.yaml`).
 Valkey and PostgreSQL are required regardless of replica count. Console
 sessions are pinned to the replica that accepted the frontend's WebSocket and
 the agent socket; with multiple replicas, console connections work when both

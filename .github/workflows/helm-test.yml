@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "helm/**"
+      - "deploy/helm/**"
       - "control-plane/web/src/lib/control-plane-route-prefixes.json"
       - "deploy/compose/nginx.conf"
       - ".github/scripts/test-control-plane-route-parity.py"
@@ -19,7 +19,7 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - "helm/**"
+      - "deploy/helm/**"
       - "control-plane/web/src/lib/control-plane-route-prefixes.json"
       - "deploy/compose/nginx.conf"
       - ".github/scripts/test-control-plane-route-parity.py"
@@ -58,11 +58,11 @@ jobs:
 
       - name: Lint Helm chart
         run: |
-          helm lint helm/strato-control-plane/
+          helm lint deploy/helm/strato-control-plane/
 
       - name: Validate chart dependencies
         run: |
-          cd helm/strato-control-plane
+          cd deploy/helm/strato-control-plane
           helm dependency build
 
   template-validation:
@@ -85,12 +85,12 @@ jobs:
 
       - name: Build dependencies
         run: |
-          cd helm/strato-control-plane
+          cd deploy/helm/strato-control-plane
           helm dependency build
 
       - name: Template with default values
         run: |
-          helm template strato-test helm/strato-control-plane/ > /tmp/default-template.yaml
+          helm template strato-test deploy/helm/strato-control-plane/ > /tmp/default-template.yaml
           echo "Default template generated successfully"
 
       - name: Assert control-plane build identity
@@ -101,7 +101,7 @@ jobs:
           fi
 
           git_sha=0123456789abcdef0123456789abcdef01234567
-          helm template strato-git-sha helm/strato-control-plane/ \
+          helm template strato-git-sha deploy/helm/strato-control-plane/ \
             --set-string strato.gitSHA="$git_sha" > /tmp/git-sha-template.yaml
           grep -A 1 'name: STRATO_GIT_SHA' /tmp/git-sha-template.yaml \
             | grep -q "value: \"$git_sha\""
@@ -130,16 +130,16 @@ jobs:
 
       - name: Template every checked-in values scenario
         run: |
-          for values in helm/strato-control-plane/ci/*.yaml; do
+          for values in deploy/helm/strato-control-plane/ci/*.yaml; do
             scenario=$(basename "$values" .yaml)
-            helm template "strato-$scenario" helm/strato-control-plane/ \
+            helm template "strato-$scenario" deploy/helm/strato-control-plane/ \
               -f "$values" > "/tmp/$scenario-template.yaml"
           done
           echo "All checked-in values scenarios generated successfully"
 
       - name: Assert control-plane route parity
         run: |
-          helm template strato-routes helm/strato-control-plane/ \
+          helm template strato-routes deploy/helm/strato-control-plane/ \
             --set gateway.enabled=true \
             --set strato.externalHostname=strato.example.test \
             > /tmp/gateway-template.yaml
@@ -153,7 +153,7 @@ jobs:
 
       - name: Assert Helm notes only recommend supported agent URLs
         run: |
-          notes=helm/strato-control-plane/templates/NOTES.txt
+          notes=deploy/helm/strato-control-plane/templates/NOTES.txt
           if grep -q 'ws://' "$notes"; then
             echo "❌ Helm notes contain an unsupported plaintext agent URL"
             exit 1
@@ -191,7 +191,7 @@ jobs:
 
       - name: Template with production values
         run: |
-          helm template strato-prod helm/strato-control-plane/ \
+          helm template strato-prod deploy/helm/strato-control-plane/ \
             --set image.repository=strato-control-plane \
             --set image.tag=latest \
             --set strato.logLevel=info \
@@ -204,7 +204,7 @@ jobs:
 
       - name: Template with external database
         run: |
-          helm template strato-external helm/strato-control-plane/ \
+          helm template strato-external deploy/helm/strato-control-plane/ \
             --set postgresql.enabled=false \
             --set externalDatabase.host=postgres.example.com \
             --set externalDatabase.port=5544 \
@@ -219,8 +219,8 @@ jobs:
 
       - name: Template with an external monitoring stack
         run: |
-          helm template strato-monitoring helm/strato-control-plane/ \
-            -f helm/strato-control-plane/ci/external-monitoring-values.yaml \
+          helm template strato-monitoring deploy/helm/strato-control-plane/ \
+            -f deploy/helm/strato-control-plane/ci/external-monitoring-values.yaml \
             --set spire.enabled=true > /tmp/external-monitoring-template.yaml
           echo "External monitoring template generated successfully"
 
@@ -249,14 +249,14 @@ jobs:
         run: |
           rules=deploy/compose/prometheus/strato.rules.yml
           mkdir -p /tmp/prometheus-config
-          helm template strato-rules helm/strato-control-plane/ \
-            -f helm/strato-control-plane/ci/default-values.yaml \
+          helm template strato-rules deploy/helm/strato-control-plane/ \
+            -f deploy/helm/strato-control-plane/ci/default-values.yaml \
             --set 'opentelemetry.prometheus.alertmanagers={alertmanager.example.com:9093}' \
             -s templates/prometheus-configmap.yaml > /tmp/prometheus-configmap.yaml
           for file in prometheus.yml strato.rules.yml; do
             FILE="$file" yq -r '.data[strenv(FILE)]' /tmp/prometheus-configmap.yaml > "/tmp/prometheus-config/$file"
           done
-          image="prom/prometheus:$(yq -r '.opentelemetry.prometheus.image.tag' helm/strato-control-plane/values.yaml)"
+          image="prom/prometheus:$(yq -r '.opentelemetry.prometheus.image.tag' deploy/helm/strato-control-plane/values.yaml)"
           docker run --rm --entrypoint promtool -v /tmp/prometheus-config:/etc/prometheus:ro "$image" \
             check config --lint=all --lint-fatal /etc/prometheus/prometheus.yml
           yq -e '.alerting.alertmanagers[0].static_configs[0].targets[0] == "alertmanager.example.com:9093"' \
@@ -267,8 +267,8 @@ jobs:
 
       - name: Template with a split session store
         run: |
-          helm template strato-session helm/strato-control-plane/ \
-            -f helm/strato-control-plane/ci/session-valkey-values.yaml > /tmp/session-valkey-template.yaml
+          helm template strato-session deploy/helm/strato-control-plane/ \
+            -f deploy/helm/strato-control-plane/ci/session-valkey-values.yaml > /tmp/session-valkey-template.yaml
           echo "Split session-store template generated successfully"
 
       - name: Assert the session store renders on every workload that needs it
@@ -317,11 +317,11 @@ jobs:
 
       - name: Template with SPIRE enabled
         run: |
-          helm template strato-spire helm/strato-control-plane/ \
+          helm template strato-spire deploy/helm/strato-control-plane/ \
             --set spire.enabled=true > /tmp/spire-template.yaml
           # Non-default persistence path: this once rendered a duplicate
           # `volumes:` key that clobbered the SPIRE server's config volume.
-          helm template strato-spire-eph helm/strato-control-plane/ \
+          helm template strato-spire-eph deploy/helm/strato-control-plane/ \
             --set spire.enabled=true \
             --set spire.persistence.enabled=false > /tmp/spire-ephemeral-template.yaml
           echo "SPIRE templates generated successfully"
@@ -401,12 +401,12 @@ jobs:
             /tmp/key-service/config "$(cat /tmp/key-service/image)"
 
           # An outside one replaces it, and needs a Secret to sign in with.
-          if helm template strato-bao helm/strato-control-plane/ \
+          if helm template strato-bao deploy/helm/strato-control-plane/ \
               --set keyService.external.address=https://bao.example.com:8200 >/dev/null 2>&1; then
             echo "❌ an external key service without a Secret must be refused"
             exit 1
           fi
-          helm template strato-bao helm/strato-control-plane/ \
+          helm template strato-bao deploy/helm/strato-control-plane/ \
             --set keyService.external.address=https://bao.example.com:8200 \
             --set keyService.existingSecret=bao > /tmp/external-key-service.yaml
           grep -A 1 'name: KEY_SERVICE_ADDRESS' /tmp/external-key-service.yaml \
@@ -458,7 +458,7 @@ jobs:
           print("✅ Bundled PostgreSQL and the SPIRE datastore are installable")
           EOF
           # `--reuse-values` from a chart with the Bitnami subchart keeps its image.
-          if helm template strato-old-image helm/strato-control-plane/ \
+          if helm template strato-old-image deploy/helm/strato-control-plane/ \
               --set postgresql.image.repository=bitnami/postgresql > /dev/null 2> /tmp/old-image.err; then
             echo "❌ a Bitnami PostgreSQL image must be refused"
             exit 1
@@ -469,7 +469,7 @@ jobs:
         run: |
           # Chart-owned Gateway + GatewayClass + all three routes (HTTPRoute and
           # both passthrough TLSRoutes), with cert-manager shim annotations.
-          helm template strato-gw helm/strato-control-plane/ \
+          helm template strato-gw deploy/helm/strato-control-plane/ \
             --set gateway.enabled=true \
             --set gateway.create=true \
             --set gateway.gatewayClass.create=true \
@@ -479,7 +479,7 @@ jobs:
             --set spire.enabled=true \
             --set spire.controlPlane.enableMTLS=true > /tmp/gateway-template.yaml
           # Routes-only render binding to an operator-provided Gateway.
-          helm template strato-gw-bind helm/strato-control-plane/ \
+          helm template strato-gw-bind deploy/helm/strato-control-plane/ \
             --set gateway.enabled=true \
             --set gateway.name=infra-gateway \
             --set gateway.namespace=envoy-gateway-system \
@@ -493,7 +493,7 @@ jobs:
             grep -q "kind: $kind" /tmp/gateway-template.yaml || { echo "❌ missing $kind in gateway render"; exit 1; }
           done
           # TLSRoute follows the cluster: v1 when served, v1alpha2 otherwise.
-          helm template strato-gw-v1 helm/strato-control-plane/ \
+          helm template strato-gw-v1 deploy/helm/strato-control-plane/ \
             --api-versions gateway.networking.k8s.io/v1/TLSRoute \
             --set gateway.enabled=true \
             --set strato.externalHostname=strato.example.com > /tmp/gateway-v1-template.yaml
@@ -514,13 +514,13 @@ jobs:
             exit 1
           fi
           # An empty allowlist would answer everyone.
-          if helm template strato-dns helm/strato-control-plane/ \
+          if helm template strato-dns deploy/helm/strato-control-plane/ \
             --set outsideDNS.enabled=true > /dev/null 2> /tmp/dns-error.txt; then
             echo "❌ outside DNS rendered without an allowlist"
             exit 1
           fi
           grep -q 'outsideDNS.allowedClients is required' /tmp/dns-error.txt
-          helm template strato-dns helm/strato-control-plane/ \
+          helm template strato-dns deploy/helm/strato-control-plane/ \
             --set outsideDNS.enabled=true \
             --set 'outsideDNS.allowedClients={192.0.2.0/24}' \
             --set 'outsideDNS.transferTo={192.0.2.53}' > /tmp/dns-template.yaml
@@ -597,12 +597,12 @@ jobs:
 
       - name: Build dependencies
         run: |
-          cd helm/strato-control-plane
+          cd deploy/helm/strato-control-plane
           helm dependency build
 
       - name: Generate template for security scan
         run: |
-          helm template strato-security helm/strato-control-plane/ \
+          helm template strato-security deploy/helm/strato-control-plane/ \
             --set networkPolicy.enabled=true \
             --set podDisruptionBudget.enabled=true > /tmp/security-template.yaml
 
@@ -626,7 +626,7 @@ jobs:
           # proper template usage. (The bracket expression previously used
           # \x27, which grep treats as the literal characters \ x 2 7, not an
           # apostrophe.)
-          if grep -r "password.*:.*[\"']" helm/strato-control-plane/templates/ | grep -v "secretKeyRef" | grep -v "valueFrom" | grep -v "{{" | grep -v "#"; then
+          if grep -r "password.*:.*[\"']" deploy/helm/strato-control-plane/templates/ | grep -v "secretKeyRef" | grep -v "valueFrom" | grep -v "{{" | grep -v "#"; then
             echo "⚠️  Potential hardcoded secrets found in templates!"
             exit 1
           else
