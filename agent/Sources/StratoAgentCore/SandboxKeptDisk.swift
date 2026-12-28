@@ -44,8 +44,10 @@ public struct SandboxKeptDisk: Sendable {
     }
 
     /// Whether a disk is kept here. False while `keep` has only got part way.
+    /// Throws when that can't be told: this may be the sandbox's only disk, and
+    /// taking an error for "no" would let it be deleted.
     public var isComplete: Bool {
-        Self.isFile(rootfsPath, ownedBy: nil) && Self.isFile(configPath, ownedBy: nil)
+        get throws { try Self.isFile(rootfsPath, ownedBy: nil) && Self.isFile(configPath, ownedBy: nil) }
     }
 
     /// Keep the sandbox's disk. Does nothing when it is kept already, which is
@@ -55,8 +57,8 @@ public struct SandboxKeptDisk: Sendable {
     /// its jail, including a link to a file of the host, and the kept files are
     /// given to that uid again.
     public func keep(rootfs: String, config: String, owner: UInt32?) throws {
-        if isComplete { return }
-        for path in [rootfs, config] where !Self.isFile(path, ownedBy: owner) {
+        if try isComplete { return }
+        for path in [rootfs, config] where try !Self.isFile(path, ownedBy: owner) {
             throw KeptDiskError.notTheSandboxsFile(path)
         }
         try remove()
@@ -80,9 +82,14 @@ public struct SandboxKeptDisk: Sendable {
     }
 
     /// Whether `path` itself, not what it points at, is a plain file of `owner`.
-    public static func isFile(_ path: String, ownedBy owner: UInt32?) -> Bool {
+    /// Only a path that isn't there counts as absent; other errors are thrown.
+    public static func isFile(_ path: String, ownedBy owner: UInt32?) throws -> Bool {
         var info = stat()
-        guard lstat(path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return false }
+        guard lstat(path, &info) == 0 else {
+            if errno == ENOENT || errno == ENOTDIR { return false }
+            throw KeptDiskError.io(operation: "inspecting \(path)", errno: errno)
+        }
+        guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return false }
         return owner.map { info.st_uid == $0 } ?? true
     }
 }

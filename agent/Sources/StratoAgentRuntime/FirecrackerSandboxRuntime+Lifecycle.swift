@@ -1371,6 +1371,28 @@ extension FirecrackerSandboxRuntime {
             )
         }
 
+        let unfinished = try isUnfinishedRebuild(
+            sandboxId: sandboxId, state: info.state, jailed: jailPlan != nil)
+        // Under the other `sandbox_jailer_mode` it can't be replaced. It is
+        // adopted then, and the kept disk stays for when the mode is back.
+        if unfinished, (jailPlan != nil) == jailNewSandboxes {
+            logger.warning(
+                "Replacing a microVM that an earlier agent didn't finish building",
+                metadata: ["strato.sandbox.id": .string(sandboxId)])
+            try await client.destroyVM(vmId: sandboxId)
+            guard
+                let status = try await adoptSandboxWithoutProcess(
+                    sandboxId: sandboxId, spec: spec, jailUID: jailUID,
+                    confirmGone: {
+                        try await confirmNoSandboxProcessBeforeReportingGone(sandboxId, jailUID: jailUID)
+                    })
+            else {
+                throw SandboxRuntimeError.adoptionTargetGone(
+                    "sandbox \(sandboxId) has an unfinished microVM and no usable disk to build another from")
+            }
+            return status
+        }
+
         let rootfsPath: String
         let configPath: String
         let vsockUdsPath: String
@@ -1392,8 +1414,8 @@ extension FirecrackerSandboxRuntime {
             spec: spec, rootfsPath: rootfsPath, configPath: configPath,
             vsockUdsPath: vsockUdsPath, identityNonce: identityNonce, jail: jailPlan,
             manager: manager, lastExitCode: nil)
-        // Left by an agent that stopped right after giving it this microVM.
-        dropKeptDisk(sandboxId: sandboxId)
+        // Left by an agent that stopped before it could let go of it.
+        if !unfinished { dropKeptDisk(sandboxId: sandboxId) }
 
         let status = await mappedStatus(
             instance: info.state, udsPath: vsockUdsPath, sandboxId: sandboxId)

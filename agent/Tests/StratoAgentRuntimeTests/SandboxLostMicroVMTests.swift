@@ -131,6 +131,35 @@ struct SandboxLostMicroVMTests {
         }
     }
 
+    @Test("A disk that can't be inspected blocks adoption, so that it isn't replaced from the image")
+    func uninspectableDiskIsNotMissing() async throws {
+        try await withRuntime { runtime, root in
+            let id = UUID().uuidString
+            try await runtime.seedLostForTest(id)
+            let kept = root.path + "/jails/.kept-disks"
+            try FileManager.default.createSymbolicLink(atPath: kept, withDestinationPath: kept)
+            await #expect(throws: SandboxKeptDisk.KeptDiskError.self) { try await runtime.adoptLostForTest(id) }
+            #expect(await runtime.sandboxes[id] == nil)
+        }
+    }
+
+    @Test("A microVM that an earlier agent may not have finished building is told from a finished one")
+    func unfinishedRebuildIsRecognized() async throws {
+        try await withRuntime { runtime, root in
+            let id = UUID()
+            let sid = id.uuidString
+            let plan = try await runtime.seedLostForTest(sid)
+            #expect(try await !runtime.isUnfinishedRebuild(sandboxId: sid, state: .notStarted, jailed: true))
+            try SandboxKeptDisk(baseDirectory: root.path + "/jails", sandboxId: sid).keep(
+                rootfs: plan.hostPath(forInJail: SandboxJailPlan.rootfsPathInJail),
+                config: plan.hostPath(forInJail: SandboxJailPlan.configPathInJail), owner: Self.uid)
+            #expect(try await runtime.isUnfinishedRebuild(sandboxId: sid, state: .notStarted, jailed: true))
+            #expect(try await !runtime.isUnfinishedRebuild(sandboxId: sid, state: .running, jailed: true))
+            try await runtime.saveSuspension(Self.record(id, phase: .restoring))
+            #expect(try await !runtime.isUnfinishedRebuild(sandboxId: sid, state: .notStarted, jailed: true))
+        }
+    }
+
     fileprivate static func record(_ id: UUID, phase: SandboxSuspensionRecord.Phase) -> SandboxSuspensionRecord {
         var record = SandboxSuspensionRecord(
             sandboxId: id, snapshotId: UUID(), generation: 3, activityEpoch: 0, jailUID: uid, spec: spec)

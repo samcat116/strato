@@ -50,7 +50,8 @@ extension FirecrackerSandboxRuntime {
             (try? mayBootFromOwnDisk(sandboxId: sandboxId)) == true
         else { return false }
         if managed.processConfirmedGone { return true }
-        guard await isProcessGone(sandboxId: sandboxId, managed: managed), bootableDisk(of: managed, sandboxId) != nil,
+        guard await isProcessGone(sandboxId: sandboxId, managed: managed),
+            let disk = try? bootableDisk(of: managed, sandboxId), disk != nil,
             !checkpointing.contains(sandboxId), !suspending.contains(sandboxId)
         else { return false }
         sandboxes[sandboxId]?.processConfirmedGone = true
@@ -80,23 +81,28 @@ extension FirecrackerSandboxRuntime {
     /// The disk a new microVM would boot from: the one an earlier rebuild kept,
     /// or the sandbox's own. Nil when there is none, or when the sandbox was
     /// made under the other `sandbox_jailer_mode`.
-    private func bootableDisk(of managed: Managed, _ sandboxId: String) -> SandboxDiskLocation? {
+    ///
+    /// Nil lets the sandbox be created again from its image, which deletes its
+    /// files, so a disk that could not be inspected throws instead.
+    private func bootableDisk(of managed: Managed, _ sandboxId: String) throws -> SandboxDiskLocation? {
         guard (managed.jail != nil) == jailNewSandboxes else { return nil }
-        return bootableDisk(
+        return try bootableDisk(
             sandboxId: sandboxId,
             own: SandboxDiskLocation(
                 rootfsPath: managed.rootfsPath, configPath: managed.configPath, owner: managed.jail?.uid))
     }
 
-    private func bootableDisk(sandboxId: String, own: SandboxDiskLocation) -> SandboxDiskLocation? {
+    private func bootableDisk(sandboxId: String, own: SandboxDiskLocation) throws -> SandboxDiskLocation? {
         let kept = keptDisk(sandboxId: sandboxId, jailed: own.owner != nil)
         let disk =
-            kept.isComplete
+            try kept.isComplete
             ? SandboxDiskLocation(rootfsPath: kept.rootfsPath, configPath: kept.configPath, owner: own.owner) : own
-        guard SandboxKeptDisk.isFile(disk.rootfsPath, ownedBy: disk.owner),
-            SandboxKeptDisk.isFile(disk.configPath, ownedBy: disk.owner),
-            (try? recoverIdentityNonce(configPath: disk.configPath, expectedSandboxId: sandboxId)) != nil
+        guard try SandboxKeptDisk.isFile(disk.rootfsPath, ownedBy: disk.owner),
+            try SandboxKeptDisk.isFile(disk.configPath, ownedBy: disk.owner)
         else { return nil }
+        // Failing to read the config drive proves nothing; what it says does.
+        let config = try Data(contentsOf: URL(fileURLWithPath: disk.configPath))
+        guard (try? SandboxConfigDrive.decode(fromBlockImage: config))?.sandboxId == sandboxId else { return nil }
         return disk
     }
 
@@ -124,7 +130,7 @@ extension FirecrackerSandboxRuntime {
 
         // Everything that can be refused without touching the sandbox.
         let guestImage = try SandboxGuestImage.resolve(atDirectory: guestImagePath)
-        guard let disk = bootableDisk(of: managed, sandboxId) else {
+        guard let disk = try bootableDisk(of: managed, sandboxId) else {
             throw SandboxRuntimeError.jailSetupFailed("sandbox \(sandboxId) has no usable disk left to boot from")
         }
         let configData = try rebuiltConfigDrive(
@@ -191,6 +197,15 @@ extension FirecrackerSandboxRuntime {
 
     // MARK: - Adoption
 
+    /// Whether a microVM found at adoption may be one that an earlier agent was
+    /// still building when it stopped. Its process answers from the moment it
+    /// is spawned, before it has a kernel or drives, and the kept disk is only
+    /// let go once it has them. It never ran, so replacing it loses nothing.
+    func isUnfinishedRebuild(sandboxId: String, state: InstanceState, jailed: Bool) throws -> Bool {
+        guard state == .notStarted, try mayBootFromOwnDisk(sandboxId: sandboxId) else { return false }
+        return try keptDisk(sandboxId: sandboxId, jailed: jailed).isComplete
+    }
+
     /// Manage a sandbox whose process did not survive to this agent life, as
     /// after a host reboot, so that starting it boots it from its own disk. Nil
     /// when there is no disk to do that with, or a checkpoint comes first.
@@ -215,7 +230,7 @@ extension FirecrackerSandboxRuntime {
                 rootfsPath: directory + "/rootfs.ext4", configPath: directory + "/config.img", owner: nil)
             vsockUdsPath = vsockUDSPath(sandboxId)
         }
-        guard let disk = bootableDisk(sandboxId: sandboxId, own: own) else { return nil }
+        guard let disk = try bootableDisk(sandboxId: sandboxId, own: own) else { return nil }
         try await confirmGone()
 
         let options = try plan.map {

@@ -482,6 +482,12 @@ config drive (`SandboxKeptDisk`), so a failed start or an agent restart in
 between loses nothing. The agent links only plain files that belong to the
 sandbox's uid, since a jailed process controls what is in its jail.
 
+An agent that stops while it builds a microVM leaves a process that answers but
+may have no kernel or drives yet. A kept disk beside a microVM that never
+started is the sign of that, and adoption then replaces the microVM. If a disk
+can't be inspected, adoption fails and is tried again: only a disk that is
+proven missing or unusable lets the sandbox be created from its image.
+
 A sandbox made under the other `sandbox_jailer_mode` can't be rebuilt this way.
 One without a process has to be deleted, or is created again after an agent
 restart.

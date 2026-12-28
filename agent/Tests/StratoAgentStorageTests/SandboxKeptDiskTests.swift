@@ -22,9 +22,9 @@ struct SandboxKeptDiskTests {
     @Test("The disk outlives the jail it was in, and nothing is copied")
     func survivesTheJail() throws {
         try withDisk { jail, kept in
-            #expect(!kept.isComplete)
+            #expect(try !kept.isComplete)
             try keep(kept, jail)
-            #expect(kept.isComplete)
+            #expect(try kept.isComplete)
             let own = try FileManager.default.attributesOfItem(atPath: jail + "/rootfs.ext4")[.systemFileNumber]
             let held = try FileManager.default.attributesOfItem(atPath: kept.rootfsPath)[.systemFileNumber]
             #expect(own as? NSNumber == held as? NSNumber)
@@ -35,9 +35,9 @@ struct SandboxKeptDiskTests {
             #expect(try Data(contentsOf: URL(fileURLWithPath: kept.rootfsPath)) == Data("disk".utf8))
             // The retry after a failed rebuild finds no jail.
             try keep(kept, jail)
-            #expect(kept.isComplete)
+            #expect(try kept.isComplete)
             try kept.remove()
-            #expect(!kept.isComplete)
+            #expect(try !kept.isComplete)
             try kept.remove()
         }
     }
@@ -47,7 +47,7 @@ struct SandboxKeptDiskTests {
         try withDisk { jail, kept in
             try FileManager.default.createDirectory(atPath: kept.directory, withIntermediateDirectories: true)
             try Data("stale".utf8).write(to: URL(fileURLWithPath: kept.configPath))
-            #expect(!kept.isComplete)
+            #expect(try !kept.isComplete)
             try keep(kept, jail)
             #expect(try Data(contentsOf: URL(fileURLWithPath: kept.configPath)) == Data("config".utf8))
         }
@@ -69,7 +69,19 @@ struct SandboxKeptDiskTests {
             #expect(throws: SandboxKeptDisk.KeptDiskError.notTheSandboxsFile(jail + "/rootfs.ext4")) {
                 try keep(kept, jail, owner: getuid())
             }
-            #expect(!kept.isComplete)
+            #expect(try !kept.isComplete)
+        }
+    }
+
+    @Test("A kept disk that can't be inspected is not taken for a missing one")
+    func inspectionErrorsAreNotAbsence() throws {
+        try withDisk { jail, kept in
+            // A link to itself, so that looking inside it fails.
+            let parent = (kept.directory as NSString).deletingLastPathComponent
+            try FileManager.default.createSymbolicLink(atPath: parent, withDestinationPath: parent)
+            let error = SandboxKeptDisk.KeptDiskError.io(operation: "inspecting \(kept.rootfsPath)", errno: ELOOP)
+            #expect(throws: error) { try kept.isComplete }
+            #expect(throws: error) { try keep(kept, jail) }
         }
     }
 }
