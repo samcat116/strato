@@ -30,6 +30,7 @@ struct VolumeController: RouteCollection {
 
         // Snapshot operations
         protected.get(":volumeId", "snapshots", use: listSnapshots)
+        protected.put(":volumeId", "snapshots", ":snapshotId", use: updateSnapshot)
         protected.delete(":volumeId", "snapshots", ":snapshotId", use: deleteSnapshot).supportsIdempotency()
         protected.post(":volumeId", "snapshots", ":snapshotId", "restore", use: restoreSnapshot)
             .supportsIdempotency()
@@ -288,6 +289,14 @@ struct VolumeController: RouteCollection {
             }
         }
 
+        let container = IAMNode(type: .project, id: projectId)
+        let labels: [String: String]
+        if let sourceSnapshot {
+            labels = try await req.authorizedCopyLabels(request.labels, of: sourceSnapshot, in: container)
+        } else {
+            labels = try await req.authorizedInitialLabels(request.labels, in: container)
+        }
+
         // Create volume record
         let volumeId = UUID()
         let volume = Volume(
@@ -311,6 +320,8 @@ struct VolumeController: RouteCollection {
         volume.bpsTotal = request.bpsTotal
         volume.createArtifactID = sourceImage?.usableDiskArtifact?.id
         volume.sourceSnapshotID = sourceSnapshot?.id
+        volume.labels = labels
+        volume.annotations = request.annotations ?? sourceSnapshot?.annotations ?? [:]
 
         let app = req.application
         // Bind to a `let` so the `@Sendable` dispatch closure captures an
@@ -529,6 +540,12 @@ struct VolumeController: RouteCollection {
         if let description = request.description {
             volume.description = description
         }
+        if let labels = try await req.authorizedLabelChange(
+            request.labels, of: volume, at: IAMNode(type: .volume, id: volume.requireID()))
+        {
+            volume.labels = labels
+        }
+        if let annotations = request.annotations { volume.annotations = annotations }
 
         do {
             try await volume.save(on: req.db)
@@ -1253,7 +1270,8 @@ struct VolumeController: RouteCollection {
 
     /// Create a snapshot of a volume
     /// POST /api/volumes/:volumeId/snapshot
-    /// Body: { "name": string, "description"?: string, "ttlSeconds"?: int }
+    /// Body: { "name": string, "description"?: string, "ttlSeconds"?: int,
+    ///         "labels"?: object, "annotations"?: object }
     ///
     /// Declarative since ADR 0001 stage 8 (STR-150): `202`, and the client
     /// polls the snapshot's own `conditions`. The volume itself no longer moves
@@ -1296,6 +1314,9 @@ struct VolumeController: RouteCollection {
         try await CephCapacityAdmission.requireHeadroom(
             in: pool, for: "a new snapshot", on: req.db, logger: req.logger)
 
+        let labels = try await req.authorizedCopyLabels(
+            request.labels, of: volume, in: IAMNode(type: .project, id: volume.$project.id))
+
         let snapshot = VolumeSnapshot(
             name: request.name,
             description: request.description ?? "",
@@ -1307,6 +1328,7 @@ struct VolumeController: RouteCollection {
             expiresAt: nil,
             createdByID: req.actingUserID
         )
+        snapshot.startAsCopy(of: volume, labels: labels, annotations: request.annotations)
 
         let project = try await volume.project(on: req.db)
 
@@ -1352,7 +1374,8 @@ struct VolumeController: RouteCollection {
 
     /// Clone a volume
     /// POST /api/volumes/:volumeId/clone
-    /// Body: { "name": string, "description"?: string }
+    /// Body: { "name": string, "description"?: string,
+    ///         "labels"?: object, "annotations"?: object }
     @Sendable
     func cloneVolume(req: Request) async throws -> Response {
         _ = try req.auth.require(User.self)
@@ -1384,6 +1407,9 @@ struct VolumeController: RouteCollection {
         try await CephCapacityAdmission.requireHeadroom(
             in: sourcePool, for: "a new clone", on: req.db, logger: req.logger)
 
+        let labels = try await req.authorizedCopyLabels(
+            request.labels, of: sourceVolume, in: IAMNode(type: .project, id: sourceVolume.$project.id))
+
         // The clone is materialized on the source's agent — a clone reads the
         // source's file, so the two must be co-located — and therefore lives in
         // the source's pool and is placed at create time rather than scheduled.
@@ -1405,6 +1431,7 @@ struct VolumeController: RouteCollection {
             sourceVolumeID: sourceVolume.id,
             blockMode: sourceVolume.blockMode
         )
+        newVolume.startAsCopy(of: sourceVolume, labels: labels, annotations: request.annotations)
         newVolume.setDesiredStatus(.present)
         newVolume.generation = 1
         if sourceIsCeph {
@@ -1600,6 +1627,21 @@ struct VolumeController: RouteCollection {
 
         if let response = accepted.cachedResponse() { return response }
         return try AcceptedMutation(SnapshotResponse(from: snapshot), accepted).acceptedResponse()
+    }
+
+    // MARK: - Update Snapshot
+
+    /// PUT /api/volumes/:volumeId/snapshots/:snapshotId
+    /// Body: { "labels"?: object, "annotations"?: object }
+    @Sendable
+    func updateSnapshot(req: Request) async throws -> SnapshotResponse {
+        _ = try req.auth.require(User.self)
+        let volume = try await fetchVolumeWithAction(req: req, action: "volume:read")
+        let snapshot = try await fetchSnapshot(req: req, of: volume)
+        try await req.authorize(
+            "volume:snapshot", on: IAMNode(type: .volumeSnapshot, id: snapshot.requireID()))
+        try await req.updateLabels(of: snapshot)
+        return SnapshotResponse(from: snapshot)
     }
 
     // MARK: - Restore Snapshot

@@ -25,6 +25,14 @@ final class Sandbox: Model, @unchecked Sendable {
     @Field(key: "name")
     var name: String
 
+    /// See `LabeledResource`. Not published to the guest.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`. Not published to the guest.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Parent(key: "project_id")
     var project: Project
 
@@ -280,6 +288,8 @@ final class Sandbox: Model, @unchecked Sendable {
         self.observedGeneration = 0
         self.restoreGeneration = 0
         self.finalizers = []
+        self.labels = [:]
+        self.annotations = [:]
     }
 }
 
@@ -519,6 +529,8 @@ struct SandboxDetailResponse: Content {
     let resourceClassKind: WorkloadResourceClassKind
     let id: UUID?
     let name: String
+    let labels: [String: String]
+    let annotations: [String: String]
     let projectId: UUID?
     let environment: String
     let image: String
@@ -602,6 +614,8 @@ struct SandboxDetailResponse: Content {
         self.resourceClass = sandbox.resourceClass
         self.resourceClassKind = sandbox.resourceClass?.policy.kind ?? .guaranteed
         self.name = sandbox.name
+        self.labels = sandbox.labels
+        self.annotations = sandbox.annotations
         self.projectId = sandbox.$project.id
         self.environment = sandbox.environment
         self.image = sandbox.image

@@ -153,6 +153,7 @@ struct VMController: RouteCollection {
             vm.post("snapshots", use: createSnapshot).supportsIdempotency()
             vm.get("snapshots", use: listSnapshots)
             vm.group("snapshots", ":snapshotID") { snapshot in
+                snapshot.put(use: updateSnapshot)
                 snapshot.delete(use: deleteSnapshot).supportsIdempotency()
                 snapshot.post("restore", use: restoreSnapshot).supportsIdempotency()
             }

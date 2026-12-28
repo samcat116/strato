@@ -389,7 +389,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         }
 
         // Snapshot subresource (issue #426, and full-VM checkpoints in #564):
-        // creating, deleting, or restoring a snapshot is guarded by the parent
+        // creating, changing, deleting, or restoring a snapshot is guarded by the parent
         // resource's `snapshot` action (finer per-snapshot checks live in
         // the handlers); listing follows plain `read`. Without this carve-out
         // the generic mapping below would demand `delete` on the *VM or
@@ -454,7 +454,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
                 return resource.createAction
             }
         case .PUT, .PATCH:
-            return subpathVerb ?? resource.updateAction
+            return isSnapshotSubresource ? resource.snapshotAction : subpathVerb ?? resource.updateAction
         case .DELETE:
             return isSnapshotSubresource ? resource.snapshotAction : resource.deleteAction
         default:

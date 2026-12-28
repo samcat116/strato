@@ -193,12 +193,15 @@ extension SandboxCreationWorkflow {
             networkID: request.networkId, networkName: request.networkName,
             securityGroupIDs: request.securityGroupIds, on: req.db)
 
+        let labels = try await req.authorizedCopyLabels(
+            request.labels, of: source.snapshot, in: IAMNode(type: .project, id: projectID))
         let forks = request.requestedForks
         let sandboxes = try zip(forks, request.names(sourceName: source.sandbox.name)).map { fork, name in
             let sandbox = try source.makeSandbox(
                 name: name, projectID: projectID, environment: environment,
                 env: request.environmentVariables(for: fork), ttlSeconds: request.ttlSeconds)
             sandbox.resourceClass = resourceClass
+            sandbox.startAsCopy(of: source.snapshot, labels: labels, annotations: request.annotations)
             return sandbox
         }
 
@@ -276,8 +279,12 @@ struct ForkSandboxSnapshotRequest: Content, ValidatedRequestBody {
     let networkId: UUID?
     let networkName: String?
     let securityGroupIds: [UUID]?
+    /// For every fork. Omitted takes the snapshot's.
+    let labels: [String: String]?
+    let annotations: [String: String]?
 
     mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
         guard (count == nil) != (forks == nil) else {
             throw Abort(.badRequest, reason: "Exactly one of 'count' or 'forks' must be provided")
         }

@@ -286,8 +286,9 @@ provisioned and revoked. Registry pull secrets decide `registrycredential:read`
 `registrycredential:manage` (`admin`) on the project. None of these is implied
 by `org:read`, `org:update`, or `iam:setPolicy`.
 
-**Labels and annotations.** Organizations, folders, projects, and VMs each carry
-both, as string maps with at most 64 entries. Neither is inherited.
+**Labels and annotations.** Organizations, folders, projects, VMs, sandboxes,
+images, volumes, and all snapshots each carry both, as string maps with at most
+64 entries. Neither is inherited.
 
 - *Labels* are meant for access decisions, so changing them takes
   `label:manage` (`admin`) on the resource, on top of its own update action.
@@ -299,8 +300,16 @@ both, as string maps with at most 64 entries. Neither is inherited.
   resource can write one. A guest reads its VM's annotations as instance tags,
   and never sees labels.
 
-`Request.authorizedLabelChange` and `authorizedInitialLabels`
-(`ResourceLabels.swift`) make both checks for every type.
+A copy starts with the labels and annotations of what it was made from, and that
+takes no permission. Without this, copying data would be a way around the access
+decided for it. It covers a snapshot of a VM, sandbox, or volume, a volume clone,
+a volume made from a snapshot, and a sandbox forked from one. Labels sent with
+the copy request replace the source's, and take `label:manage` on the project if
+they differ. Restoring a snapshot in place leaves the resource's labels alone. A
+volume or VM made from an image doesn't take the image's.
+
+`Request.authorizedLabelChange`, `authorizedInitialLabels`, and
+`authorizedCopyLabels` (`ResourceLabels.swift`) make these checks for every type.
 
 **Volume actions.** `volume:export` is separate from `volume:snapshot` because
 an export copies data out of the storage pool. Making a volume from an export
