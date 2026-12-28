@@ -97,9 +97,10 @@ impl ChildRegistry {
         let result = unsafe { libc::waitpid(pid, &mut raw, flags) };
         match Errno::result(result) {
             Err(Errno::ECHILD) if unregistered => {
-                // WNOWAIT can return the same zombie until registration.
-                // Release the lock and bound the pause in case spawn already
-                // reaped a failed exec while another spawn remains in flight.
+                // wait_for_exit used waitid(WNOWAIT), so it can report this
+                // worker's child again. Give the worker time to register it.
+                // Bound the wait because spawn may already have reaped a
+                // failed exec and the next notification may be unrelated.
                 let _wake = self
                     .activity
                     .wait_timeout(inner, std::time::Duration::from_millis(1))

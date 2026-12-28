@@ -490,6 +490,7 @@ impl Converger {
         Ok(())
     }
 }
+
 fn verify_package(entry: &Package, fact: &PackageObservation) -> Result<(), ItemFailure> {
     if fact.version.is_some() == (entry.state == PackageState::Present) {
         return Ok(());
@@ -1235,6 +1236,7 @@ mod tests {
             }],
         }
     }
+
     #[test]
     fn package_install_can_change_a_previously_matching_service() {
         let fixture = Fixture::new();
