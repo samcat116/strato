@@ -55,9 +55,11 @@ extension Agent {
             reconnectState.finishLoop()
             return
         }
-        reconnectTask = Task { [weak self] in
+        let started = loops.controlPlaneReconnect.start { [weak self] in
             await self?.runReconnectLoop()
         }
+        // Refused once the loops have been stopped: nothing will reconnect.
+        if !started { reconnectState.finishLoop() }
     }
 
     func quiesceConnectionScopedState() async {
@@ -105,10 +107,7 @@ extension Agent {
     }
 
     func runReconnectLoop() async {
-        defer {
-            reconnectState.finishLoop()
-            reconnectTask = nil
-        }
+        defer { reconnectState.finishLoop() }
 
         var backoff = ControlPlaneReconnectBackoff()
         while isRunning {

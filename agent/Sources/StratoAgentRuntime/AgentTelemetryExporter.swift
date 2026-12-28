@@ -4,8 +4,12 @@ import OTel
 import ServiceLifecycle
 import StratoAgentCore
 import StratoShared
-import SwiftFirecracker
 import Tracing
+
+#if os(Linux)
+// Linked on Linux only, like every other use of it in this target.
+import SwiftFirecracker
+#endif
 
 /// Sends what ``AgentTelemetry`` records to the collectors named in
 /// `[telemetry]`: metrics (STR-462) and traces (STR-463).
@@ -13,20 +17,25 @@ import Tracing
 /// Measuring is never a reason for the agent not to run: a backend that cannot
 /// be built, a collector that is down and one that never comes up all leave the
 /// agent working, with a line in its log.
-struct AgentTelemetryExporter: Sendable {
+///
+/// A service of the agent's group (see `AgentLifecycle`), in which it comes
+/// first and so stops last.
+struct AgentTelemetryExporter: Service, CustomStringConvertible {
     /// How long a stopping agent waits for its last measurements to leave.
     static let flushSeconds = 3
 
-    private let group: ServiceGroup
-    private let running: Task<Void, Never>
+    private let services: [any Service]
+    private let logger: Logger
 
-    /// Installs the process-wide backends and starts exporting. Call it once,
-    /// before anything records, and before any HTTP client is built: a client
-    /// keeps the tracer that it finds then.
+    var description: String { "telemetry-export" }
+
+    /// Installs the process-wide backends. Call it once, before anything
+    /// records, and before any HTTP client is built: a client keeps the tracer
+    /// that it finds then. Exporting starts when the result runs.
     ///
     /// - Returns: Nil when the configuration asks for nothing, or when no
     ///   backend could be built.
-    static func start(
+    static func bootstrap(
         _ telemetry: AgentTelemetryConfig?, agentID: String, logger: Logger
     ) -> AgentTelemetryExporter? {
         guard let telemetry else { return nil }
@@ -66,26 +75,30 @@ struct AgentTelemetryExporter: Sendable {
     }
 
     init(services: [any Service], logger: Logger) {
-        let group = ServiceGroup(services: services, logger: logger)
-        self.group = group
-        running = Task {
-            do {
-                try await group.run()
-            } catch {
-                logger.error("Agent telemetry export stopped", metadata: ["error": .string("\(error)")])
-            }
-        }
+        self.services = services
+        self.logger = logger
     }
 
-    /// Sends what was recorded since the last export, within ``flushSeconds``.
-    func stop() async {
-        await group.triggerGracefulShutdown()
+    /// Exports until graceful shutdown, then sends what was recorded since the
+    /// last export, within ``flushSeconds``.
+    func run() async {
+        let group = ServiceGroup(services: services, logger: logger)
         await withTaskGroup(of: Void.self) { tasks in
-            tasks.addTask { await running.value }
+            tasks.addTask { [logger] in
+                do {
+                    // Shuts down with this task, whose group it inherits.
+                    try await group.run()
+                } catch {
+                    logger.error("Agent telemetry export stopped", metadata: ["error": .string("\(error)")])
+                }
+                // Stays until asked to stop even after a failure: the agent's
+                // group treats a service that returns early as failed.
+                try? await gracefulShutdown()
+            }
             tasks.addTask {
+                guard (try? await gracefulShutdown()) != nil else { return }
+                // Ends the export when the collector does not answer.
                 try? await Task.sleep(for: .seconds(Self.flushSeconds))
-                // Ends the wait above when the collector does not answer.
-                running.cancel()
             }
             await tasks.next()
             tasks.cancelAll()
@@ -116,6 +129,7 @@ struct AgentTelemetryExporter: Sendable {
     }
 }
 
+#if os(Linux)
 extension AgentTelemetry {
     /// Observes every Firecracker API call of the clients it is given to.
     static let recordFirecrackerCall: FirecrackerAPICall.Observer = { call in
@@ -128,3 +142,4 @@ extension AgentTelemetry {
         recordBackendCall(.firecracker, operation: call.name, outcome: outcome, elapsed: call.elapsed)
     }
 }
+#endif
