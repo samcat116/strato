@@ -41,6 +41,9 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
     // Deployment-wide, so replicas agree on each exported zone's serial.
     // The export acquires no other advisory lock while holding it.
     case dnsExport = 16
+    // Placements share the key. Deregistration takes it exclusively before
+    // checking references and withdrawing the agent's SPIRE identity.
+    case agentPlacement = 17
 
     /// Stable, bounded label used in logs, metrics, and operator tooling.
     var name: String {
@@ -62,6 +65,7 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
         case .vmPlacement: "vm_placement"
         case .folderTree: "folder_tree"
         case .dnsExport: "dns_export"
+        case .agentPlacement: "agent_placement"
         }
     }
 }
@@ -211,6 +215,27 @@ enum AdvisoryLock {
             namespace: key.namespace,
             waitSeconds: started.duration(to: clock.now).seconds,
             factory: metricsFactory)
+    }
+
+    /// Join other readers without queuing behind an exclusive operation.
+    static func tryAcquireSharedTransactionLock(_ key: AdvisoryLockKey, on db: any Database) async throws -> Bool {
+        guard db.inTransaction else { throw AdvisoryLockError.transactionRequired(key: key) }
+        let sql = try postgresDatabase(db)
+        #if DEBUG
+        try await assertAcquisitionOrder(for: key, on: sql)
+        #endif
+        let started = ContinuousClock.now
+        let acquired = try await sql.raw(
+            """
+            SELECT pg_try_advisory_xact_lock_shared(
+                \(bind: key.namespace.rawValue)::int4, \(bind: key.objectDigest)::int4
+            ) AS acquired
+            """
+        ).first(decodingColumn: "acquired", as: Bool.self)
+        guard acquired == true else { return false }
+        Telemetry.advisoryLockAcquired(
+            namespace: key.namespace, waitSeconds: started.duration(to: .now).seconds)
+        return true
     }
 
     /// Acquire a same-namespace set in one deterministic order. Digest

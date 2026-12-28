@@ -200,6 +200,15 @@ final class Sandbox: Model, @unchecked Sendable {
     @OptionalField(key: "last_error_at")
     var lastErrorAt: Date?
 
+    @OptionalField(key: "desired_state_assembly_error")
+    var desiredStateAssemblyError: String?
+
+    @OptionalField(key: "desired_state_assembly_error_generation")
+    var desiredStateAssemblyErrorGeneration: Int64?
+
+    @OptionalField(key: "desired_state_assembly_error_at")
+    var desiredStateAssemblyErrorAt: Date?
+
     /// Internal claim for the sustained-divergence warning. Nil starts a new
     /// episode; the sweep atomically stamps it before logging.
     @OptionalField(key: "divergence_detected_at")

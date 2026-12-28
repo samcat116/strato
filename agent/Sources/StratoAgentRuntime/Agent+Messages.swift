@@ -122,7 +122,9 @@ extension Agent {
                 // `metadataNetworks` is declared out here because the
                 // guest-facing listeners below are driven from the same list,
                 // after the reconciler has run.
-                let derivations = try DesiredStateDerivations(message: message)
+                let derivations = try DesiredStateDerivations(
+                    message: message,
+                    localSandboxes: orphanedSandboxes.merging(managedSandboxes) { _, active in active })
                 // Invalidate a stale suspension admission before network or
                 // reconciliation work can suspend this message's caller.
                 for desired in message.sandboxes.values {
