@@ -161,7 +161,7 @@ Check who they apply to.
 
 People with the admin role on a folder can do more as well: they rename and
 delete that folder and add folders inside it without a role on the
-organization. Moving a folder takes permission on the folder, on the place it
+organization. Moving a folder takes permission on the folder, on every place it
 leaves, and on the place it goes to.
 
 ## Programmatic credentials
