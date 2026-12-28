@@ -45,8 +45,9 @@ struct OperationCommand: AsyncParsableCommand {
                 let environment = try CLIEnvironment.resolve(global)
                 let client = environment.makeClient()
                 let final = try await OperationWaiter(timeout: timeout)
-                    .wait(for: AcceptedMutation(id: id), client: client)
+                    .terminalOperation(for: AcceptedMutation(id: id), client: client)
                 try printOperation(final, format: global.output)
+                if !final.succeeded { throw ExitCode.failure }
             }
         }
     }
@@ -63,7 +64,14 @@ private func printOperation(_ operation: ResourceOperation, format: OutputFormat
         table.addRow(["error", operation.error ?? ""])
         table.addRow(["created", formatDate(operation.createdAt)])
         table.addRow(["completed", formatDate(operation.completedAt)])
+        if let result = operation.result {
+            table.addRow(["exit code", result.exitCode.map(String.init) ?? "unknown"])
+            table.addRow(["truncated", result.truncated ? "yes" : "no"])
+        }
         print(table.render())
+        if let result = operation.result {
+            print("stdout:\n\(result.stdout)\nstderr:\n\(result.stderr)")
+        }
     case .json:
         print(try renderJSON(operation))
     }

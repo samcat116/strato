@@ -7,7 +7,6 @@ import StratoShared
 import Tracing
 
 #if os(Linux)
-// Linked on Linux only, like every other use of it in this target.
 import SwiftFirecracker
 #endif
 

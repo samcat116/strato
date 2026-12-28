@@ -39,7 +39,7 @@ public struct OperationWaiter: Sendable {
         pollInterval: Double = 2,
         timeout: Double = 600,
         sleeper: @escaping @Sendable (_ seconds: Double) async throws -> Void = { seconds in
-            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            try await Task.sleep(for: .seconds(seconds))
         }
     ) {
         self.pollInterval = pollInterval
@@ -53,39 +53,39 @@ public struct OperationWaiter: Sendable {
     public func wait(
         for accepted: AcceptedMutation, client: any APIProtocol
     ) async throws -> ResourceOperation {
-        guard !accepted.id.isEmpty else {
-            throw CLIError.api(status: 0, message: "Server accepted the mutation without an id")
-        }
-        var current: ResourceOperation?
-        let deadline = Date().addingTimeInterval(timeout)
-
-        while current?.isTerminal != true {
-            guard Date() < deadline else {
-                throw CLIError.timedOut(
-                    "Timed out after \(Int(timeout))s waiting for operation \(accepted.id); "
-                        + "check it later with 'strato operation get \(accepted.id)'.")
-            }
-            // The first pass reads immediately; the sleep only separates one
-            // pending answer from the next.
-            if current != nil {
-                try await sleeper(min(pollInterval, max(0, deadline.timeIntervalSinceNow)))
-            }
-            do {
-                current = try await client.getOperation(path: .init(operationID: accepted.id)).ok.body.json
-            } catch {
-                // This says nothing about the mutation, which goes on.
-                guard case .api(status: 429, message: _) = CLIError.from(error) else { throw error }
-                try await sleeper(min(Self.rateLimitPause, max(0, deadline.timeIntervalSinceNow)))
-            }
-        }
-
-        guard let final = current else {
-            throw CLIError.api(status: 0, message: "Server returned no operation for \(accepted.id)")
-        }
+        let final = try await terminalOperation(for: accepted, client: client)
         if !final.succeeded {
             throw CLIError.operationFailed(
                 kind: final.kind.rawValue, message: final.error ?? "unknown error")
         }
         return final
+    }
+
+    /// Explicit waits render captured output even on failure, then exit nonzero.
+    public func terminalOperation(
+        for accepted: AcceptedMutation, client: any APIProtocol
+    ) async throws -> ResourceOperation {
+        guard !accepted.id.isEmpty else {
+            throw CLIError.api(status: 0, message: "Server accepted the mutation without an id")
+        }
+        let deadline = try PollingDeadline(
+            timeout: timeout,
+            message: "Timed out after \(timeout)s waiting for operation \(accepted.id); "
+                + "check it later with 'strato operation get \(accepted.id)'.")
+        return try await deadline.run {
+            while true {
+                try deadline.check()
+                let delay: Double
+                do {
+                    let operation = try await client.getOperation(path: .init(operationID: accepted.id)).ok.body.json
+                    if operation.isTerminal { return operation }
+                    delay = pollInterval
+                } catch {
+                    guard case .api(status: 429, message: _) = CLIError.from(error) else { throw error }
+                    delay = Self.rateLimitPause
+                }
+                try await deadline.pause(delay, using: sleeper)
+            }
+        }
     }
 }

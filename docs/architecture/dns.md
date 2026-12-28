@@ -308,9 +308,27 @@ not enough (the volume/floating-IP rule). Attaching as **primary** also writes
 the network's search domain — see "The search domain follows the primary zone"
 above — which is the other half of that same permission.
 
-CLI: `strato dns zone` and `strato dns record`, plus `strato network create
---dns-server/--domain-name` and `strato network update` for the DHCP-delivered
-resolver settings and the primary-zone pointer.
+### Manage DNS from the CLI
+
+Use `strato dns zone list` to find the zone ID and `strato dns record list <zone-id>`
+for authored record IDs. These examples use shell variables for the IDs.
+
+```bash
+strato dns zone update "$zone" --description "Internal services"
+strato dns record get "$zone" "$record" -o json
+strato dns record update "$zone" "$record" --value 192.0.2.5 --ttl 300
+strato network update "$network" --primary-dns-zone "$zone"
+```
+
+Changing a record's TTL or `--view` updates every record with the same name
+and type. Renaming a zone with `--name` moves all its records. The zone must
+already be attached before it can become primary. To avoid overwriting a
+concurrent change, pass `--expected-primary-dns-zone "$old_zone"` when setting
+or clearing the primary zone.
+
+Repeat `--dns-server` to set the upstream forwarders for a network's
+resolver. With `--no-resolver`, guests receive those addresses directly
+over DHCP. Use `--clear-dns-servers` on update to remove all entries.
 
 ## Realization: the layers above this
 
