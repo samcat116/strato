@@ -22,7 +22,7 @@ WORKDIR /build
 
 # Copy local path dependencies first
 COPY ./shared ./shared
-COPY ./SwiftFirecracker ./SwiftFirecracker
+COPY ./vendor/SwiftFirecracker ./vendor/SwiftFirecracker
 
 # Copy agent package files
 COPY ./agent/Package.* ./agent/
@@ -35,7 +35,7 @@ WORKDIR /build/agent
 # Update Package.swift to use absolute paths for local packages in Docker
 RUN sed -i \
     -e 's|.package(path: "../shared")|.package(path: "/build/shared")|' \
-    -e 's|.package(path: "../SwiftFirecracker")|.package(path: "/build/SwiftFirecracker")|' \
+    -e 's|.package(path: "../vendor/SwiftFirecracker")|.package(path: "/build/vendor/SwiftFirecracker")|' \
     Package.swift
 # Resolving fetches all dependency checkouts (shared, SwiftFirecracker, and
 # their transitive deps) purely to feed the compile, so skip it in

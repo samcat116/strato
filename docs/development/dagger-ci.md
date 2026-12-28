@@ -83,10 +83,9 @@ dagger api call strato-ci swift-test --package agent stdout
 dagger api call strato-ci swift-test --package cli stdout
 ```
 
-The test environment includes Python and the repository-level fixtures used by
-the shared and agent suites: `scripts/test-guest-daemon-bootstrap.py` and
-`config.toml.example`. These inputs are added only for opt-in tests, keeping the
-production compile checks independent of test-only fixtures.
+The test environment adds Python and `scripts/tests/test-guest-daemon-bootstrap.py`
+for the shared suite. The agent suite reads `agent/config.toml.example` from
+the agent package.
 
 Use the existing **Full Test Suite (manual)** GitHub workflow for the complete
 Swift suite, including control-plane tests with disposable PostgreSQL and cvc5.
@@ -169,7 +168,7 @@ telemetry limit, and past the limit a trace loses its call tree.
 Nothing runs or ships the binaries these checks produce, and on a 4-core machine
 leaving debug info out took a clean agent build from 240 to 133 seconds and a
 clean control-plane build from 380 to 230. Test builds, release builds and the
-cloud-session build cache (`scripts/swift-build-cache.sh`) keep debug info: a test
+cloud-session build cache (`scripts/ci/swift-build-cache.sh`) keep debug info: a test
 crash needs line numbers, and the cache has to match the flags a plain
 `swift build` uses in a session.
 
@@ -179,7 +178,7 @@ another branch. SwiftPM picks what to recompile by modification time, so on
 its own it would skip a file whose content changed and link objects built from
 the old source. That fails with undefined symbols when the edit adds a symbol,
 and passes against stale code when it doesn't. Every Swift command that uses a
-cached `.build` therefore runs through `scripts/dagger-refresh-changed-inputs.sh`.
+cached `.build` therefore runs through `scripts/ci/dagger-refresh-changed-inputs.sh`.
 The script hashes the inputs, gives a fresh time to each file whose content
 differs from the last successful run, and records the hashes in the cache volume
 once the command succeeds. Builds, builds without debug info and the opt-in

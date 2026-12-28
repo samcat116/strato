@@ -111,10 +111,10 @@ fields rather than projecting through the legacy JSON representation.
 Install task-local tools and run the same checks as CI:
 
 ```sh
-bash scripts/install-agent-protocol-tools.sh
+bash scripts/protocol/install-agent-protocol-tools.sh
 source .build/agent-protocol-tools/env.sh
-bash scripts/agent-protocol.sh generate
-bash scripts/check-agent-protocol.sh origin/main
+bash scripts/protocol/agent-protocol.sh generate
+bash scripts/protocol/check-agent-protocol.sh origin/main
 ```
 
 Tools are pinned to Buf 1.73.0 and SwiftProtobuf 1.38.1; ordinary application builds

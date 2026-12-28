@@ -15,7 +15,7 @@ let package = Package(
         // StratoShared for common models and protocols
         .package(path: "../shared"),
         // SwiftFirecracker for Firecracker microVM support (Linux only)
-        .package(path: "../SwiftFirecracker"),
+        .package(path: "../vendor/SwiftFirecracker"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
         // 2.37.1+ leads its default TLS group list with X25519MLKEM768, so the
         // agent's outbound mTLS negotiates hybrid post-quantum key exchange

@@ -9,9 +9,9 @@ import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
-SCRIPTS = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SCRIPTS))
-spec = importlib.util.spec_from_file_location('accessors', SCRIPTS / 'generate-agent-protocol-accessors.py')
+PROTOCOL = Path(__file__).resolve().parents[1] / 'protocol'
+sys.path.insert(0, str(PROTOCOL))
+spec = importlib.util.spec_from_file_location('accessors', PROTOCOL / 'generate-agent-protocol-accessors.py')
 accessors = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(accessors)
 from agent_protocol_model import ROOT, blocks, load_model

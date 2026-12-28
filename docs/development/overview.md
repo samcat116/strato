@@ -13,9 +13,9 @@ Strato contains independent Swift packages and a Next.js frontend. Start with
 | Protocol or shared DTOs | [Wire protocol](../architecture/wire-protocol.md) | Shared package and affected consumers |
 | Browser UI | [Frontend](../architecture/frontend.md) | Bun scripts in `control-plane/web/` |
 | CLI | [CLI onboarding](../guide/getting-started.md#install-the-cli) | CLI package checks |
-| Documentation | [Documentation map](../documentation.md) | Root npm toolchain, `npm run docs:build`, and link/fragment checks |
+| Documentation | [Documentation map](../documentation.md) | npm toolchain in `docs/`, `npm run docs:build`, and link/fragment checks |
 
-The generated Swift API client lives in `clients/swift/`; `SwiftFirecracker/`
+The generated Swift API client lives in `clients/swift/`; `vendor/SwiftFirecracker/`
 is a vendored package. Package checks are independent. Use the
 [validation scope](./local-development.md#validation-scope) to choose the
 checks for your change and report what actually ran. Automatic checks compile

@@ -1,7 +1,7 @@
 # Kubernetes Deployment
 
 Strato's control plane ships as a Helm chart at
-[`helm/strato-control-plane/`](https://github.com/samcat116/strato/tree/main/helm/strato-control-plane),
+[`deploy/helm/strato-control-plane/`](https://github.com/samcat116/strato/tree/main/deploy/helm/strato-control-plane),
 bundling PostgreSQL and Valkey. It is secure by default: a bare
 `helm install` generates strong random credentials — there are no default
 passwords to remember to change.
@@ -10,7 +10,7 @@ passwords to remember to change.
 
 ```bash
 git clone https://github.com/samcat116/strato.git
-cd strato/helm/strato-control-plane
+cd strato/deploy/helm/strato-control-plane
 helm dependency build
 helm install strato . \
   --set image.repository=ghcr.io/samcat116/strato-control-plane \
@@ -183,7 +183,7 @@ strato:
 
 Further hardening options (network policies, pod disruption budgets,
 resource limits) are documented in the
-[chart README](https://github.com/samcat116/strato/blob/main/helm/strato-control-plane/README.md).
+[chart README](https://github.com/samcat116/strato/blob/main/deploy/helm/strato-control-plane/README.md).
 
 ### Separating session storage from coordination
 

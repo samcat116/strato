@@ -66,7 +66,7 @@ jobs:
             shared:
               - 'shared/**'
             firecracker:
-              - 'SwiftFirecracker/**'
+              - 'vendor/SwiftFirecracker/**'
             # The node install script and its shell-level tests.
             install_script:
               - 'deploy/agent/**'

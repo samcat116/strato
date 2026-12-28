@@ -25,7 +25,7 @@ real Strato images and stateful dependencies and are intentionally manual.
 
 ## Local lint and render checks
 
-From `helm/strato-control-plane`, install Helm 3, add the chart dependency
+From `deploy/helm/strato-control-plane`, install Helm 3, add the chart dependency
 repository, then run:
 
 ```bash

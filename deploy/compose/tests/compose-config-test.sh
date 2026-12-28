@@ -84,7 +84,7 @@ spire_pins() {
       ;;
     installer) sed -n 's/^SPIRE_VERSION="\(.*\)"/\1/p' "$repo_root/deploy/agent/install.sh" ;;
     chart)
-      grep -A1 'repository: ghcr.io/spiffe/spire-server' "$repo_root/helm/strato-control-plane/values.yaml" \
+      grep -A1 'repository: ghcr.io/spiffe/spire-server' "$repo_root/deploy/helm/strato-control-plane/values.yaml" \
         | sed -n 's/.*tag: "\(.*\)"/\1/p'
       ;;
     tests) grep -rhoE 'SPIRE_VERSION:-[0-9.]+' "$repo_root/deploy/compose" | sed 's/.*:-//' ;;

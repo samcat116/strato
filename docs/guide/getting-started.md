@@ -79,7 +79,7 @@ anything other than `localhost`. See the
 
 ```bash
 git clone https://github.com/samcat116/strato.git
-cd strato/helm/strato-control-plane
+cd strato/deploy/helm/strato-control-plane
 helm dependency build
 helm install strato . \
   --set image.repository=ghcr.io/samcat116/strato-control-plane \

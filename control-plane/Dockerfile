@@ -110,7 +110,7 @@ RUN export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
 # Nothing links against it — it is spawned as a subprocess, and never on the
 # request path — but binding writes fail closed without it, so it ships in the
 # image rather than as a sidecar the deployment could forget.
-COPY scripts/install-cvc5.sh /tmp/install-cvc5.sh
+COPY scripts/ci/install-cvc5.sh /tmp/install-cvc5.sh
 RUN /tmp/install-cvc5.sh /usr/local/bin && rm /tmp/install-cvc5.sh
 ENV IAM_SYMCC_SOLVER_PATH=/usr/local/bin/cvc5
 

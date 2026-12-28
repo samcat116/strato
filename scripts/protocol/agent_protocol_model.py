@@ -8,7 +8,7 @@ import re
 import sys
 sys.dont_write_bytecode = True
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PREFIX = 'Strato_Agent_V1_'
 
 

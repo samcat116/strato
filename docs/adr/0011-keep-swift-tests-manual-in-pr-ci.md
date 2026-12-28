@@ -50,7 +50,7 @@ What runs automatically before merge. The first five are
 | `web-test` | every trail | Vitest unit and component tests |
 | `web-browser` | every trail | Playwright smoke tests against mocked APIs |
 | Sandbox guest `test-init` | `sandbox-guest/**` changes | Rust fmt, tests and Clippy for the sandbox init and VM guest agent |
-| Helm chart tests | `helm/**` changes | Lint, templates and security checks |
+| Helm chart tests | `deploy/helm/**` changes | Lint, templates and security checks |
 
 What does not run automatically:
 

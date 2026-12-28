@@ -709,7 +709,7 @@ doesn't move that project.
 ## Configuration
 
 Most settings have platform defaults; see
-[`config.toml.example`](https://github.com/samcat116/strato/blob/main/config.toml.example)
+[`agent/config.toml.example`](https://github.com/samcat116/strato/blob/main/agent/config.toml.example)
 for the full list (storage directories, network mode, SPIFFE/mTLS).
 Configuration precedence is command-line flags, then process environment
 variables, then the TOML file. Environment names use the uppercased key path
@@ -832,7 +832,7 @@ guest, two copies write to the same disks and corrupt them.
 
 Agents authenticate with X.509 SVIDs issued by SPIRE, presented as the mTLS
 client certificate to the Envoy listener in front of the control plane — see
-the `[spiffe]` section of `config.toml.example` and the SPIRE options in the
+the `[spiffe]` section of `agent/config.toml.example` and the SPIRE options in the
 Helm chart. SVIDs are short-lived and rotate automatically, so there is no
 long-lived agent credential anywhere on the host.
 

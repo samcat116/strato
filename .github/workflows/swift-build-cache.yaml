@@ -5,7 +5,7 @@ name: Swift Build Cache
 # dependency (see docs/agents/cloud-sessions.md).
 #
 # This is not a check: nothing gates on it, and a stale or missing cache only
-# means a slower first build. scripts/swift-build-cache.sh explains why the
+# means a slower first build. scripts/ci/swift-build-cache.sh explains why the
 # checkout path, Swift location and packages below must match a cloud session's.
 on:
   schedule:
@@ -70,7 +70,7 @@ jobs:
 
       - name: Pack
         run: |
-          "$CHECKOUT/scripts/swift-build-cache.sh" pack "$RUNNER_TEMP/cache"
+          "$CHECKOUT/scripts/ci/swift-build-cache.sh" pack "$RUNNER_TEMP/cache"
 
       # SHA256SUMS goes last: a restore that races this step fails its checksum
       # and falls back to a normal build.

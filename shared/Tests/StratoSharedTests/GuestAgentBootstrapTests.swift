@@ -23,7 +23,10 @@ struct GuestAgentBootstrapTests {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = [
-            "python3", root.appendingPathComponent("scripts/test-guest-daemon-bootstrap.py").path, script.path, daemon,
+            "python3",
+            root.appendingPathComponent("scripts/tests/test-guest-daemon-bootstrap.py").path,
+            script.path,
+            daemon,
         ]
         try process.run()
         process.waitUntilExit()

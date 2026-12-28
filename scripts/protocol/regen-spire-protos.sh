@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 GENERATOR_PACKAGE="$ROOT/control-plane/.build/checkouts/swift-protobuf"
 
 swift build -c release --product protoc-gen-swift --package-path "$GENERATOR_PACKAGE"

@@ -31,7 +31,7 @@ Consequences worth internalizing:
   <branch>` to run everything on the ARC runners.
 
 Two non-Swift test gates run here on PRs, because both are cheap and hosted:
-the Helm chart lint/template/security jobs (`helm-test.yml`, on `helm/**`) and
+the Helm chart lint/template/security jobs (`helm-test.yml`, on `deploy/helm/**`) and
 the Rust `cargo fmt`/`test`/`clippy` gate for the sandbox init and VM guest
 agent (`sandbox-guest.yaml`, on `sandbox-guest/**`).
 
@@ -39,7 +39,7 @@ agent (`sandbox-guest.yaml`, on `sandbox-guest/**`).
 
 Dependabot is configured in [`.github/dependabot.yaml`](../dependabot.yaml).
 The web app at `control-plane/web` uses the `bun` ecosystem for its text
-`bun.lock`; the root documentation project uses `npm` for `package-lock.json`.
+`bun.lock`; the documentation project in `docs/` uses `npm` for `package-lock.json`.
 Both JavaScript entries set `open-pull-requests-limit: 0` to preserve security-only
 updates. That limit disables routine version PRs, not security PRs. Keep
 Dependabot security updates enabled in the repository settings. Review assignment
@@ -127,7 +127,7 @@ Builds release binaries and Docker images when code is pushed to the main branch
 ### Swift Build Cache (`swift-build-cache.yaml`)
 Daily, and on demand. Builds the agent and control plane with their test targets
 on a GitHub-hosted runner and replaces the assets of the `swift-build-cache`
-prerelease. Claude cloud sessions restore them with `scripts/swift-build-cache.sh`
+prerelease. Claude cloud sessions restore them with `scripts/ci/swift-build-cache.sh`
 to skip the cold build. It is not a check, and nothing depends on it.
 
 ### Release (`release.yaml`)
@@ -149,7 +149,7 @@ Tests Helm charts for correctness and security:
 Triggers Claude Code assistant when `@claude` is mentioned in issues or PRs.
 
 ### Docs Deployment (`deploy-docs.yml`)
-Builds the VitePress documentation site (`npm run docs:build`) and deploys it
+Builds the VitePress documentation site (`npm run docs:build` in `docs/`) and deploys it
 when docs change on the main branch.
 
 ## Runner Configuration

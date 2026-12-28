@@ -41,7 +41,7 @@ real-hostname/TLS deployments.
 
 ```bash
 git clone https://github.com/samcat116/strato.git
-cd strato/helm/strato-control-plane
+cd strato/deploy/helm/strato-control-plane
 helm dependency build
 helm install strato . \
   --set image.repository=ghcr.io/samcat116/strato-control-plane \
@@ -128,13 +128,16 @@ strato/
 ├── shared/              # Wire protocol and DTOs shared by both
 ├── cli/                 # strato CLI
 ├── clients/swift/       # Generated Swift API client
-├── SwiftFirecracker/    # Vendored Swift wrapper for the Firecracker API
+├── vendor/
+│   └── SwiftFirecracker/ # Swift wrapper for the Firecracker API
 ├── sandbox-guest/       # Guest init + kernel build for sandbox microVMs
 ├── deploy/
 │   ├── compose/         # Single-host Docker Compose deployment
 │   ├── agent/           # Agent install script
-│   └── ovn-central/     # Per-site OVN central services
-├── helm/                # Kubernetes Helm chart
+│   ├── ovn-central/     # Per-site OVN central services
+│   └── helm/            # Kubernetes Helm chart
+├── scripts/             # Protocol generation, CI helpers, and test tools
+├── tests/               # Cross-package compatibility tests
 └── docs/                # VitePress documentation site
 ```
 
