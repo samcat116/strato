@@ -261,8 +261,8 @@ final class ProjectResolutionTests {
         }
     }
 
-    /// Infrastructure creates authorize their explicit project directly. VM
-    /// and sandbox collection middleware separately requires a current organization.
+    /// Every create authorizes its explicit project directly. VMs and sandboxes
+    /// are in `ExternalProjectEditorTests`.
     @Test("An explicitly named project needs no current organization")
     func explicitProjectNeedsNoCurrentOrganization() async throws {
         try await withProjectResolutionApp { fixture in
@@ -302,49 +302,27 @@ final class ProjectResolutionTests {
         }
     }
 
-    /// VM and sandbox creation keeps a check the other five do not: the target
-    /// project's root organization must be the caller's *current* one. Dropping
-    /// it would have made the seven identical, but by *widening* — a principal
-    /// holding `create_resources` in organization B could create there while
-    /// the middleware admitted the request on behalf of organization A. That is
-    /// its own decision, so the asymmetry is deliberate, and this is the test
-    /// that says so before someone collapses it.
-    @Test("Current-organization scope still narrows VM create, and only VM create")
-    func currentOrganizationStillScopesVMCreate() async throws {
+    /// VM and sandbox creation once required the project's organization to be the
+    /// one the caller had selected, which the other five never asked (STR-583).
+    /// The selection is a setting of the web interface, so all seven now leave
+    /// the question to the role on the project.
+    @Test("The selected organization narrows no create")
+    func selectedOrganizationNarrowsNoCreate() async throws {
         try await withProjectResolutionApp { fixture in
             let otherOrg = try await fixture.builder.createOrganization(name: "Other Resolution Org")
             try await fixture.builder.addUserToOrganization(
                 user: fixture.user, organization: otherOrg, role: "admin")
             let otherProject = try await fixture.builder.createProject(
                 name: "Other Org Project",
-                description: "Reachable by permission, outside the current organization",
+                description: "Reachable by permission, outside the selected organization",
                 organization: otherOrg
             )
-            let otherProjectID = try otherProject.requireID()
             // The caller stays pointed at the *first* organization.
 
-            try await fixture.app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
-                try req.content.encode([
-                    "name": "cross-org-vm",
-                    "imageId": try fixture.image.requireID().uuidString,
-                    "projectId": otherProjectID.uuidString,
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .forbidden, "\(res.body.string)")
-                #expect(res.body.string.contains("Access denied to project"), "\(res.body.string)")
-            }
-
-            // The same project, same caller, at an endpoint that leaves the
-            // whole question to the evaluator.
-            try await fixture.app.test(.POST, "/api/security-groups") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
-                try req.content.encode(
-                    CreateSecurityGroupRequest(name: "cross-org-sg", projectId: otherProjectID))
-            } afterResponse: { res in
-                #expect(res.status == .ok, "\(res.body.string)")
-                let securityGroup = try res.content.decode(SecurityGroupResponse.self)
-                #expect(securityGroup.projectId == otherProjectID)
+            try await postEachCreate(
+                fixture, projectId: try otherProject.requireID(), suffix: "cross-org"
+            ) { route, res in
+                #expect(res.status != .forbidden, "\(route) answered \(res.status): \(res.body.string)")
             }
         }
     }

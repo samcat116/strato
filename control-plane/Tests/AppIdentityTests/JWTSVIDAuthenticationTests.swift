@@ -352,13 +352,16 @@ struct JWTSVIDAuthenticationTests {
             let token = try await signer.sign(
                 subject: "spiffe://strato.local/ci/builder", audience: [Self.audience])
 
-            // Without a binding the principal authenticates but is denied: the
+            // Without a binding the principal authenticates but sees nothing: the
             // token is identity, never authorization.
+            _ = try await builder.createVM(name: "jwt-vm", project: project)
             try await app.testing().test(
                 .GET, "/api/vms",
                 beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
                 afterResponse: { response in
-                    #expect(response.status == .forbidden)
+                    #expect(response.status == .ok)
+                    let page = try response.content.decode(PagedResponse<VMDetailResponse>.self)
+                    #expect(page.items.isEmpty)
                 })
 
             // A binding is what actually opens the door — and it is an
@@ -377,6 +380,8 @@ struct JWTSVIDAuthenticationTests {
                 beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
                 afterResponse: { response in
                     #expect(response.status == .ok)
+                    let names = try response.content.decode(PagedResponse<VMDetailResponse>.self).items.map(\.name)
+                    #expect(names == ["jwt-vm"])
                 })
 
             // Mutations stay user-only for now: `resource_operations.user_id`

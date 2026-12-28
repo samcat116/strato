@@ -202,8 +202,8 @@ final class EntitySliceLoaderTests {
     }
 
     /// The create-path shape from issue #735: one request authorizes several
-    /// *distinct* questions (a VM create asks `org:read`, `image:read`, and
-    /// `vm:create`), whose chains all pass through the same org and mostly the
+    /// *distinct* questions (a VM create asks `image:read` and `vm:create`),
+    /// whose chains all pass through the same org and mostly the
     /// same project. The decision memo (#686) never helps — the triples differ
     /// — so slice reuse must come from the component caches: user facts,
     /// chains (#710), and now bindings per `(principal, node)` (#735). The
@@ -231,7 +231,7 @@ final class EntitySliceLoaderTests {
             req.fluent.history.start()
 
             let cache = IAMRequestCache()
-            // Check 1 (the middleware's `org:read`) and check 2 (`image:read`
+            // Check 1 (an organization check) and check 2 (`image:read`
             // stand-in: a leaf whose chain spans project and org) warm the
             // cache the way the real create path does.
             _ = try await EntitySliceLoader.load(userID: user.id!, node: tree.orgNode, cache: cache, on: req.db)

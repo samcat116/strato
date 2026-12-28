@@ -403,6 +403,9 @@ struct VMController: RouteCollection {
         _ = try req.requireActingPrincipal()
 
         let scope = try await Self.candidateScope(on: req)
+        // A caller with no candidates gets an empty page. Asking about no rows
+        // records that the list was scoped, which the middleware asserts.
+        if scope == .none { _ = try await req.canFilter("vm:read", on: []) }
         if let rawCursor = req.query[String.self, at: "cursor"] {
             let cursor = try rawCursor.isEmpty ? nil : ListCursor(decoding: rawCursor)
             return try await Self.cursorPage(after: cursor, limit: limit, scope: scope, on: req)

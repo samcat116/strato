@@ -42,7 +42,8 @@ struct HierarchySearchService {
     static func search(
         organizationIDs: [UUID], includeVMs: Bool, query: String, entityType: String?, on req: Request
     ) async throws -> [HierarchySearchResult] {
-        guard !organizationIDs.isEmpty else { return [] }
+        // Nowhere to search is an empty result the evaluator still decides.
+        guard !organizationIDs.isEmpty else { return try await readable([], on: req) }
         let db = req.db
         var results: [HierarchySearchResult] = []
 

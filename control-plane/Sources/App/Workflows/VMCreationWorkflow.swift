@@ -149,13 +149,12 @@ enum VMCreationWorkflow {
 
         let image: Image = foundImage
 
-        // Resolve the target project and environment (org membership, the
-        // vm:create action, and environment validity). Shared with
+        // Resolve the target project and environment (the vm:create action on the
+        // project, and environment validity). Shared with
         // sandbox creation via `req.resolveProjectForCreate` (issue #675).
         let (project, environment) = try await req.resolveProjectForCreate(
             requestedProjectId: createRequest.projectId,
             requestedEnvironment: createRequest.environment,
-            user: user,
             action: "vm:create",
             resourceKind: "VMs"
         )
