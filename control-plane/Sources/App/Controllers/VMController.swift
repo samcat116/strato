@@ -26,32 +26,23 @@ struct CreateVMNetworkInterfaceRequest: Content {
 /// The mutable portion of a VM's guest-visible instance metadata (STR-66).
 ///
 /// Omission leaves a field alone; an empty map/list clears it. Explicit JSON
-/// `null` also decodes as omission, so callers that want to revoke every tag or
-/// key must send `{}` or `[]` respectively.
+/// `null` also decodes as omission, so callers that want to remove every
+/// annotation or key must send `{}` or `[]` respectively.
 struct PatchVMMetadataRequest: Content, ValidatedRequestBody {
-    static let maxTags = 64
     static let maxAuthorizedKeys = 64
 
+    var annotations: [String: String]?
+    /// The former name of `annotations`, for clients from before STR-465.
     var tags: [String: String]?
     var sshAuthorizedKeys: [String]?
 
     mutating func validate() throws {
-        try Validate.stringMap(
-            tags, "tags", maxEntries: Self.maxTags,
-            maxKeyLength: Validate.nameLength, maxValueLength: Validate.textLength)
-        if let tags {
-            for (key, value) in tags {
-                guard !key.isEmpty else {
-                    throw Abort(.badRequest, reason: "Keys in 'tags' must not be empty")
-                }
-                guard !key.contains("\n"), !key.contains("\r") else {
-                    throw Abort(.badRequest, reason: "Keys in 'tags' must be one line")
-                }
-                guard !key.contains("\0"), !value.contains("\0") else {
-                    throw Abort(.badRequest, reason: "Keys and values in 'tags' must not contain NUL characters")
-                }
-            }
+        try Validate.labels(annotations, "annotations")
+        try Validate.labels(tags, "tags")
+        guard annotations == nil || tags == nil else {
+            throw Abort(.badRequest, reason: "'tags' is the former name of 'annotations'. Send only 'annotations'.")
         }
+        annotations = annotations ?? tags
 
         try Validate.stringList(
             sshAuthorizedKeys, "sshAuthorizedKeys", maxEntries: Self.maxAuthorizedKeys)
@@ -673,7 +664,8 @@ struct VMController: RouteCollection {
     ///   backend cannot unplug CPUs reliably. Answers `202` only for a change
     ///   the agent can apply online.
     ///
-    /// Metadata-only updates keep their historical `200` + VM body.
+    /// Metadata-only updates keep their historical `200` + VM body. Changing
+    /// labels also takes `IAMRoleRegistry.labelAction` (STR-465).
     func update(req: Request) async throws -> Response {
         let user = try req.requireActingUser("Mutating a VM")
         let existingVM = try await fetchVMWithAction(req: req, action: "vm:update")
@@ -706,9 +698,12 @@ struct VMController: RouteCollection {
             let metadataEnabled: Bool?
             /// The CPU the guest sees from its next start (STR-413). Stopped VMs only.
             let cpuType: String?
+            let labels: [String: String]?
+            let annotations: [String: String]?
 
             enum CodingKeys: String, CodingKey {
                 case name, hostname, description, cpu, memory, balloonTarget, metadataEnabled, cpuType
+                case labels, annotations
             }
 
             init(from decoder: any Decoder) throws {
@@ -720,6 +715,8 @@ struct VMController: RouteCollection {
                 memory = try c.decodeIfPresent(Int64.self, forKey: .memory)
                 metadataEnabled = try c.decodeIfPresent(Bool.self, forKey: .metadataEnabled)
                 cpuType = try c.decodeIfPresent(String.self, forKey: .cpuType)
+                labels = try c.decodeIfPresent([String: String].self, forKey: .labels)
+                annotations = try c.decodeIfPresent([String: String].self, forKey: .annotations)
                 balloonTarget =
                     c.contains(.balloonTarget)
                     ? .some(try c.decodeIfPresent(Int64.self, forKey: .balloonTarget)) : .none
@@ -728,10 +725,22 @@ struct VMController: RouteCollection {
             mutating func validate() throws {
                 name = try Validate.name(name)
                 try Validate.text(description)
+                try Validate.labels(labels, annotations: annotations)
             }
         }
 
         let updateRequest = try req.content.decodeValidated(UpdateVMRequest.self)
+        if let labels = try await req.authorizedLabelChange(
+            updateRequest.labels, of: existingVM, at: IAMNode(type: .virtualMachine, id: existingVMID))
+        {
+            existingVM.labels = labels
+        }
+        // Unlike labels, annotations are published to the guest, so changing one
+        // is a desired-state change like in `patchMetadata`.
+        let requestedAnnotations = updateRequest.annotations.flatMap {
+            $0 == existingVM.annotations ? nil : $0
+        }
+        if let requestedAnnotations { existingVM.annotations = requestedAnnotations }
 
         if let name = updateRequest.name {
             existingVM.name = name
@@ -752,13 +761,12 @@ struct VMController: RouteCollection {
         // is re-realized, only the network-carried zone it registers into.
         let hostnameChanged = existingVM.hostname != originalHostname
 
-        // Neither a hostname edit nor the metadata switch bumps the VM's
-        // generation, so neither rides a mutation's own dispatch — each needs
-        // an explicit nudge at whichever of the three exits below it leaves by.
-        // A hostname edit is realized by a topology authority that may be
-        // neither this VM's agent nor even in its site (STR-39), so it rings the
-        // fleet; the kill switch is enforced entirely on the VM's own host, so
-        // it rings that one. The fleet ring is a superset, which is why this is
+        // None of a hostname edit, the metadata switch or new annotations rides a
+        // mutation's own dispatch, so each needs an explicit nudge at whichever
+        // of the three exits below it leaves by. A hostname edit is realized by
+        // a topology authority that may be neither this VM's agent nor even in
+        // its site (STR-39), so it rings the fleet; the other two are served
+        // entirely on the VM's own host, so they ring that one. The fleet ring is a superset, which is why this is
         // `else if` rather than two independent sends.
         if let description = updateRequest.description {
             existingVM.description = description
@@ -774,7 +782,7 @@ struct VMController: RouteCollection {
             try await Self.validateCPUTypeChange(of: existingVM, to: requestedCPUType, on: req.db)
         }
         guard newCPU != existingVM.cpu || newMemory != existingVM.memory || balloonChanged || cpuTypeChanged else {
-            let metadataEnabledChanged = try await req.db.transaction { db in
+            let guestMetadataChanged = try await req.db.transaction { db in
                 try await IdempotencyService.reserve(
                     req.idempotencyContext, actor: actor, on: db)
                 guard try await existingVM.lockAndRefresh(on: db) else {
@@ -783,6 +791,18 @@ struct VMController: RouteCollection {
                 try await Self.requireCommittedCPUType(requestedCPUType, of: existingVMID, on: db)
                 let changed = try await Self.applyMetadataUpdate(
                     updateRequest.metadataEnabled, to: existingVM, on: db)
+                if requestedAnnotations != nil {
+                    try existingVM.requireNotTerminating()
+                    try await VMMigrationFreeze.requireSettled(vmID: existingVMID, on: db)
+                    guard
+                        case .applied = try await existingVM.advanceDesiredStateGeneration(
+                            expectedGeneration: existingVM.generation, on: db)
+                    else {
+                        throw Abort(
+                            .internalServerError,
+                            reason: "Failed to advance the locked VM generation")
+                    }
+                }
                 try await existingVM.save(on: db)
                 try await IdempotencyService.completeSynchronousResponse(
                     req.idempotencyContext,
@@ -791,11 +811,11 @@ struct VMController: RouteCollection {
                     resourceID: existingVMID,
                     responseStatus: .ok,
                     on: db)
-                return changed
+                return changed || requestedAnnotations != nil
             }
             await Self.nudgeAfterMetadataOrHostnameUpdate(
                 hostnameChanged: hostnameChanged,
-                metadataEnabledChanged: metadataEnabledChanged,
+                guestMetadataChanged: guestMetadataChanged,
                 placedAgentId: existingVM.hypervisorId,
                 app: req.application)
             return try await Self.detailResponse(for: existingVM, on: req)
@@ -904,7 +924,7 @@ struct VMController: RouteCollection {
                     hostnameChanged: hostnameChanged,
                     // The generation sync above already carries this switch to the
                     // placed agent. Only the fleet-scoped hostname nudge remains.
-                    metadataEnabledChanged: false,
+                    guestMetadataChanged: false,
                     placedAgentId: existingVM.hypervisorId,
                     app: req.application)
                 return try await Self.detailResponse(for: existingVM, on: req)
@@ -975,7 +995,7 @@ struct VMController: RouteCollection {
             // syncs diff to nothing on the agent) and keeps one exit rule.
             await Self.nudgeAfterMetadataOrHostnameUpdate(
                 hostnameChanged: hostnameChanged,
-                metadataEnabledChanged: false,
+                guestMetadataChanged: false,
                 placedAgentId: existingVM.hypervisorId,
                 app: req.application)
             return try await Self.acceptedResponse(for: existingVM, accepted, on: req)
@@ -987,7 +1007,7 @@ struct VMController: RouteCollection {
         }
     }
 
-    /// Replaces the guest-visible tags and authorized-key list without
+    /// Replaces the guest-visible annotations and authorized-key list without
     /// recreating or rebooting the VM (STR-66).
     ///
     /// The payload and generation advance in one row-locking transaction. A
@@ -1008,15 +1028,15 @@ struct VMController: RouteCollection {
                 throw Abort(.notFound, reason: "VM no longer exists")
             }
 
-            let nextTags = patch.tags ?? committed.tags
+            let nextAnnotations = patch.annotations ?? committed.annotations
             let nextAuthorizedKeys = patch.sshAuthorizedKeys ?? committed.effectiveSSHAuthorizedKeys
             let changed =
-                nextTags != committed.tags
+                nextAnnotations != committed.annotations
                 || nextAuthorizedKeys != committed.effectiveSSHAuthorizedKeys
             guard changed else { return (committed, false) }
             try await VMMigrationFreeze.requireSettled(vmID: vmID, on: db)
 
-            committed.tags = nextTags
+            committed.annotations = nextAnnotations
             committed.setSSHAuthorizedKeys(nextAuthorizedKeys)
             let expectedGeneration = committed.generation
             guard
@@ -1278,13 +1298,13 @@ struct VMController: RouteCollection {
 
     private static func nudgeAfterMetadataOrHostnameUpdate(
         hostnameChanged: Bool,
-        metadataEnabledChanged: Bool,
+        guestMetadataChanged: Bool,
         placedAgentId: String?,
         app: Application
     ) async {
         if hostnameChanged {
             await app.agentService.syncDesiredStateToFleet()
-        } else if metadataEnabledChanged, let placedAgentId {
+        } else if guestMetadataChanged, let placedAgentId {
             await app.agentService.syncDesiredState(agentId: placedAgentId)
         }
     }

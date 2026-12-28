@@ -150,6 +150,32 @@ enum Validate {
         }
     }
 
+    /// The most labels, and the most annotations, one resource can have.
+    static let maxLabels = 64
+
+    /// The labels or annotations of a resource: one rule for every type.
+    static func labels(_ value: [String: String]?, _ field: String) throws {
+        try stringMap(value, field, maxEntries: maxLabels)
+        for (key, element) in value ?? [:] {
+            guard !key.isEmpty else {
+                throw Abort(.badRequest, reason: "Keys in '\(field)' must not be empty")
+            }
+            // Scalars, because "\r\n" is one `Character` and equals neither half.
+            guard !key.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }) else {
+                throw Abort(.badRequest, reason: "Keys in '\(field)' must be one line")
+            }
+            guard !key.unicodeScalars.contains("\0"), !element.unicodeScalars.contains("\0") else {
+                throw Abort(.badRequest, reason: "Keys and values in '\(field)' must not contain NUL characters")
+            }
+        }
+    }
+
+    /// The labels and annotations of a create or update body.
+    static func labels(_ labels: [String: String]?, annotations: [String: String]?) throws {
+        try self.labels(labels, "labels")
+        try self.labels(annotations, "annotations")
+    }
+
     // MARK: - SSH public keys
 
     /// Key types an `authorized_keys` entry may name — the plain keys, plus the

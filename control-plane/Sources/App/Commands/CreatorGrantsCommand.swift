@@ -119,9 +119,11 @@ enum CreatorGrantAudit {
 
     /// What `admin` allows on a single resource. Creates are decided on the
     /// project, and `iam:*` on one resource only opens its who-can answer, so
-    /// neither says anything about reaching the resource.
+    /// neither says anything about reaching the resource. Labels are newer than
+    /// these grants and only for admins, so nobody relies on a creator grant to
+    /// change them (STR-465).
     private static let actions = IAMRoleRegistry.actions(for: .admin)
-        .filter { !$0.hasPrefix("iam:") && !$0.hasSuffix(":create") }
+        .filter { !$0.hasPrefix("iam:") && !$0.hasSuffix(":create") && $0 != IAMRoleRegistry.labelAction }
         .sorted()
 }
 

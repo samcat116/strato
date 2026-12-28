@@ -597,14 +597,14 @@ final class GuestExecTests {
             try await user.save(on: app.db)
             let builder = TestDataBuilder(db: app.db)
             let vm = try await builder.createVM(name: "fleet-running", project: project)
-            vm.tags = ["role": "worker"]
+            vm.annotations = ["role": "worker"]
             vm.environment = "production"
             vm.guestAgentEnabled = true
             _ = try await self.registerAgent(app: app, vm: vm, supportsVMGuestExec: true)
             vm.setStatus(.running)
             try await vm.save(on: app.db)
             let stopped = try await builder.createVM(name: "fleet-stopped", project: project)
-            stopped.tags = ["role": "worker"]
+            stopped.annotations = ["role": "worker"]
             stopped.environment = "production"
             try await stopped.save(on: app.db)
             _ = try await builder.createVM(name: "fleet-unmatched", project: project)

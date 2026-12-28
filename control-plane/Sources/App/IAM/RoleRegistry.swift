@@ -294,8 +294,16 @@ enum IAMRoleRegistry {
             "org:update", "org:delete",
             "agent:manage",
             "site:manage",
+            labelAction,
         ],
     ]
+
+    /// Changes the labels of any resource that has them (STR-465).
+    ///
+    /// One action for every type, asked in addition to the resource's own
+    /// update or create action. Labels are for access decisions, so whoever may
+    /// change one may change who gets in. That is why `editor` doesn't carry it.
+    static let labelAction = "label:manage"
 
     /// Actions that bare org membership grants on its own, with no role
     /// binding behind them (docs/architecture/iam.md: "bare org membership

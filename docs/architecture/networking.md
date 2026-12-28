@@ -400,8 +400,9 @@ Guests read metadata over HTTP behind a mandatory IMDSv2-style token handshake.
   from `/latest/nocloud/<per-VM capability>/user-data`. ARM64 QEMU and
   Firecracker VMs default to `iso`.
 
-`PATCH /api/vms/:id` replaces a VM's tags and SSH authorized keys. The values and
-the VM generation advance in one transaction and the VM's agent is nudged, so
+`PATCH /api/vms/:id` replaces a VM's annotations and SSH authorized keys. The
+guest reads the annotations as instance tags. The values and the VM generation
+advance in one transaction and the VM's agent is nudged, so
 `MetadataStore` updates without recreating or rebooting the VM.
 
 ::: warning Key rotation inside a running guest

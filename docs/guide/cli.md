@@ -56,7 +56,7 @@ VM logs can include agent lifecycle events alongside guest console output. Use `
 
 An immediate VM update returns the VM. A live resize that starts an operation waits for completion by default. Use `--no-wait` to get the receipt immediately. The server checks whether the VM supports a requested resize. If placement failed, inspect the status and resolve the cause before running `strato vm retry-placement "$VM"`.
 
-Use `strato vm metadata "$VM" --file metadata.json` to replace the supplied fields. For example, `{"tags":{"role":"web"}}` replaces all tags and leaves SSH keys unchanged. An empty tags object clears the tags. An empty `sshAuthorizedKeys` array clears the authorized keys.
+Use `strato vm metadata "$VM" --file metadata.json` to replace the supplied fields. For example, `{"annotations":{"role":"web"}}` replaces all annotations and leaves SSH keys unchanged. An empty annotations object clears them. An empty `sshAuthorizedKeys` array clears the authorized keys.
 
 ## Run a networked sandbox
 

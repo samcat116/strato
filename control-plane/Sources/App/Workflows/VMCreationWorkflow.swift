@@ -91,10 +91,13 @@ enum VMCreationWorkflow {
             // Fixed at create because the agent materializes the QEMU ISO with
             // the domain.
             let metadataSource: MetadataSource?
+            let labels: [String: String]?
+            let annotations: [String: String]?
 
             mutating func validate() throws {
                 name = try Validate.name(name)
                 try Validate.text(description)
+                try Validate.labels(labels, annotations: annotations)
                 sshPublicKey = try Validate.sshPublicKey(sshPublicKey)
                 // The same ceiling the attach endpoint enforces, applied to the
                 // list as sent. `SecurityGroupService.resolveRequestedGroupIDs`
@@ -159,6 +162,8 @@ enum VMCreationWorkflow {
             resourceKind: "VMs"
         )
         let projectId = try project.requireID()
+        let labels = try await req.authorizedInitialLabels(
+            createRequest.labels, in: IAMNode(type: .project, id: projectId))
         let resourceClass = try await WorkloadResourceClassService.resolve(
             createRequest.resourceClass, project: project, req: req)
         let bootPool = try await StoragePool.resolveForCreate(
@@ -363,6 +368,8 @@ enum VMCreationWorkflow {
             metadataEnabled: metadataEnabled,
             metadataSource: metadataSource
         )
+        vm.labels = labels
+        vm.annotations = createRequest.annotations ?? [:]
         vm.resourceClass = resourceClass
         vm.cmdline = cmdlineValue
         // Link VM to source image

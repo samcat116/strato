@@ -15,6 +15,8 @@ extension Components.Schemas.ProjectSummary {
             id: try project.requireID().uuidString,
             name: project.name,
             description: project.description,
+            labels: .init(additionalProperties: project.labels),
+            annotations: .init(additionalProperties: project.annotations),
             organizationId: project.$organization.id?.uuidString,
             organizationalUnitId: project.$organizationalUnit.id?.uuidString,
             path: project.path,

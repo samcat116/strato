@@ -16,6 +16,13 @@ final class Organization: Model, @unchecked Sendable {
     @Field(key: "description")
     var description: String
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -40,11 +47,15 @@ final class Organization: Model, @unchecked Sendable {
     init(
         id: UUID? = nil,
         name: String,
-        description: String
+        description: String,
+        labels: [String: String] = [:],
+        annotations: [String: String] = [:]
     ) {
         self.id = id
         self.name = name
         self.description = description
+        self.labels = labels
+        self.annotations = annotations
     }
 }
 
@@ -98,20 +109,26 @@ struct CreateOrganizationRequest: Content, ValidatedRequestBody {
     // Optional: the frontend omits this when the description field is left
     // blank. Decoding a required field here 400s the whole create request.
     let description: String?
+    var labels: [String: String]?
+    var annotations: [String: String]?
 
     mutating func validate() throws {
         name = try Validate.name(name)
         try Validate.text(description)
+        try Validate.labels(labels, annotations: annotations)
     }
 }
 
 struct UpdateOrganizationRequest: Content, ValidatedRequestBody {
     var name: String?
     let description: String?
+    var labels: [String: String]?
+    var annotations: [String: String]?
 
     mutating func validate() throws {
         name = try Validate.name(name)
         try Validate.text(description)
+        try Validate.labels(labels, annotations: annotations)
     }
 }
 
@@ -119,6 +136,8 @@ struct OrganizationResponse: Content {
     let id: UUID?
     let name: String
     let description: String
+    let labels: [String: String]
+    let annotations: [String: String]
     let createdAt: Date?
     let userRole: UUID?
 
@@ -126,6 +145,8 @@ struct OrganizationResponse: Content {
         self.id = organization.id
         self.name = organization.name
         self.description = organization.description
+        self.labels = organization.labels
+        self.annotations = organization.annotations
         self.createdAt = organization.createdAt
         self.userRole = userRole
     }
