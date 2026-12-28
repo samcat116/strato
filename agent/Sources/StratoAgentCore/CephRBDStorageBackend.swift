@@ -61,8 +61,6 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     private var isLibvirtSecretPrepared = false
     private var isRevoked = false
     private var activeOperations = 0
-    /// The markers of the commands that are changing an image right now.
-    private var runningMutations: Set<String> = []
     private var revocationWaiters: [CheckedContinuation<Void, Never>] = []
     /// Shared by the volumes that clone one image base at the same time, so
     /// that only one of them makes its snapshot.
@@ -832,31 +830,31 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         let directory = Self.clientDirectory(
             root: clientRoot, clusterId: validatedProtocolUUID(configuration.clusterID),
             credentialId: validatedProtocolUUID(configuration.credentialID))
-        // Scope retry refusals to the images this command touches, including
-        // both coordinates of clone/move. A hung image must not block other
-        // volumes or add synchronized staging writes to read-only inventory.
-        // A clone only reads its source snapshot, so volumes can be cloned
-        // from one image at the same time.
-        let coordinates = Set(
-            arguments.filter { $0.hasPrefix(configuration.pool + "/") }
-                .filter { arguments.first != "clone" || !$0.contains("@") }
-                .map { String($0.split(separator: "@", maxSplits: 1)[0]) })
-        let markers = coordinates.map { coordinate in
-            let digest = SHA256.hash(data: Data(coordinate.utf8)).map { String(format: "%02x", $0) }.joined()
-            return directory + "/.rbd-building-" + digest
-        }
+        // Scope retry refusals to the images this command changes, including
+        // both coordinates of clone/move. A clone only reads its source
+        // snapshot, so volumes can be cloned from one image at the same time.
+        //
+        // Reads are never refused. Inventory reads every volume of the host in
+        // one pass, so a single unreadable image would stop all volume work
+        // here until someone removed the marker (#1875). Reading is also safe:
+        // a volume only gets its name once its contents are complete, and any
+        // change to a blocked image is still refused.
         let mutates =
             arguments.first != "info" && arguments.first != "ls"
             && ![["snap", "ls"], ["image-meta", "get"]].contains(Array(arguments.prefix(2)))
-        for marker in markers where FileManager.default.fileExists(atPath: marker) {
-            // A rollback can take minutes. Until it ends, this host still has
-            // to read the volume to report its inventory.
-            if !mutates, runningMutations.contains(marker) { continue }
+        let coordinates =
+            mutates
+            ? Set(
+                arguments.filter { $0.hasPrefix(configuration.pool + "/") }
+                    .filter { arguments.first != "clone" || !$0.contains("@") }
+                    .map { String($0.split(separator: "@", maxSplits: 1)[0]) }) : []
+        let ownedMarkers = coordinates.map { coordinate in
+            let digest = SHA256.hash(data: Data(coordinate.utf8)).map { String(format: "%02x", $0) }.joined()
+            return directory + "/.rbd-building-" + digest
+        }
+        for marker in ownedMarkers where FileManager.default.fileExists(atPath: marker) {
             throw SubprocessStagingBlockedError(path: marker)
         }
-        let ownedMarkers = mutates ? markers : []
-        runningMutations.formUnion(ownedMarkers)
-        defer { runningMutations.subtract(ownedMarkers) }
         do {
             // Remote mutation can outlive the local child. Persist before
             // spawn so neither a crash nor a timeout authorizes staging reuse.
