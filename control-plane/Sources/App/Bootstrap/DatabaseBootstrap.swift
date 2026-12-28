@@ -348,6 +348,8 @@ extension Application {
         migrations.add(EnforceQuotaNames())
         // STR-579: a suspended sandbox is where it should be.
         migrations.add(CountSuspendedSandboxesAsConverged())
+        // STR-584: which project a VM command ran in.
+        migrations.add(AddProjectToVMCommandExecutions())
         // STR-465: labels for access decisions, annotations for everything else.
         migrations.add(AddLabelsAndAnnotations())
     }

@@ -636,7 +636,8 @@ final class GuestExecTests {
                 }
             }
             #expect(operationIDs[0] == operationIDs[1])
-            #expect(try await VMCommandExecution.query(on: app.db).count() == 1)
+            let executions = try await VMCommandExecution.query(on: app.db).all()
+            #expect(executions.map(\.projectID) == [project.id])
         }
     }
 
