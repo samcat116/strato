@@ -90,6 +90,19 @@ struct FirmwareResolverTests {
         #expect(set == .monolithic(path: "/per-vm/OVMF.fd"))
     }
 
+    @Test("Secure Boot on arm64 never takes the ordinary firmware built without debug output")
+    func arm64SecureBootDoesNotTakeSilentFirmware() {
+        let present: Set = [
+            "/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw",
+            "/usr/share/edk2/aarch64/QEMU_EFI-silent-pflash.raw",
+            "/usr/share/edk2/aarch64/vars-template-pflash.raw",
+        ]
+        #expect(throws: FirmwareResolver.UnresolvedError.self) {
+            try FirmwareResolver.resolve(
+                secureBoot: true, architecture: .arm64, fileExists: { present.contains($0) })
+        }
+    }
+
     @Test("Secure Boot never degrades to an unsigned pair")
     func secureBootDoesNotDegrade() {
         // Every *unsigned* candidate exists; none of the signed ones do.

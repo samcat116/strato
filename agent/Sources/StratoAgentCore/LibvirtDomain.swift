@@ -275,6 +275,17 @@ public enum LibvirtDomain {
     /// deliberately not applied to a running guest.
     public static let affectConfig: UInt32 = 1 << 1
 
+    /// Flags for attaching a device to whichever definition still lacks it, or
+    /// nil when none does. `inLive` is nil for a domain that is not running.
+    ///
+    /// A combined attach changes the guest first and saves the definition last,
+    /// so a failure between the two leaves a device that disappears at the next
+    /// power cycle. Seeing it in the guest alone is therefore not "attached".
+    public static func attachFlags(inLive: Bool?, inConfig: Bool) -> UInt32? {
+        let flags = (inLive == false ? affectLive : 0) | (inConfig ? 0 : affectConfig)
+        return flags == 0 ? nil : flags
+    }
+
     /// Flags for changing a domain's current vCPU count, or nil when the
     /// requested count already matches.
     ///
