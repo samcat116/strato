@@ -5200,7 +5200,7 @@ export interface paths {
         put?: never;
         /**
          * Create a service account
-         * @description Requires `serviceaccount:create` on the project. The creator receives an explicit, revocable `admin` binding on the account.
+         * @description Requires `serviceaccount:create` on the project. Creating an account gives no role on it: the caller's role on the project decides.
          */
         post: operations["createServiceAccount"];
         delete?: never;

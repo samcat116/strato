@@ -288,16 +288,8 @@ final class VMSnapshotTests {
             #expect(event.id == body.mutationId)
             #expect(event.mutation == .create)
 
-            // Ownership: the creator gets an admin binding on the checkpoint
-            // node in the create transaction.
-            let ownerBindings = try await RoleBinding.query(on: app.db)
-                .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-                .filter(\.$principalID == user.id!)
-                .filter(\.$roleID == IAMRole.admin.seededID)
-                .filter(\.$nodeType == IAMNodeType.vmSnapshot.rawValue)
-                .filter(\.$nodeID == snapshot.id!)
-                .count()
-            #expect(ownerBindings == 1)
+            // Creating it gives its creator no role on it (STR-582).
+            #expect(try await grantsOnSingleResources(on: app.db) == [])
 
             // A checkpoint never touches the VM's desired state — the guest
             // keeps running through it — so the VM's generation never moves.

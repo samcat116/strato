@@ -418,6 +418,7 @@ final class ImageControllerTests {
                 let image = try res.content.decode(ImageResponse.self)
                 #expect(image.format == .vmdk)
             }
+            #expect(try await grantsOnSingleResources(on: app.db) == [])
         }
     }
 
@@ -825,6 +826,7 @@ final class ImageControllerTests {
                 #expect(response.status == .pending)
                 #expect(response.sourceURL == "https://example.com/image.qcow2")
             }
+            #expect(try await grantsOnSingleResources(on: app.db) == [])
         }
     }
 
@@ -876,6 +878,7 @@ final class ImageControllerTests {
                 #expect(response.artifacts.isEmpty)
                 #expect(response.compatibleHypervisors.isEmpty)
             }
+            #expect(try await grantsOnSingleResources(on: app.db) == [])
         }
     }
 
@@ -1133,7 +1136,7 @@ final class ImageControllerTests {
                 withIntermediateDirectories: true)
             try "test content".data(using: .utf8)!.write(to: URL(fileURLWithPath: filePath))
 
-            // The creator binding image creation writes, which the delete has
+            // A binding on the image, which the delete has
             // to drop with the row — bindings have no FK to it (STR-112).
             try await RoleBindingService.grant(
                 principalType: .user, principalID: user.id!, role: .admin,

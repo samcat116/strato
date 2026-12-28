@@ -121,17 +121,6 @@ extension VMController {
                 by: OperationResourceKind.vmCheckpoint.completionBudgetSeconds(for: .create),
                 from: acceptedAt)
             try await snapshot.save(on: db)
-            // The creator's binding on the checkpoint, in the create
-            // transaction (the volume-snapshot path, issue #477).
-            try await RoleBindingService.grant(
-                principalType: .user,
-                principalID: userID,
-                role: .admin,
-                nodeType: .vmSnapshot,
-                nodeID: snapshot.requireID(),
-                createdBy: userID,
-                on: db
-            )
             return try await SnapshotArtifactMutation.recordCapture(
                 snapshot, actor: .user(userID), idempotencyContext: req.idempotencyContext, on: db)
         }

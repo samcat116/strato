@@ -167,7 +167,7 @@ enum ResourceBindingCleanup {
         guard !projectIDs.isEmpty else { return }
 
         // A service account is both a node and a principal, so it needs both
-        // directions: its own node bindings (at least its creator's) and the
+        // directions: its own node bindings and the
         // bindings it holds elsewhere, which are not confined to this project
         // or even this organization (issue #491).
         let serviceAccountIDs = try await ServiceAccount.query(on: db)

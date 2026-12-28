@@ -158,16 +158,8 @@ final class SandboxSnapshotTests {
             // entry is re-assembled on every sync, long after this request.
             #expect(snapshot.captureMode == .resume)
 
-            // Ownership: the creator gets an admin binding on the snapshot
-            // node in the create transaction.
-            let ownerBindings = try await RoleBinding.query(on: app.db)
-                .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-                .filter(\.$principalID == user.id!)
-                .filter(\.$roleID == IAMRole.admin.seededID)
-                .filter(\.$nodeType == IAMNodeType.sandboxSnapshot.rawValue)
-                .filter(\.$nodeID == snapshot.id!)
-                .count()
-            #expect(ownerBindings == 1)
+            // Creating it gives its creator no role on it (STR-582).
+            #expect(try await grantsOnSingleResources(on: app.db) == [])
         }
     }
 

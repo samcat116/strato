@@ -87,6 +87,33 @@ invitee lists their invitations with `GET /api/organizations/invitations` and
 accepts one with
 `POST /api/organizations/{organizationID}/invitations/{invitationID}/accept`.
 
+## Access left over from creating a resource
+
+Creating a VM, a sandbox, a volume, a network or anything else inside a project
+gives its creator no role on it. They reach it through their role on the
+project, and lose it when they leave the project.
+
+Older releases gave the creator a permanent `admin` role on each resource they
+made, and upgrading does not remove those. Until you do, somebody taken out of
+a project can still use what they created there. List who that affects:
+
+```bash
+docker compose run --rm bootstrap creator-grants --env production
+```
+
+Each line names a person, the resource, its project, and what they would lose:
+all access, or the listed actions when another role still covers the rest. The
+command changes nothing. Give anyone who should keep access a role on the
+project, then remove the old roles:
+
+```bash
+docker compose run --rm bootstrap creator-grants --remove --env production
+```
+
+It prints the same list, removes the roles, and writes one
+`iam.creator_grants_removed` audit event per person. This cannot be undone.
+Creators of projects and organizations stay admins.
+
 ## Programmatic credentials
 
 | Credential | Prefix | Scope |

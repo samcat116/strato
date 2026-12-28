@@ -103,27 +103,14 @@ struct DNSController: RouteCollection {
         let projectID = try project.requireID()
 
         let name = try DNSName.normalizedZoneName(request.name)
-        let creatorID = try user.requireID()
         let zone = DNSZone(
             name: name,
             description: request.description?.trimmingCharacters(in: .whitespacesAndNewlines).nilWhenEmpty,
             projectID: projectID,
-            createdByID: creatorID
+            createdByID: try user.requireID()
         )
         do {
-            try await req.db.transaction { db in
-                try await zone.save(on: db)
-                // Creator binding (issue #477), mirroring network create.
-                try await RoleBindingService.grant(
-                    principalType: .user,
-                    principalID: creatorID,
-                    role: .admin,
-                    nodeType: .dnsZone,
-                    nodeID: try zone.requireID(),
-                    createdBy: creatorID,
-                    on: db
-                )
-            }
+            try await zone.save(on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A DNS zone named '\(name)' already exists in this project")
         }

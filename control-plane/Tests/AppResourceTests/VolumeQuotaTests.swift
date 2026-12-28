@@ -96,10 +96,6 @@ final class VolumeQuotaTests {
                 at: agentId.map { _ in "/var/lib/strato/volumes/\(name).qcow2" },
                 using: db
             )
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: try user.requireID(), role: .admin,
-                nodeType: .volume, nodeID: try volume.requireID(),
-                createdBy: user.id, on: db)
         }
         return volume
     }
@@ -611,6 +607,7 @@ final class VolumeQuotaTests {
 
             let reservations = await app.coordination.activeReservations(agentIds: [agentId])
             #expect(reservations[agentId]?.disk == gb(30))
+            #expect(try await grantsOnSingleResources(on: app.db) == [])
 
             // The original reservation leaves only 20 GiB. A retry of the
             // accepted request must replay instead of attempting a second

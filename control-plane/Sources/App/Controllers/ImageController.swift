@@ -208,8 +208,6 @@ struct ImageController: RouteCollection {
                 expectedChecksum: expectedChecksum
             )
             try await artifact.save(on: db)
-            try await grantImageCreatorBinding(
-                imageID: imageID, userID: userID, on: db)
             return artifact
         }
         let imageID = try image.requireID()
@@ -282,11 +280,7 @@ struct ImageController: RouteCollection {
             defaultDisk: createRequest.defaultDisk,
             defaultCmdline: createRequest.defaultCmdline
         )
-        try await req.db.transaction { db in
-            try await image.save(on: db)
-            try await grantImageCreatorBinding(
-                imageID: try image.requireID(), userID: userID, on: db)
-        }
+        try await image.save(on: req.db)
 
         req.logger.info(
             "Empty image shell created",
@@ -295,22 +289,6 @@ struct ImageController: RouteCollection {
         // Relation isn't loaded yet, but an empty shell has no artifacts anyway.
         image.$artifacts.value = []
         return ImageResponse(from: image)
-    }
-
-    /// Grants the creator's admin role binding on a new image (issue #477) —
-    /// the authoritative grant Cedar evaluates.
-    private func grantImageCreatorBinding(
-        imageID: UUID, userID: UUID, on database: any Database
-    ) async throws {
-        try await RoleBindingService.grant(
-            principalType: .user,
-            principalID: userID,
-            role: .admin,
-            nodeType: .image,
-            nodeID: imageID,
-            createdBy: userID,
-            on: database
-        )
     }
 
     // MARK: - Create from File Upload
@@ -468,10 +446,6 @@ struct ImageController: RouteCollection {
             )
             try await diskArtifact.save(on: req.db)
             try await tempImage.recomputeStatus(on: req.db)
-
-            // Grant the creator's IAM binding.
-            try await grantImageCreatorBinding(
-                imageID: imageID, userID: userID, on: req.db)
         } catch {
             throw await failUpload(error)
         }
@@ -918,8 +892,7 @@ struct ImageController: RouteCollection {
             .filter(\.$image.$id == imageID)
             .all(\.$id)
 
-        // Delete from database, dropping the image node's bindings — the
-        // creator grant above and anything granted on it since — in the same
+        // Delete from database, dropping the image node's bindings in the same
         // transaction. Bindings have no FK to the row they protect, so a delete
         // that skips this leaks them permanently (STR-112).
         //

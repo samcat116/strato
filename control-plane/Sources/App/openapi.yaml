@@ -7987,8 +7987,8 @@ paths:
       operationId: createServiceAccount
       summary: Create a service account
       description: >-
-        Requires `serviceaccount:create` on the project. The creator receives
-        an explicit, revocable `admin` binding on the account.
+        Requires `serviceaccount:create` on the project. Creating an account
+        gives no role on it: the caller's role on the project decides.
       tags: [Service Accounts]
       requestBody:
         required: true
