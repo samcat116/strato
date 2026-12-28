@@ -165,8 +165,8 @@ export const platformOperationsApi = {
   validateHierarchy: (signal?: AbortSignal) => api.get<HierarchyValidationReport>("/api/hierarchy/validate", undefined, signal),
   repairHierarchy: (data: HierarchyRepairRequest) =>
     api.post<HierarchyRepairReport>("/api/hierarchy/repair", data),
-  listDecisionLogs: (limit = 100, signal?: AbortSignal, before?: string) =>
-    api.get<IAMDecisionLogEntry[]>("/api/iam/decision-logs", { limit: String(limit), ...(before && { before }) }, signal),
+  listDecisionLogs: (limit = 100, signal?: AbortSignal, cursor?: string) =>
+    api.get<IAMDecisionLogEntry[]>("/api/iam/decision-logs", { limit: String(limit), ...(cursor && { cursor }) }, signal),
   decisionSummary: (sinceHours = 24, signal?: AbortSignal) =>
     api.get<IAMDecisionSummaryBucket[]>("/api/iam/decision-logs/summary", {
       sinceHours: String(sinceHours),

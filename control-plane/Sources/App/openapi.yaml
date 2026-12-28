@@ -8872,14 +8872,18 @@ paths:
       summary: List authorization decision-log entries
       description: >-
         Every authorization check records a decision row; this endpoint reads
-        those rows, newest first. Cursor-paginated: pass the `createdAt` of the
-        oldest row of the previous page back as `before`, verbatim. System administrators
-        only — rows span organizations and this is an operator tool, not a
-        customer surface.
+        those rows, newest first, with ID descending to break ties. Pass the
+        last entry's `nextCursor` as `cursor` to continue until it is absent.
+        Only system administrators can read these cross-organization records.
       tags: [IAM]
       parameters:
         - $ref: "#/components/parameters/DecisionLogLimitQuery"
         - $ref: "#/components/parameters/DecisionLogBeforeQuery"
+        - name: cursor
+          in: query
+          description: Opaque continuation from the previous page's last entry.
+          schema:
+            type: string
       responses:
         "200":
           description: Decision-log entries, newest first.
@@ -11068,9 +11072,8 @@ components:
       in: query
       required: false
       description: >-
-        Cursor: return only entries created strictly before this ISO8601
-        timestamp. Pass back the `createdAt` of the oldest row of the previous
-        page.
+        Return only entries created strictly before this ISO8601 timestamp.
+        Use `cursor` for pagination to avoid skipping entries within a second.
       schema:
         type: string
         format: date-time
@@ -21412,6 +21415,9 @@ components:
         id:
           type: string
           format: uuid
+        nextCursor:
+          type: string
+          description: Present on the last entry only when more decisions are available.
         requestID:
           type: string
         path:

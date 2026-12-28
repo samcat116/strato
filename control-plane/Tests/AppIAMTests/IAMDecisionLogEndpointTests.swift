@@ -194,11 +194,45 @@ final class IAMDecisionLogEndpointTests {
         }
     }
 
+    @Test("An opaque cursor preserves microseconds and breaks exact timestamp ties by ID")
+    func cursorPagesWithinOneSecond() async throws {
+        try await withApp { app, fixture in
+            let second = Date(timeIntervalSince1970: 1_750_000_000)
+            var ids: [UUID] = []
+            for offset in [0.500121, 0.500123, 0.500123, 0.500125] {
+                let entry = try await insert(app)
+                entry.createdAt = second.addingTimeInterval(offset)
+                try await entry.save(on: app.db)
+                ids.append(try entry.requireID())
+            }
+
+            var cursor: String?
+            var seen: [UUID] = []
+            for _ in ids {
+                let suffix = cursor.map { "&cursor=\($0)" } ?? ""
+                try await app.test(.GET, "/api/iam/decision-logs?limit=1\(suffix)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                } afterResponse: { res in
+                    #expect(res.status == .ok)
+                    let rows = try res.content.decode([IAMDecisionLogController.DecisionLogDTO].self)
+                    #expect(rows.count == 1)
+                    let row = try #require(rows.first)
+                    seen.append(row.id)
+                    cursor = row.nextCursor
+                    #expect((cursor != nil) == (seen.count < ids.count))
+                }
+            }
+            let tied = ids[1...2].sorted { $0.uuidString > $1.uuidString }
+            #expect(seen == [ids[3]] + tied + [ids[0]])
+        }
+    }
+
     @Test("Malformed pagination parameters are rejected, not silently ignored")
     func malformedParametersRejected() async throws {
         try await withApp { app, fixture in
             for path in [
                 "/api/iam/decision-logs?before=yesterday",
+                "/api/iam/decision-logs?cursor=invalid",
                 "/api/iam/decision-logs?limit=abc",
                 "/api/iam/decision-logs/summary?sinceHours=lots",
             ] {

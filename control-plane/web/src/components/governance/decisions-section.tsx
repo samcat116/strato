@@ -23,19 +23,23 @@ const DECISIONS: Record<string, { label: string; className: string }> = {
 export function DecisionsSection() {
   const [cursors, setCursors] = useState<string[]>([]);
   const query = useDecisionLogs(100, cursors.at(-1));
-  const before = query.data?.at(-1)?.createdAt;
+  const cursor = query.data?.at(-1)?.nextCursor;
   const { data: users = [] } = useUsers();
   const decisions = query.data ?? [];
   // Users are logged by bare ID; anything else carries its type as a prefix.
   const subjectName = (subject: string) => {
-    const user = users.find(({ id }) => id.toLowerCase() === subject.toLowerCase());
+    const user = users.find(
+      ({ id }) => id.toLowerCase() === subject.toLowerCase()
+    );
     return user && (user.displayName || user.username);
   };
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg font-semibold">Recent Authorization Decisions</CardTitle>
+        <CardTitle className="text-lg font-semibold">
+          Recent Authorization Decisions
+        </CardTitle>
         <p className="text-sm text-muted-foreground">
           Page {cursors.length + 1} · Up to 100 decisions per page
         </p>
@@ -74,9 +78,13 @@ export function DecisionsSection() {
                     {entry.action ?? "—"}
                   </TableCell>
                   <TableCell title={entry.subject}>
-                    {name ?? <span className="font-mono text-xs">{entry.subject}</span>}
+                    {name ?? (
+                      <span className="font-mono text-xs">{entry.subject}</span>
+                    )}
                   </TableCell>
-                  <TableCell className="text-foreground/80">{entry.tier ?? "—"}</TableCell>
+                  <TableCell className="text-foreground/80">
+                    {entry.tier ?? "—"}
+                  </TableCell>
                 </TableRow>
               );
             })}
@@ -92,8 +100,8 @@ export function DecisionsSection() {
           </Button>
           <Button
             variant="outline"
-            disabled={!before || decisions.length < 100 || cursors.includes(before)}
-            onClick={() => before && setCursors([...cursors, before])}
+            disabled={!cursor || cursors.includes(cursor)}
+            onClick={() => cursor && setCursors([...cursors, cursor])}
           >
             Older
           </Button>

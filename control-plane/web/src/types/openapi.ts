@@ -5698,7 +5698,7 @@ export interface paths {
         };
         /**
          * List authorization decision-log entries
-         * @description Every authorization check records a decision row; this endpoint reads those rows, newest first. Cursor-paginated: pass the `createdAt` of the oldest row of the previous page back as `before`, verbatim. System administrators only — rows span organizations and this is an operator tool, not a customer surface.
+         * @description Every authorization check records a decision row; this endpoint reads those rows, newest first, with ID descending to break ties. Pass the last entry's `nextCursor` as `cursor` to continue until it is absent. Only system administrators can read these cross-organization records.
          */
         get: operations["listIAMDecisionLogs"];
         put?: never;
@@ -11679,6 +11679,8 @@ export interface components {
         IAMDecisionLogEntry: {
             /** Format: uuid */
             id: string;
+            /** @description Present on the last entry only when more decisions are available. */
+            nextCursor?: string;
             requestID?: string;
             path?: string;
             method?: string;
@@ -12770,7 +12772,7 @@ export interface components {
         RoleBindableNodeIdQuery: string;
         /** @description Maximum number of decision-log entries to return (1–500). */
         DecisionLogLimitQuery: number;
-        /** @description Cursor: return only entries created strictly before this ISO8601 timestamp. Pass back the `createdAt` of the oldest row of the previous page. */
+        /** @description Return only entries created strictly before this ISO8601 timestamp. Use `cursor` for pagination to avoid skipping entries within a second. */
         DecisionLogBeforeQuery: string;
         /** @description How many hours back to aggregate over (1–2160, i.e. up to 90 days). */
         DecisionLogSinceHoursQuery: number;
@@ -22900,8 +22902,10 @@ export interface operations {
             query?: {
                 /** @description Maximum number of decision-log entries to return (1–500). */
                 limit?: components["parameters"]["DecisionLogLimitQuery"];
-                /** @description Cursor: return only entries created strictly before this ISO8601 timestamp. Pass back the `createdAt` of the oldest row of the previous page. */
+                /** @description Return only entries created strictly before this ISO8601 timestamp. Use `cursor` for pagination to avoid skipping entries within a second. */
                 before?: components["parameters"]["DecisionLogBeforeQuery"];
+                /** @description Opaque continuation from the previous page's last entry. */
+                cursor?: string;
             };
             header?: never;
             path?: never;

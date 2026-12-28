@@ -64,11 +64,12 @@ it("sends a principal and multiple keyed checks and clears outdated results", as
   expect(screen.queryByText("Allowed")).toBeNull();
 });
 
-it("requests earlier decisions using the verbatim timestamp of the last row", async () => {
-  const createdAt = "2026-01-01T12:01:12.123Z";
+it("requests earlier decisions using the opaque cursor even when timestamps tie", async () => {
+  const createdAt = "2026-01-01T12:01:12Z";
+  const cursor = "opaque-next-page";
   const row = { createdAt, subject: "user", decision: "allow", action: "vm:exec" };
   vi.mocked(api.get)
-    .mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ ...row, id: String(i) })))
+    .mockResolvedValueOnce([{ ...row, id: "first" }, { ...row, id: "last", nextCursor: cursor }])
     .mockResolvedValueOnce([{ ...row, id: "older", action: "vm:update" }]);
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -80,9 +81,10 @@ it("requests earlier decisions using the verbatim timestamp of the last row", as
   expect(await screen.findByText("vm:update")).toBeVisible();
   expect(api.get).toHaveBeenLastCalledWith(
     "/api/iam/decision-logs",
-    { limit: "100", before: createdAt },
+    { limit: "100", cursor },
     expect.any(AbortSignal)
   );
+  expect(screen.getByText("Older")).toBeDisabled();
   fireEvent.click(screen.getByText("Newer"));
-  expect((await screen.findAllByText("vm:exec")).length).toBe(100);
+  expect((await screen.findAllByText("vm:exec")).length).toBe(2);
 });
