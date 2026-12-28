@@ -469,9 +469,10 @@ extension Agent: ReconcileActuator {
             let sizeBytes = await volumeVirtualSize(volumeId: volumeId, attachment: disk)
             let appliedLimits: VolumeIOLimits?
             var observedRate: VolumeIOObservedRate?
-            if let attachment,
-                let entry = managedVMs[attachment.vmId] ?? orphanedVMs[attachment.vmId],
-                entry.hypervisorType == .qemu,
+            let attachedHypervisor = attachment.flatMap {
+                (managedVMs[$0.vmId] ?? orphanedVMs[$0.vmId])?.hypervisorType
+            }
+            if let attachment, attachedHypervisor == .qemu,
                 let service = getHypervisorServiceForVM(vmId: attachment.vmId)
             {
                 if let volumeUUID = UUID(uuidString: volumeId) {
@@ -502,9 +503,11 @@ extension Agent: ReconcileActuator {
                     // baseline and intentionally reports no rate once.
                     volumeIOCounterSamples.removeValue(forKey: volumeId)
                 }
-            } else if attachment == nil {
-                // Detached is an authoritative "nothing is throttled" answer,
-                // unlike a failed or unsupported attached-backend read.
+            } else if attachedHypervisor != .qemu {
+                // Detached, or attached to a VM whose driver cannot install
+                // limits: an authoritative "nothing is throttled", unlike a
+                // failed read. Reporting nil here would plan a `.throttle` that
+                // such a driver always refuses, even when no limits are wanted.
                 appliedLimits = VolumeIOLimits()
                 volumeIOCounterSamples.removeValue(forKey: volumeId)
             } else {

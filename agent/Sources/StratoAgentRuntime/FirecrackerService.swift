@@ -220,9 +220,6 @@ actor FirecrackerService: HypervisorService {
             throw HypervisorServiceError.diskError(
                 "boot volume \(bootVolume.volumeID) for VM \(vmId) has no file at \(bootPath) on this host")
         }
-        let rootDrive = (
-            id: bootVolume.volumeID, path: bootPath, readOnly: bootVolume.readonly
-        )
 
         var processWasSpawned = false
         do {
@@ -253,11 +250,9 @@ actor FirecrackerService: HypervisorService {
             )
             try await manager.configureBootSource(bootSource)
 
-            let drive = Drive.rootDrive(
-                id: rootDrive.id,
-                path: rootDrive.path,
-                readOnly: rootDrive.readOnly
-            )
+            // Not the volume ID: Firecracker resource IDs allow only
+            // alphanumerics and underscores, so it refuses a UUID's hyphens.
+            let drive = Drive.rootDrive(id: "rootfs", path: bootPath, readOnly: bootVolume.readonly)
             try await manager.configureDrive(drive)
 
             // Configure networking: one interface per resolved attachment (validated
