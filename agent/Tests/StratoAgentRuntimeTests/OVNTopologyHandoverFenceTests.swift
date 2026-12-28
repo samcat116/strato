@@ -57,7 +57,7 @@ final class OVNTopologyHandoverFenceTests {
             #expect(first.networks?.map(\.status) == [.active])
 
             // A starts its next pass: admitted under epoch 1, then pauses.
-            #expect(await a.admitTopologyWriter(epoch: 1) == .fenced(epoch: 1))
+            #expect(await a.admitTopologyWriter(.init(epoch: 1)) == .fenced(epoch: 1))
 
             // Reassignment: B is the controller at epoch 2 and realizes M.
             let promoted = await b.reconcile([n1, m], epoch: 2)
@@ -222,6 +222,103 @@ final class OVNTopologyHandoverFenceTests {
         }
     }
 
+    // MARK: - Another site's database
+
+    /// A host is moved from site A to site B while its configuration still
+    /// names A's database, and becomes B's first controller. Epochs come from
+    /// one sequence for all sites, so B's is larger than A's.
+    @Test("A host moved to another site leaves its old site's database alone")
+    func movedHostLeavesOldSiteAlone() async throws {
+        try await withNorthbound { northbound in
+            let (a, moved) = (try await northbound.agent(), try await northbound.agent())
+            let (siteA, siteB) = (UUID(), UUID())
+            let old = network(UUID(), key: "old", octet: 1)
+            let new = network(UUID(), key: "new", octet: 2)
+            _ = await a.reconcile([old], epoch: 1, site: siteA)
+            #expect(await moved.networkDatabaseSite() == siteA)
+            let before = try await northbound.topology()
+
+            // With and without networks of its own: an empty list tears down too.
+            _ = await moved.reconcile([], epoch: 2, site: siteB)
+            let refused = await moved.reconcile([new], epoch: 2, site: siteB)
+            let observed = try #require(refused.networks?.first)
+            #expect(observed.failureClassification == .blocked)
+            #expect(observed.lastError.contains(siteA.uuidString) && observed.lastError.contains("ovn_northbound"))
+            #expect(try await northbound.topology() == before)
+            #expect(try await northbound.storedEpoch() == 1)
+
+            // A's controller still has its database.
+            let extended = await a.reconcile([old, network(UUID(), key: "x", octet: 3)], epoch: 1, site: siteA)
+            #expect(extended.networks?.map(\.status) == [.active, .active])
+        }
+    }
+
+    /// The control plane says that nobody is left at site A, so the database
+    /// came along with its only host.
+    @Test("A site's only host takes its own database to another site")
+    func onlyHostKeepsItsDatabase() async throws {
+        try await withNorthbound { northbound in
+            let host = try await northbound.agent()
+            let (siteA, siteB) = (UUID(), UUID())
+            let old = network(UUID(), key: "old", octet: 1)
+            let new = network(UUID(), key: "new", octet: 2)
+            _ = await host.reconcile([old], epoch: 1, site: siteA)
+
+            let refused = await host.reconcile([new], epoch: 2, site: siteB, vacated: UUID())
+            #expect(refused.networks?.first?.failureClassification == .blocked)
+
+            let moved = await host.reconcile([new], epoch: 2, site: siteB, vacated: siteA)
+            #expect(moved.networks?.map(\.status) == [.active])
+            #expect(await host.networkDatabaseSite() == siteB)
+            let topology = try await northbound.topology()
+            #expect(topology.contains(NetworkReconciler.plan(networks: [new]).expectedTopology))
+            #expect(topology.isDisjoint(with: NetworkReconciler.plan(networks: [old]).expectedTopology))
+        }
+    }
+
+    /// The sync that said nobody is left at site A can be older than a host
+    /// that joined A since and took the database over.
+    @Test("A vacated site's database isn't taken from a newer controller")
+    func newerControllerKeepsVacatedDatabase() async throws {
+        try await withNorthbound { northbound in
+            let (moved, joined) = (try await northbound.agent(), try await northbound.agent())
+            let (siteA, siteB) = (UUID(), UUID())
+            _ = await joined.reconcile([network(UUID(), key: "a", octet: 1)], epoch: 3, site: siteA)
+            let before = try await northbound.topology()
+
+            let refused = await moved.reconcile(
+                [network(UUID(), key: "b", octet: 2)], epoch: 2, site: siteB, vacated: siteA)
+            #expect(refused.networks?.first?.failureClassification == .blocked)
+            #expect(await moved.networkDatabaseSite() == siteA)
+            #expect(try await northbound.topology() == before)
+        }
+    }
+
+    @Test("A controller records its site in a database that an older agent has claimed")
+    func olderDatabaseGetsItsSite() async throws {
+        try await withNorthbound { northbound in
+            let (a, b) = (try await northbound.agent(), try await northbound.agent())
+            let site = UUID()
+            let n1 = network(UUID(), key: "n1", octet: 1)
+            try northbound.transact(
+                #"{"op":"insert","table":"NB_Global","row":{"external_ids":["map",[["operator","kept"]]]}}"#)
+            _ = await a.reconcile([n1], epoch: 1)
+            #expect(await a.networkDatabaseSite() == nil)
+
+            // The same tenure, once the agent and the control plane know sites.
+            #expect(await a.reconcile([n1], epoch: 1, site: site).networks?.map(\.status) == [.active])
+            #expect(await a.networkDatabaseSite() == site)
+
+            // A handover inside the site is as before, also from a control plane
+            // that doesn't name the site.
+            #expect(await b.reconcile([n1], epoch: 2, site: site).networks?.map(\.status) == [.active])
+            #expect(await a.reconcile([n1], epoch: 3).networks?.map(\.status) == [.active])
+            #expect(await a.networkDatabaseSite() == site)
+            let global = try #require(try await northbound.manager().getNBGlobal())
+            #expect(global.external_ids?["operator"] == "kept")
+        }
+    }
+
     // MARK: - Per-host ownership
 
     /// Port-group membership is this host's own state, owned per VM port
@@ -293,10 +390,12 @@ extension NetworkServiceLinux {
 
     /// One desired-state pass as this site's controller at `epoch`.
     fileprivate func reconcile(
-        _ networks: [DesiredNetworkState], epoch: UInt64?, memberships: [DesiredPortMembership] = []
+        _ networks: [DesiredNetworkState], epoch: UInt64?, site: UUID? = nil, vacated: UUID? = nil,
+        memberships: [DesiredPortMembership] = []
     ) async -> NetworkReconcileOutcome {
         await reconcileNetworks(
-            networks, authoritative: true, networkControllerEpoch: epoch,
+            networks, authoritative: true,
+            networkController: epoch.map { .init(epoch: $0, siteID: site, vacatedSiteID: vacated) },
             securityGroups: nil, portMemberships: memberships,
             metadataNetworks: nil, resolverNetworks: nil, dnsZones: nil, siteUplink: nil)
     }

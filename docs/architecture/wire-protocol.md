@@ -414,8 +414,8 @@ never convergence.
 
 `DesiredStateMessage` carries the **complete** desired lists (`vms`,
 `sandboxes`, `networks`) for the agent, plus `networksAuthoritative`, the
-site controller's `networkControllerEpoch` fencing token (see
-[networking](networking.md)), and `syncId` for tracing. Semantics:
+site controller's `networkControllerEpoch` fencing token and its site (see
+[networking](networking.md#handover-fencing)), and `syncId` for tracing. Semantics:
 
 - Anything omitted from the list should not exist on the agent — but omission
   is not the *instruction* to remove it. See

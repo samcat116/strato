@@ -567,6 +567,8 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         networks: [DesiredNetworkState] = [],
         networksAuthoritative: Bool = true,
         networkControllerEpoch: UInt64? = nil,
+        networkSiteId: UUID? = nil,
+        vacatedNetworkSiteId: UUID? = nil,
         desiredAgentUpdate: DesiredAgentUpdate? = nil,
         securityGroups: [DesiredSecurityGroup]? = nil,
         tombstones: [DesiredWorkloadTombstone] = [],
@@ -587,6 +589,8 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         self._jsonNetworks = networks
         self._jsonNetworksAuthoritative = networksAuthoritative
         self._jsonNetworkControllerEpoch = networkControllerEpoch
+        self.optionalNetworkSiteID = networkSiteId?.uuidString
+        self.optionalVacatedNetworkSiteID = vacatedNetworkSiteId?.uuidString
         self._jsonDesiredAgentUpdate = desiredAgentUpdate
         self._jsonSecurityGroups = securityGroups
         self._jsonTombstones = tombstones

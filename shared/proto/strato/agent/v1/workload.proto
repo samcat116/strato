@@ -98,6 +98,14 @@ message AgentHeartbeatMessage {
   // hosts where it can't, which leaves the last known ones in place.
   // Optional:
   AgentHeartbeatMessageNetworkPortsSection network_ports = 11;
+  // The site that owns the OVN northbound database this agent is configured
+  // with, as that site's network controller recorded it there. It differs from
+  // the agent's own site after the agent was assigned to another site without a
+  // change of its configuration. Absent while the database names no site and
+  // until the agent has read it, which leaves the last known one in place.
+  // Optional:
+  // Format: uuid.
+  optional string network_database_site_id = 12;
 }
 
 // Certificates of the guests on one host (STR-175). Numbers only: which guest
@@ -1559,6 +1567,22 @@ message DesiredStateMessage {
   // is waiting for this agent.
   // Optional:
   DesiredStateMessageRequestTracesSection request_traces = 20;
+  // The site whose topology this is. Sent with `network_controller_epoch`. The
+  // network controller records it in the OVN northbound database it claims, and
+  // writes no topology to a database that another site has recorded: epochs only
+  // order the controllers of one site.
+  //
+  // Absence means the sender predates this check.
+  // Optional:
+  // Format: uuid.
+  optional string network_site_id = 21;
+  // A site without any agents whose OVN northbound database the receiving
+  // network controller may take over. It is the one the agent last reported in
+  // `AgentHeartbeatMessage.network_database_site_id`. This lets a site's only
+  // host move to another site together with its own database.
+  // Optional:
+  // Format: uuid.
+  optional string vacated_network_site_id = 22;
 }
 
 message DesiredStateMessageRequestTracesSection {

@@ -20,6 +20,9 @@ protocol NetworkServiceProtocol: Sendable {
     /// Whether this host can carry the traffic of a project router to the outside.
     /// Nil until the first sync since the agent started has checked it.
     func uplinkReady() async -> Bool?
+    /// The site that the OVN northbound database this host is configured with
+    /// belongs to. Nil when it names none or can't be read.
+    func networkDatabaseSite() async -> UUID?
 
     /// The addresses of the host's own network devices. Nil when they can't be
     /// read, or without OVN networking.
@@ -69,8 +72,9 @@ protocol NetworkServiceProtocol: Sendable {
     /// a network omitted from `networks` has its owned L3 objects torn down.
     /// `authoritative: false` (issue #343) means another agent authors the
     /// shared site NB — topology must be left entirely alone, teardown included.
-    /// `networkControllerEpoch` fences an authoritative agent's topology
-    /// writes to its controller tenure (STR-378); nil writes unfenced.
+    /// `networkController` fences an authoritative agent's topology writes to
+    /// its controller tenure and to its site's own NB (STR-378); nil writes
+    /// unfenced.
     ///
     /// `securityGroups` is the authority's port-group + ACL desired state (nil
     /// from control planes without an opinion — never "tear down all port
@@ -111,7 +115,7 @@ protocol NetworkServiceProtocol: Sendable {
     /// adapter has no opinion; callers retain the latest result for the next
     /// `ObservedStateReport`.
     func reconcileNetworks(
-        _ networks: [DesiredNetworkState], authoritative: Bool, networkControllerEpoch: UInt64?,
+        _ networks: [DesiredNetworkState], authoritative: Bool, networkController: NetworkControllerTenure?,
         securityGroups: [DesiredSecurityGroup]?, portMemberships: [DesiredPortMembership],
         metadataNetworks: [UUID]?, resolverNetworks: [ResolverNetworkConfig]?,
         dnsZones: [DesiredDNSZone]?, siteUplink: DesiredSiteUplink?
@@ -145,6 +149,7 @@ extension NetworkServiceProtocol {
     func centralOVNVersion() async throws -> String? { nil }
     func hostUplinkHealth() async -> HostUplinkStatus { .notNeeded }
     func uplinkReady() async -> Bool? { nil }
+    func networkDatabaseSite() async -> UUID? { nil }
 
     func hostAddresses() async -> [HostRouting.Address]? { nil }
     func hostNetworkUse() async -> HostNetworkUse? { nil }

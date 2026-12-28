@@ -3762,6 +3762,22 @@ public nonisolated struct Strato_Agent_V1_AgentHeartbeatMessage: @unchecked Send
   /// Clears the value of `networkPorts`. Subsequent reads from it will return its default value.
   public mutating func clearNetworkPorts() {_uniqueStorage()._networkPorts = nil}
 
+  /// The site that owns the OVN northbound database this agent is configured
+  /// with, as that site's network controller recorded it there. It differs from
+  /// the agent's own site after the agent was assigned to another site without a
+  /// change of its configuration. Absent while the database names no site and
+  /// until the agent has read it, which leaves the last known one in place.
+  /// Optional:
+  /// Format: uuid.
+  public var networkDatabaseSiteID: String {
+    get {_storage._networkDatabaseSiteID ?? String()}
+    set {_uniqueStorage()._networkDatabaseSiteID = newValue}
+  }
+  /// Returns true if `networkDatabaseSiteID` has been explicitly set.
+  public var hasNetworkDatabaseSiteID: Bool {_storage._networkDatabaseSiteID != nil}
+  /// Clears the value of `networkDatabaseSiteID`. Subsequent reads from it will return its default value.
+  public mutating func clearNetworkDatabaseSiteID() {_uniqueStorage()._networkDatabaseSiteID = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -7571,6 +7587,38 @@ public nonisolated struct Strato_Agent_V1_DesiredStateMessage: @unchecked Sendab
   public var hasRequestTraces: Bool {_storage._requestTraces != nil}
   /// Clears the value of `requestTraces`. Subsequent reads from it will return its default value.
   public mutating func clearRequestTraces() {_uniqueStorage()._requestTraces = nil}
+
+  /// The site whose topology this is. Sent with `network_controller_epoch`. The
+  /// network controller records it in the OVN northbound database it claims, and
+  /// writes no topology to a database that another site has recorded: epochs only
+  /// order the controllers of one site.
+  ///
+  /// Absence means the sender predates this check.
+  /// Optional:
+  /// Format: uuid.
+  public var networkSiteID: String {
+    get {_storage._networkSiteID ?? String()}
+    set {_uniqueStorage()._networkSiteID = newValue}
+  }
+  /// Returns true if `networkSiteID` has been explicitly set.
+  public var hasNetworkSiteID: Bool {_storage._networkSiteID != nil}
+  /// Clears the value of `networkSiteID`. Subsequent reads from it will return its default value.
+  public mutating func clearNetworkSiteID() {_uniqueStorage()._networkSiteID = nil}
+
+  /// A site without any agents whose OVN northbound database the receiving
+  /// network controller may take over. It is the one the agent last reported in
+  /// `AgentHeartbeatMessage.network_database_site_id`. This lets a site's only
+  /// host move to another site together with its own database.
+  /// Optional:
+  /// Format: uuid.
+  public var vacatedNetworkSiteID: String {
+    get {_storage._vacatedNetworkSiteID ?? String()}
+    set {_uniqueStorage()._vacatedNetworkSiteID = newValue}
+  }
+  /// Returns true if `vacatedNetworkSiteID` has been explicitly set.
+  public var hasVacatedNetworkSiteID: Bool {_storage._vacatedNetworkSiteID != nil}
+  /// Clears the value of `vacatedNetworkSiteID`. Subsequent reads from it will return its default value.
+  public mutating func clearVacatedNetworkSiteID() {_uniqueStorage()._vacatedNetworkSiteID = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -22224,7 +22272,7 @@ nonisolated extension Strato_Agent_V1_AgentEnvelope: SwiftProtobuf.Message, Swif
 
 nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AgentHeartbeatMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}agent_id\0\u{1}resources\0\u{3}dependency_observations\0\u{3}host_resource_telemetry\0\u{3}chassis_name\0\u{3}uplink_ready\0\u{3}host_addresses\0\u{3}guest_identity_health\0\u{3}network_ports\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}agent_id\0\u{1}resources\0\u{3}dependency_observations\0\u{3}host_resource_telemetry\0\u{3}chassis_name\0\u{3}uplink_ready\0\u{3}host_addresses\0\u{3}guest_identity_health\0\u{3}network_ports\0\u{3}network_database_site_id\0")
 
   fileprivate class _StorageClass {
     var _requestID: String? = nil
@@ -22238,6 +22286,7 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
     var _hostAddresses: Strato_Agent_V1_AgentHeartbeatMessageHostAddressesSection? = nil
     var _guestIdentityHealth: Strato_Agent_V1_GuestIdentityHealth? = nil
     var _networkPorts: Strato_Agent_V1_AgentHeartbeatMessageNetworkPortsSection? = nil
+    var _networkDatabaseSiteID: String? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -22259,6 +22308,7 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
       _hostAddresses = source._hostAddresses
       _guestIdentityHealth = source._guestIdentityHealth
       _networkPorts = source._networkPorts
+      _networkDatabaseSiteID = source._networkDatabaseSiteID
     }
   }
 
@@ -22288,6 +22338,7 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
         case 9: try { try decoder.decodeSingularMessageField(value: &_storage._hostAddresses) }()
         case 10: try { try decoder.decodeSingularMessageField(value: &_storage._guestIdentityHealth) }()
         case 11: try { try decoder.decodeSingularMessageField(value: &_storage._networkPorts) }()
+        case 12: try { try decoder.decodeSingularStringField(value: &_storage._networkDatabaseSiteID) }()
         default: break
         }
       }
@@ -22333,6 +22384,9 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
       try { if let v = _storage._networkPorts {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
       } }()
+      try { if let v = _storage._networkDatabaseSiteID {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 12)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -22353,6 +22407,7 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
         if _storage._hostAddresses != rhs_storage._hostAddresses {return false}
         if _storage._guestIdentityHealth != rhs_storage._guestIdentityHealth {return false}
         if _storage._networkPorts != rhs_storage._networkPorts {return false}
+        if _storage._networkDatabaseSiteID != rhs_storage._networkDatabaseSiteID {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -25017,7 +25072,7 @@ nonisolated extension Strato_Agent_V1_DesiredSnapshotState: SwiftProtobuf.Messag
 
 nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredStateMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}sync_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}networks\0\u{3}networks_authoritative\0\u{3}desired_agent_update\0\u{3}security_groups\0\u{1}tombstones\0\u{1}volumes\0\u{1}snapshots\0\u{3}ceph_credential_revocations\0\u{3}dns_zones\0\u{3}network_controller_epoch\0\u{1}migrations\0\u{3}site_uplink\0\u{3}ceph_cluster\0\u{3}ceph_observer\0\u{3}request_traces\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}sync_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}networks\0\u{3}networks_authoritative\0\u{3}desired_agent_update\0\u{3}security_groups\0\u{1}tombstones\0\u{1}volumes\0\u{1}snapshots\0\u{3}ceph_credential_revocations\0\u{3}dns_zones\0\u{3}network_controller_epoch\0\u{1}migrations\0\u{3}site_uplink\0\u{3}ceph_cluster\0\u{3}ceph_observer\0\u{3}request_traces\0\u{3}network_site_id\0\u{3}vacated_network_site_id\0")
 
   fileprivate class _StorageClass {
     var _requestID: String? = nil
@@ -25040,6 +25095,8 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
     var _cephCluster: Strato_Agent_V1_DesiredCephCluster? = nil
     var _cephObserver: Strato_Agent_V1_DesiredCephObserver? = nil
     var _requestTraces: Strato_Agent_V1_DesiredStateMessageRequestTracesSection? = nil
+    var _networkSiteID: String? = nil
+    var _vacatedNetworkSiteID: String? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -25070,6 +25127,8 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
       _cephCluster = source._cephCluster
       _cephObserver = source._cephObserver
       _requestTraces = source._requestTraces
+      _networkSiteID = source._networkSiteID
+      _vacatedNetworkSiteID = source._vacatedNetworkSiteID
     }
   }
 
@@ -25108,6 +25167,8 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
         case 18: try { try decoder.decodeSingularMessageField(value: &_storage._cephCluster) }()
         case 19: try { try decoder.decodeSingularMessageField(value: &_storage._cephObserver) }()
         case 20: try { try decoder.decodeSingularMessageField(value: &_storage._requestTraces) }()
+        case 21: try { try decoder.decodeSingularStringField(value: &_storage._networkSiteID) }()
+        case 22: try { try decoder.decodeSingularStringField(value: &_storage._vacatedNetworkSiteID) }()
         default: break
         }
       }
@@ -25180,6 +25241,12 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
       try { if let v = _storage._requestTraces {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 20)
       } }()
+      try { if let v = _storage._networkSiteID {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 21)
+      } }()
+      try { if let v = _storage._vacatedNetworkSiteID {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 22)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -25209,6 +25276,8 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
         if _storage._cephCluster != rhs_storage._cephCluster {return false}
         if _storage._cephObserver != rhs_storage._cephObserver {return false}
         if _storage._requestTraces != rhs_storage._requestTraces {return false}
+        if _storage._networkSiteID != rhs_storage._networkSiteID {return false}
+        if _storage._vacatedNetworkSiteID != rhs_storage._vacatedNetworkSiteID {return false}
         return true
       }
       if !storagesAreEqual {return false}

@@ -18,7 +18,12 @@ import SwiftOVN
 // 1. Admission. Before writing topology, the controller claims its epoch in
 //    `NB_Global.external_ids` with a compare-and-swap that never lowers a
 //    stored value. Finding a larger epoch means a successor has taken over:
-//    the agent writes no topology and reports its networks blocked.
+//    the agent writes no topology and reports its networks blocked. The claim
+//    also records the controller's site, and a database that another site has
+//    recorded is not claimed at all: epochs are drawn from one sequence for
+//    every site, so on their own they would let the controller of one site
+//    outrank that of another and tear its topology down. A host that was moved
+//    between sites and still points at the old site's database is that case.
 // 2. Fencing. Every topology write in the pass carries a `wait` on that same
 //    key holding exactly this epoch, in the same transaction. When a successor
 //    claims a larger epoch mid-pass, the old controller's remaining writes and
@@ -44,7 +49,61 @@ import SwiftOVN
 // service ports, resolvers, and this host's port-group memberships run outside
 // the fence, as does binding this host's own VM ports.
 
+/// What makes an agent a site's network controller for one pass: which site it
+/// is, and how it ranks among that site's controllers.
+struct NetworkControllerTenure: Sendable, Equatable {
+    let epoch: UInt64
+    /// Nil from a control plane that doesn't name it. The database's site is
+    /// then neither checked nor changed.
+    var siteID: UUID?
+    /// A site without agents, whose database this controller may take over.
+    var vacatedSiteID: UUID?
+}
+
+extension NetworkControllerTenure {
+    /// Nil when `message` doesn't make its receiver a network controller.
+    init?(_ message: DesiredStateMessage) {
+        guard let epoch = message.optionalNetworkControllerEpoch else { return nil }
+        self.init(
+            epoch: epoch,
+            siteID: message.optionalNetworkSiteID.map(validatedProtocolUUID),
+            vacatedSiteID: message.optionalVacatedNetworkSiteID.map(validatedProtocolUUID))
+    }
+}
+
+/// What a northbound database's `external_ids` say about its topology writer.
+struct NorthboundOwner: Equatable {
+    let epoch: UInt64?
+    let siteID: UUID?
+
+    enum Claim: Equatable {
+        case alreadyHeld
+        case claim
+        case superseded(by: UInt64)
+        case otherSite(UUID)
+    }
+
+    init(externalIDs: [String: String]) {
+        epoch = externalIDs[NetworkServiceLinux.topologyEpochKey].flatMap { UInt64($0) }
+        siteID = externalIDs[NetworkServiceLinux.topologySiteKey].flatMap { UUID(uuidString: $0) }
+    }
+
+    func claim(by tenure: NetworkControllerTenure) -> Claim {
+        if let site = tenure.siteID, let siteID, siteID != site, siteID != tenure.vacatedSiteID {
+            return .otherSite(siteID)
+        }
+        // Also for a vacated site: a host that has joined it since has the
+        // larger epoch.
+        if let epoch, epoch > tenure.epoch { return .superseded(by: epoch) }
+        return epoch == tenure.epoch && (tenure.siteID == nil || siteID == tenure.siteID) ? .alreadyHeld : .claim
+    }
+}
+
 extension NetworkServiceLinux {
+    /// The `NB_Global.external_ids` key holding the site that the database
+    /// belongs to.
+    static let topologySiteKey = "strato:site-id"
+
     /// The `NB_Global.external_ids` key holding the epoch of the controller
     /// that last claimed the database.
     static let topologyEpochKey = "strato:network-controller-epoch"
@@ -60,27 +119,14 @@ extension NetworkServiceLinux {
         case refused(ReconcileStepFailure)
     }
 
-    /// Claim `epoch` in the shared NB before writing any topology.
-    func admitTopologyWriter(epoch: UInt64?) async -> TopologyWriterAdmission {
-        guard let epoch else { return .unfenced }
+    /// Claim the shared NB for `tenure` before writing any topology.
+    func admitTopologyWriter(_ tenure: NetworkControllerTenure?) async -> TopologyWriterAdmission {
+        guard let tenure else { return .unfenced }
         #if os(Linux)
-        guard let ovnManager else {
-            return .refused(
-                ReconcileStepFailure(
-                    message: "OVN manager not connected; cannot claim network controller epoch \(epoch)",
-                    classification: .transient))
-        }
+        let epoch = tenure.epoch
         do {
-            switch try await ovnManager.claimWriterEpoch(epoch, key: Self.topologyEpochKey) {
-            case .alreadyHeld:
-                return .fenced(epoch: epoch)
-            case .claimed(let previous):
-                logger.notice(
-                    "Claimed OVN topology authorship for this network controller tenure",
-                    metadata: [
-                        "epoch": .stringConvertible(epoch),
-                        "previousEpoch": .string(previous.map(String.init) ?? "none"),
-                    ])
+            switch try await claimNorthbound(for: tenure) {
+            case .alreadyHeld, .claim:
                 return .fenced(epoch: epoch)
             case .superseded(let newer):
                 logger.warning(
@@ -91,6 +137,17 @@ extension NetworkServiceLinux {
                         message:
                             "OVN topology is held by a newer network controller (epoch \(newer) > \(epoch)); "
                             + "this agent's topology writes are fenced until the control plane hands it a newer epoch",
+                        classification: .blocked))
+            case .otherSite(let site):
+                logger.error(
+                    "The configured OVN northbound database belongs to another site; writing no topology to it",
+                    metadata: ["endpoint": .string(ovnNBConnection), "site": .string(site.uuidString)])
+                return .refused(
+                    ReconcileStepFailure(
+                        message:
+                            "The OVN northbound database at \(ovnNBConnection) belongs to another site "
+                            + "(\(site.uuidString)). Set ovn_northbound and ovn_remote in this host's agent "
+                            + "configuration to this site's OVN databases, then restart the agent.",
                         classification: .blocked))
             }
         } catch {
@@ -106,6 +163,85 @@ extension NetworkServiceLinux {
         return .unfenced
         #endif
     }
+
+    #if os(Linux)
+    /// The site that has recorded the configured northbound database as its
+    /// own. Nil when none has, or when the database can't be read.
+    func networkDatabaseSite() async -> UUID? {
+        guard isConnected, let global = try? await ovnManager?.getNBGlobal() else { return nil }
+        return NorthboundOwner(externalIDs: global.external_ids ?? [:]).siteID
+    }
+
+    /// Record `tenure` in the database if it may be claimed. The epoch and the
+    /// site change together, and only if nothing else has changed the map since
+    /// the claim was judged. Returns that judgement.
+    private func claimNorthbound(for tenure: NetworkControllerTenure) async throws -> NorthboundOwner.Claim {
+        guard let ovnManager else { throw NetworkError.notConnected("OVN manager not connected") }
+        var entries = [Self.topologyEpochKey: String(tenure.epoch)]
+        if let site = tenure.siteID { entries[Self.topologySiteKey] = site.uuidString }
+
+        var lastError: (any Error)?
+        for _ in 0..<5 {
+            let global = try await ovnManager.getNBGlobal()
+            let externalIDs = global?.external_ids ?? [:]
+            let owner = NorthboundOwner(externalIDs: externalIDs)
+            let claim = owner.claim(by: tenure)
+            guard claim == .claim else { return claim }
+
+            let operations: [OVSDBOperation] =
+                global == nil
+                ? [
+                    .wait(OVNTable.nbGlobal, where: [], columns: ["_uuid"], rows: [], until: "==", timeout: 0),
+                    .insert(into: OVNTable.nbGlobal, row: ["external_ids": Self.ovsdbMap(entries)]),
+                ]
+                : [
+                    // `NB_Global` has at most one row.
+                    .wait(
+                        OVNTable.nbGlobal, where: [], columns: ["external_ids"],
+                        rows: [["external_ids": Self.ovsdbMap(externalIDs)]], until: "==", timeout: 0),
+                    .mutate(
+                        OVNTable.nbGlobal, where: [],
+                        mutations: OVSDBColumnTransactions.upsertMapEntries(entries, column: "external_ids")),
+                ]
+            do {
+                try await transactNorthbound(operations)
+            } catch {
+                lastError = error
+                continue
+            }
+            logger.notice(
+                "Claimed OVN topology authorship for this network controller tenure",
+                metadata: [
+                    "epoch": .stringConvertible(tenure.epoch),
+                    "previousEpoch": .string(owner.epoch.map(String.init) ?? "none"),
+                    "site": .string(tenure.siteID?.uuidString ?? "none"),
+                    "previousSite": .string(owner.siteID?.uuidString ?? "none"),
+                ])
+            return .claim
+        }
+        throw lastError ?? NetworkError.ovnError("NB_Global kept changing")
+    }
+
+    private static func ovsdbMap(_ entries: [String: String]) -> SwiftOVN.JSONValue {
+        .array([.string("map"), .array(entries.map { .array([.string($0), .string($1)]) })])
+    }
+
+    /// Run several northbound operations as one transaction, which `OVNManager`
+    /// has no call for, on a connection of its own. A topology fence around the
+    /// call covers it too.
+    func transactNorthbound(_ operations: [OVSDBOperation]) async throws {
+        let connection = OVSDBConnection(
+            endpoint: try northboundEndpoint(), leaderOnlyDatabase: OVNDatabase.northbound, logger: logger)
+        do {
+            try await connection.connect()
+            _ = try await connection.transact(in: OVNDatabase.northbound, operations: operations)
+        } catch {
+            try? await connection.disconnect()
+            throw error
+        }
+        try? await connection.disconnect()
+    }
+    #endif
 
     /// Run `body` with every northbound write it makes fenced to `epoch`
     /// (unfenced when `epoch` is nil).

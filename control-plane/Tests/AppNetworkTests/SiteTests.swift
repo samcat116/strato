@@ -899,6 +899,60 @@ final class SiteTests {
         }
     }
 
+    @Test("A moved host is told whether it may take over its old site's OVN database")
+    func moveSaysWhetherOldSiteIsVacated() async throws {
+        try await withSiteTestApp { app, _, _, token in
+            let old = try await self.makeSite(app: app, name: "dc-old")
+            let new = try await self.makeSite(app: app, name: "dc-new")
+            let (oldID, newID) = (try old.requireID(), try new.requireID())
+            let staying = try await self.registerAgent(app: app, named: "staying", siteID: oldID)
+            let moving = try await self.registerAgent(app: app, named: "moving", siteID: oldID)
+
+            func sync(_ agentID: String) async throws -> DesiredStateMessage {
+                try await app.desiredStateAssembler.assemble(agentId: agentID)
+            }
+            func report(databaseOf site: UUID?, by agentID: String) async throws {
+                let agent = try #require(try await Agent.find(UUID(uuidString: agentID), on: app.db))
+                try await app.agentService.updateAgentHeartbeat(
+                    AgentHeartbeatMessage(
+                        agentId: agentID, resources: agent.resources,
+                        dependencyObservations: agent.dependencyObservations, networkDatabaseSiteId: site),
+                    fromAgentKey: agent.identity.key)
+            }
+            func move(_ agentID: String, to site: UUID) async throws {
+                try await app.test(.POST, "/api/sites/\(site.uuidString)/agents/\(agentID)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .ok)
+                }
+            }
+
+            for host in [staying, moving] { try await report(databaseOf: oldID, by: host) }
+            let atOld = try await sync(staying)
+            #expect(atOld.optionalNetworkSiteID == oldID.uuidString)
+            #expect(atOld.optionalVacatedNetworkSiteID == nil)
+            #expect(try await sync(moving).optionalNetworkSiteID == nil, "It isn't the controller")
+
+            // The old site still has a host, so its database is not to be taken.
+            try await move(moving, to: newID)
+            let shared = try await sync(moving)
+            #expect(shared.networksAuthoritative)
+            #expect(shared.optionalNetworkSiteID == newID.uuidString)
+            #expect(shared.optionalVacatedNetworkSiteID == nil)
+
+            // Without the last host, nobody at the old site uses it anymore. A
+            // heartbeat that names no site changes nothing.
+            try await self.designate(nil, on: old, app: app, token: token)
+            try await move(staying, to: newID)
+            try await report(databaseOf: nil, by: moving)
+            #expect(try await sync(moving).optionalVacatedNetworkSiteID == oldID.uuidString)
+            #expect(try await sync(staying).optionalVacatedNetworkSiteID == nil, "It isn't the controller")
+
+            try await report(databaseOf: newID, by: moving)
+            #expect(try await sync(moving).optionalVacatedNetworkSiteID == nil)
+        }
+    }
+
     @Test("A site with no designated controller gives no agent authority")
     func noControllerAssembly() async throws {
         try await withSiteTestApp { app, _, project, _ in

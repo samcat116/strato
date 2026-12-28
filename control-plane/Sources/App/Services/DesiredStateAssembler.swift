@@ -562,12 +562,15 @@ struct DesiredStateAssembler {
         // successor's epoch is larger and fences this one out of the NB.
         let networkControllerEpoch: UInt64? =
             scope.authoritative ? site.networkControllerEpoch.flatMap { UInt64(exactly: $0) } : nil
+        let vacatedSiteID = scope.authoritative ? try await vacatedNetworkSite(of: agent, on: db) : nil
 
         await app.coordination.grantImageDownloads(agentId: agentId, imageIds: imageGrants)
         var message = DesiredStateMessage(
             vms: entries, sandboxes: sandboxEntries, networks: networkStates,
             networksAuthoritative: scope.authoritative,
             networkControllerEpoch: networkControllerEpoch,
+            networkSiteId: scope.authoritative ? siteID : nil,
+            vacatedNetworkSiteId: vacatedSiteID,
             desiredAgentUpdate: await desiredAgentUpdateForSync(agent: agent),
             securityGroups: securityGroups,
             tombstones: try await tombstones(agentId: agentId, on: db),
@@ -582,6 +585,15 @@ struct DesiredStateAssembler {
         let traces = await requestTraces(for: message, on: db)
         if !traces.isEmpty { message.requestTraces.values = traces }
         return message
+    }
+
+    /// The other site whose OVN database `agent` is configured with, if that site
+    /// has no agents left. The database then came along with the site's last host,
+    /// and this one may take it over. While the site has agents, it is theirs.
+    private func vacatedNetworkSite(of agent: Agent, on db: any Database) async throws -> UUID? {
+        guard let databaseSiteID = agent.networkDatabaseSiteID, databaseSiteID != agent.$site.id else { return nil }
+        let members = try await Agent.query(on: db).filter(\.$site.$id == databaseSiteID).count()
+        return members == 0 ? databaseSiteID : nil
     }
 
     /// The traces of the requests behind what the agent has still to converge

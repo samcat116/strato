@@ -768,6 +768,7 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
         if hasHostAddresses { try hostAddresses.validateProtocol() }
         if hasGuestIdentityHealth { try guestIdentityHealth.validateProtocol() }
         if hasNetworkPorts { try networkPorts.validateProtocol() }
+        if hasNetworkDatabaseSiteID { try requireProtocolField(UUID(uuidString: networkDatabaseSiteID) != nil) }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -777,6 +778,7 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
         if hasHostAddresses { try hostAddresses.normalizeProtocolValues() }
         if hasGuestIdentityHealth { try guestIdentityHealth.normalizeProtocolValues() }
         if hasNetworkPorts { try networkPorts.normalizeProtocolValues() }
+        if hasNetworkDatabaseSiteID { networkDatabaseSiteID = try UUID(protocolString: networkDatabaseSiteID).uuidString }
     }
 }
 
@@ -1455,6 +1457,8 @@ extension Strato_Agent_V1_DesiredStateMessage {
         if hasCephCluster { try cephCluster.validateProtocol() }
         if hasCephObserver { try cephObserver.validateProtocol() }
         if hasRequestTraces { try requestTraces.validateProtocol() }
+        if hasNetworkSiteID { try requireProtocolField(UUID(uuidString: networkSiteID) != nil) }
+        if hasVacatedNetworkSiteID { try requireProtocolField(UUID(uuidString: vacatedNetworkSiteID) != nil) }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1473,6 +1477,8 @@ extension Strato_Agent_V1_DesiredStateMessage {
         if hasCephCluster { try cephCluster.normalizeProtocolValues() }
         if hasCephObserver { try cephObserver.normalizeProtocolValues() }
         if hasRequestTraces { try requestTraces.normalizeProtocolValues() }
+        if hasNetworkSiteID { networkSiteID = try UUID(protocolString: networkSiteID).uuidString }
+        if hasVacatedNetworkSiteID { vacatedNetworkSiteID = try UUID(protocolString: vacatedNetworkSiteID).uuidString }
     }
 }
 

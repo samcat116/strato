@@ -350,5 +350,6 @@ extension Application {
         migrations.add(CountSuspendedSandboxesAsConverged())
         // STR-584: which project a VM command ran in.
         migrations.add(AddProjectToVMCommandExecutions())
+        migrations.add(AddAgentNetworkDatabaseSite())
     }
 }

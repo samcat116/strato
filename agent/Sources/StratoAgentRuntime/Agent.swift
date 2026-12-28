@@ -137,10 +137,12 @@ actor Agent {
     /// each desired-state message and included in every later observed report,
     /// so a persistent failure remains visible between syncs.
     var observedNetworkFabric = NetworkReconcileOutcome.noOpinion
-    /// What OVN calls this host, whether its uplink works, and its addresses, for
-    /// the heartbeat. The dependency observation loop refreshes them.
+    /// What OVN calls this host, whether its uplink works, whose OVN database it
+    /// is configured with, and its addresses, for the heartbeat. The dependency
+    /// observation loop refreshes them.
     var chassisName: String?
     var uplinkReady: Bool?
+    var networkDatabaseSite: UUID?
     var hostAddresses: [String]?
     /// The ports of this host's network cards, refreshed by the same loop.
     var networkPorts: [HostNetworkPort]?

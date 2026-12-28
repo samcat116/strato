@@ -149,7 +149,7 @@ extension Agent {
                     let fabric =
                         await networkService?.reconcileNetworks(
                             message.networks.values, authoritative: message.networksAuthoritative,
-                            networkControllerEpoch: message.optionalNetworkControllerEpoch,
+                            networkController: NetworkControllerTenure(message),
                             securityGroups: message.optionalSecurityGroups?.values,
                             portMemberships: derivations.portMemberships,
                             metadataNetworks: derivations.metadataNetworkIDs,
