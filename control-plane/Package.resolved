@@ -1,5 +1,5 @@
 {
-  "originHash" : "3070c64c773584d7ae3262b057efe4711b172f4ab202a0c263c098d1c3db0a0b",
+  "originHash" : "21e1f1521456e153f7985196de581486531b88c6777eadf536eb568484e302b7",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -321,8 +321,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-metrics.git",
       "state" : {
-        "revision" : "087e8074afa97040c3b870c8664fe5482fb87cc4",
-        "version" : "2.11.0"
+        "revision" : "5da0b6ea2a89dcce222eec559289e298d357d0a5",
+        "version" : "2.13.1"
       }
     },
     {
