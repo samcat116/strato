@@ -95,7 +95,8 @@ struct FRRPeeringTests {
 
         // The reflectors' config doesn't change with the size, so their sessions
         // stay up while the other hosts drop theirs.
-        let text = FRRConfigRenderer.render(try config(small, on: 1), version: .minimum)
+        let minimum = try #require(DependencyVersionPolicy.frr.minimum)
+        let text = FRRConfigRenderer.render(try config(small, on: 1), version: minimum)
         #expect(text.contains("  neighbor 192.168.50.18 route-reflector-client\n"))
     }
 

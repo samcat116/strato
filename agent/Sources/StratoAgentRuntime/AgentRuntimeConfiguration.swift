@@ -84,4 +84,12 @@ struct AgentRuntimeConfiguration: Sendable {
     // Whether the agent writes FRR's config at a BGP site (STR-435).
     var managesFRR = true
     var exportsTraces = false
+
+    var protocolOffer: Strato_Agent_V1_ProtocolOffer {
+        var offer = AgentProtocolCompatibility.localOffer
+        if !exportsTraces {
+            offer.capabilities.removeAll { $0 == AgentProtocolCompatibility.requestTraces }
+        }
+        return offer
+    }
 }
