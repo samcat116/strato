@@ -497,7 +497,8 @@ actor AgentMaintenanceLoop {
         """
 
     /// The sandbox counterpart of `vmRestingDivergenceSQL`, matched by
-    /// `idx_sandboxes_resting_divergence`.
+    /// `idx_sandboxes_resting_divergence` as `CountSuspendedSandboxesAsConverged`
+    /// builds it. The pairs are `DesiredSandboxStatus.isSatisfied(by:)`.
     static let sandboxRestingDivergenceSQL = """
         convergence_deadline IS NULL
         AND desired_status <> 'Absent'
@@ -505,6 +506,7 @@ actor AgentMaintenanceLoop {
         AND NOT (
               (desired_status = 'Running' AND status IN ('Running', 'Exited'))
            OR (desired_status = 'Stopped' AND status IN ('Stopped', 'Exited'))
+           OR (desired_status = 'Suspended' AND status = 'Suspended')
         )
         """
 
