@@ -195,8 +195,15 @@ struct AgentRevocationTests {
             } afterResponse: {
                 #expect($0.status == .conflict)
             }
+            let diskAdmin = try await builder.createUser(
+                username: "disk-admin", email: "disk-admin@example.test", isSystemAdmin: false)
+            try await builder.addUserToOrganization(user: diskAdmin, organization: org)
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: diskAdmin.requireID(), role: .admin,
+                nodeType: .project, nodeID: project.requireID(), createdBy: admin.id, on: app.db)
+            let diskToken = try await diskAdmin.generateAPIKey(on: app.db)
             try await app.test(.DELETE, path) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                req.headers.bearerAuthorization = BearerAuthorization(token: diskToken)
             } afterResponse: {
                 #expect($0.status == .accepted)
             }
@@ -206,6 +213,14 @@ struct AgentRevocationTests {
             } afterResponse: {
                 #expect($0.status == .accepted)
             }
+            // A project admin can delete the volume but cannot waive host teardown.
+            try await app.test(.DELETE, abandon) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: diskToken)
+            } afterResponse: {
+                #expect($0.status == .forbidden)
+            }
+            let pending = try #require(try await Volume.find(diskID, on: app.db))
+            #expect(pending.finalizers.contains(ResourceFinalizer.agentAbsent.rawValue))
             try await app.test(.DELETE, abandon) { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
             } afterResponse: {
