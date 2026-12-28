@@ -11576,9 +11576,17 @@ export interface components {
             source: components["schemas"]["IAMWhoCanSource"];
             /**
              * Format: uuid
-             * @description The canonical role id that carries the action; absent for non-binding sources.
+             * @description The canonical role id that carries the action; absent for non-binding sources and for a policy that no single role describes.
              */
             role?: string;
+            /**
+             * Format: uuid
+             * @description The policy behind the binding; absent for the other sources.
+             */
+            policyID?: string;
+            policyName?: string;
+            /** @description The policy has a condition, so it gives the action only to a request that meets it. */
+            conditional?: boolean;
             /** @description The node the binding is attached to — the resource itself when the grant is direct, an ancestor when it is inherited. */
             grantedOn?: components["schemas"]["IAMNode"];
             /** @description The group the user inherited the binding through; absent when the binding names the user directly. */
@@ -11594,14 +11602,14 @@ export interface components {
             /** @description The ceiling policy ids that deny this grant (`guardrail-<id>` / `policy-<id>`), when `ceilinged`. May be empty even when `ceilinged` is true if the denial is structural — a fail-closed on an inconsistent/truncated ancestor chain — rather than a named ceiling. */
             ceilingPolicyIDs?: string[];
         };
-        /** @description A ceiling in force on the queried resource — a guardrail inherited down the tree, or an authored forbid policy scoped to it (#610). Which grants it neutralises is on the entries (`ceilinged`); this is the summary of what constrains the resource. */
+        /** @description A ceiling in force on the queried resource — a guardrail inherited down the tree, a policy that blocks, or an authored forbid policy scoped to it (#610). Which grants it neutralises is on the entries (`ceilinged`); this is the summary of what constrains the resource. */
         IAMWhoCanCeiling: {
             /** @enum {string} */
             kind: "guardrail" | "policy";
             /** Format: uuid */
             id: string;
             name: string;
-            /** @description The container a guardrail hangs on, or the owner of a policy. */
+            /** @description The container a guardrail hangs on, the place a policy blocks, or the owner of an authored policy. */
             node: components["schemas"]["IAMNode"];
         };
         IAMWhoCanResponse: {

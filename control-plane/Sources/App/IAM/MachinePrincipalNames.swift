@@ -41,3 +41,25 @@ enum MachinePrincipalNames {
         return metadata
     }
 }
+
+/// The names people know any principal by.
+enum IAMPrincipalNames {
+    /// A person goes by their username, a group by its name, and a machine as
+    /// `MachinePrincipalNames` says. One that no longer exists has no name.
+    static func names(of principals: [IAMPrincipal], on db: any Database) async throws -> [IAMPrincipal: String] {
+        var names = try await MachinePrincipalNames.names(of: principals, on: db)
+        let userIDs = Set(principals.filter { $0.type == .user }.map(\.id))
+        if !userIDs.isEmpty {
+            for user in try await User.query(on: db).filter(\.$id ~~ userIDs).all() {
+                names[.user(try user.requireID())] = user.username
+            }
+        }
+        let groupIDs = Set(principals.filter { $0.type == .group }.map(\.id))
+        if !groupIDs.isEmpty {
+            for group in try await Group.query(on: db).filter(\.$id ~~ groupIDs).all() {
+                names[IAMPrincipal(type: .group, id: try group.requireID())] = group.name
+            }
+        }
+        return names
+    }
+}

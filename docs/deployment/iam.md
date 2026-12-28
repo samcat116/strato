@@ -164,6 +164,20 @@ delete that folder and add folders inside it without a role on the
 organization. Moving a folder takes permission on the folder, on the place it
 leaves, and on the place it goes to.
 
+## After updating: roles become policies
+
+At its first start, the control plane gives every role a policy that says the
+same: this role, for this person or machine, in this place, until the same end.
+Nobody's access changes, and there is nothing to do. If a role can't be turned
+into a policy, it keeps working and the log names it.
+
+Access decisions in the log show the policy (`policy-<id>`, tier `policy`) where
+they showed the role before (`role-<id>`, tier `grant`). Adjust alerts and
+reports that look for those.
+
+You can update one control plane server after another. Servers that aren't
+updated yet keep reading and writing roles.
+
 ## Programmatic credentials
 
 | Credential | Prefix | Scope |

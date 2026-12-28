@@ -307,6 +307,7 @@ enum GuardrailStore {
         try await Guardrail.query(on: db)
             .filter(\.$nodeType == node.type.rawValue)
             .filter(\.$nodeID == node.id)
+            .filter(\.$policyID == nil)
             .sort(\.$name)
             .all()
     }
@@ -327,6 +328,7 @@ enum GuardrailStore {
         guard !chain.isEmpty else { return [] }
         return try await Guardrail.query(on: db)
             .filter(\.$enabled == true)
+            .filter(\.$policyID == nil)
             .group(.or) { anyNode in
                 for node in chain {
                     anyNode.group(.and) { thisNode in
