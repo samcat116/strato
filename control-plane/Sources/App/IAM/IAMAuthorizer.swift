@@ -569,6 +569,32 @@ extension Request {
         try await denyRestrictedCredential(on: .rowScopedMutation)
     }
 
+    /// Allow the caller to read an operation because they started it (STR-584).
+    ///
+    /// No role decides this, but a credential limited to a node still only
+    /// reaches the operations that ran under that node. The place comes from the
+    /// operation's own record, because a delete outlives its resource. An
+    /// operation without a recorded project is refused, since it could have run
+    /// anywhere.
+    ///
+    /// - Parameters:
+    ///   - resource: what the operation acted on. Its row may be gone.
+    ///   - projectID: the project the operation recorded.
+    func authorizeOwnOperation(on resource: IAMNode, projectID: UUID?) async throws {
+        iamAuthState.decisionEvaluated.withLockedValue { $0 = true }
+        guard let scope = iamAuthState.restriction.node else { return }
+        var chain = [resource]
+        if let projectID {
+            chain += try await IAMResourceTree.resolve(
+                IAMNode(type: .project, id: projectID), cache: iamCache, on: db
+            ).chain
+        }
+        guard chain.contains(scope) else {
+            await recordCredentialRestrictionDenial(.operationOutsideScope)
+            throw Abort(.forbidden, reason: CredentialDenialReason.operationOutsideScope.deniedReason)
+        }
+    }
+
     /// Declare that this read has nothing for the evaluator to decide: it
     /// returns reference data that describes the software (the action catalog,
     /// the seeded platform roles).

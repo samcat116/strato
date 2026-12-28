@@ -46,6 +46,7 @@ struct OperationController: RouteCollection {
 
         try await authorize(
             resourceKind: event.resourceKind, resourceID: event.resourceID,
+            projectID: event.projectID,
             initiatedBy: event.actorType == .user && event.actorID == user.id,
             req: req)
         return try await OperationFacade.response(for: event, on: req.db)
@@ -53,13 +54,15 @@ struct OperationController: RouteCollection {
 
     /// Captured output can contain guest secrets and is therefore part of the
     /// root-level command privilege, not ordinary VM visibility. The actor may
-    /// always poll the command they initiated; every other caller must still
+    /// always poll the command they initiated, within the node their credential is
+    /// limited to; every other caller must still
     /// hold `vm:runCommand` on the VM at read time.
     private func authorizeCommandExecution(
         _ execution: VMCommandExecution, for user: User, req: Request
     ) async throws {
         if execution.actorType == .user, execution.actorID == user.id {
-            try await req.markRowScopedAuthorization()
+            try await req.authorizeOwnOperation(
+                on: IAMNode(type: .virtualMachine, id: execution.vmID), projectID: execution.projectID)
             return
         }
         _ = try await req.authorizedVM(execution.vmID, action: "vm:runCommand")
@@ -72,6 +75,7 @@ struct OperationController: RouteCollection {
     private func authorize(
         resourceKind: OperationResourceKind,
         resourceID: UUID,
+        projectID: UUID?,
         initiatedBy isInitiator: Bool,
         req: Request
     ) async throws {
@@ -129,7 +133,8 @@ struct OperationController: RouteCollection {
         // sees their own mutation by row scoping, and an admin sees it through
         // the platform node, which stands in for a resource with no owner.
         if isInitiator {
-            try await req.markRowScopedAuthorization()
+            try await req.authorizeOwnOperation(
+                on: IAMNode(type: resourceKind.nodeType, id: resourceID), projectID: projectID)
             return
         }
         guard try await req.can("operation:read", on: .platform) else {
