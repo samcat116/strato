@@ -78,7 +78,7 @@ export function OIDCProvidersSection({
     const confirmed = await confirmAction({
       title: `Delete ${provider.name}?`,
       description:
-        "Members will no longer be able to sign in with this provider. Deletion is blocked while user accounts are still linked to it. This can't be undone.",
+        "Members can no longer sign in with this provider. This can't be undone. A provider that user accounts are linked to can't be deleted.",
       confirmLabel: "Delete",
     });
     if (!confirmed) return;
@@ -103,7 +103,10 @@ export function OIDCProvidersSection({
   return (
     <Card className="bg-card border-border">
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-lg font-semibold text-foreground">
+        <CardTitle
+          className="text-lg font-semibold text-foreground"
+          info="OpenID Connect providers that members can sign in with. To use one, they choose “Sign in with SSO” and enter this organization's name."
+        >
           SSO Providers (OIDC)
         </CardTitle>
         {canManage && (
@@ -118,13 +121,6 @@ export function OIDCProvidersSection({
         )}
       </CardHeader>
       <CardContent>
-        <p className="text-sm text-muted-foreground mb-4">
-          OpenID Connect identity providers members of this organization can
-          use to sign in. Enabled providers appear on the login screen when a
-          user chooses “Sign in with SSO” and enters this organization&apos;s
-          name.
-        </p>
-
         <ResourceTable
           columns={[
             "Name",

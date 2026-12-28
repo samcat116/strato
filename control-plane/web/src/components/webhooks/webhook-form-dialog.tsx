@@ -5,13 +5,13 @@ import { CheckboxField } from "@/components/ui/checkbox-field";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { DialogForm } from "@/components/ui/dialog-form";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { Field } from "@/components/ui/field";
+import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import {
@@ -161,14 +161,15 @@ function WebhookForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>
+        <DialogTitle
+          info={
+            isEdit
+              ? undefined
+              : "Sends a signed HTTP POST when something happens in this organization."
+          }
+        >
           {isEdit ? `Edit ${webhook?.name}` : "Create Webhook"}
         </DialogTitle>
-        <DialogDescription>
-          {isEdit
-            ? "Update the endpoint configuration for this webhook"
-            : "Receive signed HTTP POST notifications when events happen in this organization"}
-        </DialogDescription>
       </DialogHeader>
 
       <DialogForm
@@ -230,7 +231,7 @@ function WebhookForm({
         <Field
           id="webhookUrl"
           label="Endpoint URL"
-          hint="Events are POSTed to this URL as JSON, signed with the webhook's secret."
+          info="Strato sends events here as JSON, signed with the webhook's secret."
         >
           <Input
             id="webhookUrl"
@@ -241,24 +242,20 @@ function WebhookForm({
           />
         </Field>
         <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">Event Types</legend>
-          <p className="text-xs text-muted-foreground">
-            Leave all unchecked to subscribe to every event type.
-          </p>
+          <legend className="mb-2 flex items-center gap-1.5 text-sm font-medium">
+            Event Types
+            <InfoTip label="Event Types">
+              Leave all unchecked to get every type.
+            </InfoTip>
+          </legend>
           <div className="grid gap-x-4 gap-y-3 rounded-md border border-border p-4 sm:grid-cols-3">
             {WEBHOOK_EVENT_TYPES.map((event) => (
               <CheckboxField
                 key={event.type}
                 id={`webhookEvent-${event.type}`}
-                label={
-                  <span>
-                    {event.label}{" "}
-                    <span className="font-mono text-xs font-normal text-muted-foreground">
-                      {event.type}
-                    </span>
-                  </span>
-                }
-                hint={event.description}
+                label={event.label}
+                hint={<span className="font-mono">{event.type}</span>}
+                info={event.description}
                 checked={selectedEvents.has(event.type)}
                 onCheckedChange={() => toggleEvent(event.type)}
               />

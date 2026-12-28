@@ -130,9 +130,12 @@ export function ProjectMembersSection({
           </TabsContent>
 
           <TabsContent value="vms">
-            <p className="mb-3 text-sm text-muted-foreground">
-              A role granted here is usable by anything running inside that VM.
-            </p>
+            <div className="mb-3">
+              <p className="text-sm font-medium">VM access</p>
+              <p className="text-xs text-muted-foreground">
+                A role granted here is usable by anything running inside that VM.
+              </p>
+            </div>
             <VMGrantsTable
               projectId={projectId}
               vms={vms}

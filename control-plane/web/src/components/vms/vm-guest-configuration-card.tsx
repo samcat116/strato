@@ -84,7 +84,7 @@ export function VMGuestConfigurationCard({ vm }: { vm: VM }) {
     </CardHeader>
     <CardContent className="space-y-3">
       {!vm.guestAgentEnabled && <p>The guest agent was not enabled for this VM.</p>}
-      {!permissions.configure && <p>A deliberate guest-configuration grant is required to read or edit desired configuration.</p>}
+      {!permissions.configure && <p>You need the guest configuration permission to see or change this.</p>}
       {config.isLoading && permissions.configure && <p>Loading desired configuration…</p>}
       {config.isError && <p role="alert">Unable to load desired configuration.</p>}
       {permissions.configure && config.data && <>
@@ -104,10 +104,10 @@ export function VMGuestConfigurationCard({ vm }: { vm: VM }) {
             <td>{item.state}{item.error && <p>{item.error}</p>}</td>
           </tr>)}</tbody>
         </table>}
-        {config.data.status === "deferred" && <p>Guest changes are deferred until this VM is running.</p>}
-        {config.data.status === "stale" && <p>Retained observations are stale; they do not prove this generation converged.</p>}
-        {config.data.status === "unavailable" && <p>Guest or node is unreachable. Last-known facts are not current proof.</p>}
-        {(config.data.status === "pending" || !config.data.status) && <p>Awaiting current guest read-back. Desired state does not imply convergence.</p>}
+        {config.data.status === "deferred" && <p>Changes reach the guest once this VM runs.</p>}
+        {config.data.status === "stale" && <p>The guest&apos;s last report is old, so these changes may not be applied.</p>}
+        {config.data.status === "unavailable" && <p>The guest or its host can&apos;t be reached. What you see here may be out of date.</p>}
+        {(config.data.status === "pending" || !config.data.status) && <p>Waiting for the guest to report. These changes may not be applied yet.</p>}
       </>}
       {error && !open && <p role="alert">{error}</p>}
       <FormDialogFrame
@@ -115,12 +115,16 @@ export function VMGuestConfigurationCard({ vm }: { vm: VM }) {
         onOpenChange={setOpen}
         size="lg"
         title="Edit desired guest configuration"
-        description="Use packages, files, services and sysctls arrays. Services control boot enablement. Null, empty arrays and removed entries withdraw management without reversing guest changes."
+        info="Use packages, files, services and sysctls arrays. A service entry sets whether it starts at boot. A null or empty array removes all of its entries."
         submitLabel="Save Desired Configuration"
         isPending={mutation.isLoading}
         onSubmit={() => void submit()}
       >
-        <Field id="guest-config-json" label="Configuration JSON">
+        <Field
+          id="guest-config-json"
+          label="Configuration JSON"
+          hint="Removing an entry ends its management but doesn't undo its changes in the guest."
+        >
           <Textarea
             id="guest-config-json"
             value={text}

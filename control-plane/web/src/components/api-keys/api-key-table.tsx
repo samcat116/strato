@@ -54,7 +54,7 @@ export function APIKeyTable({ apiKeys, isLoading }: APIKeyTableProps) {
   const handleRevoke = async (key: APIKey) => {
     if (
       !await confirmAction(
-        `Revoke API key "${key.name}"? Any client using it will immediately lose access. This cannot be undone.`
+        `Revoke API key "${key.name}"? Anything that uses it loses access at once. This can't be undone.`
       )
     ) {
       return;
@@ -87,7 +87,7 @@ export function APIKeyTable({ apiKeys, isLoading }: APIKeyTableProps) {
         ]}
         isLoading={isLoading}
         isEmpty={apiKeys.length === 0}
-        emptyMessage="No API keys yet. Create one to access the Strato API programmatically."
+        emptyMessage="No API keys yet. Create one to use the Strato API from code."
       >
         {apiKeys.map((key) => {
           const expired = isExpired(key);

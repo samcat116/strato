@@ -161,7 +161,7 @@ export default function QuotasPage() {
       !quota.id ||
       !(await confirmAction({
         title: "Delete quota",
-        description: `Delete quota "${quota.name}"? This cannot be undone. Quotas with active reservations cannot be deleted.`,
+        description: `Delete quota "${quota.name}"? This can't be undone. A quota with active reservations can't be deleted.`,
         confirmLabel: "Delete",
       }))
     ) {
@@ -181,7 +181,7 @@ export default function QuotasPage() {
     <PageShell>
       <PageHeader
         title="Quotas"
-        description="Set and monitor resource limits across your organization, folders, and projects"
+        info="Set and monitor resource limits across your organization, folders, and projects"
       />
 
       <QueryErrorNotice

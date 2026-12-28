@@ -549,8 +549,9 @@ export function CreateVMDialog({
                   hint={
                     networks.length === 0
                       ? "This project has no networks yet. Create one before adding a VM."
-                      : "Security groups, MTU and more interfaces are under Networking."
+                      : undefined
                   }
+                  info="Security groups, MTU and more interfaces are under Networking."
                 >
                   <NativeSelect
                     id="primaryNetwork"
@@ -623,7 +624,7 @@ export function CreateVMDialog({
               <Field
                 id="sshPublicKey"
                 label="SSH Public Key (optional)"
-                hint="Authorized for the guest's default user via cloud-init. Leave blank for no SSH login."
+                info="cloud-init adds it for the guest's default user. Leave blank for no SSH login."
               >
                 <Input
                   id="sshPublicKey"
@@ -643,11 +644,14 @@ export function CreateVMDialog({
                   id="hypervisor"
                   label="Hypervisor"
                   hint={
+                    selectedImage
+                      ? undefined
+                      : "Select an image to see what can run it."
+                  }
+                  info={
                     isAppleVirtualization
-                      ? "Requires a Mac matching the image architecture. Uses NAT networking and seed ISO bootstrap."
-                      : selectedImage
-                        ? "Automatic picks one that can run the selected image."
-                        : "Select an image to see what can run it."
+                      ? "Needs a Mac with the same architecture as the image. Uses NAT networking and a seed ISO."
+                      : "Automatic picks one that can run the selected image."
                   }
                 >
                   <NativeSelect
@@ -682,8 +686,13 @@ export function CreateVMDialog({
                   label="Boot storage pool"
                   hint={
                     selectedPool?.mode === "ceph"
-                      ? "An RBD image that any Ceph client in this site can start."
-                      : "The boot disk stays pinned to the local agent that creates it."
+                      ? undefined
+                      : "The boot disk stays on the agent that creates it."
+                  }
+                  info={
+                    selectedPool?.mode === "ceph"
+                      ? "Any host at this site that uses the Ceph cluster can start the VM."
+                      : undefined
                   }
                 >
                   <NativeSelect
@@ -716,11 +725,8 @@ export function CreateVMDialog({
                 <Field
                   id="vmBlockMode"
                   label="Boot-disk QEMU I/O mode"
-                  hint={
-                    isQEMU
-                      ? "Direct I/O is used only where the storage supports it."
-                      : "Block-device policy is available only for QEMU."
-                  }
+                  hint={isQEMU ? undefined : "Available only for QEMU."}
+                  info="Direct I/O is used only where the storage supports it."
                 >
                   <NativeSelect
                     id="vmBlockMode"
@@ -743,7 +749,7 @@ export function CreateVMDialog({
                 <Field
                   id="cmdline"
                   label="Kernel command line (optional)"
-                  hint={
+                  info={
                     selectedImage?.defaultCmdline
                       ? "Replaces the image's own command line, shown here until you type."
                       : "Replaces the default, shown here until you type."

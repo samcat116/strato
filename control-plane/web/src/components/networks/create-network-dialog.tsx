@@ -216,7 +216,7 @@ export function CreateNetworkDialog({
             <Field
               id="networkGateway"
               label="Gateway (optional)"
-              hint="Defaults to the first host address. Changing it later only affects new VMs."
+              info="Defaults to the first host address. Changing it later only affects new VMs."
             >
               <Input
                 id="networkGateway"
@@ -232,6 +232,7 @@ export function CreateNetworkDialog({
               <CheckboxField
                 id="networkIpv6Enabled"
                 label="IPv6 (dual-stack)"
+                info="Leave the prefix empty to generate one, or enter your own /64. The gateway is ::1 in the prefix."
                 checked={ipv6Enabled}
                 onCheckedChange={setIpv6Enabled}
                 className="h-3.5 items-center"
@@ -247,9 +248,6 @@ export function CreateNetworkDialog({
                 className="font-mono"
                 disabled={!ipv6Enabled}
               />
-              <p className="text-xs text-muted-foreground">
-                Or enter your own /64. The gateway is ::1 in the prefix.
-              </p>
             </div>
           </div>
           <NetworkServicesFields

@@ -29,10 +29,15 @@ export function SnapshotRetentionField({
       label="Keep for"
       hint={
         value === DEFAULT_RETENTION
-          ? "Your operator's default. If none is set, it is kept until you delete it."
+          ? undefined
           : value === "0"
             ? "It stays until someone deletes it."
             : "It is deleted automatically after that."
+      }
+      info={
+        value === DEFAULT_RETENTION
+          ? "Your operator's default. If none is set, it is kept until you delete it."
+          : undefined
       }
     >
       <NativeSelect

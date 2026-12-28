@@ -164,7 +164,7 @@ export default function SitesPage() {
   const handleDelete = async (site: Site) => {
     if (
       await confirmAction(
-        `Delete site "${site.name}"? This cannot be undone, and sites with agents cannot be deleted.`
+        `Delete site "${site.name}"? This can't be undone. A site with agents can't be deleted.`
       )
     ) {
       deleteSite.mutate(site.id);

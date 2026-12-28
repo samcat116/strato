@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -51,11 +50,9 @@ export function ServiceAccountAccessDialog({
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>Access for {account.name}</DialogTitle>
-          <DialogDescription>
-            The account&apos;s role on this project, and the SPIFFE IDs of the
-            workloads that can use it.
-          </DialogDescription>
+          <DialogTitle info="The account's role on this project, and the SPIFFE IDs of the workloads that can use it.">
+            Access for {account.name}
+          </DialogTitle>
         </DialogHeader>
         <RoleForm key={account.projectRoles.join()} account={account} />
         <Registrations accountId={account.id} />

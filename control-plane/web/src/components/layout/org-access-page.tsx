@@ -27,10 +27,12 @@ export function PageActions({ children }: { children: ReactNode }) {
 export function OrgAccessPage({
   title,
   description,
+  info,
   children,
 }: {
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
+  info?: ReactNode;
   children: (access: { orgId: string; canManage: boolean }) => ReactNode;
 }) {
   const { orgId, canManage, isLoading, error, retry } = useCurrentOrgAccess();
@@ -44,6 +46,7 @@ export function OrgAccessPage({
       <PageHeader
         title={title}
         description={description}
+        info={info}
         actions={<div ref={setActionsSlot} className="contents" />}
       />
       <QueryErrorNotice

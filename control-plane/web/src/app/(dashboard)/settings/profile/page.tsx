@@ -10,7 +10,7 @@ export default function ProfilePage() {
     <PageShell>
       <PageHeader
         title="Profile"
-        description="Update your account details and manage the passkeys you sign in with"
+        info="Your account details and the passkeys you sign in with"
       />
 
       <OrganizationInvitations />

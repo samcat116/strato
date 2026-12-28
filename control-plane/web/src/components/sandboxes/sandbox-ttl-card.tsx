@@ -55,7 +55,7 @@ function TtlValue({
     return (
       <>
         <div className="text-xl font-bold text-destructive">Idle deadline reached</div>
-        <p className="text-sm text-muted-foreground">Active or unknown activity can defer cleanup</p>
+        <p className="text-sm text-muted-foreground">It is deleted once Strato can tell that it&apos;s idle</p>
       </>
     );
   }

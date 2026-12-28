@@ -36,7 +36,7 @@ describe("CreateSandboxDialog", () => {
   ])("sends the disk size $disk when $typed is typed", async ({ typed, disk }) => {
     render(<CreateSandboxDialog open onOpenChange={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "ci" } });
-    fireEvent.change(screen.getByLabelText(/Image/), { target: { value: "alpine:3" } });
+    fireEvent.change(screen.getByLabelText(/^(OCI )?Image/), { target: { value: "alpine:3" } });
     if (typed) {
       fireEvent.change(screen.getByLabelText("Disk (GiB)"), { target: { value: typed } });
     }

@@ -59,19 +59,21 @@ export function RolesSection({
       <Card className="bg-card border-border">
         {embedded && (
           <CardHeader className="flex flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-lg font-semibold text-foreground">
+            <CardTitle
+              className="text-lg font-semibold text-foreground"
+              info="Named sets of actions. Give one to a member here or on a project below."
+            >
               Roles
             </CardTitle>
             {createButton}
           </CardHeader>
         )}
         <CardContent>
-          <p className="text-sm text-muted-foreground mb-4">
-            Roles are named sets of actions, written as Cedar permits. Bind them
-            to members here or on projects below.
-            {!canManage &&
-              " You need admin rights on this owner to create, edit, or delete them."}
-          </p>
+          {!canManage && (
+            <p className="text-sm text-muted-foreground mb-4">
+              You need admin rights here to change them.
+            </p>
+          )}
           <QueryErrorNotice
             resource="roles"
             error={error}

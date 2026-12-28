@@ -120,24 +120,24 @@ export function CreateEnrollmentDialog({
           <DialogTitle>
             {enrollment ? "Agent Enrollment Created" : "Add Compute Agent"}
           </DialogTitle>
-          <DialogDescription className="text-muted-foreground">
-            {enrollment
-              ? "Run this command on the hypervisor host to enroll the agent"
-              : currentOrg
-                ? `Create an enrollment for a new compute agent. The agent becomes dedicated capacity for ${currentOrg.name} — only its VMs will be scheduled onto it.`
-                : "Create an enrollment for a new compute agent"}
-          </DialogDescription>
+          {(enrollment || currentOrg) && (
+            <DialogDescription>
+              {enrollment
+                ? "Run this command on the hypervisor host to enroll the agent"
+                : `Only workloads of ${currentOrg?.name} will run on this host.`}
+            </DialogDescription>
+          )}
         </DialogHeader>
 
         {enrollment ? (
           <div className="space-y-4 py-4 min-w-0">
             <CopyableCode
-              label="Bootstrap the node (install, SPIRE attestation, agent join, host telemetry) with one command:"
+              label="This command installs the agent and connects the host:"
               value={enrollment.bootstrapCommand}
               copyLabel="Copy bootstrap command"
               toastMessage="Bootstrap command copied to clipboard"
               wrap
-              hint="Starts spire-agent with the one-time join token, waits for the node's SVID, then joins the control plane over mTLS."
+              info="It gets the host a SPIRE identity with a one-time token, joins the control plane over mTLS and sets up telemetry."
             />
 
             <div className="p-4 bg-background rounded-lg border border-border space-y-3">
@@ -169,9 +169,9 @@ export function CreateEnrollmentDialog({
 
             <div className="p-4 bg-info/10 rounded-lg border border-info/30">
               <p className="text-sm text-info">
-                <strong>Important:</strong> The enrollment token in this command
-                is shown once. It expires when the agent registers or at the
-                time below.
+                <strong>Important:</strong> The token in this command is shown
+                once. It works until the agent registers, or until the time
+                below.
               </p>
               <p className="text-sm text-muted-foreground mt-2">
                 Expires: {formatDateTime(enrollment.expiresAt)}
@@ -201,8 +201,7 @@ export function CreateEnrollmentDialog({
                 {!sitesLoading && sites && sites.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
                     No sites exist in {currentOrg?.name ?? "this organization"}.
-                    Create a site before enrolling an agent — every agent must
-                    join an availability zone.
+                    Create one first, because every agent belongs to a site.
                   </p>
                 ) : (
                   <Select

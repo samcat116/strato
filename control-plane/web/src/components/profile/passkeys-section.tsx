@@ -134,14 +134,12 @@ export function PasskeysSection() {
   return (
     <Card className="bg-card border-border">
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <div>
-          <CardTitle className="text-lg font-semibold text-foreground">
-            Passkeys
-          </CardTitle>
-          <p className="text-sm text-muted-foreground">
-            Sign in without a password. Add one per device you use.
-          </p>
-        </div>
+        <CardTitle
+          className="text-lg font-semibold text-foreground"
+          info="Sign in without a password. Add one per device you use."
+        >
+          Passkeys
+        </CardTitle>
         <Button
           onClick={handleAdd}
           disabled={!isWebAuthnSupported || addPasskey.isPending}

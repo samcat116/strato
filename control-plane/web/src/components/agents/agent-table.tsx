@@ -90,7 +90,7 @@ export function AgentTable({ agents, isLoading }: AgentTableProps) {
       ]}
       isLoading={isLoading}
       isEmpty={agents.length === 0}
-      emptyMessage="No agents registered. Create a registration token to add an agent."
+      emptyMessage="No agents yet. Add one to get started."
     >
       {agents.map((agent) => (
         <TableRow key={agent.id}>

@@ -1,5 +1,6 @@
 "use client";
 
+import { WithInfo } from "@/components/ui/info-tip";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useSites } from "@/lib/hooks";
@@ -57,13 +58,22 @@ export function WorkloadResourceClassField({ value, onChange, backend, disabled 
 
   return (
     <div className="space-y-2">
-      <Label htmlFor="workload-resource-class">Resource class</Label>
+      <WithInfo
+        label="Resource class"
+        info={describe(selected?.site, selected?.kind ?? "guaranteed")}
+      >
+        <Label htmlFor="workload-resource-class">Resource class</Label>
+      </WithInfo>
       <Select
         value={value ? `${value.siteID}/${value.classID}` : DEFAULT}
         onValueChange={(key) => onChange(options.find((option) => option.key === key)?.reference ?? null)}
         disabled={disabled}
       >
-        <SelectTrigger id="workload-resource-class" className="w-full" aria-describedby="workload-resource-class-help">
+        <SelectTrigger
+          id="workload-resource-class"
+          className="w-full"
+          aria-describedby={selected && !selected.available ? "workload-resource-class-help" : undefined}
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -76,15 +86,11 @@ export function WorkloadResourceClassField({ value, onChange, backend, disabled 
           ))}
         </SelectContent>
       </Select>
-      {selected && !selected.available ? (
+      {selected && !selected.available && (
         <p id="workload-resource-class-help" className="text-xs text-destructive">
           {backend === null
             ? "Burstable needs a QEMU VM. Choose QEMU or a guaranteed class."
             : `No online host in ${selected.site.name} can run this as burstable right now.`}
-        </p>
-      ) : (
-        <p id="workload-resource-class-help" className="text-xs text-muted-foreground">
-          {describe(selected?.site, selected?.kind ?? "guaranteed")}
         </p>
       )}
     </div>

@@ -60,7 +60,7 @@ export function ProjectsTable({
   const handleDelete = async (project: Project) => {
     if (
       !await confirmAction(
-        `Delete project "${project.name}"? This cannot be undone. Projects with VMs cannot be deleted.`
+        `Delete project "${project.name}"? This can't be undone. A project with VMs can't be deleted.`
       )
     ) {
       return;

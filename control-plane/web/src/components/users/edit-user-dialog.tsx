@@ -6,7 +6,6 @@ import { useState } from "react";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -63,9 +62,6 @@ export function EditUserDialog({
       <DialogContent className="bg-card border-border text-foreground">
         <DialogHeader>
           <DialogTitle>Edit {user.username}</DialogTitle>
-          <DialogDescription className="text-muted-foreground">
-            Update the user&apos;s display name and email address.
-          </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
