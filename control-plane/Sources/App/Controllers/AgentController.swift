@@ -175,7 +175,8 @@ struct AgentController: RouteCollection {
         let installerURL = try Self.installerURL(
             gitSHA: BuildInfo.gitSHA(configuration: req.controlPlaneConfiguration))
         let script = Self.installerScript(
-            bootstrapURL: bootstrapURL, installerURL: installerURL)
+            bootstrapURL: bootstrapURL, installerURL: installerURL,
+            agentVersion: AgentVersionTarget.version(configuration: req.controlPlaneConfiguration))
 
         var headers = HTTPHeaders()
         headers.replaceOrAdd(name: .contentType, value: "text/x-shellscript; charset=utf-8")
@@ -192,8 +193,14 @@ struct AgentController: RouteCollection {
         return "https://raw.githubusercontent.com/samcat116/strato/\(gitSHA)/deploy/agent/install.sh"
     }
 
-    static func installerScript(bootstrapURL: String, installerURL: String) -> String {
+    /// - Parameter agentVersion: The version agents are expected to run. A new
+    ///   node starts on it instead of on the latest release, which can be older or
+    ///   newer than this control plane. It comes before the operator's own options,
+    ///   so a `--version` among those wins. Nil, or a version that publishes no
+    ///   agent, leaves the choice to the installer.
+    static func installerScript(bootstrapURL: String, installerURL: String, agentVersion: String?) -> String {
         let encodedBootstrapURL = Data(bootstrapURL.utf8).base64EncodedString()
+        let versionOption = agentVersion.flatMap(Self.installerVersion).map { " --version \($0)" } ?? ""
         return """
             #!/bin/sh
             set -eu
@@ -210,7 +217,7 @@ struct AgentController: RouteCollection {
                 token=$1
                 shift
                 bootstrap_url=$(printf '%s' '\(encodedBootstrapURL)' | base64 --decode)
-                set -- --enrollment-token "$token" --enrollment-api-url "$bootstrap_url" "$@"
+                set -- --enrollment-token "$token" --enrollment-api-url "$bootstrap_url"\(versionOption) "$@"
                 ;;
               *) echo "invalid Strato enrollment token" >&2; exit 2 ;;
             esac
@@ -220,6 +227,14 @@ struct AgentController: RouteCollection {
             curl -fsSL "\(installerURL)" -o "$installer"
             bash "$installer" "$@"
             """
+    }
+
+    /// The release tag to install for a version, or nil when there is nothing to
+    /// download for it. The tag goes into a shell script, so only plain ones pass.
+    private static func installerVersion(_ version: String) -> String? {
+        guard AgentUpdateArtifacts.hasReleaseAssets(targetVersion: version) else { return nil }
+        let tag = AgentUpdateArtifacts.releaseTag(for: version)
+        return tag.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]*/) == nil ? nil : tag
     }
 
     /// POST /api/agent-enrollments/bootstrap

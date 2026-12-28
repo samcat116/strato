@@ -24,7 +24,7 @@ extract_function() {
     !inside { next }
     { print }
     heredoc { if ($0 == "EOF") heredoc = 0; next }
-    / << EOF$/ { heredoc = 1; next }
+    / << .?EOF.?$/ { heredoc = 1; next }
     /^}/ { exit }
   ' "${FUNCTION_SOURCE:?}")"
   case "$body" in

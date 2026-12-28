@@ -89,7 +89,7 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         let installerURL = try AgentController.installerURL(gitSHA: gitSHA)
         let script = AgentController.installerScript(
             bootstrapURL: "https://strato.example.com/api/agent-enrollments/bootstrap",
-            installerURL: installerURL)
+            installerURL: installerURL, agentVersion: nil)
 
         #expect(script.contains("if [ \"$#\" -lt 1 ]; then"))
         #expect(
@@ -118,6 +118,32 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             #expect(refused.status == 2)
             #expect(refused.installerArguments.isEmpty)
         }
+    }
+
+    @Test(
+        "A new node installs the agent version that fits this control plane",
+        arguments: [
+            ("v1.2.3", ["--version", "v1.2.3"]),
+            ("1.2.3", ["--version", "v1.2.3"]),
+            ("main-0123456789ab", ["--version", "main-0123456789ab"]),
+            ("main", []),
+            ("dev", []),
+            ("1.2.3; reboot", []),
+        ] as [(String, [String])])
+    func enrollmentInstallerPinsAgentVersion(version: String, expected: [String]) throws {
+        let script = AgentController.installerScript(
+            bootstrapURL: "https://strato.example.com/bootstrap",
+            installerURL: "https://example.com/install.sh", agentVersion: version)
+
+        let enrollment = try Self.runInstallerWrapper(script, ["enroll_v1_abc", "--version", "v9.9.9"])
+        #expect(
+            enrollment.installerArguments == [
+                "--enrollment-token", "enroll_v1_abc",
+                "--enrollment-api-url", "https://strato.example.com/bootstrap",
+            ] + expected + ["--version", "v9.9.9"])
+
+        let upgrade = try Self.runInstallerWrapper(script, ["--upgrade-spire-agent"])
+        #expect(upgrade.installerArguments == ["--upgrade-spire-agent"])
     }
 
     /// Runs the wrapper with a `curl` that delivers an installer which only

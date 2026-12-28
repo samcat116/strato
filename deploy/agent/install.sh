@@ -58,14 +58,17 @@
 #   --trust-domain TD        SPIFFE trust domain (default: strato.local)
 #
 # Optional flags:
-#   --version VERSION        Release tag to install (default: latest)
+#   --version VERSION        Release tag to install (default: latest; the command
+#                            from Strato's UI passes the control plane's version)
 #   --repo OWNER/NAME        GitHub repository to fetch from (default: samcat116/strato)
 #   --bin-dir DIR            Where to install binaries (default: /usr/local/bin)
 #   --network-mode MODE      ovn | user — which deps to install/require (default: ovn)
 #   --strato-agent-bin PATH  Use an existing binary instead of downloading one
 #   --host-memory-profile PATH  Opt-in host memory JSON profile (requires systemd)
 #   --host-memory-tool PATH     Reviewed host-memory-profile.py from this release
-#   --no-deps                Do not install host packages (still checks them)
+#   --no-deps                Do not install host packages (still checks them), and
+#                            leave their automatic updates alone. For a system
+#                            other than Ubuntu 26.04 or newer
 #   --ceph-cluster           Also install what this host needs to run a part of
 #                            its site's Ceph cluster (cephadm, Podman, LVM2,
 #                            chrony, an SSH server)
@@ -160,7 +163,8 @@ LIBVIRT_APPARMOR_DIR=/etc/apparmor.d
 
 # SPIRE / telemetry. Versions are pinned for reproducible installs: SPIRE
 # matches the SPIRE server's version (deploy/compose/docker-compose.yml);
-# bump Alloy/spiffe-helper deliberately, checking their release notes.
+# bump Alloy/spiffe-helper deliberately, checking their release notes. A new
+# spiffe-helper also needs its checksums in install_spiffe_helper.
 JOIN_TOKEN=""
 SPIRE_SERVER_ADDRESS=""
 TRUST_DOMAIN="strato.local"
@@ -188,10 +192,22 @@ SPIRE_RUNTIME_DIR=/var/run/spire
 SPIRE_SOCKET_DIR="$SPIRE_RUNTIME_DIR/sockets"
 SPIRE_SOCKET="$SPIRE_SOCKET_DIR/workload.sock"
 SPIRE_ADMIN_SOCKET="$SPIRE_RUNTIME_DIR/admin.sock"
-ALLOY_CONF_DIR=/etc/alloy
-ALLOY_DATA_DIR=/var/lib/alloy
+# Names and places of our own, so that an Alloy the operator already runs, from
+# Grafana's package for example, keeps its service, config, binary and port.
+ALLOY_BIN=/usr/local/lib/strato/alloy
+ALLOY_CONF_DIR="$STRATO_CONF_DIR/alloy"
+ALLOY_DATA_DIR="$STRATO_STATE_DIR/alloy"
 ALLOY_CERT_DIR="$ALLOY_DATA_DIR/certs"
+ALLOY_UNIT_FILE=/etc/systemd/system/strato-alloy.service
+ALLOY_HTTP_ADDRESS="127.0.0.1:12346"
+# What this script used before that. See move_old_alloy.
+OLD_ALLOY_CONF_DIR=/etc/alloy
+OLD_ALLOY_DATA_DIR=/var/lib/alloy
+OLD_ALLOY_UNIT_FILE=/etc/systemd/system/alloy.service
 HELPER_CONF_DIR=/etc/spiffe-helper
+
+NEEDRESTART_CONF_DIR=/etc/needrestart/conf.d
+APT_CONF_DIR=/etc/apt/apt.conf.d
 
 log() { echo "==> $*"; }
 warn() { echo "warning: $*" >&2; }
@@ -241,7 +257,7 @@ done
 # Agent-only main prereleases have no sandbox guest assets. Reject before
 # redeeming enrollment or changing the host, rather than failing halfway through.
 if [[ "$VERSION" =~ ^main-[0-9a-f]{12}$ ]] && [ "$INSTALL_SANDBOX_GUEST" -eq 1 ]; then
-  die "--sandbox-guest is unavailable for agent-only main prereleases; use a release with sandbox guest assets"
+  die "--sandbox-guest is unavailable for agent-only main prereleases; add --version with a release (vX.Y.Z), which has them"
 fi
 
 # These end up in the agent's config, which checks what they mean. Here they only
@@ -265,6 +281,11 @@ check_uplink_flags() {
 }
 
 check_uplink_flags
+
+case "$NETWORK_MODE" in
+  ovn|user) ;;
+  *) die "--network-mode must be 'ovn' or 'user' (got '$NETWORK_MODE')" ;;
+esac
 
 decode_bootstrap_value() {
   local decoded
@@ -385,26 +406,6 @@ preflight_renewal() {
     || die "this node is spiffe://$td/agent/$name, but the command is for $RENEW_IDENTITY; run it there"
 }
 
-if [ -n "$RENEW_IDENTITY" ]; then
-  preflight_renewal
-fi
-
-if [ "$UPGRADE_SPIRE_AGENT" -eq 1 ]; then
-  [ -z "$ENROLLMENT_TOKEN$RENEW_IDENTITY" ] && [ "$EXPLICIT_BOOTSTRAP_VALUES" -eq 0 ] \
-    || die "--upgrade-spire-agent takes no token and no bootstrap values"
-fi
-
-if [ -n "$ENROLLMENT_TOKEN" ]; then
-  redeem_enrollment
-elif [ -n "$ENROLLMENT_API_URL" ]; then
-  die "--enrollment-api-url requires --enrollment-token"
-fi
-
-case "$NETWORK_MODE" in
-  ovn|user) ;;
-  *) die "--network-mode must be 'ovn' or 'user' (got '$NETWORK_MODE')" ;;
-esac
-
 # Every install is a SPIFFE install: the node attests to the SPIRE server and
 # the agent authenticates to the control plane with its SVID (mTLS). There is
 # no other agent auth path, so all of these are required rather than optional.
@@ -429,8 +430,6 @@ check_bootstrap_values() {
     *[!A-Za-z0-9._-]*|"") die "--agent-name must be ASCII letters, digits, '-', '_' or '.' (got '$AGENT_NAME')" ;;
   esac
 }
-
-[ "$UPGRADE_SPIRE_AGENT" -eq 1 ] || check_bootstrap_values
 
 # --- platform detection ------------------------------------------------------
 
@@ -465,18 +464,108 @@ if [ "$INSTALL_TELEMETRY" -eq 1 ] && [ "$USE_SYSTEMD" -eq 0 ]; then
   INSTALL_TELEMETRY=0
 fi
 
-# --- privilege check ---------------------------------------------------------
+# --- checks before the enrollment token is used -------------------------------
+# The control plane accepts the token once, and only this host can use what it
+# returned. So everything that can already be known to stop the install comes
+# first.
 
-is_root() { [ "$(id -u)" -eq 0 ]; }
-need_root() {
-  is_root && return 0
-  die "must run as root for this step ($1). Re-run under sudo, or pass --bin-dir to a writable location with --no-deps --no-systemd."
+[ "$(id -u)" -eq 0 ] || die "must run as root: add sudo before bash in the install command"
+
+if [ -n "$RENEW_IDENTITY" ]; then
+  preflight_renewal
+fi
+
+if [ "$UPGRADE_SPIRE_AGENT" -eq 1 ]; then
+  [ -z "$ENROLLMENT_TOKEN$RENEW_IDENTITY" ] && [ "$EXPLICIT_BOOTSTRAP_VALUES" -eq 0 ] \
+    || die "--upgrade-spire-agent takes no token and no bootstrap values"
+fi
+
+# version_ge <have> <want> — dotted numeric comparison (11.5 >= 11.5.0).
+version_ge() {
+  case "$1$2" in
+    *[!0-9.]*|"") return 1 ;;
+  esac
+  local i have want h w
+  IFS=. read -r -a have <<< "$1"
+  IFS=. read -r -a want <<< "$2"
+  for i in 0 1 2; do
+    h="${have[i]:-0}"
+    w="${want[i]:-0}"
+    [ "$h" -gt "$w" ] && return 0
+    [ "$h" -lt "$w" ] && return 1
+  done
+  return 0
 }
 
-if [ "$INSTALL_DEPS" -eq 1 ]; then need_root "installing host packages"; fi
-if [ "$USE_SYSTEMD" -eq 1 ]; then need_root "installing the systemd unit"; fi
-if [ -z "$STRATO_AGENT_BIN" ] && [ ! -w "$BIN_DIR" ]; then need_root "writing to $BIN_DIR"; fi
-need_root "configuring spire-agent"
+# The base URL of the release that --version names.
+release_url() {
+  if [ "$VERSION" = "latest" ]; then
+    echo "https://github.com/${REPO}/releases/latest/download"
+  else
+    echo "https://github.com/${REPO}/releases/download/${VERSION}"
+  fi
+}
+
+# What the flags name has to be on this host.
+check_flag_files() {
+  [ -z "$TRUST_BUNDLE" ] || [ -f "$TRUST_BUNDLE" ] || die "trust bundle not found: $TRUST_BUNDLE"
+  [ -z "$STRATO_AGENT_BIN" ] || [ -x "$STRATO_AGENT_BIN" ] \
+    || die "--strato-agent-bin '$STRATO_AGENT_BIN' is not an executable file"
+  if [ -n "$HOST_MEMORY_PROFILE" ]; then
+    [ "$USE_SYSTEMD" -eq 1 ] || die "host memory profile requires systemd"
+    [ -f "$HOST_MEMORY_PROFILE" ] || die "host memory profile does not exist"
+    [ -f "$HOST_MEMORY_TOOL" ] || die "--host-memory-tool must name the reviewed host-memory-profile.py"
+    command -v python3 >/dev/null || die "host memory profile requires python3"
+  elif [ -n "$HOST_MEMORY_TOOL" ]; then
+    die "--host-memory-tool requires --host-memory-profile"
+  fi
+}
+
+# Whether this system can give the agent the packages it needs. libvirt decides
+# that: it is the one with a version floor that supported-looking systems miss.
+# With --no-deps the packages are the operator's, and the summary at the end of
+# the install reports what is missing.
+check_host_packages() {
+  [ "$INSTALL_DEPS" -eq 1 ] || return 0
+  command -v apt-get >/dev/null 2>&1 \
+    || die "this installer gets host packages from apt, on Ubuntu 26.04 or newer. On another system, install them yourself (docs/deployment/agents.md, \"Host requirements\") and add --no-deps"
+  log "Checking which packages apt offers"
+  DEBIAN_FRONTEND=noninteractive apt-get -q update \
+    || warn "apt-get update failed; going on with the package lists this host has"
+  local offered upstream
+  offered="$(LC_ALL=C apt-cache policy libvirt-daemon-system 2>/dev/null \
+    | sed -n 's/^[[:space:]]*Candidate:[[:space:]]*//p' | head -1)"
+  # 1:12.0.0-1ubuntu5 is version 12.0.0.
+  upstream="$(printf '%s' "$offered" | sed -e 's/^[0-9]*://' -e 's/^\([0-9.]*[0-9]\).*/\1/')"
+  version_ge "$upstream" "$LIBVIRT_MIN_VERSION" \
+    || die "apt offers libvirt ${offered:-(none)} here, and Strato needs $LIBVIRT_MIN_VERSION or newer. Use Ubuntu 26.04 or newer. If you install libvirt yourself, add --no-deps"
+}
+
+# A version without a build for this host, such as a main build that was
+# cancelled, is only found out by asking for its file.
+check_agent_download() {
+  [ -z "$STRATO_AGENT_BIN" ] || return 0
+  command -v curl >/dev/null 2>&1 || die "curl is required to download the agent"
+  curl -fsSL "$(release_url)/${ASSET}.sha256" -o /dev/null \
+    || die "no strato-agent to download for ${OS}/${ARCH} at version '${VERSION}' ($(release_url)/${ASSET}). Name another release with --version, or build the agent and pass --strato-agent-bin"
+}
+
+[ -n "$ENROLLMENT_TOKEN" ] || [ -z "$ENROLLMENT_API_URL" ] \
+  || die "--enrollment-api-url requires --enrollment-token"
+
+if [ -z "$RENEW_IDENTITY" ] && [ "$UPGRADE_SPIRE_AGENT" -eq 0 ]; then
+  # Values given by hand can be checked now. The ones a token stands for are
+  # checked once it has been exchanged for them.
+  [ -n "$ENROLLMENT_TOKEN" ] || check_bootstrap_values
+  check_flag_files
+  check_host_packages
+  check_agent_download
+fi
+
+if [ -n "$ENROLLMENT_TOKEN" ]; then
+  redeem_enrollment
+  check_bootstrap_values
+fi
 
 # --- credential renewal ------------------------------------------------------
 
@@ -701,7 +790,6 @@ sha256_verify() {
 
 install_binary() {
   if [ -n "$STRATO_AGENT_BIN" ]; then
-    [ -x "$STRATO_AGENT_BIN" ] || die "--strato-agent-bin '$STRATO_AGENT_BIN' is not an executable file"
     log "Using existing binary at $STRATO_AGENT_BIN"
     return 0
   fi
@@ -709,12 +797,7 @@ install_binary() {
   command -v curl >/dev/null 2>&1 || die "curl is required to download the binary"
   command -v tar  >/dev/null 2>&1 || die "tar is required to unpack the binary"
 
-  local base
-  if [ "$VERSION" = "latest" ]; then
-    base="https://github.com/${REPO}/releases/latest/download"
-  else
-    base="https://github.com/${REPO}/releases/download/${VERSION}"
-  fi
+  local base; base="$(release_url)"
 
   local tmp
   tmp="$(mktemp -d)"
@@ -745,13 +828,7 @@ install_binary() {
 }
 
 if [ -n "$HOST_MEMORY_PROFILE" ]; then
-  [ "$USE_SYSTEMD" -eq 1 ] || die "host memory profile requires systemd"
-  [ -f "$HOST_MEMORY_PROFILE" ] || die "host memory profile does not exist"
-  [ -f "$HOST_MEMORY_TOOL" ] || die "--host-memory-tool must name the reviewed host-memory-profile.py"
-  command -v python3 >/dev/null || die "host memory profile requires python3"
   python3 "$HOST_MEMORY_TOOL" install --config "$HOST_MEMORY_PROFILE"
-elif [ -n "$HOST_MEMORY_TOOL" ]; then
-  die "--host-memory-tool requires --host-memory-profile"
 fi
 
 install_binary
@@ -774,12 +851,7 @@ install_sandbox_guest() {
   local garch; garch=$([ "$ARCH" = "arm64" ] && echo aarch64 || echo "$ARCH")
   local asset="sandbox-guest-${garch}.tar.gz"
 
-  local base
-  if [ "$VERSION" = "latest" ]; then
-    base="https://github.com/${REPO}/releases/latest/download"
-  else
-    base="https://github.com/${REPO}/releases/download/${VERSION}"
-  fi
+  local base; base="$(release_url)"
 
   local tmp; tmp="$(mktemp -d)"
   # shellcheck disable=SC2064
@@ -790,7 +862,7 @@ install_sandbox_guest() {
   if curl -fsSL "${base}/${asset}.sha256" -o "${tmp}/${asset}.sha256" 2>/dev/null; then
     (cd "$tmp" && sha256sum -c "${asset}.sha256") || die "checksum verification failed for ${asset}"
   else
-    warn "no checksum sidecar for ${asset}; skipping verification"
+    die "missing checksum for ${asset}; refusing an unverified sandbox guest image"
   fi
 
   install -d "$SANDBOX_GUEST_DIR"
@@ -805,12 +877,12 @@ fi
 
 # --- SPIRE / telemetry binaries ------------------------------------------------
 # Official GitHub release artifacts, pinned versions. Each install is skipped
-# when a binary of the requested version is already present, so re-runs are
-# cheap and an operator-managed binary at the same version is left alone.
+# when a binary of the requested version is already where the unit runs it from.
+# One elsewhere on PATH doesn't count: the unit wouldn't find it.
 
 install_spire_agent() {
-  if command -v spire-agent >/dev/null 2>&1 \
-    && [ "$(spire-agent --version 2>&1)" = "$SPIRE_VERSION" ]; then
+  if [ -x "${BIN_DIR}/spire-agent" ] \
+    && [ "$("${BIN_DIR}/spire-agent" --version 2>&1)" = "$SPIRE_VERSION" ]; then
     log "spire-agent $SPIRE_VERSION already installed; skipping download"
     return 0
   fi
@@ -824,8 +896,7 @@ install_spire_agent() {
 }
 
 install_alloy() {
-  if command -v alloy >/dev/null 2>&1 \
-    && alloy --version 2>&1 | grep -q "${ALLOY_VERSION#v}"; then
+  if [ -x "$ALLOY_BIN" ] && "$ALLOY_BIN" --version 2>&1 | grep -qwF "${ALLOY_VERSION}"; then
     log "alloy ${ALLOY_VERSION} already installed; skipping download"
     return 0
   fi
@@ -839,23 +910,24 @@ install_alloy() {
   trap "rm -rf '$tmp'" RETURN
   log "Downloading Grafana Alloy ${ALLOY_VERSION} (${GOARCH})"
   fetch "${base}/${zip}" "${tmp}/${zip}" "alloy"
-  if fetch "${base}/SHA256SUMS" "${tmp}/SHA256SUMS" "alloy checksums" 2>/dev/null; then
-    (cd "$tmp" && grep " ${zip}\$" SHA256SUMS | sha256sum -c - >/dev/null) \
-      || die "checksum verification failed for ${zip}"
-  fi
+  fetch "${base}/SHA256SUMS" "${tmp}/SHA256SUMS" "alloy checksums"
+  (cd "$tmp" && grep " ${zip}\$" SHA256SUMS | sha256sum -c - >/dev/null) \
+    || die "checksum verification failed for ${zip}"
   unzip -o -q "${tmp}/${zip}" -d "$tmp"
-  install -m 0755 "${tmp}/alloy-linux-${GOARCH}" "${BIN_DIR}/alloy"
-  log "Installed alloy to ${BIN_DIR}/alloy"
+  install -d "$(dirname "$ALLOY_BIN")"
+  install -m 0755 "${tmp}/alloy-linux-${GOARCH}" "$ALLOY_BIN"
+  log "Installed alloy to $ALLOY_BIN"
 }
 
 install_spiffe_helper() {
-  if command -v spiffe-helper >/dev/null 2>&1 \
-    && spiffe-helper -version 2>&1 | grep -q "${SPIFFE_HELPER_VERSION#v}"; then
+  if [ -x "${BIN_DIR}/spiffe-helper" ] \
+    && "${BIN_DIR}/spiffe-helper" -version 2>&1 | grep -qF "${SPIFFE_HELPER_VERSION#v}"; then
     log "spiffe-helper ${SPIFFE_HELPER_VERSION} already installed; skipping download"
     return 0
   fi
   # spiffe-helper release assets use uname-style arch (x86_64/arm64) — matches
-  # $ARCH, not $GOARCH. No checksum file is published for it.
+  # $ARCH, not $GOARCH. No checksum file is published for it, so the checksums
+  # of the pinned version are kept here (downloaded and hashed 2026-12-28).
   local tarball="spiffe-helper_${SPIFFE_HELPER_VERSION}_Linux-${ARCH}.tar.gz"
   local base="https://github.com/spiffe/spiffe-helper/releases/download/${SPIFFE_HELPER_VERSION}"
   local tmp
@@ -864,6 +936,17 @@ install_spiffe_helper() {
   trap "rm -rf '$tmp'" RETURN
   log "Downloading spiffe-helper ${SPIFFE_HELPER_VERSION} (${ARCH})"
   fetch "${base}/${tarball}" "${tmp}/${tarball}" "spiffe-helper"
+  local expected=""
+  case "${SPIFFE_HELPER_VERSION}/${ARCH}" in
+    v0.11.0/x86_64) expected=7fba909574320d6a656e2e7d7f0657890fefad08a2abecd86c7bafe62d6d9134 ;;
+    v0.11.0/arm64)  expected=0386fd6113c4a4fcdd13cbf1663cdc29441d65f25c12a3662c6c9b01505bf329 ;;
+  esac
+  if [ -n "$expected" ]; then
+    (cd "$tmp" && echo "$expected  $tarball" | sha256sum -c - >/dev/null) \
+      || die "checksum verification failed for ${tarball}"
+  else
+    warn "this installer has no checksum for spiffe-helper ${SPIFFE_HELPER_VERSION}, which --spiffe-helper-version chose; installing it unverified"
+  fi
   tar -xzf "${tmp}/${tarball}" -C "$tmp" spiffe-helper \
     || die "spiffe-helper tarball did not contain a 'spiffe-helper' binary"
   install -m 0755 "${tmp}/spiffe-helper" "${BIN_DIR}/spiffe-helper"
@@ -900,16 +983,12 @@ install_coredns() {
   log "Downloading CoreDNS ${COREDNS_VERSION} (${GOARCH})"
   fetch "${base}/${tarball}" "${tmp}/${tarball}" "coredns"
   # Verified like every other artifact here. CoreDNS publishes a per-asset
-  # sha256 beside the tarball, so unlike spiffe-helper there is nothing to opt
-  # out of — and what lands is a root-owned binary the agent execs inside every
-  # tenant network namespace to parse packets a guest chose, which makes it the
-  # last thing on this host that should arrive unverified.
-  if fetch "${base}/${tarball}.sha256" "${tmp}/${tarball}.sha256" "coredns checksum" 2>/dev/null; then
-    (cd "$tmp" && sha256sum -c "${tarball}.sha256" >/dev/null) \
-      || die "checksum verification failed for ${tarball}"
-  else
-    warn "no published checksum for ${tarball}; installing unverified"
-  fi
+  # sha256 beside the tarball. What lands is a root-owned binary the agent execs
+  # inside every tenant network namespace to parse packets a guest chose, which
+  # makes it the last thing on this host that should arrive unverified.
+  fetch "${base}/${tarball}.sha256" "${tmp}/${tarball}.sha256" "coredns checksum"
+  (cd "$tmp" && sha256sum -c "${tarball}.sha256" >/dev/null) \
+    || die "checksum verification failed for ${tarball}"
   tar -xzf "${tmp}/${tarball}" -C "$tmp" coredns \
     || die "coredns tarball did not contain a 'coredns' binary"
   install -m 0755 "${tmp}/coredns" "${BIN_DIR}/coredns"
@@ -967,14 +1046,9 @@ apt_packages() {
 
 install_deps() {
   [ "$INSTALL_DEPS" -eq 1 ] || { log "Skipping package install (--no-deps)"; return 0; }
-  if ! command -v apt-get >/dev/null 2>&1; then
-    warn "apt-get not found; install these packages with your package manager: $(apt_packages | tr '\n' ' ')"
-    return 0
-  fi
   local pkgs
   mapfile -t pkgs < <(apt_packages | grep -vx cephadm)
   log "Installing host packages: ${pkgs[*]}"
-  DEBIAN_FRONTEND=noninteractive apt-get -q update
   DEBIAN_FRONTEND=noninteractive apt-get -q install -y "${pkgs[@]}"
   if [ "$CEPH_CLUSTER" -eq 1 ]; then
     # On its own, because it recommends Docker. That would come on top of Podman,
@@ -983,6 +1057,48 @@ install_deps() {
   fi
 }
 
+# Ubuntu restarts services by itself in two ways, and either one can hit a host
+# with running VMs:
+#
+# - needrestart, after any package update, restarts every service that still uses
+#   the old copy of a library. Ubuntu's own list spares libvirt and FRR, but not
+#   the services below. Restarting Open vSwitch cuts the network of every VM for
+#   as long as it takes, and stopping strato-agent also stops DNS for them.
+# - unattended-upgrades installs security updates daily. The packages of Open
+#   vSwitch and OVN restart their services when they are updated. FRR's doesn't,
+#   but its new config tool would then talk to the old daemons.
+#
+# This also holds back the security updates of those three packages, until
+# someone installs them (docs/deployment/agents.md, "Updating host packages").
+protect_host_services() {
+  command -v apt-get >/dev/null 2>&1 || return 0
+  log "Keeping automatic updates from restarting the agent and the VMs' network"
+  mkdir -p "$NEEDRESTART_CONF_DIR"
+  cat > "$NEEDRESTART_CONF_DIR/50-strato.conf" << 'EOF'
+# Written by Strato's install.sh, which replaces this file when it runs again.
+# needrestart still lists these services, but no longer restarts them by itself.
+$nrconf{override_rc}{qr(^strato-)} = 0;
+$nrconf{override_rc}{qr(^spire-agent)} = 0;
+$nrconf{override_rc}{qr(^(openvswitch|ovs|ovn))} = 0;
+EOF
+  # With --no-deps, which updates to install is the operator's decision too.
+  [ "$INSTALL_DEPS" -eq 1 ] && [ "$NETWORK_MODE" = "ovn" ] || return 0
+  mkdir -p "$APT_CONF_DIR"
+  cat > "$APT_CONF_DIR/52strato-unattended-upgrades" << 'EOF'
+// Written by Strato's install.sh, which replaces this file when it runs again.
+// Updating these can interrupt the network of running VMs, so they wait for
+// someone to install them: see "Updating host packages" in
+// docs/deployment/agents.md. Each line matches the start of a package's name.
+Unattended-Upgrade::Package-Blacklist {
+  "openvswitch-";
+  "ovn-";
+  "frr";
+};
+EOF
+}
+
+# Before the packages: installing them can already start needrestart.
+protect_host_services
 install_deps
 
 # --- libvirt configuration ---------------------------------------------------
@@ -1249,23 +1365,6 @@ check_kvm() { [ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; }
 # check_iso_tool — the two paths the agent runs to build a seed ISO.
 check_iso_tool() { [ -x /usr/bin/genisoimage ] || [ -x /usr/bin/mkisofs ]; }
 
-# version_ge <have> <want> — dotted numeric comparison (11.5 >= 11.5.0).
-version_ge() {
-  case "$1$2" in
-    *[!0-9.]*|"") return 1 ;;
-  esac
-  local i have want h w
-  IFS=. read -r -a have <<< "$1"
-  IFS=. read -r -a want <<< "$2"
-  for i in 0 1 2; do
-    h="${have[i]:-0}"
-    w="${want[i]:-0}"
-    [ "$h" -gt "$w" ] && return 0
-    [ "$h" -lt "$w" ] && return 1
-  done
-  return 0
-}
-
 # The version qemu:///system reports, which doubles as the reachability probe:
 # virsh has to connect to the daemon to answer. Empty when virsh is missing or
 # the connection failed.
@@ -1452,7 +1551,6 @@ setup_spire() {
 
   local bootstrap_line guest_identity_config
   if [ -n "$TRUST_BUNDLE" ]; then
-    [ -f "$TRUST_BUNDLE" ] || die "trust bundle not found: $TRUST_BUNDLE"
     cp "$TRUST_BUNDLE" "$SPIRE_CONF_DIR/bundle.pem"
     bootstrap_line='trust_bundle_path = "'"$SPIRE_CONF_DIR"'/bundle.pem"'
   else
@@ -1667,8 +1765,38 @@ Environment=TELEMETRY_OTLP_ENDPOINT=http://${AGENT_OTLP_ADDRESS}
 EOF
 }
 
+# Earlier versions of this script ran Strato's Alloy as alloy.service, with its
+# config in /etc/alloy. Grafana's package uses the same names, so on a host that
+# had it, the operator's own Alloy no longer ran.
+move_old_alloy() {
+  local old_conf="$OLD_ALLOY_CONF_DIR/config.alloy" conf="$ALLOY_CONF_DIR/config.alloy"
+  grep -qsxF 'Description=Grafana Alloy (Strato host telemetry)' "$OLD_ALLOY_UNIT_FILE" || return 0
+  log "Moving Strato's Alloy from alloy.service to $(basename "$ALLOY_UNIT_FILE")"
+  systemctl disable --now alloy.service 2>/dev/null || warn "could not stop alloy.service"
+  rm -f "$OLD_ALLOY_UNIT_FILE"
+  systemctl daemon-reload
+  log "Strato no longer uses ${BIN_DIR}/alloy; delete it if nothing else does"
+  if grep -qs -e '^// Written by install.sh' -e '/ingest/metrics' "$old_conf"; then
+    # With its data comes what it has read of the journal so far.
+    if [ -d "$OLD_ALLOY_DATA_DIR" ] && [ ! -e "$ALLOY_DATA_DIR" ]; then
+      mkdir -p "$(dirname "$ALLOY_DATA_DIR")"
+      mv "$OLD_ALLOY_DATA_DIR" "$ALLOY_DATA_DIR"
+    fi
+    if [ ! -f "$conf" ]; then
+      mkdir -p "$ALLOY_CONF_DIR"
+      sed "s|$OLD_ALLOY_DATA_DIR/|$ALLOY_DATA_DIR/|g" "$old_conf" > "$conf"
+      mv "$old_conf" "$old_conf.moved-to-strato"
+      log "Its config, with your changes, is now $conf"
+    fi
+  elif [ -f "$old_conf" ]; then
+    warn "$old_conf isn't Strato's, so it stays. To run your own Alloy again: systemctl enable --now alloy.service"
+  fi
+}
+
 write_telemetry_config() {
   [ "$INSTALL_TELEMETRY" -eq 1 ] || return 0
+
+  move_old_alloy
 
   # Basic identity label on every pushed series/stream.
   local agent_name="$AGENT_NAME"
@@ -1778,7 +1906,7 @@ loki.write "strato" {
 EOF
   fi
 
-  log "Installing spiffe-helper.service and alloy.service"
+  log "Installing spiffe-helper.service and $(basename "$ALLOY_UNIT_FILE")"
   cat > /etc/systemd/system/spiffe-helper.service << EOF
 [Unit]
 Description=SPIFFE Helper (SVID files for Alloy)
@@ -1793,14 +1921,14 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
-  cat > /etc/systemd/system/alloy.service << EOF
+  cat > "$ALLOY_UNIT_FILE" << EOF
 [Unit]
 Description=Grafana Alloy (Strato host telemetry)
 After=network-online.target spiffe-helper.service
 Wants=network-online.target spiffe-helper.service
 
 [Service]
-ExecStart=${BIN_DIR}/alloy run ${ALLOY_CONF_DIR}/config.alloy --storage.path=${ALLOY_DATA_DIR}
+ExecStart=${ALLOY_BIN} run ${ALLOY_CONF_DIR}/config.alloy --storage.path=${ALLOY_DATA_DIR} --server.http.listen-addr=${ALLOY_HTTP_ADDRESS}
 Restart=on-failure
 RestartSec=5
 
@@ -1816,9 +1944,10 @@ enable_telemetry() {
   # below: write_telemetry_config may have just rewritten these units' config
   # (trust domain, SPIRE socket, ingest endpoint), and an already-running
   # spiffe-helper or alloy would otherwise keep the superseded values.
-  log "Starting spiffe-helper and alloy"
-  systemctl enable spiffe-helper.service alloy.service
-  systemctl restart spiffe-helper.service alloy.service
+  local alloy_unit; alloy_unit="$(basename "$ALLOY_UNIT_FILE")"
+  log "Starting spiffe-helper and $alloy_unit"
+  systemctl enable spiffe-helper.service "$alloy_unit"
+  systemctl restart spiffe-helper.service "$alloy_unit"
 }
 
 # --- agent config + start ----------------------------------------------------
