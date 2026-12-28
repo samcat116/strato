@@ -650,7 +650,10 @@ extension Agent {
             // service track the VM", and it keeps tracking one that is shut
             // down — so it would refuse the offline grow of a stopped VM's
             // disk, which is precisely the case that is safe. Only a definite
-            // `.shutdown` proceeds. A status this agent cannot read (no
+            // `.shutdown` or `.created` proceeds. The latter is a Firecracker
+            // or Apple VM that has never started: its disk is grown to the
+            // requested size only after the create (STR-242), so refusing here
+            // would keep it from ever starting. A status this agent cannot read (no
             // service for the VM, an unreachable monitor, a re-adopted VM
             // whose process it has not claimed) refuses, because an
             // unanswerable question about a live guest is not a no.
@@ -659,7 +662,7 @@ extension Agent {
                 if let service = getHypervisorServiceForVM(vmId: attachment.vmId),
                     let status = try? await service.getVMStatus(vmId: attachment.vmId)
                 {
-                    isDefinitelyStopped = status == .shutdown
+                    isDefinitelyStopped = status == .shutdown || status == .created
                 }
                 // Blocked, not permanent (STR-199). The reason names a remedy —
                 // stop the guest, or detach — and the whole point of naming one

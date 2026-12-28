@@ -250,10 +250,7 @@ actor FirecrackerService: HypervisorService {
             )
             try await manager.configureBootSource(bootSource)
 
-            // Not the volume ID: Firecracker resource IDs allow only
-            // alphanumerics and underscores, so it refuses a UUID's hyphens.
-            let drive = Drive.rootDrive(id: "rootfs", path: bootPath, readOnly: bootVolume.readonly)
-            try await manager.configureDrive(drive)
+            try await manager.configureDrive(Self.rootDrive(on: realizedBoot))
 
             // Configure networking: one interface per resolved attachment (validated
             // above to be .tap)
@@ -319,9 +316,25 @@ actor FirecrackerService: HypervisorService {
             throw HypervisorServiceError.vmNotFound(vmId)
         }
 
+        guard let bootDisk = realizedDisks[vmId]?.first else {
+            throw HypervisorServiceError.invalidConfiguration(
+                "Firecracker VM \(vmId) has no realized managed boot volume")
+        }
+
         logger.info("Booting Firecracker VM", metadata: ["strato.vm.id": .string(vmId)])
+        // Firecracker reads a drive's size only when the drive is configured.
+        // The volume may have grown since the VM was created, so configure it
+        // again: this replaces the drive with the same ID.
+        try await manager.configureDrive(Self.rootDrive(on: bootDisk))
         try await manager.start()
         logger.info("Firecracker VM booted successfully", metadata: ["strato.vm.id": .string(vmId)])
+    }
+
+    /// The ID isn't the volume's: Firecracker allows only alphanumerics and
+    /// underscores in resource IDs, so it refuses a UUID's hyphens.
+    private static func rootDrive(on disk: FirecrackerRealizedDisk) throws -> Drive {
+        Drive.rootDrive(
+            id: "rootfs", path: try FirecrackerDiskAttachment.hostPath(for: disk.realized), readOnly: disk.readOnly)
     }
 
     func shutdownVM(vmId: String) async throws {
