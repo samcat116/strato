@@ -18,35 +18,33 @@ struct WorkloadAPIClientTests {
 
     private static let testLogger = Logger(label: "test.workload-api")
 
-    // MARK: - DER splitting
-
-    @Test("Splits concatenated DER values")
-    func splitsConcatenatedDER() throws {
+    @Test("Malformed Workload API DER is reported as an agent parse error")
+    func rejectsMalformedDER() throws {
         let pki = try SPIFFETestPKI()
-        let single = [UInt8](pki.caDER)
-        let doubled = single + single
-
-        let one = try WorkloadAPIConversion.splitConcatenatedDER(single)
-        #expect(one.count == 1)
-        #expect(one[0] == single)
-
-        let two = try WorkloadAPIConversion.splitConcatenatedDER(doubled)
-        #expect(two.count == 2)
-        #expect(two[0] == single)
-        #expect(two[1] == single)
-
-        let empty = try WorkloadAPIConversion.splitConcatenatedDER([])
-        #expect(empty.isEmpty)
+        var response = try pki.makeSVIDResponse(
+            spiffeURI: "spiffe://strato.local/agent/agent-1",
+            notValidAfter: Date().addingTimeInterval(1800))
+        response.svids[0].x509Svid = Data([0x30, 0x10, 0x00])
+        do {
+            _ = try WorkloadAPIConversion.makeSVID(from: response)
+            Issue.record("Expected the truncated chain to fail")
+        } catch SPIFFEError.parseError(let message) {
+            #expect(message == "Malformed DER: value at offset 0 exceeds buffer")
+        }
     }
 
-    @Test("Rejects malformed DER")
-    func rejectsMalformedDER() {
-        #expect(throws: SPIFFEError.self) {
-            _ = try WorkloadAPIConversion.splitConcatenatedDER([0x02, 0x01, 0x00])  // INTEGER, not SEQUENCE
-        }
-        #expect(throws: SPIFFEError.self) {
-            _ = try WorkloadAPIConversion.splitConcatenatedDER([0x30, 0x10, 0x00])  // truncated
-        }
+    @Test("Agent conversion preserves the hint even without an inline bundle")
+    func keepsHintWithEmptyBundle() throws {
+        let pki = try SPIFFETestPKI()
+        var response = try pki.makeSVIDResponse(
+            spiffeURI: "spiffe://strato.local/agent/agent-1",
+            notValidAfter: Date().addingTimeInterval(1800))
+        response.svids[0].bundle = Data()
+        response.svids[0].hint = "external"
+
+        let svid = try WorkloadAPIConversion.makeSVID(from: response)
+        #expect(svid.trustBundle.isEmpty)
+        #expect(svid.hint == "external")
     }
 
     // MARK: - Proto -> SVID conversion

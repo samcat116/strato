@@ -1,5 +1,6 @@
 import Foundation
 import Logging
+import SPIFFEKit
 import X509
 
 // MARK: - SPIFFE Client Protocol
@@ -62,7 +63,7 @@ public actor FileSPIFFEClient: SPIFFEClientProtocol {
 
         // Read certificate chain
         let certPEM = try readFile(certificatePath)
-        let certificates = parsePEMCertificates(certPEM)
+        let certificates = SPIFFEPEM.blocks(in: certPEM, labels: .all)
 
         guard !certificates.isEmpty else {
             throw SPIFFEError.parseError("No certificates found in \(certificatePath)")
@@ -73,7 +74,7 @@ public actor FileSPIFFEClient: SPIFFEClientProtocol {
 
         // Read trust bundle
         let bundlePEM = try readFile(trustBundlePath)
-        let trustCerts = parsePEMCertificates(bundlePEM)
+        let trustCerts = SPIFFEPEM.blocks(in: bundlePEM, labels: .all)
 
         // Rotation timing keys off the leaf certificate's real expiry
         let expiresAt: Date
@@ -197,27 +198,5 @@ public actor FileSPIFFEClient: SPIFFEClientProtocol {
         } catch {
             throw SPIFFEError.parseError("Failed to read file \(path): \(error.localizedDescription)")
         }
-    }
-
-    private func parsePEMCertificates(_ pem: String) -> [String] {
-        var certificates: [String] = []
-        var current = ""
-        var inCertificate = false
-
-        for line in pem.components(separatedBy: .newlines) {
-            if line.contains("-----BEGIN") {
-                inCertificate = true
-                current = line + "\n"
-            } else if line.contains("-----END") {
-                current += line + "\n"
-                certificates.append(current)
-                current = ""
-                inCertificate = false
-            } else if inCertificate {
-                current += line + "\n"
-            }
-        }
-
-        return certificates
     }
 }

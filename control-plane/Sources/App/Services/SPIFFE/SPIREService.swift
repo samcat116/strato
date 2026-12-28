@@ -215,7 +215,7 @@ public actor SPIREService {
             throw SPIREServiceError.trustBundleUnavailable
         }
 
-        let pemBlocks = parsePEMCertificates(certificatePEM)
+        let pemBlocks = SPIFFEPEM.blocks(in: certificatePEM, labels: .certificates)
         guard let leafPEM = pemBlocks.first else {
             throw SPIREServiceError.invalidCertificate("No certificate found in PEM input")
         }
@@ -311,7 +311,7 @@ public actor SPIREService {
         }
 
         let pem = try String(contentsOfFile: path, encoding: .utf8)
-        let certificates = parsePEMCertificates(pem)
+        let certificates = SPIFFEPEM.blocks(in: pem, labels: .certificates)
 
         guard !certificates.isEmpty else {
             throw SPIREServiceError.trustBundleUnavailable
@@ -430,28 +430,6 @@ public actor SPIREService {
         throw SPIREServiceError.spiffeIDExtractionFailed(
             "Certificate has no SAN URI entry with a SPIFFE ID"
         )
-    }
-
-    private func parsePEMCertificates(_ pem: String) -> [String] {
-        var certificates: [String] = []
-        var current = ""
-        var inCertificate = false
-
-        for line in pem.components(separatedBy: .newlines) {
-            if line.contains("-----BEGIN CERTIFICATE-----") {
-                inCertificate = true
-                current = line + "\n"
-            } else if line.contains("-----END CERTIFICATE-----") {
-                current += line + "\n"
-                certificates.append(current)
-                current = ""
-                inCertificate = false
-            } else if inCertificate {
-                current += line + "\n"
-            }
-        }
-
-        return certificates
     }
 }
 
