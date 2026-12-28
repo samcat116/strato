@@ -1045,7 +1045,9 @@ struct AgentController: RouteCollection {
                 ).first() != nil {
                     throw Abort(
                         .conflict,
-                        reason: "Move or delete this agent's VMs, sandboxes and volumes before deregistering it.")
+                        reason: "Move or delete this agent's VMs, sandboxes and volumes before deregistering it. "
+                            + "For a permanently lost local disk, force the host offline and delete the disk with lostAgentId."
+                    )
                 }
 
                 // Remove the SPIRE workload entry before anything else, and fail

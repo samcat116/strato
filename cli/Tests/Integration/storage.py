@@ -104,7 +104,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.command == "PUT":
             return self.reply(VOLUME_RESPONSE)
         result = VOLUME_RESPONSE
-        if path.endswith("/snapshot") or path.endswith("/export") or self.command == "DELETE":
+        if path.endswith("/snapshot") or path.endswith("/export") or (self.command == "DELETE" and "/snapshots/" in path):
             result = dict(id=SNAPSHOT, name="snap", description="", environment="prod", size=1024,
                           sizeFormatted="1 KiB", status="available", exportDesired=True)
         if path.startswith("/api/vms/"):
@@ -150,6 +150,8 @@ def exercise(binary, server, directory):
     assert "no" in snapshots.splitlines()[1] and "2025-" in snapshots.splitlines()[2], snapshots
     print("PASS: requested and applied volume state, sandbox export progress")
 
+    cli("volume", "delete", VOLUME, "--lost-agent-id", VM, "--no-wait")
+    assert server.last[:3] == ("DELETE", f"/api/volumes/{VOLUME}", {"lostAgentId": VM})
     assert cli("volume", "pools")[0]["id"] == POOL
     receipt = cli("volume", "create", "disk", "--size", "5", "--format", "raw", "--pool", POOL,
                   "--environment", "prod", "--source-snapshot", SNAPSHOT, "--no-wait")

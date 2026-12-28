@@ -2496,11 +2496,18 @@ paths:
       operationId: deleteVolume
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - name: lostAgentId
+          in: query
+          schema: { type: string, format: uuid }
+          description: >-
+            Abandon the sole local replica of a detached data volume on this
+            permanently lost, force-offline agent. Requires agent:manage in
+            addition to volume:delete. No physical erasure is confirmed.
       summary: Delete a volume
       description: >-
         The volume is marked absent. A never-placed volume needs no agent
         confirmation. For a placed volume, its row survives until its agents
-        confirm removal. A client follows the
+        confirm removal, unless explicitly abandoned with lostAgentId. A client follows the
         delete through `GET /api/operations/{operationID}` with the returned
         `mutationId`, because a volume that is deleted and one that never
         existed both answer `404`.

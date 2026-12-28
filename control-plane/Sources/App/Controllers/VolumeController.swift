@@ -1,5 +1,6 @@
 import Fluent
 import NIOConcurrencyHelpers
+import SQLKit
 import Vapor
 import StratoShared
 
@@ -577,6 +578,16 @@ struct VolumeController: RouteCollection {
         let app = req.application
         let volumePool = try await VolumeService.pool(of: volume, on: req.db)
         let isCeph = volumePool?.mode == .ceph
+        let lostAgentID: UUID?
+        if let raw = req.query[String.self, at: "lostAgentId"] {
+            guard let id = UUID(uuidString: raw) else { throw Abort(.badRequest, reason: "Invalid lostAgentId") }
+            guard let agent = try await Agent.find(id, on: req.db) else { throw Abort(.notFound) }
+            try await req.requireAgentAction("agent:manage", on: agent)
+            guard !isCeph else { throw Abort(.conflict, reason: "Cannot abandon shared Ceph storage") }
+            lostAgentID = id
+        } else {
+            lostAgentID = nil
+        }
         // A never-assigned disk cannot have reached an agent. Its deletion
         // uses direct resolution, with the placement recheck under the row lock.
         let neverPlaced =
@@ -593,7 +604,7 @@ struct VolumeController: RouteCollection {
             ? volume.reconcilerAgentId.map { [$0] } ?? []
             : try await VolumeService.agentIDsWithPhysicalReplicas(of: volume, on: req.db)
         let strategy: ResourceMutation.Dispatch =
-            !physicalAgentIDs.isEmpty
+            lostAgentID == nil && !physicalAgentIDs.isEmpty
             ? .stateSync
             : .directResolution { @Sendable db in
                 // The initial lookup happens outside ResourceMutation's row
@@ -603,7 +614,7 @@ struct VolumeController: RouteCollection {
                     isCeph
                     ? volume.reconcilerAgentId.map { [$0] } ?? []
                     : try await VolumeService.agentIDsWithPhysicalReplicas(of: volume, on: db)
-                if !racedAgentIDs.isEmpty {
+                if racedAgentIDs.contains(where: { $0 != lostAgentID?.uuidString }) {
                     for agentID in racedAgentIDs {
                         await app.agentService.syncDesiredState(agentId: agentID)
                     }
@@ -631,6 +642,18 @@ struct VolumeController: RouteCollection {
         let accepted = try await req.resourceMutation.accept(
             .delete, on: volume, actor: .user(userID), dispatch: strategy,
             on: req.db, app: app,
+            beforeResourceLock: { db in
+                // Serialize with resume and take the agent lock before the volume lock.
+                guard let lostAgentID else { return }
+                guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+                guard
+                    try await sql.raw(
+                        "SELECT id FROM agents WHERE id = \(bind: lostAgentID) AND administratively_offline FOR UPDATE"
+                    ).first() != nil
+                else {
+                    throw Abort(.conflict, reason: "Force the lost host offline before abandoning its local storage.")
+                }
+            },
             idempotencyResponseBody: { @Sendable volume, accepted, db in
                 try await AcceptedMutation(
                     VolumeService.response(for: volume, on: db), accepted
@@ -651,7 +674,17 @@ struct VolumeController: RouteCollection {
             // the healthy/provisioning set used by generic placement. Stamp
             // before the mark, and never re-stamp a terminating volume: doing
             // so would resurrect a token its participants already cleared.
-            if !volume.isTerminating {
+            if let lostAgentID {
+                guard volume.volumeType == .data, volume.reconcilerAgentId == nil, volume.attachedAgentId == nil,
+                    try await VolumeService.pool(of: volume, on: db)?.mode != .ceph,
+                    try await VolumeService.agentIDsWithPhysicalReplicas(of: volume, on: db) == [lostAgentID.uuidString]
+                else {
+                    throw Abort(.conflict, reason: "Expected a detached local disk held only by the named lost host.")
+                }
+                // Persist the waiver even for a pending delete. Keep the replica
+                // until reap so deregistration cannot race ahead of cleanup.
+                volume.finalizers.removeAll { $0 == ResourceFinalizer.agentAbsent.rawValue }
+            } else if !volume.isTerminating {
                 let teardownAgentIDs =
                     isCeph
                     ? volume.reconcilerAgentId.map { [$0] } ?? []
@@ -663,6 +696,14 @@ struct VolumeController: RouteCollection {
             volume.setDesiredStatus(.absent)
         }
 
+        if let lostAgentID {
+            req.logger.warning(
+                "Abandoned local volume on lost host without confirming physical deletion",
+                metadata: [
+                    "volumeId": .string(volumeID.uuidString), "agentId": .string(lostAgentID.uuidString),
+                    "userId": .string(userID.uuidString),
+                ])
+        }
         req.logger.info(
             "Volume deletion requested",
             metadata: ["volumeId": .string(volumeID.uuidString)])

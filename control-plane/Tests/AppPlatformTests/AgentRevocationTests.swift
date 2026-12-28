@@ -157,6 +157,7 @@ struct AgentRevocationTests {
             let id = try agent.requireID()
             let admin = try await builder.createUser(
                 username: "owner-admin", email: "owner-admin@example.test", isSystemAdmin: true)
+            var diskID: UUID?
             switch kind {
             case "vm":
                 let vm = try await builder.createVM(name: "vm", project: project)
@@ -169,6 +170,7 @@ struct AgentRevocationTests {
             default:
                 let volume = try await builder.createVolume(name: "disk", project: project, createdBy: admin)
                 if kind == "replica" {
+                    diskID = try volume.requireID()
                     try await VolumeReplica(
                         volumeID: volume.requireID(), agentId: id.uuidString, state: .provisioning
                     ).create(on: app.db)
@@ -184,6 +186,39 @@ struct AgentRevocationTests {
                 #expect(res.status == .conflict)
             }
             #expect(try await Agent.find(id, on: app.db) != nil)
+            guard let diskID else { return }
+            let path = "/api/volumes/\(diskID)"
+            let abandon = path + "?lostAgentId=\(id)"
+            // A missed heartbeat alone must never authorize data loss.
+            try await app.test(.DELETE, abandon) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: {
+                #expect($0.status == .conflict)
+            }
+            try await app.test(.DELETE, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: {
+                #expect($0.status == .accepted)
+            }
+            #expect(try await Volume.find(diskID, on: app.db)?.isTerminating == true)
+            try await app.test(.POST, "/api/agents/\(id)/actions/force-offline") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: {
+                #expect($0.status == .accepted)
+            }
+            try await app.test(.DELETE, abandon) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: {
+                #expect($0.status == .accepted)
+            }
+            await app.backgroundTasks.drain(timeout: .seconds(10))
+            #expect(try await Volume.find(diskID, on: app.db) == nil)
+            try await app.test(.DELETE, "/api/agents/\(id)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: {
+                #expect($0.status == .accepted)
+            }
+            #expect(try await Agent.find(id, on: app.db) == nil)
         }
     }
 

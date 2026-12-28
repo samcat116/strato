@@ -603,9 +603,16 @@ actor AgentMaintenanceLoop {
                     .requested, resourceKind: R.operationResourceKind, resourceID: id, on: db
                 )?.mutation ?? .boot
 
-            let timeoutReason =
-                "Timed out: the agent did not converge to generation "
-                + "\(resource.generation) before the deadline"
+            let timeoutReason: String
+            if let volume = resource as? Volume, volume.reconcilerAgentId == nil,
+                volume.errorMessage == VolumeService.waitingForCephClient, !volume.isTerminating
+            {
+                timeoutReason = "Timed out waiting for an eligible online Ceph client to place this volume"
+            } else {
+                timeoutReason =
+                    "Timed out: the agent did not converge to generation "
+                    + "\(resource.generation) before the deadline"
+            }
             let overdueGeneration = resource.generation
             let outcome = try await ResourceConvergence.recordExpiredDeadline(
                 resource, mutation: mutation,
