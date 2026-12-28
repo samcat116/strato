@@ -58,7 +58,10 @@ struct SandboxCopyTests {
             #expect(received.type == .directory)
             #expect(received.destination == back.path)
             #expect(try String(contentsOf: back.appendingPathComponent("link"), encoding: .utf8) == "echo hi")
-            #expect(try mode(back.appendingPathComponent("sub/run.sh")) == 0o755)
+            // Extraction respects the caller's umask as well as removing group/other writes.
+            // Observe the new work directory to avoid changing the process-wide mask.
+            let allowed = try #require(try mode(directory))
+            #expect(try mode(back.appendingPathComponent("sub/run.sh")) == (0o755 & allowed))
         }
     }
 
@@ -84,8 +87,9 @@ struct SandboxCopyTests {
             let new = directory.appendingPathComponent("new")
             _ = try await copy.download("/work", to: new.path)
             #expect(try mode(new) == 0o700)
-            #expect(try mode(new.appendingPathComponent("open")) == 0o644)
-            #expect(try mode(new.appendingPathComponent("sub")) == 0o755)
+            let allowed = try #require(try mode(directory))
+            #expect(try mode(new.appendingPathComponent("open")) == (0o644 & allowed))
+            #expect(try mode(new.appendingPathComponent("sub")) == (0o755 & allowed))
             #expect(try mode(new.appendingPathComponent("sub/private")) == 0o600)
 
             // A directory that was here keeps its mode.
@@ -129,14 +133,16 @@ struct SandboxCopyTests {
             _ = try await copy.upload(directory.appendingPathComponent("source").path, to: "/work")
 
             let here = directory.appendingPathComponent("here")
+            let lockedMode = try #require(try mode(here.appendingPathComponent("locked")))
+            let allowed = try #require(try mode(directory))
             _ = try await copy.download("/work", to: here.path)
             #expect(try read("here/sub/new") == "new")
             #expect(try read("here/sub/both") == "new")
             #expect(try read("here/sub/kept") == "kept")
             #expect(try read("outside/both") == "mine")
             #expect(try read("here/locked/file") == "new")
-            #expect(try mode(here.appendingPathComponent("locked")) == 0o755)
-            #expect(try mode(here.appendingPathComponent("sealed")) == 0o555)
+            #expect(try mode(here.appendingPathComponent("locked")) == lockedMode)
+            #expect(try mode(here.appendingPathComponent("sealed")) == (0o555 & allowed))
             #expect(try files.contentsOfDirectory(atPath: here.path).sorted() == ["locked", "sealed", "sub"])
 
             // A directory that is a link here is refused, and the rest stays.
@@ -298,6 +304,22 @@ struct SandboxCopyTests {
             #expect(try Data(contentsOf: file) == Data("old".utf8))
             #expect(
                 try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix(".") } == [])
+        }
+    }
+
+    @Test("Uploads replay all bytes after a retry, including empty files", arguments: [0, 130_000])
+    func uploadRetry(size: Int) async throws {
+        try await withServer { _, attempt in
+            if attempt == 0 {
+                return FileServer.Answer(status: .serviceUnavailable, headers: ["Retry-After": "0"])
+            }
+            return FileServer.Answer()
+        } _: { copy, server, directory in
+            let contents = Data(repeating: 42, count: size)
+            let file = directory.appendingPathComponent("retry")
+            try contents.write(to: file)
+            _ = try await copy.upload(file.path, to: "/retry")
+            #expect(server.requests.map(\.body) == [contents, contents])
         }
     }
 

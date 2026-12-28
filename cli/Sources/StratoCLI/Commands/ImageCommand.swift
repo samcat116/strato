@@ -7,7 +7,9 @@ struct ImageCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "image",
         abstract: "Manage VM images (project-scoped).",
-        subcommands: [List.self, Get.self, Delete.self],
+        subcommands: [
+            List.self, Get.self, Create.self, Update.self, Delete.self, Status.self, Download.self, Artifact.self,
+        ],
         defaultSubcommand: List.self
     )
 
@@ -15,6 +17,7 @@ struct ImageCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List images in a project.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var paging: ListOptions
 
         @Option(name: .long, help: "Project id (defaults to the context's project).")
         var project: String?
@@ -23,9 +26,13 @@ struct ImageCommand: AsyncParsableCommand {
             try await runHandlingCLIErrors {
                 let environment = try CLIEnvironment.resolve(global)
                 let projectID = try resolveProject(project, environment: environment)
-                let images = try await environment.makeClient()
-                    .listImages(path: .init(projectID: projectID), query: .init(limit: listPageLimit))
-                    .ok.body.json.items
+                let client = environment.makeClient()
+                let images = try await paging.collect(id: { $0.id }) { limit, offset in
+                    let page = try await client.listImages(
+                        path: .init(projectID: projectID), query: .init(limit: limit, offset: offset)
+                    ).ok.body.json
+                    return (page.items, page.total, page.offset)
+                }
                 try printResult(images, format: global.output) {
                     var table = TextTable(
                         headers: ["id", "name", "format", "arch", "size", "status", "created"])
@@ -68,6 +75,14 @@ struct ImageCommand: AsyncParsableCommand {
                     table.addRow(["architecture", image.architecture.rawValue])
                     table.addRow(["size", image.sizeFormatted ?? "—"])
                     table.addRow(["status", image.status.rawValue])
+                    table.addRow(["error", image.errorMessage ?? ""])
+                    for artifact in image.artifacts {
+                        table.addRow([
+                            artifact.kind.rawValue,
+                            [artifact.filename, artifact.status.rawValue, artifact.errorMessage]
+                                .compactMap { $0 }.joined(separator: " "),
+                        ])
+                    }
                     table.addRow(["created", formatDate(image.createdAt)])
                     return table
                 }
@@ -92,7 +107,8 @@ struct ImageCommand: AsyncParsableCommand {
                 let projectID = try resolveProject(project, environment: environment)
                 _ = try await environment.makeClient()
                     .deleteImage(path: .init(projectID: projectID, imageID: id)).noContent
-                print("Image \(id) deleted.")
+                try printAcknowledgment(
+                    "Image \(id) deleted.", ids: ["id": id, "projectId": projectID], format: global.output)
             }
         }
     }

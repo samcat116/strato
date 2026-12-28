@@ -12,7 +12,8 @@ struct VMCommand: AsyncParsableCommand {
             CPUTypes.self, SetCPUType.self, GuestConfiguration.self, Start.self, Stop.self, Reboot.self, Pause.self,
             Resume.self,
             Migrate.self, Migrations.self, CancelMigration.self, Exec.self, Run.self,
-            RunResults.self,
+            RunResults.self, Update.self, Logs.self, Status.self, OperationsHistory.self, RetryPlacement.self,
+            Interfaces.self, Metadata.self, Sessions.self, Snapshot.self,
         ],
         defaultSubcommand: List.self
     )
@@ -21,12 +22,32 @@ struct VMCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List virtual machines.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var paging: ListOptions
+        @Option(name: .long, help: "Filter by organization id.", transform: listFilterID) var org: String?
 
         func run() async throws {
             try await runHandlingCLIErrors {
                 let environment = try CLIEnvironment.resolve(global)
-                let vms = try await environment.makeClient()
-                    .listVMs(query: .init(limit: listPageLimit)).ok.body.json.items
+                let client = environment.makeClient()
+                let vms: [Components.Schemas.VMDetail]
+                if paging.offset == 0 && paging.limit == nil {
+                    vms = try await collectCursorItems { cursor in
+                        let page = try await client.listVMs(
+                            query: .init(organizationId: org, limit: listPageLimit, cursor: cursor)
+                        ).ok.body.json
+                        guard page.total == nil && page.offset == nil else {
+                            throw CLIError.unexpectedResponse("Expected cursor-based VM pagination.")
+                        }
+                        return (page.items, page.nextCursor)
+                    }
+                } else {
+                    vms = try await paging.collect(id: { $0.id }) { limit, offset in
+                        let page = try await client.listVMs(
+                            query: .init(organizationId: org, limit: limit, offset: offset)
+                        ).ok.body.json
+                        return (page.items, page.total, page.offset)
+                    }
+                }
                 try printResult(vms, format: global.output) {
                     var table = TextTable(headers: ["id", "name", "status", "cpu", "memory", "disk", "created"])
                     for vm in vms {
@@ -119,6 +140,22 @@ struct VMCommand: AsyncParsableCommand {
         @Option(name: .long, help: "Description.")
         var description: String?
 
+        @Option(name: .long, help: "Boot storage pool id from 'strato volume pools'. Use Ceph for live migration.")
+        var pool: String?
+        @Option(name: .long, help: "DNS label for this VM.") var hostname: String?
+        @Option(name: .long, help: "Online vCPU growth ceiling.") var maxCpu: Int?
+        @Option(name: .long, help: "Online memory growth ceiling in bytes.") var maxMemory: Int64?
+        @Option(name: .long, help: "Direct boot kernel command line.") var cmdline: String?
+        @Option(name: .long, help: "Cloud-init user data file (up to 64 KiB).") var userDataFile: String?
+        @Option(name: .long, help: "Hypervisor: qemu, firecracker or apple_virtualization.") var hypervisor: String?
+        @Flag(name: .long, inversion: .prefixedNo, help: "Use Secure Boot.") var secureBoot: Bool?
+        @Flag(name: .long, inversion: .prefixedNo, help: "Add a virtual TPM.") var tpm: Bool?
+        @Flag(name: .long, inversion: .prefixedNo, help: "Enable the graphics console.") var graphicsConsole: Bool?
+        @Flag(
+            name: .long, inversion: .prefixedNo,
+            help: "Enable instance metadata. For x86 QEMU, pair --no-metadata with --metadata-source iso.")
+        var metadata: Bool?
+
         @Option(name: .long, help: "vCPU count.")
         var cpu: Int?
 
@@ -135,8 +172,22 @@ struct VMCommand: AsyncParsableCommand {
         @Option(name: .long, help: "Disk in bytes.")
         var disk: Int64?
 
-        @Option(name: .long, help: "Logical network id.")
+        @Option(name: .long, help: "Logical network UUID. Choose this, --network-name or --network-interfaces.")
         var network: String?
+
+        @Option(name: .long, help: "Logical network name in the VM's project.")
+        var networkName: String?
+
+        @Option(name: .long, help: "Security group UUID for the single network. Repeat for up to five groups.")
+        var securityGroup: [String] = []
+
+        @Option(
+            name: .long,
+            help: """
+                JSON array of 1–8 NICs, up to 64 KiB. Each needs networkId or networkName, \
+                plus optional securityGroupIds and mtu.
+                """)
+        var networkInterfaces: String?
 
         @Option(name: .long, help: "Path to an SSH public key to authorize in the guest.")
         var sshKeyFile: String?
@@ -175,6 +226,8 @@ struct VMCommand: AsyncParsableCommand {
 
         func run() async throws {
             try await runHandlingCLIErrors {
+                let networking = try VMNetworkInput(
+                    id: network, name: networkName, securityGroups: securityGroup, file: networkInterfaces)
                 let env = try CLIEnvironment.resolve(global)
                 let client = env.makeClient()
                 let requestedBlockMode = try parseVolumeBlockMode(blockMode)
@@ -199,22 +252,42 @@ struct VMCommand: AsyncParsableCommand {
                     guestBootstrapSource = nil
                 }
 
+                let type = try hypervisor.map { value in
+                    guard let type = Components.Schemas.HypervisorType(rawValue: value) else {
+                        throw CLIError.config("--hypervisor must be qemu, firecracker or apple_virtualization.")
+                    }
+                    return type
+                }
+                let userData = try userDataFile.map { path in
+                    let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+                    defer { try? file.close() }
+                    let data = try file.read(upToCount: 65537) ?? Data()
+                    guard data.count <= 65536, let text = String(data: data, encoding: .utf8) else {
+                        throw CLIError.config("User data must be UTF-8, up to 64 KiB.")
+                    }
+                    return text
+                }
                 let accepted = try await client.createVM(
                     body: .json(
                         .init(
                             resourceClass: try parseResourceClassReference(
                                 site: resourceClassSite, classID: resourceClassId),
-                            name: name, description: description, imageId: image,
+                            name: name, hostname: hostname, description: description, imageId: image,
                             projectId: try resolveProject(project, environment: env),
-                            blockMode: requestedBlockMode,
+                            poolId: pool, blockMode: requestedBlockMode,
                             environment: environment, cpu: cpu, memory: memory, disk: disk,
-                            networkId: network, sshPublicKey: sshPublicKey,
+                            maxCpu: maxCpu, maxMemory: maxMemory, cmdline: cmdline,
+                            networkId: networking.single?.networkId, networkName: networking.single?.networkName,
+                            networkInterfaces: networking.interfaces, sshPublicKey: sshPublicKey,
+                            userData: userData, hypervisorType: type, secureBoot: secureBoot, tpm: tpm,
                             guestAgentEnabled: guestAgent, guestIdentityEnabled: guestIdentity,
-                            cpuType: cpuType, metadataSource: guestBootstrapSource))
+                            cpuType: cpuType, graphicsConsole: graphicsConsole,
+                            securityGroupIds: networking.single?.securityGroupIds,
+                            metadataEnabled: metadata, metadataSource: guestBootstrapSource))
                 ).accepted.body.json
                 try await handleMutation(
                     AcceptedMutation(id: accepted.mutationId), client: client, noWait: noWait,
-                    format: global.output, successMessage: "VM '\(name)' created.")
+                    format: global.output, successMessage: "VM '\(name)' created.", resourceID: accepted.resource.id)
             }
         }
     }
