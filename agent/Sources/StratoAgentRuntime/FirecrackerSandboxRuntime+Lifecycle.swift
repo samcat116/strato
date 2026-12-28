@@ -1307,20 +1307,21 @@ extension FirecrackerSandboxRuntime {
         if FileManager.default.fileExists(atPath: flatSocketPath), spec.resourceClass.policy.kind != .burstable {
             candidates.append((nil, nil, flatSocketPath))
         }
+        // An absent or unconnectable socket is not process-death proof.
+        func confirmGone() async throws {
+            try await confirmNoSandboxProcessBeforeReportingGone(sandboxId, jailUID: jailUID)
+        }
         guard !candidates.isEmpty else {
             if let status = try await adoptSandboxWithoutProcess(
                 sandboxId: sandboxId, spec: spec, jailUID: jailUID,
-                confirmGone: {
-                    try await confirmNoSandboxProcessBeforeReportingGone(sandboxId, jailUID: jailUID)
-                })
+                confirmGone: confirmGone)
             {
                 return status
             }
             if try loadSuspensionRecord(sandboxId: sandboxId) != nil {
                 return try await recoverSuspendedContext(sandboxId: sandboxId, jailUID: jailUID)
             }
-            try await confirmNoSandboxProcessBeforeReportingGone(
-                sandboxId, jailUID: jailUID)
+            try await confirmGone()
             throw SandboxRuntimeError.adoptionTargetGone(
                 "sandbox \(sandboxId) has no Firecracker API socket at \(flatSocketPath) nor inside its jail")
         }
@@ -1354,18 +1355,14 @@ extension FirecrackerSandboxRuntime {
         guard let (manager, info, jailPlan) = adoption else {
             if let status = try await adoptSandboxWithoutProcess(
                 sandboxId: sandboxId, spec: spec, jailUID: jailUID,
-                confirmGone: {
-                    try await confirmNoSandboxProcessBeforeReportingGone(sandboxId, jailUID: jailUID)
-                })
+                confirmGone: confirmGone)
             {
                 return status
             }
             if try loadSuspensionRecord(sandboxId: sandboxId) != nil {
                 return try await recoverSuspendedContext(sandboxId: sandboxId, jailUID: jailUID)
             }
-            // An absent or unconnectable socket is not process-death proof.
-            try await confirmNoSandboxProcessBeforeReportingGone(
-                sandboxId, jailUID: jailUID)
+            try await confirmGone()
             throw SandboxRuntimeError.adoptionTargetGone(
                 "sandbox \(sandboxId) has no live Firecracker API socket: \(lastError?.localizedDescription ?? "unknown error")"
             )
@@ -1383,9 +1380,7 @@ extension FirecrackerSandboxRuntime {
             guard
                 let status = try await adoptSandboxWithoutProcess(
                     sandboxId: sandboxId, spec: spec, jailUID: jailUID,
-                    confirmGone: {
-                        try await confirmNoSandboxProcessBeforeReportingGone(sandboxId, jailUID: jailUID)
-                    })
+                    confirmGone: confirmGone)
             else {
                 throw SandboxRuntimeError.adoptionTargetGone(
                     "sandbox \(sandboxId) has an unfinished microVM and no usable disk to build another from")
