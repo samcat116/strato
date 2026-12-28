@@ -45,11 +45,6 @@ final class Agent: Model, Content, @unchecked Sendable {
     @Field(key: "administratively_offline")
     var administrativelyOffline: Bool
 
-    /// Written by AgentProtocolSession during registration. Read with the
-    /// agent so an assembly needs no extra query to decide whether to trace.
-    @OptionalField(key: "protocol_agreed_capabilities")
-    private(set) var agreedCapabilities: [String]?
-
     @Field(key: "total_cpu")
     var totalCPU: Int
 
