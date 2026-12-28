@@ -661,7 +661,7 @@ final class ProjectTests {
         }
     }
 
-    @Test("An administrator can revoke a security group creator grant and transfer the intact project")
+    @Test("An administrator can revoke a creator grant from an older release and transfer the intact project")
     func transferAfterRevokingResourceGrant() async throws {
         try await withProjectTestApp { app, user, source, _, token in
             let builder = TestDataBuilder(db: app.db)
@@ -680,6 +680,11 @@ final class ProjectTests {
                 created = try res.content.decode(SecurityGroupResponse.self)
             }
             let group = try #require(created)
+            // Creating a resource grants nothing since STR-582, but the grants
+            // older releases wrote are still there after an upgrade.
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: user.requireID(), role: .admin,
+                nodeType: .securityGroup, nodeID: group.id, createdBy: user.requireID(), on: app.db)
 
             func transfer(expecting status: HTTPResponseStatus) async throws {
                 try await app.test(.POST, "\(path)/transfer") { req in

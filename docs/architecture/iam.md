@@ -451,7 +451,8 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
 Both the transfer endpoint and project edits return `409` for a move to
 another organization while any of the following remain:
 
-- Active role bindings on the project or its resources, including creator grants.
+- Active role bindings on the project or its resources, including `admin` grants
+  that older releases gave the creators of resources.
 - Policies, custom roles or guardrails attached directly to the project.
 - Source organization policies, custom roles or authored guardrails that
   reference the project or its resources, including guardrails on folders.

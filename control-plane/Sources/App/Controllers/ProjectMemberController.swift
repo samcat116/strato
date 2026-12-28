@@ -211,7 +211,7 @@ struct ProjectMemberController: RouteCollection {
         }
     }
 
-    /// A direct grant on a resource, including the automatic creator grant.
+    /// A direct grant on a resource, including the one older releases gave its creator.
     /// Use its row ID to revoke just this role, even when the principal holds others.
     struct ResourceBinding: Content, Equatable {
         let id: UUID
