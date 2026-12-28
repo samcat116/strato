@@ -36,7 +36,15 @@ struct OpenSessionAccessTests {
             app.openSessionCheckInterval = .milliseconds(100)
             let fixture = try await ExecFixture.make(on: app, agentApp: app, agentPort: port)
             let user = try #require(try await User.find(fixture.userID, on: app.db))
-            try await test(app, port, fixture, user)
+            // The server waits for open sockets when it stops, and the agent's
+            // would outlast the database.
+            do {
+                try await test(app, port, fixture, user)
+            } catch {
+                try? await fixture.agent.close()
+                throw error
+            }
+            try await fixture.agent.close()
         }
     }
 

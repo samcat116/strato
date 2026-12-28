@@ -27,11 +27,15 @@ struct RequestSignIn: Hashable, Sendable {
         guard let principal = IAMPrincipal.requestPrincipal(type: principalType, id: principalID) else {
             return false
         }
+        // One handle for the whole check. A query doesn't stop when shutdown
+        // cancels it, and by the time it is back `app.db` may be gone.
+        guard let db = app.liveDB else { throw CancellationError() }
         if principal.type == .user {
-            guard let user = try await User.find(principal.id, on: app.db), user.disabledAt == nil,
+            guard let user = try await User.find(principal.id, on: db), user.disabledAt == nil,
                 user.sessionEpoch == sessionEpoch
             else { return false }
         }
+        try Task.checkCancellation()
         // What was opened can do no more than the credential that opened it.
         var restriction = CredentialRestriction.unrestricted
         var credential: CredentialReference?
@@ -44,26 +48,27 @@ struct RequestSignIn: Hashable, Sendable {
                 Session(id: sessionID, data: data).authenticated(User.self) == principal.id
             else { return false }
         case .workload(let spiffeID):
-            guard try await WorkloadRegistry.resolve(spiffeID: spiffeID, on: app.db)?.principal == principal else {
+            guard try await WorkloadRegistry.resolve(spiffeID: spiffeID, on: db)?.principal == principal else {
                 return false
             }
         case .apiKey(let id):
-            guard let key = try await APIKey.find(id, on: app.db), key.isValid else { return false }
+            guard let key = try await APIKey.find(id, on: db), key.isValid else { return false }
             restriction = key.restriction
             credential = CredentialReference(kind: .apiKey, id: id)
         case .cliSession(let id):
             // The access token lasts an hour and is renewed; the login counts.
-            guard let session = try await CLISession.find(id, on: app.db), !session.isRevoked,
+            guard let session = try await CLISession.find(id, on: db), !session.isRevoked,
                 session.refreshTokenExpiresAt > Date()
             else { return false }
             restriction = session.restriction
             credential = CredentialReference(kind: .cliSession, id: id)
         }
+        try Task.checkCancellation()
         return try await IAMAuthorizer.authorize(
             principal: principal, action: action, node: node,
             context: IAMCheckContext(path: path, method: "GET", requestID: nil),
             state: IAMRequestAuthState(restriction: restriction, credential: credential),
-            app: app, db: app.db
+            app: app, db: db
         ).allowed
     }
 
