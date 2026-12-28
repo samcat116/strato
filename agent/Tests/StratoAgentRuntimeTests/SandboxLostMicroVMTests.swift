@@ -40,8 +40,8 @@ struct SandboxLostMicroVMTests {
         }
     }
 
-    @Test("A new process is not taken for the lost one")
-    func newProcessIsNotLost() async throws {
+    @Test("The proof that a process is gone does not carry over to a new one")
+    func newProcessNeedsItsOwnProof() async throws {
         try await withRuntime { runtime, _ in
             let id = UUID().uuidString
             let plan = try await runtime.seedLostForTest(id)
