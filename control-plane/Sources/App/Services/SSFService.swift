@@ -6,7 +6,7 @@ import Vapor
 
 /// Shared Signals Framework receiver integration (issue #38).
 ///
-/// Wraps swift-ssf's `SSFReceiver` for each configured `SSFStream`: stream
+/// Builds a guarded receiver for each configured `SSFStream`: stream
 /// registration against the transmitter's management API, verification of
 /// inbound Security Event Tokens (push delivery), and a periodic cluster-
 /// singleton sweep that drains poll-delivery streams (RFC 8936).
@@ -84,7 +84,7 @@ enum SSFValidation {
 
 actor SSFService {
     private let app: Application
-    private var receivers: [UUID: SSFReceiver] = [:]
+    private var receivers: [UUID: GuardedSSFReceiver] = [:]
     private let pollTask = NIOLockedValueBox<Task<Void, Never>?>(nil)
 
     init(app: Application) {
@@ -95,7 +95,7 @@ actor SSFService {
 
     /// The receiver for a stream, cached so transmitter metadata and JWKS
     /// caches survive across events. Invalidate on config changes.
-    func receiver(for stream: SSFStream) throws -> SSFReceiver {
+    func receiver(for stream: SSFStream) throws -> GuardedSSFReceiver {
         let id = try stream.requireID()
         if let cached = receivers[id] {
             return cached
@@ -117,10 +117,9 @@ actor SSFService {
             authToken: try stream.authToken.map { try app.secretsEncryption.decrypt($0) },
             expectedIssuer: stream.expectedIssuer.flatMap(URL.init(string:)),
             expectedAudience: audience.isEmpty ? nil : audience,
-            allowUnverifiedTokens: allowUnverified,
-            httpClient: app.http.client.shared
+            allowUnverifiedTokens: allowUnverified
         )
-        let receiver = SSFReceiver(configuration: configuration)
+        let receiver = GuardedSSFReceiver(app: app, configuration: configuration)
         receivers[id] = receiver
         return receiver
     }

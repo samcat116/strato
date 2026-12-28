@@ -2719,7 +2719,7 @@ export interface paths {
         put?: never;
         /**
          * Begin passkey registration
-         * @description Public, but authorization is enforced in-handler: the challenge is only issued to the browser session that just created the account via `POST /api/users/register`, or to a session already authenticated as that user. Unknown usernames, admin-invited accounts, and accounts that already have a passkey all fail with `403`.
+         * @description Requires the browser session that created the account for first enrollment or a browser session signed in as the account owner. API keys and CLI tokens cannot enroll passkeys. Enrollment is limited to 20 passkeys per account.
          */
         post: operations["beginPasskeyRegistration"];
         delete?: never;
@@ -2739,7 +2739,7 @@ export interface paths {
         put?: never;
         /**
          * Finish passkey registration
-         * @description Verifies the authenticator response, enrolls the credential, and logs the account in (sets the session cookie).
+         * @description Rechecks browser authorization, verifies the authenticator response, enrolls the credential, and signs the account in. Only first enrollment after self-registration can join a configured default organization.
          */
         post: operations["finishPasskeyRegistration"];
         delete?: never;

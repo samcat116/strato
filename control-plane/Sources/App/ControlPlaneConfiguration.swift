@@ -213,6 +213,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
     case stratoGitSHA = "STRATO_GIT_SHA"
     case agentTargetVersion = "AGENT_TARGET_VERSION"
     case agentUpdateArtifactBaseURL = "AGENT_UPDATE_ARTIFACT_BASE_URL"
+    case defaultOrganizationID = "DEFAULT_ORGANIZATION_ID"
     case baseURL = "BASE_URL"
     case stratoPublicURL = "STRATO_PUBLIC_URL"
     case externalHostname = "EXTERNAL_HOSTNAME"
@@ -291,7 +292,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
         case .spireAgentSelectors: "unix:uid:0"
         case .spireMetricsX509SVIDMetric: "spire_server_server_ca_sign_x509_svid"
         case .spireMetricsJWTSVIDMetric: "spire_server_server_ca_sign_jwt_svid"
-        case .agentTargetVersion, .agentUpdateArtifactBaseURL, .baseURL, .stratoPublicURL,
+        case .defaultOrganizationID, .agentTargetVersion, .agentUpdateArtifactBaseURL, .baseURL, .stratoPublicURL,
             .externalHostname, .databaseTLSCACertPath, .valkeyHost, .valkeyPassword,
             .sessionValkeyHost, .sessionValkeyPassword, .auditWebhookURL, .lokiEndpoint,
             .oidcDiscoveryAllowedHosts, .oidcDiscoveryAllowedSuffixes, .imageStoragePath,
@@ -466,6 +467,10 @@ struct ControlPlaneConfiguration: Sendable {
                     key: key.rawValue, raw: key.isSecret ? nil : rawValue(key.rawValue), expected: "a string")
             }
             if let value {
+                if key == .defaultOrganizationID, UUID(uuidString: value) == nil {
+                    throw ControlPlaneConfigurationError.invalidValue(
+                        key: key.rawValue, raw: value, expected: "an organization UUID")
+                }
                 if let allowedValues = key.allowedValues {
                     let candidates =
                         key == .auditBackends

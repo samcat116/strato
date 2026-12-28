@@ -169,21 +169,10 @@ final class OrganizationDeleteAuthorizationTests {
     @Test("The default organization is still refused to an authorized admin")
     func defaultOrganizationIsStillRefused() async throws {
         try await withApp { app in
-            let existing = try await Organization.query(on: app.db)
-                .filter(\.$name == "Default Organization")
-                .first()
-            let organization: Organization
-            let admin: User
-            if let existing {
-                let builder = TestDataBuilder(db: app.db)
-                organization = existing
-                admin = try await builder.createUser(username: "default-admin", email: "default-admin@example.com")
-                try await builder.addUserToOrganization(user: admin, organization: existing, role: "admin")
-            } else {
-                let fx = try await fixture(app, prefix: "default", orgName: "Default Organization")
-                organization = fx.organization
-                admin = fx.admin
-            }
+            let fx = try await fixture(app, prefix: "default", orgName: "Renamed organization")
+            let organization = fx.organization
+            let admin = fx.admin
+            app.registrationPolicy.defaultOrganizationID = try organization.requireID()
             let token = try await admin.generateAPIKey(on: app.db)
 
             #expect(try await delete(app, organization, token: token) == .badRequest)
