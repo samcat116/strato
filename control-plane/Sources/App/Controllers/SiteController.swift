@@ -1,5 +1,4 @@
 import Fluent
-import SQLKit
 import StratoShared
 import Vapor
 
@@ -298,31 +297,6 @@ struct SiteController: RouteCollection {
         let update = try req.content.decodeValidated(UpdateSiteRequest.self)
         let instant = try await ClusterClock.read(on: req.db)
 
-        if let controllerId = update.networkControllerAgentId {
-            guard let agent = try await Agent.find(controllerId, on: req.db) else {
-                throw Abort(.badRequest, reason: "Agent \(controllerId) does not exist")
-            }
-            // The controller authors the site's shared NB over its local
-            // socket; an agent outside the site is connected to some other
-            // (or no) OVN deployment and would silently reconcile nothing.
-            guard agent.$site.id == site.id else {
-                throw Abort(
-                    .badRequest,
-                    reason: "Agent '\(agent.name)' is not a member of this site; assign it to the site first")
-            }
-            // A designation the sync path won't honor is a silent outage: a
-            // non-overlay (user-mode/SLIRP) agent has no OVN network service
-            // to reconcile with, so peers stay non-authoritative and the
-            // site's networks are realized nowhere.
-            guard agent.supportsInterVMNetworking(at: instant) else {
-                throw Abort(
-                    .badRequest,
-                    reason:
-                        "Agent '\(agent.name)' has no overlay (OVN) networking capability and cannot author site topology"
-                )
-            }
-        }
-
         let labels = Self.normalizedLabels(update.labels)
         try Self.validateMetadata(
             latitude: update.latitude, longitude: update.longitude,
@@ -340,9 +314,33 @@ struct SiteController: RouteCollection {
         site.regionCode = Self.normalized(update.regionCode)
         site.labels = labels ?? [:]
         try await req.db.transaction { db in
-            guard let sql = db as? SQLDatabase else { throw Abort(.internalServerError) }
             let siteID = try site.requireID()
-            try await sql.raw("SELECT id FROM sites WHERE id = \(bind: siteID) FOR UPDATE").run()
+            try await Site.lockMembership(siteID, for: .update, on: db)
+            if let controllerId = update.networkControllerAgentId {
+                guard let agent = try await Agent.find(controllerId, on: db) else {
+                    throw Abort(.badRequest, reason: "Agent \(controllerId) does not exist")
+                }
+                // The controller authors the site's shared NB over its local
+                // socket; an agent outside the site is connected to some other
+                // (or no) OVN deployment and would silently reconcile nothing.
+                guard agent.$site.id == site.id else {
+                    throw Abort(
+                        .badRequest,
+                        reason: "Agent '\(agent.name)' is not a member of this site; assign it to the site first")
+                }
+                // A designation the sync path won't honor is a silent outage: a
+                // non-overlay (user-mode/SLIRP) agent has no OVN network service
+                // to reconcile with, so peers stay non-authoritative and the
+                // site's networks are realized nowhere.
+                guard agent.supportsInterVMNetworking(at: instant) else {
+                    throw Abort(
+                        .badRequest,
+                        reason:
+                            "Agent '\(agent.name)' has no overlay (OVN) networking capability and cannot author site topology"
+                    )
+                }
+            }
+
             guard let fresh = try await Site.find(siteID, on: db) else { throw Abort(.notFound) }
             if update.status == nil { site.status = fresh.status }
             site.burstableResourceClass = fresh.burstableResourceClass
@@ -479,22 +477,6 @@ struct SiteController: RouteCollection {
                 reason: "Agent is not owned by this site's organization scope; reassign the agent first")
         }
 
-        // A move is a removal from the old site too, so it must honor the same
-        // invariant as agent deregistration: never orphan a site's topology authority.
-        // Overwriting site_id while another site still designates this agent as
-        // its network controller would leave that site pointing at a
-        // non-member, silently stopping reconciliation of all its networks.
-        let orphanedControllerships = try await Site.query(on: req.db)
-            .filter(\.$networkControllerAgent.$id == agentId)
-            .filter(\.$id != targetSiteId)
-            .count()
-        guard orphanedControllerships == 0 else {
-            throw Abort(
-                .conflict,
-                reason:
-                    "Agent is another site's network controller; designate a replacement controller there first")
-        }
-
         // Changing site while the agent hosts VMs is the same hazard the
         // removal path guards: the old site's controller scopes its networks
         // by current membership, so networks referenced only by this agent's
@@ -507,6 +489,22 @@ struct SiteController: RouteCollection {
             guard try await Agent.find(agentId, on: db)?.$site.id == currentSiteId else {
                 throw Abort(.conflict, reason: "The agent's site changed in the meantime. Try again.")
             }
+            // A move is a removal from the old site too, so it must honor the same
+            // invariant as agent deregistration: never orphan a site's topology authority.
+            // Overwriting site_id while another site still designates this agent as
+            // its network controller would leave that site pointing at a
+            // non-member, silently stopping reconciliation of all its networks.
+            let orphanedControllerships = try await Site.query(on: db)
+                .filter(\.$networkControllerAgent.$id == agentId)
+                .filter(\.$id != targetSiteId)
+                .count()
+            guard orphanedControllerships == 0 else {
+                throw Abort(
+                    .conflict,
+                    reason:
+                        "Agent is another site's network controller; designate a replacement controller there first")
+            }
+
             if agent.$site.id != targetSiteId {
                 let hostedVMs = try await VM.query(on: db)
                     .filter(\.$hypervisorId == agentId.uuidString)

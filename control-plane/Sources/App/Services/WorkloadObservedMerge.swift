@@ -49,6 +49,8 @@ extension ObservedStateApplier {
 
     /// Apply one settled (or failing) observation to its VM row and record the
     /// convergence transition it produces.
+    /// The caller delivers the returned webhook transitions only after commit.
+    @discardableResult
     func applyObservedVMState(
         vm: VM,
         observed: ObservedVMState,
@@ -56,14 +58,14 @@ extension ObservedStateApplier {
         bootVolumes: [BootVolumeDependency]?,
         at instant: ClusterInstant,
         on db: Database
-    ) async throws {
+    ) async throws -> [(previous: VMStatus, current: VMStatus)] {
         let vmID = try vm.requireID()
         if try await rejectInvalidWorkloadGeneration(
             vm, observedGeneration: observed.observedGeneration,
             failedGeneration: observed.optionalFailedGeneration,
             at: instant, on: db)
         {
-            return
+            return []
         }
         try logSupersededFailureReport(
             vm, reportedGeneration: observed.optionalFailedGeneration)
@@ -250,7 +252,7 @@ extension ObservedStateApplier {
                     "phase": .string(effectivePhase ?? ""),
                     "targetGeneration": .stringConvertible(vm.generation),
                 ])
-            return
+            return []
         }
 
         if observed.observedGeneration > vm.observedGeneration {
@@ -277,12 +279,12 @@ extension ObservedStateApplier {
             }
         }
 
-        var statusTransition: (previous: VMStatus, current: VMStatus)?
+        var transitions: [(previous: VMStatus, current: VMStatus)] = []
         if vm.status != observed.status, observed.status != .unknown || vm.status.isTransitional {
             let previous = vm.status
             vm.setStatus(observed.status, at: instant)
             changed = true
-            statusTransition = (previous, observed.status)
+            transitions.append((previous, observed.status))
 
             // Drift telemetry: an out-of-band change on an already-converged VM
             // (nothing in flight asked for anything) means agent reality moved
@@ -324,8 +326,7 @@ extension ObservedStateApplier {
                 try await vm.save(on: db)
             }
             try await recordGuestConfigurationOutcome(vm: vm, on: db)
-            await emitVMStatusTransition(statusTransition, vm: vm, on: db)
-            return
+            return transitions
         }
         let previousStatus = vm.status
         var enteredError = false
@@ -349,11 +350,10 @@ extension ObservedStateApplier {
             },
             on: db)
         try await recordGuestConfigurationOutcome(vm: vm, on: db)
-        await emitVMStatusTransition(statusTransition, vm: vm, on: db)
         if case .failed(.recorded) = settlement, enteredError {
-            await WebhookEvents.emitVMStateChanged(
-                vm: vm, previous: previousStatus, current: .error, on: db, logger: app.logger)
+            transitions.append((previousStatus, .error))
         }
+        return transitions
     }
 
     /// Guest failures are terminal, unlike generic host repair. Preserve
@@ -430,19 +430,6 @@ extension ObservedStateApplier {
             return "\(prefix) to become healthy and attached on this VM's agent"
         }
         return nil
-    }
-
-    /// Emits `vm.state_changed` for an observed status transition, once the
-    /// write that produced it has committed. Best-effort by contract, so it is
-    /// deliberately outside the convergence transaction: a webhook that cannot
-    /// be enqueued must not roll back the observation it describes.
-    func emitVMStatusTransition(
-        _ transition: (previous: VMStatus, current: VMStatus)?, vm: VM, on db: Database
-    ) async {
-        guard let transition else { return }
-        await WebhookEvents.emitVMStateChanged(
-            vm: vm, previous: transition.previous, current: transition.current,
-            on: db, logger: app.logger)
     }
 
     /// Persists a VM's observed guest-agent view (issue #563): the VM-level

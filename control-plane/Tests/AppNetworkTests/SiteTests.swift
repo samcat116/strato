@@ -325,6 +325,27 @@ final class SiteTests {
         }
     }
 
+    @Test("A stale membership cannot claim or supply topology authority")
+    func movedControllerIsNotAuthoritative() async throws {
+        try await withSiteTestApp { app, _, _, _ in
+            let site = try await self.makeSite(app: app, name: "previous")
+            let other = try await self.makeSite(app: app, name: "current")
+            let id = try await self.registerAgent(app: app, named: "moved", siteID: other.id)
+            let agent = try #require(try await Agent.find(UUID(uuidString: id), on: app.db))
+            let siteID = try site.requireID()
+            let instant = try await ClusterClock.read(on: app.db)
+            let claimed = await SiteNetworkAuthority.designateIfUnset(
+                agent: agent, siteID: siteID, at: instant, on: app.db, logger: app.logger)
+            #expect(!claimed)
+            site.$networkControllerAgent.id = agent.id
+            let authority = try await SiteNetworkAuthority.resolve(forSite: site, on: app.db)
+            guard case .unassigned = authority else {
+                Issue.record("A controller outside the site cannot author its topology")
+                return
+            }
+        }
+    }
+
     @Test("Designating a network controller requires site membership")
     func controllerMustBeMember() async throws {
         try await withSiteTestApp { app, _, _, token in

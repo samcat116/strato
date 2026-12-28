@@ -194,6 +194,23 @@ final class QuotaEnforcementTests {
 
     // MARK: - Service-level reserve / release
 
+    @Test("Admission reads the committed limits after acquiring quota locks")
+    func refreshesLimitsUnderLock() async throws {
+        try await withApp { app, _, org, _, _, _ in
+            let quota = try await TestDataBuilder(db: app.db).createResourceQuota(
+                name: "shared", maxVCPUs: 10, organization: org)
+            let id = try quota.requireID()
+            try await ResourceQuota.query(on: app.db).filter(\.$id == id)
+                .set(\.$maxVCPUs, to: 2).set(\.$isEnabled, to: false).update()
+            try await app.db.transaction { db in
+                let rows = try await QuotaEnforcementService.lockedQuotas([quota, quota], on: db)
+                #expect(rows.count == 1)
+                #expect(rows.first?.maxVCPUs == 2)
+                #expect(rows.first?.isEnabled == false)
+            }
+        }
+    }
+
     @Test("reserve increments every applicable quota")
     func reserveIncrementsQuotas() async throws {
         try await withApp { app, _, org, project, _, _ in
