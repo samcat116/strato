@@ -76,7 +76,7 @@ actor NetworkServiceMacOS: NetworkServiceProtocol {
     }
 
     func reconcileNetworks(
-        _ networks: [DesiredNetworkState], authoritative: Bool, networkControllerEpoch: UInt64?,
+        _ networks: [DesiredNetworkState], authoritative: Bool, networkController: NetworkControllerTenure?,
         securityGroups: [DesiredSecurityGroup]?, portMemberships: [DesiredPortMembership],
         metadataNetworks: [UUID]?, resolverNetworks: [ResolverNetworkConfig]?,
         dnsZones: [DesiredDNSZone]?, siteUplink: DesiredSiteUplink?

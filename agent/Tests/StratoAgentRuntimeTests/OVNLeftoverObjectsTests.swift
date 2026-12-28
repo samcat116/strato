@@ -39,7 +39,7 @@ final class OVNLeftoverObjectsTests {
         _ networks: [DesiredNetworkState], on agent: NetworkServiceLinux
     ) async -> NetworkReconcileOutcome {
         await agent.reconcileNetworks(
-            networks, authoritative: true, networkControllerEpoch: 1,
+            networks, authoritative: true, networkController: .init(epoch: 1),
             securityGroups: nil, portMemberships: [],
             metadataNetworks: nil, resolverNetworks: nil, dnsZones: nil, siteUplink: nil)
     }

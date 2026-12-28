@@ -108,6 +108,13 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             if let newValue { networkPorts = newValue } else { clearNetworkPorts() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNetworkDatabaseSiteID: String? {
+        get { hasNetworkDatabaseSiteID ? networkDatabaseSiteID : nil }
+        set {
+            if let newValue { networkDatabaseSiteID = newValue } else { clearNetworkDatabaseSiteID() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_GuestIdentityHealth {
@@ -1945,6 +1952,20 @@ extension Strato_Agent_V1_DesiredStateMessage {
         get { hasRequestTraces ? requestTraces : nil }
         set {
             if let newValue { requestTraces = newValue } else { clearRequestTraces() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNetworkSiteID: String? {
+        get { hasNetworkSiteID ? networkSiteID : nil }
+        set {
+            if let newValue { networkSiteID = newValue } else { clearNetworkSiteID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalVacatedNetworkSiteID: String? {
+        get { hasVacatedNetworkSiteID ? vacatedNetworkSiteID : nil }
+        set {
+            if let newValue { vacatedNetworkSiteID = newValue } else { clearVacatedNetworkSiteID() }
         }
     }
 }

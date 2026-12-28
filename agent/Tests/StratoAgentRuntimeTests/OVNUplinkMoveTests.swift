@@ -385,7 +385,7 @@ extension NetworkServiceLinux {
 
     /// The moves of one pass as this site's controller at `epoch`.
     fileprivate func moveRouters(_ networks: [DesiredNetworkState], epoch: UInt64, path: some UplinkPath) async {
-        #expect(await admitTopologyWriter(epoch: epoch) == .fenced(epoch: epoch))
+        #expect(await admitTopologyWriter(.init(epoch: epoch)) == .fenced(epoch: epoch))
         await withTopologyFence(epoch) {
             await moveRoutersToUplinkSwitch(
                 networks, protected: ProtectedTopology(), failures: [], path: path,

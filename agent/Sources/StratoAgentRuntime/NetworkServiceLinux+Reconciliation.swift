@@ -20,12 +20,12 @@ extension NetworkServiceLinux {
     /// (issue #343): topology is left entirely alone — reconciling here, even
     /// with an empty list, would tear down the controller's objects.
     ///
-    /// `networkControllerEpoch` is this controller tenure's fencing token
-    /// (STR-378); topology is written only after claiming it in the NB, and
-    /// only inside a fence that rejects the writes once a successor claims a
-    /// newer one. Nil writes unfenced.
+    /// `networkController` is this controller's tenure (STR-378); topology is
+    /// written only after claiming the NB for it, and only inside a fence that
+    /// rejects the writes once a successor claims a newer one. Nil writes
+    /// unfenced.
     func reconcileNetworks(
-        _ networks: [DesiredNetworkState], authoritative: Bool, networkControllerEpoch: UInt64?,
+        _ networks: [DesiredNetworkState], authoritative: Bool, networkController: NetworkControllerTenure?,
         securityGroups: [DesiredSecurityGroup]?, portMemberships: [DesiredPortMembership],
         metadataNetworks: [UUID]?, resolverNetworks: [ResolverNetworkConfig]?,
         dnsZones: [DesiredDNSZone]?, siteUplink: DesiredSiteUplink?
@@ -41,7 +41,7 @@ extension NetworkServiceLinux {
         }
         self.siteUplink = await acceptedUplink(siteUplink, networks: networks, authoritative: authoritative)
         topologyAuthority = authoritative
-        topologyEpoch = authoritative ? networkControllerEpoch : nil
+        topologyEpoch = authoritative ? networkController?.epoch : nil
         uplinkPortNames = Dictionary(
             networks.filter(\.externalAccess).map {
                 (validatedProtocolUUID($0.networkID), OVNNaming.externalRouterPortName(routerKey: $0.routerKey))
@@ -131,7 +131,7 @@ extension NetworkServiceLinux {
         // successor that claims a newer epoch mid-pass makes the rest of this
         // pass's writes fail instead of tearing down the successor's objects.
         let pass: AuthoritativeTopologyPass
-        switch await admitTopologyWriter(epoch: topologyEpoch) {
+        switch await admitTopologyWriter(networkController) {
         case .unfenced:
             pass = await reconcileAuthoritativeTopology(
                 current: current, stale: stale, securityGroups: securityGroups, dnsZones: dnsZones)

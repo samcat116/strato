@@ -384,18 +384,7 @@ extension NetworkServiceLinux {
                         keys: UplinkMoveRecord.externalIDKeys, column: "external_ids")
                 ] + OVSDBColumnTransactions.upsertMapEntries(record.externalIDs, column: "external_ids")),
         ]
-        // `OVNManager` can't run several operations as one transaction, so this
-        // takes a connection of its own. The topology fence covers it too.
-        let connection = OVSDBConnection(
-            endpoint: try northboundEndpoint(), leaderOnlyDatabase: OVNDatabase.northbound, logger: logger)
-        do {
-            try await connection.connect()
-            _ = try await connection.transact(in: OVNDatabase.northbound, operations: operations)
-        } catch {
-            try? await connection.disconnect()
-            throw error
-        }
-        try? await connection.disconnect()
+        try await transactNorthbound(operations)
     }
 
     private func uplinkPath(or path: (any UplinkPath)?) async throws -> any UplinkPath {

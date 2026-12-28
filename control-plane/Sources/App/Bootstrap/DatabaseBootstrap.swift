@@ -348,5 +348,6 @@ extension Application {
         migrations.add(EnforceQuotaNames())
         // STR-579: a suspended sandbox is where it should be.
         migrations.add(CountSuspendedSandboxesAsConverged())
+        migrations.add(AddAgentNetworkDatabaseSite())
     }
 }

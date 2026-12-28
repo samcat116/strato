@@ -327,6 +327,7 @@ extension Agent {
         // Kept when it can't be read: the host doesn't lose its name in OVN.
         if let name = try? await networkService.chassisName() { chassisName = name }
         uplinkReady = await networkService.uplinkReady()
+        networkDatabaseSite = await networkService.networkDatabaseSite()
         if let addresses = await networkService.hostAddresses() {
             // Sorted, or the same addresses could look like a change.
             hostAddresses = Set(addresses.map(\.cidr)).sorted()
