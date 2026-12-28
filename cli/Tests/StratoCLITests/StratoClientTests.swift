@@ -356,6 +356,47 @@ struct StratoClientTests {
         }
     }
 
+    @Test("A canceled caller leaves the ongoing rotation available to the next caller", .timeLimit(.minutes(1)))
+    func canceledRefreshWaiter() async throws {
+        struct PausedRefresh: ClientTransport {
+            let started: AsyncStream<Void>.Continuation
+            let release: AsyncStream<Void>
+            let replies: MockTransport
+
+            func send(
+                _ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String
+            ) async throws -> (HTTPResponse, HTTPBody?) {
+                started.finish()
+                for await _ in release {}
+                return try await replies.send(request, body: body, baseURL: baseURL, operationID: operationID)
+            }
+        }
+        try await withTemporaryDirectoryAsync { directory in
+            let start = AsyncStream<Void>.makeStream()
+            let gate = AsyncStream<Void>.makeStream()
+            let transport = PausedRefresh(
+                started: start.continuation, release: gate.stream,
+                replies: MockTransport(responses: [.init(statusCode: 200, json: Self.tokenJSON)]))
+            let store = CredentialStore(directory: directory)
+            try store.store(
+                StoredCredentials(
+                    accessToken: "st_old", refreshToken: "rt_old", expiresAt: Date(timeIntervalSince1970: 1)),
+                for: "test")
+            let session = StratoClient.authenticatedSession(
+                serverURL: baseURL, contextName: "test", credentialStore: store, transport: transport
+            ).credentials
+            let first = Task { try await session.accessToken() }
+            for await _ in start.stream {}
+            first.cancel()
+            await #expect(throws: CancellationError.self) { try await first.value }
+            gate.continuation.finish()
+            let token = try await session.accessToken()
+            #expect(token == "st_new")
+            #expect(transport.replies.recordedRequests.count == 1)
+            #expect(try store.credentials(for: "test")?.refreshToken == "rt_new")
+        }
+    }
+
     /// The refresh dedupe is the subtlest logic in the client: replaying an
     /// already-rotated refresh token revokes the session server-side, so a
     /// burst of parallel 401s must produce exactly one `/oauth/token` call.

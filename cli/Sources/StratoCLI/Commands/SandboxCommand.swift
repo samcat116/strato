@@ -10,6 +10,7 @@ struct SandboxCommand: AsyncParsableCommand {
         subcommands: [
             List.self, Get.self, Create.self, Delete.self, Start.self, Stop.self, Restart.self,
             Exec.self, Attach.self, Forward.self, Logs.self, Snapshot.self, Copy.self, Fork.self,
+            Update.self, Status.self, OperationsHistory.self,
         ],
         defaultSubcommand: List.self
     )
@@ -18,12 +19,19 @@ struct SandboxCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List sandboxes.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var paging: ListOptions
+        @Option(name: .long, help: "Filter by organization id.", transform: listFilterID) var org: String?
 
         func run() async throws {
             try await runHandlingCLIErrors {
                 let environment = try CLIEnvironment.resolve(global)
-                let sandboxes = try await environment.makeClient()
-                    .listSandboxes(query: .init(limit: listPageLimit)).ok.body.json.items
+                let client = environment.makeClient()
+                let sandboxes = try await paging.collect(id: { $0.id }) { limit, offset in
+                    let page = try await client.listSandboxes(
+                        query: .init(organizationId: org, limit: limit, offset: offset)
+                    ).ok.body.json
+                    return (page.items, page.total, page.offset)
+                }
                 try printResult(sandboxes, format: global.output) {
                     var table = TextTable(headers: ["id", "name", "image", "status", "expires", "created"])
                     for sandbox in sandboxes {
@@ -116,7 +124,20 @@ struct SandboxCommand: AsyncParsableCommand {
         @Option(name: .long, help: "Root disk size in bytes, image included (10 GiB by default).")
         var disk: Int64?
 
-        @Option(name: .long, help: "Lifetime budget in seconds (auto-delete).")
+        @Option(name: .long, help: "Logical network id. Omit both network options for no NIC.")
+        var network: String?
+        @Option(name: .long, help: "Logical network name in the project.") var networkName: String?
+        @Option(name: .long, help: "Security group id for the NIC. Repeat for more groups.")
+        var securityGroup: [String] = []
+        @Option(name: .long, help: "Environment variable KEY=VALUE. Repeat for more variables.")
+        var env: [String] = []
+        @Option(name: .long, help: "Working directory in the guest.") var workdir: String?
+        @Option(name: .long, parsing: .unconditionalSingleValue, help: "Entrypoint argument. Repeat in order.")
+        var entrypoint: [String] = []
+        @Argument(parsing: .postTerminator, help: "Override the image command with arguments after '--'.")
+        var command: [String] = []
+
+        @Option(name: .long, help: "Idle budget in seconds before auto-deletion.")
         var ttl: Int?
 
         @Flag(name: .long, help: "Start the sandbox too. Faster than a separate `sandbox start`.")
@@ -129,6 +150,13 @@ struct SandboxCommand: AsyncParsableCommand {
             try await runHandlingCLIErrors {
                 let env = try CLIEnvironment.resolve(global)
                 let client = env.makeClient()
+                if network != nil || networkName != nil || !securityGroup.isEmpty {
+                    try VMNetworkInput.validate(
+                        .init(
+                            networkId: network, networkName: networkName,
+                            securityGroupIds: securityGroup.isEmpty ? nil : securityGroup), path: "network")
+                }
+                let variables = try parseGuestExecEnvironment(self.env)
                 let accepted = try await client.createSandbox(
                     body: .json(
                         .init(
@@ -137,12 +165,17 @@ struct SandboxCommand: AsyncParsableCommand {
                             name: name, image: image,
                             projectId: try resolveProject(project, environment: env),
                             environment: environment, cpus: cpus, memory: memory, disk: disk,
-                            ttlSeconds: ttl, start: start ? true : nil))
+                            entrypoint: entrypoint.isEmpty ? nil : entrypoint,
+                            cmd: command.isEmpty ? nil : command,
+                            env: variables.map { .init(additionalProperties: $0) }, workingDir: workdir,
+                            ttlSeconds: ttl, networkId: network, networkName: networkName,
+                            securityGroupIds: securityGroup.isEmpty ? nil : securityGroup, start: start ? true : nil))
                 ).accepted.body.json
                 try await handleMutation(
                     AcceptedMutation(id: accepted.mutationId), client: client, noWait: noWait,
                     format: global.output,
-                    successMessage: "Sandbox '\(name)' \(start ? "created and started" : "created").")
+                    successMessage: "Sandbox '\(name)' \(start ? "created and started" : "created").",
+                    resourceID: accepted.resource.id)
             }
         }
     }
@@ -333,13 +366,12 @@ struct SandboxCommand: AsyncParsableCommand {
                 let initialSize = try terminal.size()
                 let environment = try CLIEnvironment.resolve(connection)
                 let authenticated = environment.makeAuthenticatedSession()
+                // Cover the entire raw-mode interval, including entry and restoration.
+                let terminationMonitor = TerminalTerminationMonitor()
+                defer { withExtendedLifetime(terminationMonitor) {} }
                 let outcome = try await withRawTerminal(terminal) {
                     let resizeMonitor = TerminalResizeMonitor(terminal: terminal)
-                    let terminationMonitor = TerminalTerminationMonitor()
-                    defer {
-                        withExtendedLifetime(resizeMonitor) {}
-                        withExtendedLifetime(terminationMonitor) {}
-                    }
+                    defer { withExtendedLifetime(resizeMonitor) {} }
 
                     let invocation = GuestExecInvocation(
                         sandboxID: id,

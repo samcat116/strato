@@ -75,6 +75,62 @@ What genuinely remains missing (details in §Known gaps):
   Inbound resolution from outside the overlay and external publication are still
   open. See [dns](./dns.md).
 
+## Configure a network from the CLI
+
+Use `strato network create` to place a project network at a site. New networks
+default to dual stack with a generated IPv6 /64. Supply `--subnet6` for an
+explicit prefix, optionally with `--gateway6`. Use `--no-ipv6` for IPv4 only.
+
+```bash
+strato network create private --project "$project" --site "$site" \
+  --subnet 10.2.0.0/24 --subnet6 fd42:1::/64 --no-external-access
+strato network update "$network" --dhcp --lease-time 3600
+strato network get "$network"
+```
+
+The lease time is in seconds. `--external-access` allows guests to use the
+site uplink, and `--no-external-access` disables that access. Detach floating
+IPs before disabling external access. Use `--name`, `--subnet` and `--gateway`
+on update to change the network name or IPv4 addressing.
+
+When creating a VM, choose `--network <uuid>` or `--network-name <name>` and
+optionally repeat `--security-group <uuid>`. For more than one interface,
+pass only `--network-interfaces nics.json` for the networking options. The JSON
+array defines one to eight interfaces in slot order.
+
+```json
+[
+  {"networkName": "private", "mtu": 1500},
+  {"networkName": "services", "securityGroupIds": ["94201474-b939-4963-bb3f-3863aae44b20"]}
+]
+```
+
+Each entry takes exactly one of `networkId` or `networkName`. Replace the
+example group UUID with one from the project.
+
+### Replace a site's uplink and router addresses
+
+Inspect the current settings with `strato site uplink "$site"` and
+`strato site addresses "$site"` before making a change. Each update replaces
+the entire configuration it targets. **Changing router addresses can drop
+open connections.**
+
+- `strato site uplink-update "$site" --file uplink.json` sets the uplink.
+  For a dual-stack LAN the file could contain
+  `{"type":"lan","gateway":"192.0.2.1/24","gateway6":"2001:db8::1/64"}`.
+  Omitting `gatewayHostIds` allows every host to act as a gateway.
+- `strato site addresses-update "$site" --file ranges.json` sets both router
+  address ranges, for example
+  `{"cidr":"192.0.2.16/28","cidr6":"2001:db8::1:0/112"}`.
+
+For an IPv4-only configuration, omit `gateway6` or `cidr6` respectively
+and pass `--clear-ipv6` alongside `--file`. To remove the whole uplink
+configuration or both ranges, use `--clear` in place of `--file`.
+
+When moving a floating IP pool with `strato floating-ip pool-update "$pool"
+--file pool.json`, supply both `siteId` and `gateway` to retain the gateway.
+To remove it, omit `gateway` and pass `--clear-gateway`.
+
 ## Load-balancer observations
 
 Load-balancer convergence and backend health reports are accepted only from the

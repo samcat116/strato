@@ -15,10 +15,16 @@ public actor CredentialSession {
     /// back through the authentication middleware that calls into here.
     private let tokenEndpoint: any APIProtocol
 
+    private let onInterruptedRefresh: @Sendable () -> Void
     private var cached: StoredCredentials?
-    private var rotation: Task<StoredCredentials, any Error>?
+    private var rotating = false
+    private var waiters: [UUID: CheckedContinuation<StoredCredentials, any Error>] = [:]
 
-    public init(contextName: String, store: CredentialStore, tokenEndpoint: any APIProtocol) {
+    public init(
+        contextName: String, store: CredentialStore, tokenEndpoint: any APIProtocol,
+        onInterruptedRefresh: @escaping @Sendable () -> Void = {}
+    ) {
+        self.onInterruptedRefresh = onInterruptedRefresh
         self.contextName = contextName
         self.store = store
         self.tokenEndpoint = tokenEndpoint
@@ -43,12 +49,37 @@ public actor CredentialSession {
 
     private func refreshed(replacing stale: String) async throws -> StoredCredentials {
         if let cached, cached.accessToken != stale { return cached }
-        if let rotation { return try await rotation.value }
+        // A caller's polling deadline can expire independently. The rotation
+        // still owns its response and must persist it for the other callers.
+        let id = UUID()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                waiters[id] = continuation
+                if !rotating {
+                    rotating = true
+                    Task { await self.finishRotation() }
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id) }
+        }
+    }
 
-        let task = Task { try await self.rotate() }
-        rotation = task
-        defer { rotation = nil }
-        return try await task.value
+    private func cancelWaiter(_ id: UUID) {
+        guard let waiter = waiters.removeValue(forKey: id) else { return }
+        // The CLI process can exit before an in-flight replacement reaches disk.
+        if waiters.isEmpty { onInterruptedRefresh() }
+        waiter.resume(throwing: CancellationError())
+    }
+
+    private func finishRotation() async {
+        let result: Result<StoredCredentials, any Error>
+        do { result = .success(try await rotate()) } catch { result = .failure(error) }
+        rotating = false
+        let pending = waiters
+        waiters.removeAll()
+        for waiter in pending.values { waiter.resume(with: result) }
     }
 
     private func current() throws -> StoredCredentials {

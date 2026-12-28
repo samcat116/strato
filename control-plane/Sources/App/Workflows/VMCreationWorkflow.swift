@@ -613,6 +613,7 @@ enum VMCreationWorkflow {
                         poolID: bootPoolID,
                         sourceImageID: imageId,
                         blockMode: createRequest.blockMode ?? .conservative)
+                    bootVolume.createArtifactID = image.usableBootArtifact(for: chosenHypervisor)?.id
                     bootVolume.$vm.id = vmID
                     bootVolume.deviceName = VolumeDeviceName.disk(0).rawValue
                     bootVolume.bootOrder = 0

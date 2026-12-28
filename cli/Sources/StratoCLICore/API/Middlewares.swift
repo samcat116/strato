@@ -74,6 +74,37 @@ struct IdempotencyKeyMiddleware: ClientMiddleware {
     }
 }
 
+/// The generated Codable models omit nil properties. Preserve explicit clears
+/// for the selected mutation only, before authentication buffers the replay.
+struct ExplicitNullMiddleware: ClientMiddleware {
+    let fields: [String]
+
+    func intercept(
+        _ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String,
+        next: @concurrent @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
+    ) async throws -> (HTTPResponse, HTTPBody?) {
+        let field: String
+        switch operationID {
+        case "addOrganizationMember", "updateOrganizationMemberRole": field = "role"
+        case "moveFolder": field = "newParentOuId"
+        case "updateVM": field = "balloonTarget"
+        default: return try await next(request, body, baseURL)
+        }
+        guard fields.contains(field), let body else { return try await next(request, body, baseURL) }
+        let bytes = try await Data(collecting: body, upTo: URLSessionClientTransport.maxBodyBytes)
+        guard var document = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else {
+            throw CLIError.config("Expected a JSON object for \(operationID).")
+        }
+        // Keep a non-nil user value intact when the command also permits null.
+        if document[field] != nil { return try await next(request, HTTPBody(bytes), baseURL) }
+        document[field] = NSNull()
+        let data = try JSONSerialization.data(withJSONObject: document, options: .sortedKeys)
+        var updated = request
+        updated.headerFields[.contentLength] = String(data.count)
+        return try await next(updated, HTTPBody(data), baseURL)
+    }
+}
+
 /// Signs every request with the context's access token and, on a 401, rotates
 /// the token pair once and replays the request.
 struct AuthenticationMiddleware: ClientMiddleware {

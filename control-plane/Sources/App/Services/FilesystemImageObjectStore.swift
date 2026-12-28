@@ -193,8 +193,9 @@ struct FilesystemImageObjectStore: ImageObjectStore {
         }
 
         // `asyncStreamFile` handles `Range` itself, answering with a 206 and a
-        // matching Content-Range.
-        let response = try await req.fileio.asyncStreamFile(at: fullPath)
+        // matching Content-Range. Match the binary API contract and S3 even
+        // for extensions such as .iso and .cpio that Vapor recognizes.
+        let response = try await req.fileio.asyncStreamFile(at: fullPath, mediaType: .binary)
 
         // Deliberately does NOT set Content-Length. asyncStreamFile already
         // sets it from the body's byte count, and for a `Range` request that

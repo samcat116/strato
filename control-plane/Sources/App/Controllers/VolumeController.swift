@@ -307,6 +307,7 @@ struct VolumeController: RouteCollection {
         // volume never exists uncapped even briefly (STR-19).
         volume.iopsTotal = request.iopsTotal
         volume.bpsTotal = request.bpsTotal
+        volume.createArtifactID = sourceImage?.usableDiskArtifact?.id
         volume.sourceSnapshotID = sourceSnapshot?.id
 
         let app = req.application
@@ -383,6 +384,7 @@ struct VolumeController: RouteCollection {
                 try await volume.save(on: db)
                 let volumeID = try volume.requireID()
                 if let preselectedLocalAgentID {
+                    try await Agent.requirePlacementTarget(preselectedLocalAgentID, on: db)
                     try await VolumeReplica(
                         volumeID: volumeID,
                         agentId: preselectedLocalAgentID,
@@ -418,14 +420,7 @@ struct VolumeController: RouteCollection {
                     agentId: reservedAgentID,
                     vmId: VolumeService.volumeReservationID(volumeId))
             }
-            if let databaseError = error as? any DatabaseError,
-                databaseError.isConstraintFailure
-            {
-                throw Abort(
-                    .conflict,
-                    reason: "A volume named '\(volume.name)' already exists in this project")
-            }
-            throw error
+            throw volumeWriteError(error, name: volume.name)
         }
         let preselectedLocalAgentID = reservationAgentID.withLockedValue { $0 }
 
@@ -447,25 +442,10 @@ struct VolumeController: RouteCollection {
                 }
                 switch currentPool.mode {
                 case .ceph:
-                    guard
-                        let agentId = VolumeService.selectCephReconciler(
-                            from: agents, pool: currentPool,
-                            requiresIOLimits: requestsIOLimits, at: instant)?.id?.uuidString
-                    else {
-                        throw ResourceMutation.WorkError(
-                            "No configured Ceph client is online in storage pool '\(currentPool.name)'.")
-                    }
-                    let importer = await CephImageBaseService(app: app).prepare(
-                        imageID: sourceImageID, kind: .diskImage, pool: currentPool, on: db)
-                    if let importer { await app.agentService.syncDesiredState(agentId: importer) }
-                    if try await VolumeService.assignInitialCephReconciler(
-                        volumeID: volumeId,
-                        expectedGeneration: accepted.targetGeneration,
-                        agentID: agentId,
-                        on: db)
-                    {
-                        await app.agentService.syncDesiredState(agentId: agentId)
-                    }
+                    try await VolumeService.placeCephVolume(
+                        volumeID: volumeId, generation: accepted.targetGeneration,
+                        sourceImageID: sourceImageID, requiresIOLimits: requestsIOLimits,
+                        pool: currentPool, agents: agents, at: instant, on: db, app: app)
                 case .local:
                     if let preselectedLocalAgentID {
                         await app.agentService.syncDesiredState(agentId: preselectedLocalAgentID)
@@ -494,9 +474,12 @@ struct VolumeController: RouteCollection {
                         throw ResourceMutation.WorkError("Selected volume agent has no ID")
                     }
                     do {
-                        try await VolumeReplica(
-                            volumeID: volumeId, agentId: agentId, state: .provisioning
-                        ).create(on: db)
+                        try await db.transaction { tx in
+                            try await Agent.requirePlacementTarget(agentId, on: tx)
+                            try await VolumeReplica(
+                                volumeID: volumeId, agentId: agentId, state: .provisioning
+                            ).create(on: tx)
+                        }
                     } catch {
                         await app.coordination.releaseReservation(
                             agentId: agentId,
@@ -533,6 +516,12 @@ struct VolumeController: RouteCollection {
         return try await VolumeService.response(for: volume, on: req.db)
     }
 
+    private func volumeWriteError(_ error: any Error, name: String) -> any Error {
+        guard DatabaseTransactionFailure.uniqueConstraint(error) == "uq:volumes.project_id+volumes.name"
+        else { return error }
+        return Abort(.conflict, reason: "A volume named '\(name)' already exists in this project")
+    }
+
     // MARK: - Update Volume
 
     /// Update a volume's metadata
@@ -549,7 +538,11 @@ struct VolumeController: RouteCollection {
             volume.description = description
         }
 
-        try await volume.save(on: req.db)
+        do {
+            try await volume.save(on: req.db)
+        } catch {
+            throw volumeWriteError(error, name: volume.name)
+        }
 
         req.logger.info(
             "Volume updated",
@@ -593,7 +586,12 @@ struct VolumeController: RouteCollection {
         let app = req.application
         let volumePool = try await VolumeService.pool(of: volume, on: req.db)
         let isCeph = volumePool?.mode == .ceph
-        if isCeph, try await reachableAgentHolding(volume, req: req) == nil {
+        // A never-assigned disk cannot have reached an agent. Its deletion
+        // uses direct resolution, with the placement recheck under the row lock.
+        let neverPlaced =
+            volume.reconcilerAgentId == nil && volume.observedGeneration == 0
+            && volume.diskAttachment == nil && volume.attachedAgentId == nil
+        if isCeph, !neverPlaced, try await reachableAgentHolding(volume, req: req) == nil {
             throw Abort(.conflict, reason: "No configured Ceph client is online to delete this volume")
         }
         // Every physical copy owes teardown, regardless of replica health or
@@ -1431,6 +1429,7 @@ struct VolumeController: RouteCollection {
                 newVolume.extendConvergenceDeadline(
                     by: OperationResourceKind.volume.completionBudgetSeconds(for: .create),
                     from: acceptedAt)
+                try await Agent.requirePlacementTarget(sourceAgentId, on: db)
                 try await newVolume.save(on: db)
                 if let reservedLocalAgentID {
                     try await VolumeReplica(
@@ -1468,7 +1467,7 @@ struct VolumeController: RouteCollection {
                     agentId: reservedAgentID,
                     vmId: VolumeService.volumeReservationID(newVolumeID))
             }
-            throw error
+            throw volumeWriteError(error, name: newVolume.name)
         }
 
         // The clone is a create *strategy* on the new volume's desired entry,

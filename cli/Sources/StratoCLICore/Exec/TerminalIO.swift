@@ -216,7 +216,7 @@ public final class TerminalTerminationMonitor: @unchecked Sendable {
     private let sources: [DispatchSourceSignal]
     private let signalNumbers: [Int32]
 
-    public init(signalNumbers: [Int32] = [SIGTERM, SIGHUP]) {
+    public init(signalNumbers: [Int32] = [SIGINT, SIGTERM, SIGHUP]) {
         self.signalNumbers = signalNumbers
         let (signals, continuation) = AsyncStream.makeStream(of: Int32.self)
         self.signals = signals

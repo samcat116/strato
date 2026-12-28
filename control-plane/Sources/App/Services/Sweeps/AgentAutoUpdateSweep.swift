@@ -82,194 +82,39 @@ extension AgentMaintenanceLoop {
                 .sort(\.$name)
                 .all()
 
-            // Earlier sweeps can outlive the tick instant, and reports may
-            // arrive while they run. Read the database clock after loading the
-            // snapshot so valid newer receipts are not classified as future.
-            let evaluationInstant = try await currentInstant(db)
-            let now = evaluationInstant.date
-
-            var rolloutHalted = false
-            var waitingOnAgent = false
-
-            for agent in candidates {
-                guard let assigned = agent.updateDesiredVersion else { continue }
-
-                // The deployment target moved past this assignment
-                // (mid-rollout upgrade): reset everything, including a
-                // failure — the old target's halt must not block the new one.
-                // Only for rollout assignments: a manual one names a version
-                // the operator chose, which the deployment target has no
-                // opinion about.
-                guard
-                    agent.updateAssignmentSource == .manual
-                        || canonicalTarget == nil
-                        || AgentVersionTarget.canonical(assigned) == canonicalTarget
-                else {
-                    agent.clearUpdateAssignment()
-                    try await agent.save(on: db)
-                    continue
+            var canAdvance = true
+            for candidate in candidates where candidate.updateDesiredVersion != nil {
+                let id = try candidate.requireID()
+                let result = try await db.transaction { transaction -> UpdateDisposition in
+                    guard let sql = transaction as? any SQLDatabase else { throw Abort(.internalServerError) }
+                    try await sql.raw("SELECT id FROM agents WHERE id = \(bind: id) FOR UPDATE").run()
+                    // A cancel, retry or manual assignment invalidates the
+                    // snapshot even when it names the same target version.
+                    guard let current = try await Agent.find(id, on: transaction),
+                        let assigned = current.updateDesiredVersion,
+                        assigned == candidate.updateDesiredVersion,
+                        current.updateAssignmentSource == candidate.updateAssignmentSource,
+                        current.updateAttemptedAt == candidate.updateAttemptedAt,
+                        current.updateHealthBaseline?.assignedAt == candidate.updateHealthBaseline?.assignedAt
+                    else { return .wait }
+                    // Reports can commit while this sweep waits for the row.
+                    // Sample after reload so their receipts cannot look future-dated.
+                    let evaluationInstant = try await currentInstant(transaction)
+                    return try await Self.evaluateUpdate(
+                        current, assigned: assigned, canonicalTarget: canonicalTarget,
+                        at: evaluationInstant, on: transaction, logger: self.app.logger)
                 }
-
-                if agent.updateFailureReason != nil {
-                    // A *rollout* failure halts the fleet until an operator
-                    // intervenes: the next agent would most likely hit the same
-                    // bad artifact. A manual one does not. It is one operator's
-                    // action on one agent — possibly not even an enrolled one —
-                    // and letting it stop every other agent's auto-update means
-                    // a single failed "update now" wedges the fleet with no
-                    // automatic way out (the assignment is exempt from the
-                    // stale reset by design, and the agent that would clear it
-                    // by converging is the one that just died). Cancelling the
-                    // assignment is the operator's escape; until then this
-                    // agent simply holds its own failure.
-                    if agent.updateAssignmentSource != .manual {
-                        rolloutHalted = true
-                    }
-                    continue
-                }
-
-                if !AgentVersionTarget.updateAvailable(agentVersion: agent.version, target: assigned) {
-                    // A retained assignment's budget clock can restart under
-                    // existing operator actions. Never reuse an earlier interval.
-                    // Withdrawal instead clears the entire rollout assignment.
-                    if let attemptedAt = agent.updateAttemptedAt,
-                        let startedAt = agent.updateVerificationStartedAt, attemptedAt > startedAt
-                    {
-                        agent.updateVerificationStartedAt = nil
-                        try await agent.save(on: db)
-                    }
-                    if let reason = agent.updateHealthVerificationFailure(at: evaluationInstant) {
-                        agent.recordUpdateFailure(reason)
-                        try await agent.save(on: db)
-                        Telemetry.agentAutoUpdateFailed(reason: "post_update_health")
-                        app.logger.error(
-                            "Agent update failed post-update health verification",
-                            metadata: [
-                                "strato.agent.name": .string(agent.name), "reason": .string(reason),
-                                "assignmentSource": .string(agent.updateAssignmentSource?.rawValue ?? "rollout"),
-                            ])
-                        rolloutHalted = rolloutHalted || agent.updateAssignmentSource != .manual
-                        continue
-                    }
-                    if agent.hasFreshUpdateHealth(at: evaluationInstant) {
-                        if let startedAt = agent.updateVerificationStartedAt,
-                            now.timeIntervalSince(startedAt) >= Self.autoUpdateVerificationSeconds,
-                            let inventoryAt = agent.updateInventoryReceivedAt,
-                            let dependenciesAt = agent.dependencyObservationsReceivedAt,
-                            min(inventoryAt, dependenciesAt).timeIntervalSince(startedAt)
-                                >= Self.autoUpdateVerificationSeconds
-                        {
-                            let id = try agent.requireID()
-                            let converged = try await db.transaction { transaction in
-                                guard let sql = transaction as? any SQLDatabase else {
-                                    throw Abort(.internalServerError)
-                                }
-                                // Reports and operator actions may have committed
-                                // since the candidate snapshot. Serialize the final
-                                // verdict with them and recheck current evidence.
-                                try await sql.raw("SELECT id FROM agents WHERE id = \(bind: id) FOR UPDATE").run()
-                                guard let current = try await Agent.find(id, on: transaction),
-                                    current.updateDesiredVersion == assigned,
-                                    current.updateAttemptedAt == agent.updateAttemptedAt,
-                                    current.updateHealthBaseline?.assignedAt == agent.updateHealthBaseline?.assignedAt,
-                                    current.updateFailureReason == nil,
-                                    !AgentVersionTarget.updateAvailable(
-                                        agentVersion: current.version, target: assigned),
-                                    current.updateHealthVerificationFailure(at: evaluationInstant) == nil,
-                                    current.hasFreshUpdateHealth(at: evaluationInstant),
-                                    let startedAt = current.updateVerificationStartedAt,
-                                    now.timeIntervalSince(startedAt) >= Self.autoUpdateVerificationSeconds,
-                                    let inventoryAt = current.updateInventoryReceivedAt,
-                                    let dependenciesAt = current.dependencyObservationsReceivedAt,
-                                    min(inventoryAt, dependenciesAt).timeIntervalSince(startedAt)
-                                        >= Self.autoUpdateVerificationSeconds
-                                else { return false }
-                                current.clearUpdateAssignment()
-                                try await current.save(on: transaction)
-                                return true
-                            }
-                            guard converged else {
-                                // The next sweep classifies the newer state. This
-                                // tick must not advance using its stale snapshot.
-                                waitingOnAgent = true
-                                continue
-                            }
-                            agent.clearUpdateAssignment()
-                            Telemetry.agentAutoUpdateConverged()
-                            app.logger.notice(
-                                "Agent update passed post-update health verification",
-                                metadata: ["strato.agent.name": .string(agent.name), "version": .string(agent.version)])
-                            continue
-                        }
-                        if agent.updateVerificationStartedAt == nil {
-                            agent.updateVerificationStartedAt = now
-                            try await agent.save(on: db)
-                        }
-                    }
-                    if let attemptedAt = agent.updateAttemptedAt ?? agent.updateTargetRegisteredAt
-                        ?? agent.updateHealthBaseline?.assignedAt,
-                        now.timeIntervalSince(attemptedAt) > Self.autoUpdateHealthBudgetSeconds
-                    {
-                        agent.recordUpdateFailure(
-                            "no fresh target-version inventory and capability verification within \(Int(Self.autoUpdateHealthBudgetSeconds))s; review agent health, perform any needed recovery, and explicitly cancel this assignment"
-                        )
-                        try await agent.save(on: db)
-                        Telemetry.agentAutoUpdateFailed(reason: "health_budget")
-                        rolloutHalted = rolloutHalted || agent.updateAssignmentSource != .manual
-                    } else {
-                        waitingOnAgent = true
-                    }
-                    continue
-                }
-
-                // Parked earlier (nil clock, see below): the assignment keeps
-                // riding the syncs, but the rollout no longer waits on it.
-                guard let attemptedAt = agent.updateAttemptedAt else { continue }
-                let age = now.timeIntervalSince(attemptedAt)
-
-                if agent.updateBlockedReason != nil {
-                    if age > Self.autoUpdateHealthBudgetSeconds {
-                        agent.updateAttemptedAt = nil
-                        try await agent.save(on: db)
-                        Telemetry.agentAutoUpdateParked()
-                        app.logger.notice(
-                            "Agent auto-update parked: blocked past the health budget; rollout advances without it",
-                            metadata: [
-                                "strato.agent.name": .string(agent.name),
-                                "targetVersion": .string(assigned),
-                                "blockedReason": .string(agent.updateBlockedReason ?? ""),
-                            ])
-                    } else {
-                        waitingOnAgent = true
-                    }
-                    continue
-                }
-
-                if age > Self.autoUpdateHealthBudgetSeconds {
-                    // Silence past the budget: the agent neither converged
-                    // nor explained itself — most likely it attempted the
-                    // update and never came back.
-                    let manual = agent.updateAssignmentSource == .manual
-                    agent.recordUpdateFailure(
-                        "did not re-register at \(assigned) within \(Int(Self.autoUpdateHealthBudgetSeconds))s of assignment"
-                    )
-                    try await agent.save(on: db)
-                    Telemetry.agentAutoUpdateFailed(reason: "health_budget")
-                    app.logger.error(
-                        manual
-                            ? "Agent update failed: agent went silent past the health budget"
-                            : "Agent auto-update failed: agent went silent past the health budget; rollout halted",
-                        metadata: [
-                            "strato.agent.name": .string(agent.name),
-                            "targetVersion": .string(assigned),
-                        ])
-                    rolloutHalted = rolloutHalted || !manual
-                } else {
-                    waitingOnAgent = true
+                switch result {
+                case .cleared:
+                    // A superseded assignment can be replaced in this tick.
+                    // The assignment transaction still rechecks eligibility.
+                    candidate.clearUpdateAssignment()
+                case .wait: canAdvance = false
+                case .skip: break
                 }
             }
 
-            guard !rolloutHalted && !waitingOnAgent else { return }
+            guard canAdvance else { return }
             // Bookkeeping is done; advancing the fleet needs a target version.
             guard let target else { return }
 
@@ -345,4 +190,104 @@ extension AgentMaintenanceLoop {
         }
     }
 
+    private enum UpdateDisposition { case cleared, wait, skip }
+
+    /// Classify the locked row so every write, including parking and starting
+    /// verification, uses the latest report and the same assignment.
+    private static func evaluateUpdate(
+        _ agent: Agent, assigned: String, canonicalTarget: String?,
+        at instant: ClusterInstant, on db: any Database, logger: Logger
+    ) async throws -> UpdateDisposition {
+        let manual = agent.updateAssignmentSource == .manual
+        if !manual, let canonicalTarget, AgentVersionTarget.canonical(assigned) != canonicalTarget {
+            agent.clearUpdateAssignment()
+            try await agent.save(on: db)
+            return .cleared
+        }
+
+        // Manual failures hold only their own assignment. Rollout failures
+        // halt the fleet until an operator intervenes.
+        let failure: UpdateDisposition = manual ? .skip : .wait
+        guard agent.updateFailureReason == nil else { return failure }
+        let now = instant.date
+        if !AgentVersionTarget.updateAvailable(agentVersion: agent.version, target: assigned) {
+            if let attemptedAt = agent.updateAttemptedAt,
+                let startedAt = agent.updateVerificationStartedAt, attemptedAt > startedAt
+            {
+                agent.updateVerificationStartedAt = nil
+                try await agent.save(on: db)
+            }
+            if let reason = agent.updateHealthVerificationFailure(at: instant) {
+                agent.recordUpdateFailure(reason)
+                try await agent.save(on: db)
+                Telemetry.agentAutoUpdateFailed(reason: "post_update_health")
+                logger.error(
+                    "Agent update failed post-update health verification",
+                    metadata: [
+                        "strato.agent.name": .string(agent.name), "reason": .string(reason),
+                        "assignmentSource": .string(agent.updateAssignmentSource?.rawValue ?? "rollout"),
+                    ])
+                return failure
+            }
+            if agent.hasFreshUpdateHealth(at: instant) {
+                if let startedAt = agent.updateVerificationStartedAt,
+                    now.timeIntervalSince(startedAt) >= autoUpdateVerificationSeconds,
+                    let inventoryAt = agent.updateInventoryReceivedAt,
+                    let dependenciesAt = agent.dependencyObservationsReceivedAt,
+                    min(inventoryAt, dependenciesAt).timeIntervalSince(startedAt) >= autoUpdateVerificationSeconds
+                {
+                    agent.clearUpdateAssignment()
+                    try await agent.save(on: db)
+                    Telemetry.agentAutoUpdateConverged()
+                    logger.notice(
+                        "Agent update passed post-update health verification",
+                        metadata: ["strato.agent.name": .string(agent.name), "version": .string(agent.version)])
+                    return .cleared
+                }
+                if agent.updateVerificationStartedAt == nil {
+                    agent.updateVerificationStartedAt = now
+                    try await agent.save(on: db)
+                }
+            }
+            if let attemptedAt = agent.updateAttemptedAt ?? agent.updateTargetRegisteredAt
+                ?? agent.updateHealthBaseline?.assignedAt,
+                now.timeIntervalSince(attemptedAt) > autoUpdateHealthBudgetSeconds
+            {
+                agent.recordUpdateFailure(
+                    "no fresh target-version inventory and capability verification within \(Int(autoUpdateHealthBudgetSeconds))s; review agent health, perform any needed recovery, and explicitly cancel this assignment"
+                )
+                try await agent.save(on: db)
+                Telemetry.agentAutoUpdateFailed(reason: "health_budget")
+                return failure
+            }
+            return .wait
+        }
+
+        // Parked assignments keep riding syncs without blocking the fleet.
+        guard let attemptedAt = agent.updateAttemptedAt else { return .skip }
+        guard now.timeIntervalSince(attemptedAt) > autoUpdateHealthBudgetSeconds else { return .wait }
+        if let blocked = agent.updateBlockedReason {
+            agent.updateAttemptedAt = nil
+            try await agent.save(on: db)
+            Telemetry.agentAutoUpdateParked()
+            logger.notice(
+                "Agent auto-update parked: blocked past the health budget; rollout advances without it",
+                metadata: [
+                    "strato.agent.name": .string(agent.name),
+                    "targetVersion": .string(assigned),
+                    "blockedReason": .string(blocked),
+                ])
+            return .skip
+        }
+        agent.recordUpdateFailure(
+            "did not re-register at \(assigned) within \(Int(autoUpdateHealthBudgetSeconds))s of assignment")
+        try await agent.save(on: db)
+        Telemetry.agentAutoUpdateFailed(reason: "health_budget")
+        logger.error(
+            manual
+                ? "Agent update failed: agent went silent past the health budget"
+                : "Agent auto-update failed: agent went silent past the health budget; rollout halted",
+            metadata: ["strato.agent.name": .string(agent.name), "targetVersion": .string(assigned)])
+        return failure
+    }
 }
