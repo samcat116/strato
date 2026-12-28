@@ -1300,9 +1300,8 @@ actor LibvirtService: HypervisorService {
     ///
     /// A domain libvirtd has never heard of is a **success**, not a failure: a
     /// delete is replayable and level-triggered, and the files are still ours to
-    /// reclaim either way. That is the same conclusion `destroyWithoutSession`
-    /// reaches on the QEMU path from much weaker evidence (a socket file's
-    /// presence); here the daemon simply answers the question.
+    /// reclaim either way. The daemon is the authority on whether the domain
+    /// exists, so nothing has to be inferred from a socket file.
     func deleteVM(vmId: String) async throws {
         try await perform("delete", vmId: vmId) {
             logger.info("Deleting libvirt domain", metadata: ["strato.vm.id": .string(vmId)])
