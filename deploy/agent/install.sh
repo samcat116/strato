@@ -1691,19 +1691,26 @@ add_agent_otlp_receiver() {
 has_agent_otlp_receiver() {
   [ -f "$1" ] || return 1
   awk '
-    # The line without its comments. "comment" is set inside a /* block */.
-    function code(line,    out, at) {
-      while (line != "") {
+    # Strip comments only outside strings. Keep endpoint literals for
+    # matching but hide quoted braces and escaped quotes from the parser.
+    function code(line,    out, i, c, pair) {
+      for (i = 1; i <= length(line); i++) {
+        c = substr(line, i, 1)
+        pair = substr(line, i, 2)
         if (comment) {
-          if (!(at = index(line, "*/"))) return out
-          line = substr(line, at + 2)
-          comment = 0
+          if (pair == "*/") { comment = 0; i++ }
+        } else if (quote != "") {
+          if (quote == "\"" && c == "\\") { out = out "_"; i++; continue }
+          if (c == quote) quote = ""
+          out = out (c ~ /[{}]/ ? "_" : c)
+        } else if (pair == "//") {
+          break
+        } else if (pair == "/*") {
+          comment = 1; i++; out = out " "
+        } else {
+          if (c == "\"" || c == "`") quote = c
+          out = out c
         }
-        if (!(at = match(line, /\/[\/*]/))) return out line
-        out = out substr(line, 1, at - 1)
-        if (substr(line, at, 2) == "//") return out
-        line = substr(line, at + 2)
-        comment = 1
       }
       return out
     }
