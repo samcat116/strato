@@ -124,6 +124,8 @@ private let fakeFirecrackerScript = """
                     {"id": "x", "state": state, "vmm_version": "1", "app_name": "Firecracker"}).encode()
                 stream.write(b"HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\n\\r\\n" % len(reply))
                 stream.write(reply)
+            elif os.path.exists(sys.argv[0] + ".refuse"):
+                stream.write(b"HTTP/1.1 400 Bad Request\\r\\nContent-Length: 0\\r\\n\\r\\n")
             else:
                 stream.write(b"HTTP/1.1 204 No Content\\r\\n\\r\\n")
             stream.flush()
@@ -133,6 +135,13 @@ private let fakeFirecrackerScript = """
     while True:
         threading.Thread(target=serve, args=(server.accept()[0],), daemon=True).start()
     """
+
+private enum ReplacementFailure: CaseIterable {
+    /// The new process does not start.
+    case spawn
+    /// The new process starts but refuses its configuration.
+    case configuration
+}
 
 @Suite("Firecracker VMs whose process is gone or out of reach")
 struct FirecrackerServiceProcessEvidenceTests {
@@ -238,6 +247,40 @@ struct FirecrackerServiceProcessEvidenceTests {
 
             let presence = await agent.observedPresence()
             #expect(presence[host.vmId] == .managed(.shutdown))
+            try await agent.reconcileBoot(item([.boot]))
+
+            #expect(try await service.getVMStatus(vmId: host.vmId) == .running)
+            try await agent.reconcileDelete(item([.delete]))
+            #expect(await agent.managedVMs.isEmpty)
+        }
+    }
+
+    @Test(
+        "a restart that failed to build the new VMM succeeds on the next attempt",
+        arguments: ReplacementFailure.allCases)
+    fileprivate func restartRecoversFromFailedReplacement(_ failure: ReplacementFailure) async throws {
+        try await withAgent { host, agent, item in
+            let service = host.service()
+            try await agent.install(service, spec: host.spec, storagePath: host.directory)
+            try await agent.reconcileCreate(item([.create]))
+            try await agent.reconcileBoot(item([.boot]))
+            try await service.shutdownVM(vmId: host.vmId)
+            try await host.waitUntilStopped(service)
+
+            let hidden = host.binary + ".hidden"
+            let refusal = host.binary + ".refuse"
+            switch failure {
+            case .spawn: try FileManager.default.moveItem(atPath: host.binary, toPath: hidden)
+            case .configuration: #expect(FileManager.default.createFile(atPath: refusal, contents: nil))
+            }
+            for _ in 1...2 {
+                await #expect(throws: (any Error).self) { try await agent.reconcileBoot(item([.boot])) }
+                #expect(await agent.observedPresence()[host.vmId] == .managed(.shutdown))
+            }
+            switch failure {
+            case .spawn: try FileManager.default.moveItem(atPath: hidden, toPath: host.binary)
+            case .configuration: try FileManager.default.removeItem(atPath: refusal)
+            }
             try await agent.reconcileBoot(item([.boot]))
 
             #expect(try await service.getVMStatus(vmId: host.vmId) == .running)

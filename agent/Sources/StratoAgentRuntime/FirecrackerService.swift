@@ -26,6 +26,11 @@ actor FirecrackerService: HypervisorService {
     // Track running VMs
     private var firecrackerClient: FirecrackerClient?
     private var vmManagers: [String: FirecrackerManager] = [:]
+    /// Stopped VMs whose finished VMM was cleared to build a new one that is
+    /// not published yet. If building it fails, this is what still says that
+    /// the VM is stopped, so the next start builds it again. A process that such
+    /// a VM still has is an unfinished replacement that never booted a guest.
+    private var awaitingReplacement: Set<String> = []
     private var vmSpecs: [String: VMSpec] = [:]
     /// Host-only krbd mappings. The manifest and `vmSpecs` retain canonical
     /// `.rbd` coordinates; `/dev/rbdN` is never reported as volume identity.
@@ -148,6 +153,9 @@ actor FirecrackerService: HypervisorService {
             }
             try await sharedClient().destroyUntrackedVM(vmId: vmId)
             forgetSession(vmId: vmId)
+            awaitingReplacement.insert(vmId)
+        } else if awaitingReplacement.contains(vmId) {
+            try await sharedClient().destroyUntrackedVM(vmId: vmId)
         }
         // A failed re-adoption can leave a provisional reference to a durable
         // mapping while proving that the old VMM is gone. Keep it alive until
@@ -292,6 +300,7 @@ actor FirecrackerService: HypervisorService {
 
             // Publish the manager only after every pre-boot API call succeeds.
             vmManagers[vmId] = manager
+            awaitingReplacement.remove(vmId)
             vmSpecs[vmId] = spec
             mmdsInterfaces[vmId] = configuredMMDSInterfaces
         } catch {
@@ -382,6 +391,7 @@ actor FirecrackerService: HypervisorService {
         // failed unmap can retry delete without trying to destroy the same
         // process twice. Keep realizedDisks until each release succeeds.
         forgetSession(vmId: vmId)
+        awaitingReplacement.remove(vmId)
         try await releaseRealizedDisks(vmId: vmId)
 
         // Remove the VM's directory, which holds the rootfs materialized at
@@ -432,6 +442,7 @@ actor FirecrackerService: HypervisorService {
         // An absent entry means this service does not manage the VM at all; report
         // that honestly instead of fabricating `.shutdown`.
         guard let manager = vmManagers[vmId] else {
+            if awaitingReplacement.contains(vmId) { return .shutdown }
             throw HypervisorServiceError.vmNotFound(vmId)
         }
 
@@ -604,6 +615,9 @@ actor FirecrackerService: HypervisorService {
             try await quiesceForReplacement(vmId: vmId, manager: manager, client: client)
             try await client.destroyVM(vmId: vmId)
             forgetSession(vmId: vmId)
+            awaitingReplacement.insert(vmId)
+        } else if awaitingReplacement.contains(vmId) {
+            try await client.destroyUntrackedVM(vmId: vmId)
         }
 
         // A replacement realizes the same canonical disk once more before it
