@@ -193,9 +193,9 @@ final class CloudInitStaging {
 
     private func removeContents() throws {
         let entries = try names(in: descriptor)
-        guard !entries.contains(Self.building),
-            Set(entries).isSubset(of: [Self.marker, "documents", "cloud-init.iso"])
-        else { throw Self.failure("refuse active or unknown staging", path, EPERM) }
+        guard !entries.contains(Self.building) else { throw SubprocessStagingBlockedError(path: path) }
+        guard Set(entries).isSubset(of: [Self.marker, "documents", "cloud-init.iso"])
+        else { throw Self.failure("refuse unknown staging", path, EPERM) }
         let documents =
             entries.contains("documents")
             ? openat(descriptor, "documents", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1

@@ -104,10 +104,10 @@ extension ProcessRunnerError: ClassifiableError {
 }
 
 /// Repair must establish that no builder uses this staging before removing it.
-struct SubprocessStagingBlockedError: Error, LocalizedError, ClassifiableError {
+public struct SubprocessStagingBlockedError: Error, LocalizedError, ClassifiableError {
     let path: String
-    var failureClassification: FailureClassification { .blocked }
-    var errorDescription: String? {
+    public var failureClassification: FailureClassification { .blocked }
+    public var errorDescription: String? {
         "Process termination is unconfirmed for staging at \(path); verify the builder has stopped before removing staging and retrying."
     }
 }
