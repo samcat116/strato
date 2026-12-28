@@ -289,14 +289,12 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     <>
       <Card className="bg-card border-border">
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle className="text-lg font-semibold text-foreground">
-              Snapshots
-            </CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Memory, device state, and the root filesystem captured together.
-            </p>
-          </div>
+          <CardTitle
+            className="text-lg font-semibold text-foreground"
+            info="Memory, device state, and the root filesystem captured together."
+          >
+            Snapshots
+          </CardTitle>
           {permissions.snapshot && (
             <Button
               size="sm"
@@ -454,7 +452,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         open={showCreate}
         onOpenChange={setCreateOpen}
         title="Take a snapshot"
-        description={`Capture “${sandbox.name}” as it is now, including its memory, device state, and root filesystem.`}
+        info={`Captures “${sandbox.name}” as it is now, including its memory, device state, and root filesystem. The snapshot starts on this sandbox's agent. Export it afterward to keep a copy in object storage and use it on other compatible agents.`}
         submitLabel={
           { resume: "Take Snapshot", stop: "Snapshot and Stop", suspend: "Snapshot and Suspend" }[
             afterSnapshot
@@ -476,7 +474,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         <Field
           id="sandbox-snapshot-after"
           label="After the snapshot"
-          hint={
+          info={
             {
               resume:
                 sandbox.status === "Running"
@@ -501,18 +499,22 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
           </NativeSelect>
         </Field>
         <SnapshotRetentionField id="sandbox-snapshot-keep" value={keepFor} onChange={setKeepFor} />
-        <p className="text-xs text-muted-foreground">
-          The snapshot starts on this sandbox&apos;s agent. Export it afterward
-          to keep a copy in object storage and use it on other compatible
-          agents.
-        </p>
       </FormDialogFrame>
 
       <FormDialogFrame
         open={selected != null}
         onOpenChange={(open) => !open && setSelected(null)}
         title="Fork from snapshot"
-        description={`Create running sandboxes from “${selected?.name}”, each with a new identity, in the source sandbox's project.`}
+        info={
+          <>
+            Creates running sandboxes from “{selected?.name}”, each with a new
+            identity, in the source sandbox&apos;s project.{" "}
+            {selected?.exportedAt
+              ? "Forks can restore on any compatible agent, because the snapshot is exported."
+              : "Forks are restored on the agent that stores this snapshot. Export the snapshot to spread them across agents."}{" "}
+            Open TCP connections from the source are not portable.
+          </>
+        }
         submitLabel={copiesAreValid && copyCount > 1 ? `Fork ${copyCount} Sandboxes` : "Fork Sandbox"}
         pendingLabel="Forking…"
         isPending={isForking}
@@ -552,7 +554,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         <Field
           id="fork-sandbox-env"
           label="Environment (optional)"
-          hint={
+          info={
             <>
               One <code>KEY=value</code> per line, added to the source&apos;s.
               Commands you run in the fork see them. The workload that was
@@ -569,12 +571,6 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
             className="resize-none font-mono text-xs md:text-xs"
           />
         </Field>
-        <p className="text-xs text-muted-foreground">
-          {selected?.exportedAt
-            ? "Forks can restore on any compatible agent, because the snapshot is exported."
-            : "Forks are restored on the agent that stores this snapshot. Export the snapshot to spread them across agents."}{" "}
-          Open TCP connections from the source are not portable.
-        </p>
       </FormDialogFrame>
     </>
   );

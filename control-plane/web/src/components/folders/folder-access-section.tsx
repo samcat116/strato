@@ -58,15 +58,17 @@ export function FolderAccessSection({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg font-semibold">
+        <CardTitle
+          className="text-lg font-semibold"
+          info="A role granted here applies to every folder and project inside."
+        >
           Members &amp; Access
         </CardTitle>
-        <p className="text-sm text-muted-foreground">
-          A role granted here applies to every folder and project inside.
-          {!permissionsLoading &&
-            !canManage &&
-            " You need the folder admin role to change access."}
-        </p>
+        {!permissionsLoading && !canManage && (
+          <p className="text-sm text-muted-foreground">
+            You need the folder admin role to change access.
+          </p>
+        )}
       </CardHeader>
       <CardContent>
         {!permissionsLoading && !permissions.read_policy ? (

@@ -208,7 +208,7 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
         open={attachOpen}
         onOpenChange={setAttachOpen}
         title={`Attach Volume to ${vm.name}`}
-        description={
+        info={
           vm.environment
             ? `Select an available volume from this VM's project and its ${vm.environment} environment.`
             : "Select an available volume from this VM's project."
@@ -255,7 +255,7 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
           <Field
             id="vmAttachBlockMode"
             label="QEMU block I/O mode"
-            hint="Direct I/O falls back safely when the concrete attachment does not pass the host capability probe."
+            info="Direct I/O falls back safely when the concrete attachment does not pass the host capability probe."
           >
             <NativeSelect
               id="vmAttachBlockMode"

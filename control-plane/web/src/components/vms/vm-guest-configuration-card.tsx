@@ -115,7 +115,7 @@ export function VMGuestConfigurationCard({ vm }: { vm: VM }) {
         onOpenChange={setOpen}
         size="lg"
         title="Edit desired guest configuration"
-        description="Use packages, files, services and sysctls arrays. Services control boot enablement. Null, empty arrays and removed entries withdraw management without reversing guest changes."
+        info="Use packages, files, services and sysctls arrays. Services control boot enablement. Null, empty arrays and removed entries withdraw management without reversing guest changes."
         submitLabel="Save Desired Configuration"
         isPending={mutation.isLoading}
         onSubmit={() => void submit()}

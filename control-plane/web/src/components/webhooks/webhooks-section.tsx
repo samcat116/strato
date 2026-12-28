@@ -125,14 +125,12 @@ export function WebhooksSection({ orgId, canManage }: WebhooksSectionProps) {
         </PageActions>
       )}
       <CardContent>
-        <p className="text-sm text-muted-foreground mb-4">
-          Webhooks deliver signed HTTP POST notifications to your endpoints
-          when events happen — operations completing or failing, VM state
-          changes, agents connecting or disconnecting, and quota thresholds.
-          Endpoints that fail continuously are disabled automatically.
-          {!canManage &&
-            " You need admin rights on this organization to create, edit, or delete them."}
-        </p>
+        {!canManage && (
+          <p className="text-sm text-muted-foreground mb-4">
+            You need admin rights on this organization to create, edit, or
+            delete webhooks.
+          </p>
+        )}
 
         <QueryErrorNotice
           resource="webhooks"

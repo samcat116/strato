@@ -16,6 +16,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -195,9 +196,19 @@ function ActivateForm() {
                 </button>
               ) : (
                 <>
-                  <Label htmlFor="narrowedActions" className="text-foreground">
-                    Limit to these actions
-                  </Label>
+                  <WithInfo
+                    label="Limit to these actions"
+                    info={
+                      <>
+                        Comma-separated. Wildcards work: <code>vm:*</code>{" "}
+                        covers every VM action, now and later.
+                      </>
+                    }
+                  >
+                    <Label htmlFor="narrowedActions" className="text-foreground">
+                      Limit to these actions
+                    </Label>
+                  </WithInfo>
                   <Input
                     id="narrowedActions"
                     placeholder="vm:read, vm:start"
@@ -206,10 +217,6 @@ function ActivateForm() {
                     className="bg-background border-border text-foreground font-mono text-sm"
                     disabled={approve.isPending || deny.isPending}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    Comma-separated. Wildcards work: <code>vm:*</code> covers
-                    every VM action, now and later.
-                  </p>
                 </>
               )}
             </div>

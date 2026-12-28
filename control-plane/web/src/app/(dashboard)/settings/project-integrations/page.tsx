@@ -42,7 +42,7 @@ export default function ProjectIntegrationsPage() {
     <PageShell>
       <PageHeader
         title="Project Integrations"
-        description={`Machine identities and private registry access for ${currentProject.name}`}
+        info={`Machine identities and private registry access for ${currentProject.name}`}
       />
       {/* Keyed, so an open dialog never carries over to another project. */}
       <RegistryCredentialsSection

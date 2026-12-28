@@ -81,14 +81,20 @@ export function CreateSCIMTokenDialog({
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="bg-card border-border text-foreground max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle
+            info={
+              createdToken
+                ? undefined
+                : "A bearer token for your identity provider's SCIM provisioning integration."
+            }
+          >
             {createdToken ? "SCIM Token Created" : "Create SCIM Token"}
           </DialogTitle>
-          <DialogDescription className="text-muted-foreground">
-            {createdToken
-              ? "Copy your token now — it won't be shown again"
-              : "Create a bearer token for your identity provider's SCIM provisioning integration"}
-          </DialogDescription>
+          {createdToken && (
+            <DialogDescription>
+              Copy your token now — it won&apos;t be shown again
+            </DialogDescription>
+          )}
         </DialogHeader>
 
         {createdToken ? (

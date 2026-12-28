@@ -13,7 +13,7 @@ export default function CLISessionsPage() {
     <PageShell>
       <PageHeader
         title="CLI Sessions"
-        description={
+        info={
           <>
             Devices signed in with <code className="font-mono">strato login</code>.
             Revoking a session signs that device out immediately.

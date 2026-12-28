@@ -27,6 +27,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import styles from "./vm-detail-page.module.css";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DetailQueryError } from "@/components/ui/detail-query-error";
 import {
@@ -482,9 +483,15 @@ export function VMDetailPage({ id }: { id: string }) {
                   </div>
                 ) : (
                   <>
-                    <p className="p-3 text-sm text-muted-foreground">
-                      Interactive guest terminal. Closing this tab ends the process. Reconnecting starts a new session.
-                    </p>
+                    <WithInfo
+                      label="the guest terminal"
+                      info="An interactive terminal in the guest. Reconnecting starts a new session."
+                      className="p-3"
+                    >
+                      <p className="text-sm text-muted-foreground">
+                        Closing this tab ends the process.
+                      </p>
+                    </WithInfo>
                     <GuestTerminal key={id} resourceId={id} resourceKind="vm" className="h-[500px] rounded-lg overflow-hidden" />
                   </>
                 )}

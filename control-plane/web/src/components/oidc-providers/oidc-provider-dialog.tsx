@@ -6,13 +6,13 @@ import { CheckboxField } from "@/components/ui/checkbox-field";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { DialogForm } from "@/components/ui/dialog-form";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { Field } from "@/components/ui/field";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -196,14 +196,15 @@ function ProviderForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>
+        <DialogTitle
+          info={
+            isEdit
+              ? undefined
+              : "Connect an OpenID Connect identity provider (Okta, Entra ID, Google Workspace, ...) so members can sign in with SSO."
+          }
+        >
           {isEdit ? `Edit ${provider?.name}` : "Create SSO Provider"}
         </DialogTitle>
-        <DialogDescription>
-          {isEdit
-            ? "Update the OpenID Connect configuration for this provider"
-            : "Connect an OpenID Connect identity provider (Okta, Entra ID, Google Workspace, ...) so members can sign in with SSO"}
-        </DialogDescription>
       </DialogHeader>
 
       <DialogForm
@@ -289,11 +290,12 @@ function ProviderForm({
             </div>
 
             <div className="space-y-4 border-t border-border pt-4">
-              <p className="text-xs text-muted-foreground">
-                With a discovery URL, these endpoints are filled in automatically.
-                Without one, the authorization and token endpoints and the JWKS URI
-                are required.
-              </p>
+              <WithInfo
+                label="Endpoints"
+                info="With a discovery URL, these endpoints are filled in automatically. Without one, the authorization and token endpoints and the JWKS URI are required."
+              >
+                <p className="text-sm font-medium">Endpoints</p>
+              </WithInfo>
               <div className="grid gap-4 sm:grid-cols-3">
                 <Field
                   id="oidcAuthEndpoint"
@@ -354,7 +356,7 @@ function ProviderForm({
                 <CheckboxField
                   id="oidcUseNonce"
                   label="Require nonce"
-                  hint="Recommended. Uncheck only for providers that never return the OIDC nonce (e.g. Discord), where every login would fail."
+                  info="Recommended. Uncheck only for providers that never return the OIDC nonce (e.g. Discord), where every login would fail."
                   checked={useNonce}
                   onCheckedChange={setUseNonce}
                 />

@@ -181,7 +181,7 @@ export default function QuotasPage() {
     <PageShell>
       <PageHeader
         title="Quotas"
-        description="Set and monitor resource limits across your organization, folders, and projects"
+        info="Set and monitor resource limits across your organization, folders, and projects"
       />
 
       <QueryErrorNotice

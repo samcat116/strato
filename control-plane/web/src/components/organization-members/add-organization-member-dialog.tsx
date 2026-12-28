@@ -32,7 +32,7 @@ export function AddOrganizationMemberDialog({
       open
       onOpenChange={(open) => !open && onClose()}
       title="Invite Member"
-      description="The user can accept in Profile within seven days. Access starts when they accept."
+      info="The user can accept in Profile within seven days. Access starts when they accept."
       submitLabel="Invite Member"
       pendingLabel="Inviting…"
       disabled={!userEmail}
@@ -51,7 +51,7 @@ export function AddOrganizationMemberDialog({
       <Field
         id="org-member-email"
         label="Email"
-        hint="The user must already have a Strato account."
+        info="The user must already have a Strato account."
       >
         <Input
           id="org-member-email"
@@ -66,7 +66,7 @@ export function AddOrganizationMemberDialog({
       <Field
         id="org-member-role"
         label="Role"
-        hint={
+        info={
           role
             ? "Applies to every folder and project in the organization."
             : "Without a role, the user only gets access you grant them on folders and projects."

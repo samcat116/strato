@@ -106,7 +106,7 @@ export function NetworkServicesFields({
         <CheckboxField
           id="networkDhcp"
           label="OVN DHCP"
-          hint="Answers guests with their allocated IP and gateway. DNS edits reach running guests on their next renew. When off, cloud-init sets addresses and DNS once, at VM creation."
+          info="Answers guests with their allocated IP and gateway. DNS edits reach running guests on their next renew. When off, cloud-init sets addresses and DNS once, at VM creation."
           checked={dhcp.dhcpEnabled}
           onCheckedChange={(dhcpEnabled) =>
             onDhcpChange({ ...dhcp, dhcpEnabled })
@@ -116,27 +116,23 @@ export function NetworkServicesFields({
           id="networkResolver"
           label="Built-in DNS resolver"
           hint={
-            <>
-              Serves the DNS zones attached to this network, and forwards other
-              names through the hypervisor, so guests without external access can
-              still resolve them.
-              {resolverEnabled && resolverAddresses.length > 0 && (
-                <span className="mt-1 block">
-                  Answers at{" "}
-                  <span className="font-mono text-foreground">
-                    {resolverAddresses.join(", ")}
-                  </span>
+            resolverEnabled && resolverAddresses.length > 0 ? (
+              <>
+                Answers at{" "}
+                <span className="font-mono text-foreground">
+                  {resolverAddresses.join(", ")}
                 </span>
-              )}
-            </>
+              </>
+            ) : undefined
           }
+          info="Serves the DNS zones attached to this network, and forwards other names through the hypervisor, so guests without external access can still resolve them."
           checked={resolverEnabled}
           onCheckedChange={onResolverEnabledChange}
         />
         <CheckboxField
           id="networkMetadata"
           label="Instance metadata service"
-          hint="Lets guests read their own metadata at 169.254.169.254, and at fd00:ec2::254 on dual-stack networks. Turning it off removes the address."
+          info="Lets guests read their own metadata at 169.254.169.254, and at fd00:ec2::254 on dual-stack networks. Turning it off removes the address."
           checked={metadataEnabled}
           onCheckedChange={onMetadataEnabledChange}
         />
@@ -145,7 +141,7 @@ export function NetworkServicesFields({
         <Field
           id="dnsServers"
           label={resolverEnabled ? "Upstream DNS forwarders" : "DNS servers"}
-          hint={
+          info={
             resolverEnabled
               ? "IPv4 or IPv6, separated by commas. The resolver asks these for names it doesn't serve; left empty, it refuses them."
               : "IPv4 or IPv6, separated by commas. Given to guests over DHCP, or by cloud-init when DHCP is off."
@@ -164,7 +160,7 @@ export function NetworkServicesFields({
         <Field
           id="domainName"
           label="Search domain (optional)"
-          hint="Added to unqualified hostname lookups. Needs at least two labels, like a DNS zone name."
+          info="Added to unqualified hostname lookups. Needs at least two labels, like a DNS zone name."
         >
           <Input
             id="domainName"

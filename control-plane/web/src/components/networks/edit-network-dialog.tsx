@@ -132,8 +132,7 @@ function EditNetworkForm({
       <DialogHeader>
         <DialogTitle>Edit {network.name}</DialogTitle>
         <DialogDescription>
-          Update the gateway and DHCP configuration. Subnet {network.subnet} is
-          fixed here.
+          Subnet {network.subnet} can&apos;t be changed.
         </DialogDescription>
       </DialogHeader>
       <DialogForm
@@ -152,7 +151,7 @@ function EditNetworkForm({
           <Field
             id="editGateway"
             label="Gateway"
-            hint="Changing the gateway only affects VMs created afterward."
+            info="Changing the gateway only affects VMs created afterward."
           >
             <Input
               id="editGateway"

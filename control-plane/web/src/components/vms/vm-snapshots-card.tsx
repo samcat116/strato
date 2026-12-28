@@ -120,15 +120,12 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
     <>
       <Card className="bg-card border-border">
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle className="text-lg font-semibold text-foreground">
-              Checkpoints
-            </CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Memory, device state, and disks captured together. Restoring one
-              rewinds the guest to that exact moment.
-            </p>
-          </div>
+          <CardTitle
+            className="text-lg font-semibold text-foreground"
+            info="Memory, device state, and disks captured together. Restoring one rewinds the guest to that exact moment."
+          >
+            Checkpoints
+          </CardTitle>
           <Button
             size="sm"
             disabled={!canCheckpoint}
@@ -240,7 +237,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
         open={showCreate}
         onOpenChange={setCreateOpen}
         title="Checkpoint this VM"
-        description={`Captures “${vm.name}” exactly as it is now: memory, devices, and disks. The guest keeps running; it pauses only while the state is written.`}
+        info={`Captures “${vm.name}” exactly as it is now: memory, devices, and disks. The guest keeps running; it pauses only while the state is written.`}
         submitLabel="Create Checkpoint"
         pendingLabel="Creating…"
         isPending={isCreating}
@@ -249,7 +246,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
         <Field
           id="vm-checkpoint-name"
           label="Name (optional)"
-          hint="The checkpoint is stored inside this VM's disks, on the agent it runs on, and cannot be moved to another host."
+          info="The checkpoint is stored inside this VM's disks, on the agent it runs on, and cannot be moved to another host."
         >
           <Input
             id="vm-checkpoint-name"

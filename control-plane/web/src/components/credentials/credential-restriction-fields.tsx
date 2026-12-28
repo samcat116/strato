@@ -1,3 +1,4 @@
+import { InfoTip, WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import type { CredentialRestriction } from "@/types/api";
 
@@ -106,24 +107,18 @@ export function CredentialRestrictionFields({
       <fieldset className="space-y-0.5">
         <legend className="text-sm font-medium">Access</legend>
         {ACCESS_MODES.map((mode) => (
-          <label
-            key={mode.value}
-            className="flex cursor-pointer items-start gap-3 rounded-md p-2 hover:bg-accent/60"
-          >
-            <input
-              type="radio"
-              name="accessMode"
-              checked={value.mode === mode.value}
-              onChange={() => set({ mode: mode.value })}
-              className="mt-0.5 size-4 shrink-0 accent-primary"
-            />
-            <span>
-              <span className="block text-sm">{mode.label}</span>
-              <span className="block text-xs text-muted-foreground">
-                {mode.description}
-              </span>
-            </span>
-          </label>
+          <WithInfo key={mode.value} label={mode.label} info={mode.description}>
+            <label className="flex cursor-pointer items-center gap-3 py-1.5 text-sm">
+              <input
+                type="radio"
+                name="accessMode"
+                checked={value.mode === mode.value}
+                onChange={() => set({ mode: mode.value })}
+                className="size-4 shrink-0 accent-primary"
+              />
+              {mode.label}
+            </label>
+          </WithInfo>
         ))}
         {value.mode === "custom" && (
           <Input
@@ -138,8 +133,12 @@ export function CredentialRestrictionFields({
       </fieldset>
 
       <fieldset className="space-y-2">
-        <legend className="text-sm font-medium">
+        <legend className="mb-2 flex items-center gap-1.5 text-sm font-medium">
           Limit to one resource (optional)
+          <InfoTip label="Limit to one resource">
+            The key can only act on this resource and everything beneath it: a CI
+            token for one project, say.
+          </InfoTip>
         </legend>
         <div className="grid grid-cols-[1fr_2fr] gap-2">
           <Input
@@ -159,10 +158,6 @@ export function CredentialRestrictionFields({
             className="font-mono"
           />
         </div>
-        <p className="text-xs text-muted-foreground">
-          The key can only act on this resource and everything beneath it
-          — a CI token for one project, say.
-        </p>
       </fieldset>
     </>
   );

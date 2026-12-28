@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Field } from "@/components/ui/field";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { useCephClusterOperation, type CephClusterOperation } from "@/lib/hooks/use-ceph-storage";
 import { formatCapacity } from "@/lib/format-bytes";
@@ -228,7 +229,12 @@ export function CephCopies({
   const hosts = management.hosts.filter((host) => host.disks.some((disk) => disk.state === "up")).length;
   return (
     <div className="space-y-2">
-      <div className="text-sm font-medium">Copies of everything</div>
+      <WithInfo
+        label="Copies of everything"
+        info="With three copies, one host can fail without anyone noticing."
+      >
+        <div className="text-sm font-medium">Copies of everything</div>
+      </WithInfo>
       <Button
         type="button"
         variant="outline"
@@ -248,11 +254,11 @@ export function CephCopies({
       >
         Keep Three Copies…
       </Button>
-      <p className="text-xs text-muted-foreground">
-        {hosts < 3
-          ? `Needs three hosts with a disk in the cluster. There ${hosts === 1 ? "is 1" : `are ${hosts}`} now.`
-          : "One host can then fail without anyone noticing."}
-      </p>
+      {hosts < 3 && (
+        <p className="text-xs text-muted-foreground">
+          Needs three hosts with a disk in the cluster. There {hosts === 1 ? "is 1" : `are ${hosts}`} now.
+        </p>
+      )}
     </div>
   );
 }

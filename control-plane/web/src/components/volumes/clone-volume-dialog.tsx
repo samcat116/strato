@@ -72,11 +72,19 @@ export function CloneVolumeDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border text-foreground">
         <DialogHeader>
-          <DialogTitle>Clone {volume.name}</DialogTitle>
+          <DialogTitle
+            info={
+              volume.poolMode === "ceph"
+                ? undefined
+                : "Cloning large volumes can take several minutes."
+            }
+          >
+            Clone {volume.name}
+          </DialogTitle>
           <DialogDescription className="text-muted-foreground">
             {volume.poolMode === "ceph"
               ? `Create a new volume with the same data (${volume.sizeFormatted}).`
-              : `Create a full copy of this volume (${volume.sizeFormatted}). Cloning large volumes can take several minutes.`}
+              : `Create a full copy of this volume (${volume.sizeFormatted}).`}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit}>

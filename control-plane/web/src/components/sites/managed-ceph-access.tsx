@@ -63,10 +63,6 @@ export function ManagedCephAccessPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <div className="-mx-6 min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-1">
-        <p className="text-sm text-muted-foreground">
-          A project with access gets a storage pool in this cluster. Strato makes its Ceph identity,
-          which can reach nothing but the project&apos;s own volumes.
-        </p>
         {picker}
         {!project ? null : accessQuery.isLoading ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">

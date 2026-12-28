@@ -11,7 +11,6 @@ import { CheckboxField } from "@/components/ui/checkbox-field";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -260,10 +259,9 @@ function SecurityGroupRules({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Rules for {group.name}</DialogTitle>
-        <DialogDescription>
-          Rules are allow-only: traffic not matched by any rule is dropped.
-        </DialogDescription>
+        <DialogTitle info="Rules are allow-only: traffic not matched by any rule is dropped.">
+          Rules for {group.name}
+        </DialogTitle>
       </DialogHeader>
 
       {/* A long rule list scrolls on its own, beside the form for adding one. */}
@@ -330,7 +328,15 @@ function SecurityGroupRules({
 
             {hasPorts && (
               <div className="grid grid-cols-2 gap-4">
-                <Field id="rulePortMin" label={isIcmp ? "Type" : "Port from"}>
+                <Field
+                  id="rulePortMin"
+                  label={isIcmp ? "Type" : "Port from"}
+                  info={
+                    isIcmp
+                      ? "Leave empty to match all ICMP types."
+                      : "Leave empty to match all ports; a single value matches one port."
+                  }
+                >
                   <Input
                     id="rulePortMin"
                     type="number"
@@ -352,11 +358,6 @@ function SecurityGroupRules({
                     onChange={(e) => setForm({ ...form, portMax: e.target.value })}
                   />
                 </Field>
-                <p className="col-span-2 text-xs text-muted-foreground -mt-2">
-                  {isIcmp
-                    ? "Leave empty to match all ICMP types."
-                    : "Leave empty to match all ports; a single value matches one port."}
-                </p>
               </div>
             )}
 
@@ -433,7 +434,7 @@ function SecurityGroupRules({
             <CheckboxField
               id="ruleLog"
               label="Log matching packets"
-              hint="Records every flow this rule admits in the hypervisor's firewall log, which is expensive to leave on for busy traffic. If nothing appears, the host's agent may be too old to log."
+              info="Records every flow this rule admits in the hypervisor's firewall log, which is expensive to leave on for busy traffic. If nothing appears, the host's agent may be too old to log."
               checked={form.log}
               onCheckedChange={(log) => setForm({ ...form, log })}
             />

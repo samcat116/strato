@@ -17,6 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -108,11 +109,9 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Create User</DialogTitle>
-        <DialogDescription className="text-muted-foreground">
-          Creates a local account and generates a one-time invitation link the
-          new user opens to set up their passkey.
-        </DialogDescription>
+        <DialogTitle info="Creates a local account and generates a one-time invitation link the new user opens to set up their passkey.">
+          Create User
+        </DialogTitle>
       </DialogHeader>
 
       <form onSubmit={handleSubmit}>
@@ -173,9 +172,14 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
           </label>
 
           <div className="space-y-2">
-            <Label htmlFor="newOrg" className="text-foreground">
-              Organization <span className="text-muted-foreground">(optional)</span>
-            </Label>
+            <WithInfo
+              label="Organization"
+              info="Leave unset to manage membership yourself later."
+            >
+              <Label htmlFor="newOrg" className="text-foreground">
+                Organization <span className="text-muted-foreground">(optional)</span>
+              </Label>
+            </WithInfo>
             <Select
               value={organizationId}
               onValueChange={setOrganizationId}
@@ -207,9 +211,6 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground">
-              Leave unset to manage membership yourself later.
-            </p>
           </div>
 
           {organizationId !== NO_ORG && (

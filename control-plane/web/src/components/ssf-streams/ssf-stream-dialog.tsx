@@ -5,7 +5,6 @@ import { changedFields } from "@/lib/changed-fields";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -146,14 +145,15 @@ function StreamForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>
+        <DialogTitle
+          info={
+            isEdit
+              ? undefined
+              : "Receive CAEP/RISC security events (session revocation, credential change, ...) from your identity provider via the Shared Signals Framework."
+          }
+        >
           {isEdit ? `Edit ${stream?.name}` : "Create SSF Stream"}
         </DialogTitle>
-        <DialogDescription>
-          {isEdit
-            ? "Update the receiver configuration for this stream"
-            : "Receive CAEP/RISC security events (session revocation, credential change, ...) from your identity provider via the Shared Signals Framework"}
-        </DialogDescription>
       </DialogHeader>
 
       <DialogForm
@@ -193,9 +193,12 @@ function StreamForm({
           <Field
             id="ssfTransmitterURL"
             label="Transmitter URL"
-            hint={isEdit
-              ? "The transmitter can't change after creation. Delete the stream and create a new one instead."
-              : "Its configuration is discovered at <URL>/.well-known/ssf-configuration."}
+            hint={isEdit ? "Can't be changed after creation." : undefined}
+            info={
+              isEdit
+                ? "Delete the stream and create a new one instead."
+                : "Its configuration is discovered at <URL>/.well-known/ssf-configuration."
+            }
           >
             <Input
               id="ssfTransmitterURL"
@@ -212,7 +215,7 @@ function StreamForm({
                 ? "Management API Token"
                 : "Management API Token (optional)"
             }
-            hint="Bearer token for the transmitter's stream-management API, from your identity provider."
+            info="Bearer token for the transmitter's stream-management API, from your identity provider."
           >
             <Input
               id="ssfAuthToken"
@@ -227,12 +230,11 @@ function StreamForm({
           <Field
             id="ssfDeliveryMethod"
             label="Delivery Method"
-            hint={
-              isEdit
-                ? "The delivery method can't change after creation."
-                : deliveryMethod === "push"
-                  ? "The transmitter delivers events to a Strato endpoint."
-                  : "Strato periodically fetches events from the transmitter."
+            hint={isEdit ? "Can't be changed after creation." : undefined}
+            info={
+              deliveryMethod === "push"
+                ? "The transmitter delivers events to a Strato endpoint."
+                : "Strato periodically fetches events from the transmitter."
             }
           >
             <NativeSelect
@@ -250,7 +252,7 @@ function StreamForm({
           <Field
             id="ssfExpectedIssuer"
             label="Expected Issuer (optional)"
-            hint={
+            info={
               <>
                 The <code>iss</code> claim of received security event tokens.
               </>
@@ -283,7 +285,7 @@ function StreamForm({
           <Field
             id="ssfEventsRequested"
             label="Requested Events (optional)"
-            hint="Event type URIs, separated by spaces. Leave blank for the transmitter's defaults."
+            info="Event type URIs, separated by spaces. Leave blank for the transmitter's defaults."
           >
             <Input
               id="ssfEventsRequested"

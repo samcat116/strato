@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { KeyRound, Pencil, Plus, Tags, Trash2 } from "lucide-react";
 import { changedFields } from "@/lib/changed-fields";
 import { Field } from "@/components/ui/field";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -148,7 +149,8 @@ function VMMetadataDialog({
       onOpenChange={onOpenChange}
       size="lg"
       title="Edit Instance Metadata"
-      description={`Replace the tags and authorized keys published for ${vm.name}. Empty fields clear the corresponding list.`}
+      description="Empty fields clear the corresponding list."
+      info={`Replaces the tags and authorized keys published for ${vm.name}.`}
       submitLabel="Save Metadata"
       successMessage={`Instance metadata for "${vm.name}" updated`}
       errorFallback="Failed to update instance metadata"
@@ -165,7 +167,12 @@ function VMMetadataDialog({
     >
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-sm leading-none font-medium">Tags</span>
+          <WithInfo
+            label="Tags"
+            info="Up to 64 key/value pairs. Values may span more than one line."
+          >
+            <span className="text-sm leading-none font-medium">Tags</span>
+          </WithInfo>
           <Button
             type="button"
             variant="outline"
@@ -239,9 +246,6 @@ function VMMetadataDialog({
         ) : (
           <p className="text-sm text-muted-foreground">No tags</p>
         )}
-        <p className="text-xs text-muted-foreground">
-          Up to 64 key/value pairs. Values may span more than one line.
-        </p>
       </div>
 
       <Field

@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -184,14 +183,15 @@ export function ProjectFormDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle
+            info={
+              isEdit
+                ? undefined
+                : "Projects organize VMs and images within an organization."
+            }
+          >
             {isEdit ? "Edit Project" : "Create Project"}
           </DialogTitle>
-          <DialogDescription>
-            {isEdit
-              ? "Update this project's details and environments."
-              : "Projects organize VMs and images within an organization."}
-          </DialogDescription>
         </DialogHeader>
 
         <DialogForm
@@ -237,8 +237,9 @@ export function ProjectFormDialog({
             hint={
               locationLocked
                 ? "Project transfer and organization admin permissions are required to change location."
-                : "Choose where this project belongs in the organization hierarchy."
+                : undefined
             }
+            info="Where this project belongs in the organization hierarchy."
           >
             <NativeSelect
               id="projectLocation"
@@ -260,7 +261,7 @@ export function ProjectFormDialog({
             <Field
               id="newEnvironment"
               label="Environments"
-              hint={
+              info={
                 isEdit
                   ? "Environments in use by existing VMs cannot be removed."
                   : undefined

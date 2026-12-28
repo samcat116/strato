@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -101,12 +100,15 @@ function GroupForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{isEdit ? "Edit Group" : "Create Group"}</DialogTitle>
-        <DialogDescription className="text-muted-foreground">
-          {isEdit
-            ? "Update this group's name and description."
-            : "Groups let you manage a set of organization members together."}
-        </DialogDescription>
+        <DialogTitle
+          info={
+            isEdit
+              ? undefined
+              : "Groups let you manage a set of organization members together."
+          }
+        >
+          {isEdit ? "Edit Group" : "Create Group"}
+        </DialogTitle>
       </DialogHeader>
 
       <form onSubmit={handleSubmit}>

@@ -30,7 +30,7 @@ export function CreateGuardrailDialog({
       open
       onOpenChange={onOpenChange}
       title="Create Guardrail"
-      description={`Forbids actions in ${projectName}, whatever roles people hold.`}
+      info={`Forbids actions in ${projectName}, whatever roles people hold.`}
       submitLabel="Create Guardrail"
       pendingLabel="Creating…"
       successMessage={`Guardrail "${name.trim()}" created`}

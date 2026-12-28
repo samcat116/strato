@@ -5,11 +5,12 @@ import { toast } from "sonner";
 
 import { Field } from "@/components/ui/field";
 import { FormDialogFrame } from "@/components/ui/form-dialog";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
-  cpuTypeHint,
+  cpuTypeInfo,
   HOST_CPU_TYPE,
   VMCPUTypeSelect,
 } from "@/components/vms/vm-cpu-type-select";
@@ -150,7 +151,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
         <Field
           id="edit-vm-hostname"
           label="Hostname"
-          hint="Its name in DNS. Renaming the VM doesn't change it."
+          info="Its name in DNS. Renaming the VM doesn't change it."
         >
           <Input
             id="edit-vm-hostname"
@@ -171,10 +172,9 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
         <Field
           id="edit-vm-cpu"
           label="CPU cores"
-          hint={
-            resizesLive
-              ? `Up to ${vm.maxCpu} while running. Stop the VM to go lower or higher.`
-              : undefined
+          hint={resizesLive ? `Up to ${vm.maxCpu} while running.` : undefined}
+          info={
+            resizesLive ? "Stop the VM to go lower or higher." : undefined
           }
         >
           <Input
@@ -193,9 +193,10 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
           label="Memory (GiB)"
           hint={
             resizesLive
-              ? `Up to ${vm.maxMemory / GIB} GiB while running. Stop the VM to go higher.`
+              ? `Up to ${vm.maxMemory / GIB} GiB while running.`
               : undefined
           }
+          info={resizesLive ? "Stop the VM to go higher." : undefined}
         >
           <Input
             id="edit-vm-memory"
@@ -215,9 +216,10 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
             label="CPU type"
             hint={
               canChangeCPUType
-                ? cpuTypeHint(cpuType)
+                ? undefined
                 : "Stop the VM to change its CPU type."
             }
+            info={cpuTypeInfo(cpuType)}
           >
             <VMCPUTypeSelect
               id="edit-vm-cpu-type"
@@ -233,7 +235,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
         <Field
           id="edit-vm-memory-limit"
           label="Memory limit (GiB, optional)"
-          hint="Takes memory back from the running VM, down to this size. Quota still counts all of its memory. Leave it blank to give the memory back."
+          info="Takes memory back from the running VM, down to this size. Quota still counts all of its memory. Leave it blank to give the memory back."
         >
           <Input
             id="edit-vm-memory-limit"
@@ -257,13 +259,12 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
       )}
       {supportsMetadata && (
         <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
-          <div>
+          <WithInfo
+            label="Instance metadata"
+            info="Lets software in the VM read its metadata and identity at 169.254.169.254."
+          >
             <Label htmlFor="edit-vm-metadata">Instance metadata</Label>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Let software in the VM read its metadata and identity at
-              169.254.169.254.
-            </p>
-          </div>
+          </WithInfo>
           <Switch
             id="edit-vm-metadata"
             checked={metadataEnabled}

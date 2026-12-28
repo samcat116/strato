@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -109,12 +108,9 @@ export function WebhookDeliveriesDialog({
     >
       <DialogContent className="bg-card border-border text-foreground sm:max-w-4xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Deliveries — {webhook?.name}</DialogTitle>
-          <DialogDescription className="text-muted-foreground">
-            Recent delivery records, most recently updated first. Pending
-            deliveries retry automatically; this list refreshes every few
-            seconds.
-          </DialogDescription>
+          <DialogTitle info="Recent delivery records, most recently updated first. Pending deliveries retry automatically; this list refreshes every few seconds.">
+            Deliveries — {webhook?.name}
+          </DialogTitle>
         </DialogHeader>
 
         {canManage && (

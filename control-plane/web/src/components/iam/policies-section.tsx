@@ -65,19 +65,22 @@ export function PoliciesSection({
       <Card className="bg-card border-border">
         {embedded && (
           <CardHeader className="flex flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-lg font-semibold text-foreground">
+            <CardTitle
+              className="text-lg font-semibold text-foreground"
+              info="Authored Cedar permits and forbids scoped to this owner's subtree. A forbid ceilings access even over a role grant."
+            >
               Policies
             </CardTitle>
             {createButton}
           </CardHeader>
         )}
         <CardContent>
-          <p className="text-sm text-muted-foreground mb-4">
-            Authored Cedar permits and forbids scoped to this owner&apos;s
-            subtree. A forbid ceilings access even over a role grant.
-            {!canManage &&
-              " You need admin rights on this owner to create, edit, or delete them."}
-          </p>
+          {!canManage && (
+            <p className="text-sm text-muted-foreground mb-4">
+              You need admin rights on this owner to create, edit, or delete
+              them.
+            </p>
+          )}
           <QueryErrorNotice
             resource="policies"
             error={error}

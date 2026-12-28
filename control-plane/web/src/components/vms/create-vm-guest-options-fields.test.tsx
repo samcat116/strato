@@ -22,10 +22,12 @@ describe("Guest-agent opt-in", () => {
     const { setGuestAgentEnabled: change } = fields();
     const option = screen.getByRole("checkbox", { name: /Install Strato guest agent/ });
     expect(option).not.toBeChecked();
-    expect(screen.getAllByText(/Recreation is required/)).toHaveLength(2);
+    expect(screen.getAllByText("Can't be changed after creation.")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: /About Install Strato guest agent/ }));
+    expect(screen.getByRole("tooltip")).toHaveTextContent(/as a root systemd daemon/);
     fireEvent.click(option);
     expect(change).toHaveBeenCalledWith(true);
-    expect(screen.getByLabelText(/Cloud-init user data/)).toHaveValue("#!/bin/sh\necho tenant");
+    expect(screen.getByLabelText(/^Cloud-init user data/)).toHaveValue("#!/bin/sh\necho tenant");
   });
   it("does not offer installation for Firecracker", () => {
     fields(true);
@@ -47,8 +49,8 @@ describe("Guest-agent opt-in", () => {
     const option = screen.getByRole("checkbox", { name: /Serve instance metadata/ });
     expect(option).toBeDisabled();
     expect(option).not.toBeChecked();
-    expect(screen.getByText(/Instance metadata is unavailable for Apple NAT guests/)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Cloud-init user data/)).toHaveValue("#!/bin/sh\necho tenant");
+    expect(screen.getByText("Not available for Apple NAT guests.")).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Cloud-init user data/)).toHaveValue("#!/bin/sh\necho tenant");
   });
 
 });

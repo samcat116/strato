@@ -73,7 +73,10 @@ export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) 
   return (
     <Card className="bg-card border-border">
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-lg font-semibold text-foreground">
+        <CardTitle
+          className="text-lg font-semibold text-foreground"
+          info="Bearer tokens that let your identity provider (Okta, Entra ID, ...) provision and deprovision users in this organization via SCIM."
+        >
           SCIM Provisioning Tokens
         </CardTitle>
         {canManage && (
@@ -88,11 +91,6 @@ export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) 
         )}
       </CardHeader>
       <CardContent>
-        <p className="text-sm text-muted-foreground mb-4">
-          Bearer tokens that let your identity provider (Okta, Entra ID, ...)
-          provision and deprovision users in this organization via SCIM.
-        </p>
-
         <ResourceTable
           columns={["Name", "Token", "Status", "Expires", "Last Used"]}
           isLoading={isLoading}

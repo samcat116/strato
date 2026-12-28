@@ -51,12 +51,15 @@ export function AgentRenewCredentialsAction({ agent }: { agent: Agent }) {
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Renew credentials for {agent.name}</DialogTitle>
-            <DialogDescription>
-              {renew.data
-                ? "Run this command on the host. The agent reconnects when it finishes."
-                : "Use this when the host is running but can't reconnect, usually because it was off for more than an hour. The agent and everything placed on it are kept."}
-            </DialogDescription>
+            <DialogTitle info="Use this when the host is running but can't reconnect, usually because it was off for more than an hour. The agent and everything placed on it are kept.">
+              Renew credentials for {agent.name}
+            </DialogTitle>
+            {renew.data && (
+              <DialogDescription>
+                Run this command on the host. The agent reconnects when it
+                finishes.
+              </DialogDescription>
+            )}
           </DialogHeader>
           {renew.data && (
             <CopyableCode

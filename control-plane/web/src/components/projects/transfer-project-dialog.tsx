@@ -101,11 +101,13 @@ export function TransferProjectDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border text-foreground">
         <DialogHeader>
-          <DialogTitle>Transfer Project</DialogTitle>
+          <DialogTitle info="You must be an admin of both organizations.">
+            Transfer Project
+          </DialogTitle>
           <DialogDescription className="text-muted-foreground">
             Move{" "}
             <span className="font-medium text-foreground">{project?.name}</span>{" "}
-            to another organization. You must be an admin of both.
+            to another organization.
           </DialogDescription>
         </DialogHeader>
 

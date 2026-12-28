@@ -31,7 +31,7 @@ export function EditSandboxDialog({
       open
       onOpenChange={(open) => !open && onClose()}
       title="Edit Sandbox"
-      description="Saving counts as activity, so the idle countdown starts over."
+      info="Saving counts as activity, so the idle countdown starts over."
       submitLabel="Save Changes"
       disabled={!name.trim()}
       onSubmit={async () => {
@@ -59,7 +59,7 @@ export function EditSandboxDialog({
       <Field
         id="edit-sandbox-ttl"
         label={initial.ttlSeconds ? "Idle TTL (seconds)" : "Idle TTL (seconds, optional)"}
-        hint={
+        info={
           initial.ttlSeconds
             ? "The sandbox is deleted after being idle this long."
             : "The sandbox is deleted after being idle this long. Once set, it can be changed but not removed."

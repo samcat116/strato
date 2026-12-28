@@ -66,6 +66,7 @@ export function AgentAutoUpdate({ agent }: AgentAutoUpdateProps) {
           )}
         </>
       }
+      info="Enrolled agents are updated to the deployment's target version by the control plane, one agent at a time, each waiting for the previous one to re-register healthy. Running VMs survive the restart and are re-adopted; containerized installs and in-flight operations defer the update."
       actions={
         <Button
           variant="outline"
@@ -80,13 +81,6 @@ export function AgentAutoUpdate({ agent }: AgentAutoUpdateProps) {
       }
     >
       <div className="space-y-3 border-t border-border pt-3 text-sm">
-        <p className="text-muted-foreground">
-          Enrolled agents are updated to the deployment&apos;s target version by the
-          control plane, one agent at a time, each waiting for the previous one to
-          re-register healthy. Running VMs survive the restart and are re-adopted;
-          containerized installs and in-flight operations defer the update.
-        </p>
-
         {agent.updateDesiredVersion && (
           <div className="flex items-start justify-between gap-2 text-foreground">
             <div className="flex items-start gap-2">

@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -93,7 +94,10 @@ export function LoadBalancerFormDialog({
       description={
         loadBalancer
           ? `Its address stays ${loadBalancer.vip}.`
-          : `Create a load balancer in ${projectName}. Add listeners and backends afterwards.`
+          : `Create a load balancer in ${projectName}.`
+      }
+      info={
+        loadBalancer ? undefined : "Add listeners and backends afterwards."
       }
       submitLabel={loadBalancer ? "Save Changes" : "Create Load Balancer"}
       pendingLabel={loadBalancer ? "Saving…" : "Creating…"}
@@ -121,11 +125,8 @@ export function LoadBalancerFormDialog({
         <Field
           id="lb-network"
           label="Network"
-          hint={
-            loadBalancer
-              ? "The network can't change after creation."
-              : "The virtual IP is allocated from this network."
-          }
+          hint={loadBalancer ? "Can't be changed after creation." : undefined}
+          info="The virtual IP is allocated from this network."
         >
           <NativeSelect
             id="lb-network"
@@ -158,12 +159,12 @@ export function LoadBalancerFormDialog({
 
       <div className="space-y-4 rounded-lg border p-4">
         <div className="flex items-center justify-between gap-4">
-          <div>
+          <WithInfo
+            label="Health checks"
+            info="Stop sending traffic to backends that don't respond."
+          >
             <Label htmlFor="lb-health">Health checks</Label>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Stop sending traffic to backends that don&apos;t respond.
-            </p>
-          </div>
+          </WithInfo>
           <Switch
             id="lb-health"
             checked={healthCheck.enabled}

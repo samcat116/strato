@@ -3,6 +3,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -70,12 +71,12 @@ export function VMNetworkInterfacesFields({
       )}
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <div>
+          <WithInfo
+            label="Network interfaces"
+            info="Add up to eight NICs. Duplicate network selections are allowed."
+          >
             <Label className="text-foreground">Network interfaces</Label>
-            <p className="mt-1.5 text-xs text-muted-foreground">
-              Add up to eight NICs. Duplicate network selections are allowed.
-            </p>
-          </div>
+          </WithInfo>
           <Button
             type="button"
             size="sm"

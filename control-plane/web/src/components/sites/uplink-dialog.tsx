@@ -92,7 +92,7 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
         discardEdits();
       }}
       title="Uplink"
-      description={`How the hosts at ${site.name} reach the outside network. Every host gets these settings, and they replace the subnet and gateway in each agent's own configuration.`}
+      info={`How the hosts at ${site.name} reach the outside network. Every host gets these settings, and they replace the subnet and gateway in each agent's own configuration.`}
       submitLabel="Save"
       disabled={!data || !isEdited || (isRemoving ? !!gateway6.trim() : !isComplete)}
       onSubmit={async () => {
@@ -148,7 +148,7 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
       <Field
         id="uplink-type"
         label="Type"
-        hint={typeHints[type]}
+        info={typeHints[type]}
       >
         <NativeSelect
           id="uplink-type"
@@ -165,7 +165,7 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
         <Field
           id="uplink-as-number"
           label="AS number"
-          hint="All hosts of the site use this one. Your routers need a different one."
+          info="All hosts of the site use this one. Your routers need a different one."
         >
           <Input
             id="uplink-as-number"
@@ -180,7 +180,7 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
       <Field
         id="uplink-gateway"
         label="IPv4 gateway"
-        hint={
+        info={
           (type !== "lan"
             ? "An address in the site's floating IP range, with the range's prefix. Every host answers for it."
             : "The router on the outside network, with the network's prefix.") +
@@ -199,7 +199,7 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
       <Field
         id="uplink-gateway6"
         label="IPv6 gateway (optional)"
-        hint="Without one, projects at this site can't reach the outside over IPv6."
+        info="Without one, projects at this site can't reach the outside over IPv6."
       >
         <Input
           id="uplink-gateway6"
@@ -215,7 +215,7 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
           <Field
             id="uplink-shared"
             label="Shared IPv4 address"
-            hint="A free address on the hosts' own network. One host has it at a time, and another takes over if that host fails."
+            info="A free address on the hosts' own network. One host has it at a time, and another takes over if that host fails."
           >
             <Input
               id="uplink-shared"
@@ -248,7 +248,7 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
           <CheckboxField
             id="uplink-allow-all"
             label="Allow every host"
-            hint="Each project's VMs without a floating IP reach the outside through one of these hosts. If it fails, the next one takes over."
+            info="Each project's VMs without a floating IP reach the outside through one of these hosts. If it fails, the next one takes over."
             checked={allowAll}
             onCheckedChange={setAllowAll}
           />

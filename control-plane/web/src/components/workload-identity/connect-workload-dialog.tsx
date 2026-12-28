@@ -104,7 +104,7 @@ export function ConnectWorkloadDialog({
       open
       onOpenChange={onOpenChange}
       title="Connect a Workload"
-      description="For software that runs outside Strato, such as a CI job. It signs in with its SPIFFE ID and may do what its role allows. VMs and sandboxes already have an identity."
+      info="For software that runs outside Strato, such as a CI job. It signs in with its SPIFFE ID and may do what its role allows. VMs and sandboxes already have an identity."
       submitLabel={account ? "Try Again" : "Connect Workload"}
       pendingLabel="Connecting…"
       disabled={!isOffered}

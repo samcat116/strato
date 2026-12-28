@@ -24,7 +24,7 @@ export function CreateRegistryCredentialDialog({
       open
       onOpenChange={onOpenChange}
       title="Create Registry Credential"
-      description="Lets this project's sandboxes pull images from a private registry."
+      info="Lets this project's sandboxes pull images from a private registry."
       submitLabel="Create Credential"
       pendingLabel="Creating…"
       successMessage="Registry credential created"
@@ -59,7 +59,7 @@ export function CreateRegistryCredentialDialog({
       <Field
         id="registry-secret"
         label="Secret"
-        hint="A password or access token. It can't be shown again."
+        info="A password or access token. It can't be shown again."
       >
         <Input
           id="registry-secret"

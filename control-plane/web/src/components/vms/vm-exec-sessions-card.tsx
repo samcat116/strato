@@ -32,7 +32,11 @@ export function VMExecSessionsCard({ vmId }: { vmId: string }) {
   });
   return (
     <Card>
-      <CardHeader><CardTitle>Live exec sessions</CardTitle></CardHeader>
+      <CardHeader>
+        <CardTitle info="Interactive sessions update every five seconds. Abandoned sessions close after 15 minutes without input or resize. Recorded commands appear in operation history.">
+          Live exec sessions
+        </CardTitle>
+      </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {sessions.isLoading && <p>Loading sessions...</p>}
         {sessions.error ? <p role="alert">Could not load live sessions. <Button variant="link" onClick={() => void sessions.refetch()}>Retry</Button></p> : (
@@ -50,7 +54,6 @@ export function VMExecSessionsCard({ vmId }: { vmId: string }) {
             ))}
           </>
         )}
-        <p className="text-xs text-muted-foreground">Interactive sessions update every five seconds. Abandoned sessions close after 15 minutes without input or resize. Recorded commands appear in operation history.</p>
       </CardContent>
     </Card>
   );

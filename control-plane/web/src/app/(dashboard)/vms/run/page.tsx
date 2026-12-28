@@ -13,6 +13,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { DetailPageHeader } from "@/components/ui/detail-page-shell";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageShell } from "@/components/ui/page-header";
@@ -124,15 +125,17 @@ export default function FleetRunPage() {
         backHref="/vms"
         backLabel="Back to Virtual Machines"
         title="Fleet Command"
-        description="Run one recorded command across up to 100 VMs. Accepted commands continue if you leave this page."
+        info="Run one recorded command across up to 100 VMs. Accepted commands continue if you leave this page."
       />
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg font-semibold">New run</CardTitle>
-          <CardDescription>
-            Review the exact command and targets before confirming.
-          </CardDescription>
+          <CardTitle
+            className="text-lg font-semibold"
+            info="Review the exact command and targets before confirming."
+          >
+            New run
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <form
@@ -143,7 +146,12 @@ export default function FleetRunPage() {
             }}
           >
             <div className="space-y-2">
-              <Label htmlFor="fleet-selector">Selector</Label>
+              <WithInfo
+                label="Selector"
+                info="Use a project with optional environment and tag filters, or ids=<uuid;uuid> for an explicit list."
+              >
+                <Label htmlFor="fleet-selector">Selector</Label>
+              </WithInfo>
               <Input
                 id="fleet-selector"
                 className="font-mono"
@@ -154,13 +162,14 @@ export default function FleetRunPage() {
                 }}
                 placeholder="project=<uuid>,environment=production,tag:role=web"
               />
-              <p className="text-xs text-muted-foreground">
-                Use a project with optional environment and tag filters, or
-                ids=&lt;uuid;uuid&gt; for an explicit list.
-              </p>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="fleet-command">Command arguments</Label>
+              <WithInfo
+                label="Command arguments"
+                info="A JSON array, starting with the program's absolute path."
+              >
+                <Label htmlFor="fleet-command">Command arguments</Label>
+              </WithInfo>
               <Input
                 id="fleet-command"
                 className="font-mono"
@@ -170,9 +179,6 @@ export default function FleetRunPage() {
                   setPreview(undefined);
                 }}
               />
-              <p className="text-xs text-muted-foreground">
-                A JSON array, starting with the program&apos;s absolute path.
-              </p>
             </div>
             <Button type="submit" disabled={busy}>
               {busy && <Loader2 className="animate-spin" />}
@@ -184,10 +190,12 @@ export default function FleetRunPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg font-semibold">Earlier run</CardTitle>
-          <CardDescription>
-            Load the results of a run by the ID shown when it was resolved.
-          </CardDescription>
+          <CardTitle
+            className="text-lg font-semibold"
+            info="Load the results of a run by the ID shown when it was resolved."
+          >
+            Earlier run
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <div className="flex items-end gap-2">

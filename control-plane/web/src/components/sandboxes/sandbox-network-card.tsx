@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { WithInfo } from "@/components/ui/info-tip";
 import {
   Table,
   TableBody,
@@ -161,17 +162,22 @@ export function SandboxNetworkCard({ sandbox }: { sandbox: Sandbox }) {
           </Table>
         )}
         {showSecurityGroups && interfaces.length > 0 && (
-          <p className="mt-3 text-xs text-muted-foreground">
-            Every interface belongs to at least one security group. Rules are
-            managed on the{" "}
-            <Link
-              href="/security-groups"
-              className="text-info hover:underline"
-            >
-              Security Groups
-            </Link>{" "}
-            page.
-          </p>
+          <WithInfo
+            label="security groups"
+            info="Every interface belongs to at least one security group."
+            className="mt-3"
+          >
+            <p className="text-xs text-muted-foreground">
+              Rules are managed on the{" "}
+              <Link
+                href="/security-groups"
+                className="text-info hover:underline"
+              >
+                Security Groups
+              </Link>{" "}
+              page.
+            </p>
+          </WithInfo>
         )}
         {securityGroupsFailed && (
           // A failed fetch must not silently hide the security-group UI as if

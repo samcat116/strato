@@ -7,7 +7,7 @@ export default function RolesPage() {
   return (
     <OrgAccessPage
       title="Roles"
-      description="Define roles and the permissions they grant."
+      info="Roles are named sets of actions, written as Cedar permits. Bind them to members here or on projects."
     >
       {({ orgId, canManage }) => (
         <RolesSection ownerType="organization" ownerId={orgId} canManage={canManage} />

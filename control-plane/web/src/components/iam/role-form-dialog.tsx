@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -324,14 +325,20 @@ function RoleForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>
+        <DialogTitle
+          info={
+            readOnly
+              ? undefined
+              : "Pick the actions this role grants, then optionally refine the generated Cedar policy directly."
+          }
+        >
           {readOnly ? "View role" : isEdit ? "Edit role" : "Create role"}
         </DialogTitle>
-        <DialogDescription className="text-muted-foreground">
-          {readOnly
-            ? "This is a seeded default role and can't be changed."
-            : "Pick the actions this role grants, then optionally refine the generated Cedar policy directly."}
-        </DialogDescription>
+        {readOnly && (
+          <DialogDescription>
+            This is a seeded default role and can&apos;t be changed.
+          </DialogDescription>
+        )}
       </DialogHeader>
 
       <form onSubmit={handleSubmit}>
@@ -522,14 +529,23 @@ function RoleForm({
                 </>
               ) : (
                 <>
-                  <p className="text-xs text-muted-foreground">
-                    Generated from the selected actions. Edit it directly to add
-                    conditions an action list can&apos;t express (for example{" "}
-                    <span className="font-mono">
-                      resource.environment == &quot;staging&quot;
-                    </span>
-                    ).
-                  </p>
+                  <WithInfo
+                    label="the generated policy"
+                    info={
+                      <>
+                        Edit it directly to add conditions an action list
+                        can&apos;t express (for example{" "}
+                        <span className="font-mono">
+                          resource.environment == &quot;staging&quot;
+                        </span>
+                        ).
+                      </>
+                    }
+                  >
+                    <p className="text-xs text-muted-foreground">
+                      Generated from the selected actions.
+                    </p>
+                  </WithInfo>
                   <Textarea
                     value={
                       preview ||

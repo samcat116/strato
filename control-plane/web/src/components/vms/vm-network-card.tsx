@@ -8,6 +8,7 @@ import { confirmAction } from "@/providers/confirmation-provider";
 import { CheckboxField } from "@/components/ui/checkbox-field";
 import { Field } from "@/components/ui/field";
 import { FormDialogFrame } from "@/components/ui/form-dialog";
+import { WithInfo } from "@/components/ui/info-tip";
 import { RowAction } from "@/components/ui/row-action";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -356,17 +357,22 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
           </Table>
         )}
         {showSecurityGroups && (
-          <p className="mt-3 text-xs text-muted-foreground">
-            Every NIC belongs to at least one security group. Rules are managed
-            on the{" "}
-            <Link
-              href="/security-groups"
-              className="text-info hover:underline"
-            >
-              Security Groups
-            </Link>{" "}
-            page.
-          </p>
+          <WithInfo
+            label="security groups"
+            info="Every NIC belongs to at least one security group."
+            className="mt-3"
+          >
+            <p className="text-xs text-muted-foreground">
+              Rules are managed on the{" "}
+              <Link
+                href="/security-groups"
+                className="text-info hover:underline"
+              >
+                Security Groups
+              </Link>{" "}
+              page.
+            </p>
+          </WithInfo>
         )}
         {securityGroupsFailed && (
           // A failed fetch must not silently hide the security-group UI as if
@@ -382,7 +388,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
         open={showAttach}
         onOpenChange={(open) => (open ? setShowAttach(true) : resetAttach())}
         title="Attach Network Interface"
-        description="The interface receives the lowest free net0–net7 slot. QEMU can attach it while this VM is running or stopped."
+        info="The interface receives the lowest free net0–net7 slot. QEMU can attach it while this VM is running or stopped."
         submitLabel="Attach Interface"
         pendingLabel="Attaching…"
         isPending={isSubmitting}
@@ -425,7 +431,12 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
             aria-labelledby="attach-security-groups"
             className="space-y-2"
           >
-            <Label id="attach-security-groups">Security groups</Label>
+            <WithInfo
+              label="Security groups"
+              info="The project default is used when none are selected."
+            >
+              <Label id="attach-security-groups">Security groups</Label>
+            </WithInfo>
             <div className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
               {securityGroups.map((group) => {
                 const checked = attachSecurityGroupIds.includes(group.id);
@@ -451,9 +462,6 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
                 );
               })}
             </div>
-            <p className="text-xs text-muted-foreground">
-              The project default is used when none are selected.
-            </p>
           </div>
         )}
       </FormDialogFrame>

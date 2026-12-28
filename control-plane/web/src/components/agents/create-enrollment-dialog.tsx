@@ -117,16 +117,20 @@ export function CreateEnrollmentDialog({
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="bg-card border-border text-foreground sm:max-w-2xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle
+            info={
+              !enrollment && currentOrg
+                ? `The agent becomes dedicated capacity for ${currentOrg.name}: only its VMs will be scheduled onto it.`
+                : undefined
+            }
+          >
             {enrollment ? "Agent Enrollment Created" : "Add Compute Agent"}
           </DialogTitle>
-          <DialogDescription className="text-muted-foreground">
-            {enrollment
-              ? "Run this command on the hypervisor host to enroll the agent"
-              : currentOrg
-                ? `Create an enrollment for a new compute agent. The agent becomes dedicated capacity for ${currentOrg.name} — only its VMs will be scheduled onto it.`
-                : "Create an enrollment for a new compute agent"}
-          </DialogDescription>
+          {enrollment && (
+            <DialogDescription>
+              Run this command on the hypervisor host to enroll the agent
+            </DialogDescription>
+          )}
         </DialogHeader>
 
         {enrollment ? (
@@ -137,7 +141,7 @@ export function CreateEnrollmentDialog({
               copyLabel="Copy bootstrap command"
               toastMessage="Bootstrap command copied to clipboard"
               wrap
-              hint="Starts spire-agent with the one-time join token, waits for the node's SVID, then joins the control plane over mTLS."
+              info="Starts spire-agent with the one-time join token, waits for the node's SVID, then joins the control plane over mTLS."
             />
 
             <div className="p-4 bg-background rounded-lg border border-border space-y-3">

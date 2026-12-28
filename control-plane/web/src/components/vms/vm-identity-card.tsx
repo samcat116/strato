@@ -169,16 +169,13 @@ export function VMIdentityCard({ vm }: VMIdentityCardProps) {
     <Card className="bg-card border-border">
       <CardHeader>
         <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1">
-            <CardTitle className="text-lg font-semibold text-foreground flex items-center gap-2">
-              <Fingerprint className="h-5 w-5 text-info" />
-              Instance identity
-            </CardTitle>
-            <p className="text-sm text-muted-foreground">
-              Anything running inside this VM can request credentials as this
-              principal. Access remains denied until you assign it a role.
-            </p>
-          </div>
+          <CardTitle
+            className="text-lg font-semibold text-foreground flex items-center gap-2"
+            info="Anything running inside this VM can request credentials as this principal. Access remains denied until you assign it a role."
+          >
+            <Fingerprint className="h-5 w-5 text-info" />
+            Instance identity
+          </CardTitle>
           <Badge
             variant="outline"
             className={

@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -254,9 +253,6 @@ export function UploadImageDialog({
       <DialogContent size="xl">
         <DialogHeader>
           <DialogTitle>Add Image</DialogTitle>
-          <DialogDescription>
-            Bring a disk image into your organization&apos;s image library.
-          </DialogDescription>
         </DialogHeader>
 
         <DialogForm
@@ -394,7 +390,7 @@ export function UploadImageDialog({
               <Field
                 id="source-url"
                 label="Image URL"
-                hint="Strato streams the image directly from the source. HTTP(S) endpoints are supported."
+                info="Strato streams the image directly from the source. HTTP(S) endpoints are supported."
               >
                 <Input
                   id="source-url"

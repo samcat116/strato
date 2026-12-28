@@ -155,8 +155,15 @@ Conventions that keep pages looking like one application:
   first tab, and a rejected submit switches to the tab with the problem and
   focuses the field. Forms built on `DialogForm` (`FormDialog` is one) keep
   the title and buttons in view and scroll only the fields when the window is
-  too short. Keep hints to a sentence or two, and use `CheckboxField` for a
-  checkbox with a hint. `e2e/create-dialogs.spec.ts` checks the larger forms.
+  too short. `e2e/create-dialogs.spec.ts` checks the larger forms.
+- **Help text.** An explanation goes behind an info icon beside the label or
+  title, as the `info` of `Field`, `CheckboxField`, `FormDialog`, `DialogTitle`,
+  `CardTitle`, or `PageHeader`; use `WithInfo` or `InfoTip`
+  (`components/ui/info-tip.tsx`) elsewhere. Only a few words, about 45
+  characters, may stay on the page as a `hint` or `description`. Text that people
+  must not miss stays on the page whatever its length: errors and warnings, what
+  state something is in, why a control is disabled, what a destructive action
+  does, and instructions for the next step.
 - **Form controls.** Use `Input`, `Textarea`, and `NativeSelect`. Reach for the
   Radix `Select` only when an option needs more than text.
 - **Buttons.** `Button` already spaces its icon, so icons take no margin.

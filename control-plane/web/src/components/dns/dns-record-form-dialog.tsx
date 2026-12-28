@@ -91,7 +91,7 @@ export function DNSRecordFormDialog({
         <Field
           id="record-name"
           label="Name"
-          hint={`Relative to ${zone.name}. Use @ for the zone itself.`}
+          info={`Relative to ${zone.name}. Use @ for the zone itself.`}
         >
           <Input
             id="record-name"
@@ -115,7 +115,7 @@ export function DNSRecordFormDialog({
           </NativeSelect>
         </Field>
       </div>
-      <Field id="record-value" label="Value" hint={VALUE_HINTS[type].hint}>
+      <Field id="record-value" label="Value" info={VALUE_HINTS[type].hint}>
         <Input
           id="record-value"
           className="font-mono"
@@ -128,7 +128,7 @@ export function DNSRecordFormDialog({
       <Field
         id="record-ttl"
         label="TTL (seconds)"
-        hint="Shared by every record with the same name and type."
+        info="Shared by every record with the same name and type."
       >
         <Input
           id="record-ttl"

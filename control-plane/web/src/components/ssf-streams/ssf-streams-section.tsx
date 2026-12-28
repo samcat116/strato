@@ -171,7 +171,10 @@ export function SSFStreamsSection({ orgId, canManage }: SSFStreamsSectionProps) 
   return (
     <Card className="bg-card border-border">
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-lg font-semibold text-foreground">
+        <CardTitle
+          className="text-lg font-semibold text-foreground"
+          info="Shared Signals Framework receiver streams consume CAEP/RISC security events from your identity provider, such as revoking a member's Strato sessions when their IdP session is revoked or their account is disabled. After creating a stream, register it at the transmitter to start receiving events."
+        >
           Security Event Streams (SSF)
         </CardTitle>
         {canManage && (
@@ -186,14 +189,6 @@ export function SSFStreamsSection({ orgId, canManage }: SSFStreamsSectionProps) 
         )}
       </CardHeader>
       <CardContent>
-        <p className="text-sm text-muted-foreground mb-4">
-          Shared Signals Framework receiver streams consume CAEP/RISC security
-          events from your identity provider — e.g. revoking a member&apos;s
-          Strato sessions when their IdP session is revoked or their account is
-          disabled. After creating a stream, register it at the transmitter to
-          start receiving events.
-        </p>
-
         <ResourceTable
           columns={[
             "Name",

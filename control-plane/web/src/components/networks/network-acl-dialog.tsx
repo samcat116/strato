@@ -408,12 +408,21 @@ function NetworkACLManager({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Network ACL for {networkName}</DialogTitle>
-        <DialogDescription>
-          Stateless ordered filtering, generation {acl.generation}. Lower rule
-          numbers run first; unmatched traffic is denied. An allow must also
-          pass the applicable NIC security groups.
-        </DialogDescription>
+        <DialogTitle
+          info={
+            <>
+              Filtering is stateless. Lower rule numbers run first; unmatched
+              traffic is denied. An allow must also pass the applicable NIC
+              security groups. New flows are evaluated against the applicable
+              rule in each direction. Return traffic already tracked by a
+              security group&apos;s stateful connection is not re-evaluated by
+              this network ACL.
+            </>
+          }
+        >
+          Network ACL for {networkName}
+        </DialogTitle>
+        <DialogDescription>Generation {acl.generation}</DialogDescription>
       </DialogHeader>
 
       <div
@@ -428,11 +437,6 @@ function NetworkACLManager({
               Read-only access: rule and ACL mutations are unavailable.
             </p>
           )}
-          <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-muted-foreground">
-            New flows are evaluated against the applicable rule in each
-            direction. Return traffic already tracked by a security group&apos;s
-            stateful connection is not re-evaluated by this network ACL.
-          </div>
           {renderRuleList("Ingress", ingressRules)}
           {renderRuleList("Egress", egressRules)}
         </div>
@@ -555,6 +559,11 @@ function NetworkACLManager({
                     <Field
                       id="naclPortMin"
                       label={isIcmp ? "ICMP type" : "Port from"}
+                      info={
+                        isIcmp
+                          ? "Leave both empty for all ICMP; a type may be supplied without a code."
+                          : "Leave both empty for all ports; one value matches a single port."
+                      }
                     >
                       <Input
                         id="naclPortMin"
@@ -584,11 +593,6 @@ function NetworkACLManager({
                         }
                       />
                     </Field>
-                    <p className="-mt-2 text-xs text-muted-foreground col-span-2">
-                      {isIcmp
-                        ? "Leave both empty for all ICMP; a type may be supplied without a code."
-                        : "Leave both empty for all ports; one value matches a single port."}
-                    </p>
                   </div>
                 )}
 

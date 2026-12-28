@@ -103,7 +103,10 @@ export function OIDCProvidersSection({
   return (
     <Card className="bg-card border-border">
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-lg font-semibold text-foreground">
+        <CardTitle
+          className="text-lg font-semibold text-foreground"
+          info="OpenID Connect identity providers members of this organization can use to sign in. Enabled providers appear on the login screen when a user chooses “Sign in with SSO” and enters this organization's name."
+        >
           SSO Providers (OIDC)
         </CardTitle>
         {canManage && (
@@ -118,13 +121,6 @@ export function OIDCProvidersSection({
         )}
       </CardHeader>
       <CardContent>
-        <p className="text-sm text-muted-foreground mb-4">
-          OpenID Connect identity providers members of this organization can
-          use to sign in. Enabled providers appear on the login screen when a
-          user chooses “Sign in with SSO” and enters this organization&apos;s
-          name.
-        </p>
-
         <ResourceTable
           columns={[
             "Name",

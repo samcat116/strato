@@ -9,11 +9,11 @@ import {
   Card,
   CardAction,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
+import { CheckboxField } from "@/components/ui/checkbox-field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { NativeSelect } from "@/components/ui/native-select";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
@@ -71,21 +71,13 @@ function AttachNetworkDialog({
           ))}
         </NativeSelect>
       </Field>
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={primary}
-          onChange={(event) => setPrimary(event.target.checked)}
-        />
-        <span>
-          Make this the network&apos;s primary zone
-          <span className="block text-xs text-muted-foreground">
-            VMs on the network get a name in this zone automatically, in place
-            of any primary zone it has now.
-          </span>
-        </span>
-      </label>
+      <CheckboxField
+        id="zone-network-primary"
+        label="Make this the network's primary zone"
+        info="VMs on the network get a name in this zone automatically, in place of any primary zone it has now."
+        checked={primary}
+        onCheckedChange={setPrimary}
+      />
     </FormDialog>
   );
 }
@@ -124,13 +116,12 @@ export function DNSZoneNetworksCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg font-semibold">
+        <CardTitle
+          className="text-lg font-semibold"
+          info="VMs on these networks can resolve the zone. A network's primary zone also gets a record for each of its VMs."
+        >
           Networks ({zone.networks.length})
         </CardTitle>
-        <CardDescription>
-          VMs on these networks can resolve the zone. A network&apos;s primary
-          zone also gets a record for each of its VMs.
-        </CardDescription>
         {permissions.attach && (
           <CardAction>
             <Button variant="outline" onClick={() => setAttaching(true)}>

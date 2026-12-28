@@ -64,12 +64,12 @@ export function GuardrailsSection({
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <div className="space-y-1.5">
-          <CardTitle className="text-lg font-semibold">Guardrails</CardTitle>
-          <p className="text-sm text-muted-foreground">
-            Limits set on {projectName}, including the ones it inherits.
-          </p>
-        </div>
+        <CardTitle
+          className="text-lg font-semibold"
+          info={`Limits set on ${projectName}, including the ones it inherits.`}
+        >
+          Guardrails
+        </CardTitle>
         <Button size="sm" onClick={() => setCreateOpen(true)}>
           <Plus className="h-4 w-4" />
           Create Guardrail

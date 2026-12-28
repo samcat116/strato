@@ -17,10 +17,10 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -454,7 +454,15 @@ function CephStorageDialogEditor({
   };
 
   const projectPicker = (
-    <Field id="ceph-project" label="Project">
+    <Field
+      id="ceph-project"
+      label="Project"
+      info={
+        cluster?.managed
+          ? "A project with access gets a storage pool in this cluster. Strato makes its Ceph identity, which can reach nothing but the project's own volumes."
+          : undefined
+      }
+    >
       <NativeSelect
         id="ceph-project"
         value={selectedProjectId}
@@ -487,14 +495,17 @@ function CephStorageDialogEditor({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent size="xl">
         <DialogHeader>
-          <DialogTitle>Ceph storage · {site?.name}</DialogTitle>
-          <DialogDescription>
-            {!cluster
-              ? "Disks that every host of the site can reach, so a VM isn't tied to one host."
-              : cluster.managed
-                ? "Strato runs this cluster on the site's hosts."
-                : "Give each project its own RBD namespace and scoped cephx identity. Agents are only clients of this cluster."}
-          </DialogDescription>
+          <DialogTitle
+            info={
+              !cluster
+                ? "Disks that every host of the site can reach, so a VM isn't tied to one host."
+                : cluster.managed
+                  ? "Strato runs this cluster on the site's hosts."
+                  : "Give each project its own RBD namespace and scoped cephx identity. Agents are only clients of this cluster."
+            }
+          >
+            Ceph storage · {site?.name}
+          </DialogTitle>
         </DialogHeader>
 
         {clusterQuery.isLoading ? (
@@ -655,7 +666,7 @@ function CephStorageDialogEditor({
                   <Field
                     id="ceph-monitors"
                     label="Monitor endpoints"
-                    hint="One explicit v2 endpoint per line. Agents force secure messenger mode."
+                    info="One explicit v2 endpoint per line. Agents force secure messenger mode."
                   >
                     <Textarea
                       id="ceph-monitors"
@@ -680,7 +691,7 @@ function CephStorageDialogEditor({
                         ? "Observer keyring (leave blank to keep current)"
                         : "Observer keyring"
                     }
-                    hint="Encrypted at rest and write-only; it is never returned by the API."
+                    info="Encrypted at rest and write-only; it is never returned by the API."
                   >
                     <Textarea
                       id="ceph-observer-keyring"
@@ -734,14 +745,13 @@ function CephStorageDialogEditor({
                   }
                 >
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
+                    <WithInfo
+                      label="Project isolation"
+                      info="Each project gets a fixed RBD namespace and a cephx user scoped to that namespace. Changing namespaces after images exist is not supported."
+                      className="self-start"
+                    >
                       <div className="text-sm font-semibold">Project isolation</div>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        Each project gets a fixed RBD namespace and a cephx user scoped
-                        to that namespace. Changing namespaces after images exist is not
-                        supported.
-                      </p>
-                    </div>
+                    </WithInfo>
                     {projectPicker}
                   </div>
 
@@ -822,7 +832,7 @@ function CephStorageDialogEditor({
                             ? "Project keyring (leave blank to keep current)"
                             : "Project keyring"
                         }
-                        hint={
+                        info={
                           <>
                             Paste the complete <code>ceph auth get</code> output.
                             Strato requires exactly <code>profile rbd</code> for

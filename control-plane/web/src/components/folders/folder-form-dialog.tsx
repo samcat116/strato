@@ -51,7 +51,7 @@ export function FolderFormDialog({
       open
       onOpenChange={(open) => !open && onClose()}
       title={folder ? "Edit Folder" : "Create Folder"}
-      description={
+      info={
         folder
           ? undefined
           : "Group projects, so you can grant access to all of them at once."

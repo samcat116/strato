@@ -94,7 +94,7 @@ export function AttachVolumeDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={`Attach ${volume.name}`}
-      description="Attach this volume to a virtual machine as an additional disk."
+      info="Attach this volume to a virtual machine as an additional disk."
       submitLabel="Attach"
       pendingLabel="Attaching…"
       isPending={isLoading}
@@ -132,7 +132,7 @@ export function AttachVolumeDialog({
       <Field
         id="attachDeviceName"
         label="Device Name (optional)"
-        hint="Must be unique on the VM. Letters, digits, '.', '_' and '-', up to 32 characters."
+        info="Must be unique on the VM. Letters, digits, '.', '_' and '-', up to 32 characters."
       >
         <Input
           id="attachDeviceName"

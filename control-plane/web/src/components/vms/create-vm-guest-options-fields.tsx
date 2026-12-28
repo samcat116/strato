@@ -51,7 +51,7 @@ export function VMGuestOptionsFields({
         <Field
           id="metadataSource"
           label="Guest bootstrap source"
-          hint={bootstrapSourceHint({
+          info={bootstrapSourceInfo({
             isFirecracker,
             isAppleVirtualization,
             metadataEnabled,
@@ -88,7 +88,12 @@ export function VMGuestOptionsFields({
           disabled={isLoading || isAppleVirtualization}
           hint={
             isAppleVirtualization
-              ? "Instance metadata is unavailable for Apple NAT guests. The seed ISO still supplies guest bootstrap data."
+              ? "Not available for Apple NAT guests."
+              : undefined
+          }
+          info={
+            isAppleVirtualization
+              ? "The seed ISO still supplies guest bootstrap data."
               : "Lets the guest read its configuration and identity from 169.254.169.254. Turn it off to deny the service outright, whatever its security groups allow. You can change this later."
           }
         />
@@ -101,17 +106,17 @@ export function VMGuestOptionsFields({
           }
           onCheckedChange={setGuestAgentEnabled}
           disabled={isLoading || isFirecracker || isAppleVirtualization}
-          hint={
+          info={
             <>
               Runs a checksum-verified agent as a root systemd daemon, so
               authorized Strato users can run commands in this VM. Needs
               Linux on QEMU, cloud-init, Python 3, systemd and HTTPS access to
               GitHub; without them it can&apos;t install. It is added to the
               first-boot user data, where the guest can see it, and yours is
-              kept. No automatic updates. Recreation is required to change this
-              setting.
+              kept. No automatic updates.
             </>
           }
+          hint="Can't be changed after creation."
         />
 
         <CheckboxField
@@ -122,15 +127,15 @@ export function VMGuestOptionsFields({
           }
           onCheckedChange={setGuestIdentityEnabled}
           disabled={isLoading || isFirecracker || isAppleVirtualization}
-          hint={
+          info={
             <>
               Lets any program in this VM get the VM&apos;s SPIFFE certificate
               from <code>/run/spire/sockets/agent.sock</code>. It has the same
               requirements as the guest agent, but runs without root. The
               first-boot user data never contains a key or certificate.
-              Recreation is required to change this setting.
             </>
           }
+          hint="Can't be changed after creation."
         />
       </div>
 
@@ -145,7 +150,7 @@ export function VMGuestOptionsFields({
             </span>
           </span>
         }
-        hint={
+        info={
           <>
             {isFirecracker
               ? "Delivered through Firecracker MMDS. The rootfs must include cloud-init with its EC2 datasource, and the kernel command line must not disable it."
@@ -173,7 +178,7 @@ export function VMGuestOptionsFields({
   );
 }
 
-function bootstrapSourceHint({
+function bootstrapSourceInfo({
   isFirecracker,
   isAppleVirtualization,
   metadataEnabled,

@@ -4,6 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WithInfo } from "@/components/ui/info-tip";
 import { PageShell } from "@/components/ui/page-header";
 
 interface DetailNavigation {
@@ -72,12 +73,15 @@ export function DetailPageHeader({
   title,
   badge,
   description,
+  info,
   descriptionClassName = "text-muted-foreground mt-1",
   actions,
 }: DetailNavigation & {
   title: ReactNode;
   badge?: ReactNode;
   description?: ReactNode;
+  /** What the page is for, behind an info icon beside the title. */
+  info?: ReactNode;
   descriptionClassName?: string;
   actions?: ReactNode;
 }) {
@@ -92,7 +96,9 @@ export function DetailPageHeader({
           {backLabel}
         </Link>
         <div className="flex items-center gap-3">
-          <h1 className="text-2xl font-semibold text-foreground">{title}</h1>
+          <WithInfo label={title} info={info}>
+            <h1 className="text-2xl font-semibold text-foreground">{title}</h1>
+          </WithInfo>
           {badge}
         </div>
         {description != null && <div className={descriptionClassName}>{description}</div>}

@@ -3,6 +3,7 @@
 import { Plus, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
+import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
@@ -109,7 +110,7 @@ export function OIDCAccessFields({
         <Field
           id="oidcGroupsClaim"
           label="Groups Claim"
-          hint="The ID token claim that lists a person's groups or roles."
+          info="The ID token claim that lists a person's groups or roles."
         >
           <Input
             id="oidcGroupsClaim"
@@ -122,7 +123,7 @@ export function OIDCAccessFields({
         <Field
           id="oidcAdminClaimValues"
           label="Administrator Claim Values"
-          hint="One per line. Anyone with one of these becomes an organization admin."
+          info="One per line. Anyone with one of these becomes an organization admin."
         >
           <Textarea
             id="oidcAdminClaimValues"
@@ -134,7 +135,7 @@ export function OIDCAccessFields({
         <Field
           id="oidcDefaultRole"
           label="Default Role"
-          hint="For people whose claim matches nothing here."
+          info="For people whose claim matches nothing here."
         >
           <NativeSelect
             id="oidcDefaultRole"
@@ -162,14 +163,14 @@ export function OIDCAccessFields({
       <div className="grid gap-6 border-t border-border pt-4 sm:grid-cols-2">
         <MappingRows
           kind="role"
-          hint="Sets the organization role at each sign-in. The first match wins, after the administrator values."
+          info="Sets the organization role at each sign-in. The first match wins, after the administrator values."
           query={roles}
           mappings={value.roleMappings}
           onChange={(roleMappings) => set({ roleMappings })}
         />
         <MappingRows
           kind="group"
-          hint="Every match applies. At each sign-in, people are added to and removed from the groups named here."
+          info="Every match applies. At each sign-in, people are added to and removed from the groups named here."
           query={groups}
           mappings={value.groupMappings}
           onChange={(groupMappings) => set({ groupMappings })}
@@ -188,13 +189,13 @@ interface TargetQuery {
 
 function MappingRows({
   kind,
-  hint,
+  info,
   query,
   mappings,
   onChange,
 }: {
   kind: MappingKind;
-  hint: string;
+  info: string;
   query: TargetQuery;
   mappings: ClaimMapping[];
   onChange: (mappings: ClaimMapping[]) => void;
@@ -207,10 +208,10 @@ function MappingRows({
 
   return (
     <fieldset className="min-w-0 space-y-2">
-      <legend className="float-left text-sm font-medium">
+      <legend className="mb-2 flex items-center gap-1.5 text-sm font-medium">
         {title} Mappings
+        <InfoTip label={`${title} Mappings`}>{info}</InfoTip>
       </legend>
-      <p className="clear-both text-xs text-muted-foreground">{hint}</p>
       {query.isError && (
         <p className="text-xs text-destructive">
           The {kind}s could not be loaded.

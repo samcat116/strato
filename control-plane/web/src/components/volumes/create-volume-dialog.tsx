@@ -290,7 +290,7 @@ export function CreateVolumeDialog({
             <Field
               id="volumeSource"
               label="Source (optional)"
-              hint="A disk image, or a snapshot that was copied to object storage."
+              info="A disk image, or a snapshot that was copied to object storage."
             >
               <NativeSelect
                 id="volumeSource"
@@ -333,7 +333,7 @@ export function CreateVolumeDialog({
               onChange={(environment) =>
                 setFormData({ ...formData, environment })
               }
-              hint="Attaches only to VMs in this environment, and counts toward its quota."
+              info="Attaches only to VMs in this environment, and counts toward its quota."
             />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -343,9 +343,12 @@ export function CreateVolumeDialog({
               hint={
                 poolsQuery.error
                   ? "Storage pools could not be loaded; volume creation is disabled."
-                  : selectedPool?.mode === "ceph"
-                    ? "RBD volumes use raw format and can attach from any configured agent in the site."
-                    : "Local volumes remain pinned to the agent that creates them."
+                  : undefined
+              }
+              info={
+                selectedPool?.mode === "ceph"
+                  ? "RBD volumes use raw format and can attach from any configured agent in the site."
+                  : "Local volumes remain pinned to the agent that creates them."
               }
             >
               <NativeSelect
@@ -382,7 +385,7 @@ export function CreateVolumeDialog({
             <Field
               id="volumeBlockMode"
               label="QEMU block I/O mode"
-              hint="Direct I/O turns on only after the agent probes the volume. Otherwise it stays conservative and reports why."
+              info="Direct I/O turns on only after the agent probes the volume. Otherwise it stays conservative and reports why."
             >
               <NativeSelect
                 id="volumeBlockMode"

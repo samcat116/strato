@@ -59,11 +59,10 @@ export function AgentEnrollments({
   if (pending.length === 0 && !query.error) return null;
 
   return (
-    <PageSection title={`Pending Enrollments (${pending.length})`}>
-      <p className="mb-4 text-sm text-muted-foreground">
-        Hosts that were given an install command and haven&apos;t registered yet.
-        Revoke one you no longer need, even after it expires.
-      </p>
+    <PageSection
+      title={`Pending Enrollments (${pending.length})`}
+      info="Hosts that were given an install command and haven't registered yet. Revoke one you no longer need, even after it expires."
+    >
       <QueryErrorNotice
         resource="pending enrollments"
         error={query.error}
