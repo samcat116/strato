@@ -41,6 +41,7 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
             },
             source: .scim,
             scimProvisioned: true,
+            scimOrganizationID: organizationID,
             scimActive: resource.active ?? true
         )
         if try await User.query(on: db).filter(\.$email == user.email).first() != nil {
@@ -114,6 +115,12 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
                 .filter(\.$id == uuid)
                 .first()
         else {
+            throw SCIMServerError.notFound(resourceType: "User", id: id)
+        }
+
+        // A second membership must not give another directory control
+        // over the account or the email used for OIDC linking.
+        if let owner = user.scimOrganizationID, owner != organizationID {
             throw SCIMServerError.notFound(resourceType: "User", id: id)
         }
 
@@ -213,6 +220,12 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
                 .filter(\.$id == uuid)
                 .first()
         else {
+            throw SCIMServerError.notFound(resourceType: "User", id: id)
+        }
+
+        // A second membership must not give another directory control
+        // over the account or the email used for OIDC linking.
+        if let owner = user.scimOrganizationID, owner != organizationID {
             throw SCIMServerError.notFound(resourceType: "User", id: id)
         }
 

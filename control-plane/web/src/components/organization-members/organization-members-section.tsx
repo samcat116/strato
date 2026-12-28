@@ -30,6 +30,7 @@ import {
 import { useAuth, useOrganization } from "@/providers";
 import { confirmAction } from "@/providers/confirmation-provider";
 import type { OrganizationMember } from "@/types/api";
+import { OrganizationInvitations } from "./organization-invitations";
 import { AddOrganizationMemberDialog } from "./add-organization-member-dialog";
 
 const NO_ROLE_LABEL = "No organization role";
@@ -154,11 +155,12 @@ export function OrganizationMembersSection({
         <PageActions>
           <Button onClick={() => setAddOpen(true)}>
             <Plus />
-            Add Member
+            Invite Member
           </Button>
         </PageActions>
       )}
       <CardContent>
+        {canManage && <OrganizationInvitations orgId={orgId} />}
         {!canManage && (
           <p className="mb-4 text-sm text-muted-foreground">
             You need the organization admin role to add or remove members and

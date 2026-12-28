@@ -3153,6 +3153,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List pending invitations for the signed-in user */
+        get: operations["listMyOrganizationInvitations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{organizationID}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+            };
+            cookie?: never;
+        };
+        /** List pending invitations sent by this organization (admins only) */
+        get: operations["listSentOrganizationInvitations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{organizationID}/invitations/{invitationID}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+                invitationID: components["parameters"]["InvitationID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept an invitation as the invited user
+         * @description The inviter must still be allowed to manage the organization.
+         */
+        post: operations["acceptOrganizationInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{organizationID}/invitations/{invitationID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+                invitationID: components["parameters"]["InvitationID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Decline an invitation or withdraw it as an organization admin */
+        delete: operations["cancelOrganizationInvitation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{organizationID}": {
         parameters: {
             query?: never;
@@ -3226,8 +3308,8 @@ export interface paths {
         get: operations["listOrganizationMembers"];
         put?: never;
         /**
-         * Add a member to an organization
-         * @description Organization admins only. The target user is looked up by email and must already exist; adding an existing member returns 409. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
+         * Invite an existing account to an organization
+         * @description Organization admins only. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members and pending invitations return 409. The response previews the guardrail ceilings on the proposed role.
          */
         post: operations["addOrganizationMember"];
         delete?: never;
@@ -8979,6 +9061,17 @@ export interface components {
             name?: string;
             description?: string;
         };
+        OrganizationInvitation: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            organizationID: string;
+            organizationName: string;
+            userEmail: string;
+            roleDisplayName?: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
         OrganizationMember: {
             /** Format: uuid */
             id?: string;
@@ -8996,7 +9089,7 @@ export interface components {
             joinedAt?: string;
         };
         AddOrganizationMemberRequest: {
-            /** @description Email address of an existing user to add. */
+            /** @description Email address of an existing user to invite. */
             userEmail: string;
             role: components["schemas"]["OrganizationMemberRole"];
         };
@@ -12712,6 +12805,7 @@ export interface components {
         DeviceUserCode: string;
         /** @description The CLI session's id. */
         CLISessionID: string;
+        InvitationID: string;
         /** @description The organization's id. */
         OrganizationID: string;
         /** @description The folder's id (an organizational unit on the wire). */
@@ -18245,6 +18339,106 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    listMyOrganizationInvitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unexpired invitations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationInvitation"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listSentOrganizationInvitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unexpired invitations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationInvitation"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    acceptOrganizationInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+                invitationID: components["parameters"]["InvitationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Membership and any invited role are now active. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    cancelOrganizationInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+                invitationID: components["parameters"]["InvitationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Invitation cancelled. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getOrganization: {
         parameters: {
             query?: never;
@@ -18390,7 +18584,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The member was added. */
+            /** @description The invitation was created. */
             201: {
                 headers: {
                     [name: string]: unknown;

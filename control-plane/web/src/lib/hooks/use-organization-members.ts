@@ -14,7 +14,7 @@ export function useAddOrganizationMember(orgId: string) {
   return useInvalidatingMutation(
     ({ userEmail, role }: { userEmail: string; role: string | null }) =>
       organizationsApi.addMember(orgId, userEmail, role),
-    () => [["organization-members", orgId]]
+    () => [["organization-invitations", orgId]]
   );
 }
 

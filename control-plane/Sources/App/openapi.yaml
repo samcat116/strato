@@ -4758,6 +4758,70 @@ paths:
                   $ref: "#/components/schemas/OrganizationDetail"
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/organizations/invitations:
+    get:
+      operationId: listMyOrganizationInvitations
+      summary: List pending invitations for the signed-in user
+      tags: [Organizations]
+      responses:
+        "200":
+          description: Unexpired invitations.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OrganizationInvitation"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/organizations/{organizationID}/invitations:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationID"
+    get:
+      operationId: listSentOrganizationInvitations
+      summary: List pending invitations sent by this organization (admins only)
+      tags: [Organizations]
+      responses:
+        "200":
+          description: Unexpired invitations.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OrganizationInvitation"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/organizations/{organizationID}/invitations/{invitationID}/accept:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationID"
+      - $ref: "#/components/parameters/InvitationID"
+    post:
+      operationId: acceptOrganizationInvitation
+      summary: Accept an invitation as the invited user
+      description: The inviter must still be allowed to manage the organization.
+      tags: [Organizations]
+      responses:
+        "204": { description: Membership and any invited role are now active. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/organizations/{organizationID}/invitations/{invitationID}:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationID"
+      - $ref: "#/components/parameters/InvitationID"
+    delete:
+      operationId: cancelOrganizationInvitation
+      summary: Decline an invitation or withdraw it as an organization admin
+      tags: [Organizations]
+      responses:
+        "204": { description: Invitation cancelled. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/organizations/{organizationID}:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -4859,15 +4923,12 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: addOrganizationMember
-      summary: Add a member to an organization
+      summary: Invite an existing account to an organization
       description: >-
-        Organization admins only. The target user is looked up by email and must
-        already exist; adding an existing member returns 409.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
+        Organization admins only. The invitation expires after seven days.
+        Membership and the proposed role take effect only when the invitee accepts.
+        Existing members and pending invitations return 409.
+        The response previews the guardrail ceilings on the proposed role.
       tags: [Organizations]
       requestBody:
         required: true
@@ -4877,7 +4938,7 @@ paths:
               $ref: "#/components/schemas/AddOrganizationMemberRequest"
       responses:
         "201":
-          description: The member was added.
+          description: The invitation was created.
           content:
             application/json:
               schema:
@@ -10826,6 +10887,13 @@ components:
       schema:
         type: string
         format: uuid
+    InvitationID:
+      name: invitationID
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     OrganizationID:
       name: organizationID
       in: path
@@ -15989,6 +16057,26 @@ components:
         description:
           type: string
 
+    OrganizationInvitation:
+      type: object
+      required: [id, organizationID, organizationName, userEmail, expiresAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        organizationID:
+          type: string
+          format: uuid
+        organizationName:
+          type: string
+        userEmail:
+          type: string
+        roleDisplayName:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+
     OrganizationMember:
       type: object
       required: [username, displayName, email]
@@ -16021,7 +16109,7 @@ components:
       properties:
         userEmail:
           type: string
-          description: Email address of an existing user to add.
+          description: Email address of an existing user to invite.
         role:
           $ref: "#/components/schemas/OrganizationMemberRole"
 

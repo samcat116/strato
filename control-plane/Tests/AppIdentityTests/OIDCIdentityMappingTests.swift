@@ -253,7 +253,7 @@ final class OIDCIdentityMappingTests {
         try await withIdentityTestApp { app, org, provider, service in
             let scimUser = User(
                 username: "scimuser", email: "scim@example.com", displayName: "SCIM User",
-                isSystemAdmin: false, scimProvisioned: true, scimActive: true)
+                source: .scim, scimProvisioned: true, scimOrganizationID: org.id)
             try await scimUser.save(on: app.db)
             try await TestDataBuilder(db: app.db).addUserToOrganization(user: scimUser, organization: org)
             try await SCIMExternalID.upsert(
@@ -292,7 +292,7 @@ final class OIDCIdentityMappingTests {
 
             let scimUser = User(
                 username: "scimuser", email: "scim@example.com", displayName: "SCIM User",
-                isSystemAdmin: false, scimProvisioned: true, scimActive: true)
+                source: .scim, scimProvisioned: true, scimOrganizationID: org.id)
             try await scimUser.save(on: app.db)
             try await TestDataBuilder(db: app.db).addUserToOrganization(user: scimUser, organization: org)
             try await SCIMExternalID.upsert(
@@ -313,6 +313,124 @@ final class OIDCIdentityMappingTests {
                 userInfo: userInfo(subject: "sub-via-email", email: "scim@example.com"),
                 provider: other, organization: org, groupValues: [])
             #expect(byEmail.id == scimUser.id)
+        }
+    }
+
+    @Test("Neither verified email nor external ID links an account outside the provider's authority")
+    func firstLinkRequiresSCIMOwnership() async throws {
+        try await withIdentityTestApp { app, org, provider, service in
+            let builder = TestDataBuilder(db: app.db)
+            let otherOrg = try await builder.createOrganization(name: "Other Org")
+            let other = OIDCProvider(
+                organizationID: otherOrg.id!, name: "Other IdP", clientID: "other", clientSecret: "secret")
+            try await other.save(on: app.db)
+
+            for name in ["local", "admin", "foreign", "unknown", "linked", "different-sub", "inactive", "removed"] {
+                let owner = name == "foreign" ? otherOrg.id : org.id
+                let user = User(
+                    username: name, email: "\(name)@example.com", displayName: name,
+                    isSystemAdmin: name == "admin", source: name == "local" ? .local : .scim,
+                    scimProvisioned: name != "local",
+                    scimOrganizationID: ["local", "unknown"].contains(name) ? nil : owner,
+                    scimActive: name != "inactive")
+                if name == "linked" || name == "different-sub" {
+                    user.linkToOIDCProvider(name == "linked" ? other.id! : provider.id!, subject: "original-\(name)")
+                }
+                try await user.save(on: app.db)
+                if name != "removed" {
+                    try await builder.addUserToOrganization(user: user, organization: org)
+                }
+
+                // Exercise the email path first, then the sole-provider subject path.
+                try await SCIMExternalID.upsert(
+                    organizationID: org.id!, resourceType: .user,
+                    externalId: "external-\(name)", internalId: user.id!, on: app.db)
+                for info in [
+                    userInfo(subject: "email-\(name)", email: user.email),
+                    userInfo(subject: "external-\(name)", email: nil),
+                ] {
+                    let error = await #expect(throws: Abort.self) {
+                        _ = try await service.resolveUser(
+                            userInfo: info, provider: provider, organization: org, groupValues: [])
+                    }
+                    #expect(error?.status == .conflict)
+                    let stored = try #require(try await User.find(user.id!, on: app.db))
+                    #expect(stored.$oidcProvider.id == user.$oidcProvider.id)
+                    #expect(stored.oidcSubject == user.oidcSubject)
+                    #expect(stored.currentOrganizationId == user.currentOrganizationId)
+                }
+            }
+        }
+    }
+
+    @Test("Legacy links on local accounts do not establish OIDC ownership")
+    func legacyLocalLinkDenied() async throws {
+        try await withIdentityTestApp { app, org, provider, service in
+            let local = User(
+                username: "local", email: "local@example.com", displayName: "Local",
+                oidcProviderID: provider.id, oidcSubject: "legacy")
+            try await local.save(on: app.db)
+            let error = await #expect(throws: Abort.self) {
+                _ = try await service.resolveUser(
+                    userInfo: userInfo(subject: "legacy", email: nil),
+                    provider: provider, organization: org, groupValues: [])
+            }
+            #expect(error?.status == .forbidden)
+        }
+    }
+
+    @Test("An owned SCIM user without an external ID requires a verified email")
+    func linkByVerifiedEmailOnly() async throws {
+        try await withIdentityTestApp { app, org, provider, service in
+            let user = User(
+                username: "owned", email: "owned@example.com", displayName: "Owned",
+                source: .scim, scimProvisioned: true, scimOrganizationID: org.id)
+            try await user.save(on: app.db)
+            try await TestDataBuilder(db: app.db).addUserToOrganization(user: user, organization: org)
+            await #expect(throws: Abort.self) {
+                _ = try await service.resolveUser(
+                    userInfo: userInfo(email: user.email, emailVerified: false),
+                    provider: provider, organization: org, groupValues: [])
+            }
+            let resolved = try await service.resolveUser(
+                userInfo: userInfo(email: user.email), provider: provider, organization: org, groupValues: [])
+            #expect(resolved.id == user.id)
+            #expect(resolved.$oidcProvider.id == provider.id)
+            #expect(resolved.currentOrganizationId == org.id)
+        }
+    }
+
+    @Test("Concurrent first logins cannot overwrite each other's SCIM link")
+    func concurrentLink() async throws {
+        try await withIdentityTestApp { app, org, provider, service in
+            let user = User(
+                username: "concurrent", email: "concurrent@example.com", displayName: "Concurrent",
+                source: .scim, scimProvisioned: true, scimOrganizationID: org.id)
+            try await user.save(on: app.db)
+            try await TestDataBuilder(db: app.db).addUserToOrganization(user: user, organization: org)
+            let providerID = try provider.requireID()
+            let orgID = try org.requireID()
+            let winners = try await withThrowingTaskGroup(of: String?.self) { group in
+                for subject in ["first", "second"] {
+                    let info = userInfo(subject: subject, email: user.email)
+                    group.addTask {
+                        let idp = try #require(try await OIDCProvider.find(providerID, on: app.db))
+                        let organization = try #require(try await Organization.find(orgID, on: app.db))
+                        do {
+                            _ = try await service.resolveUser(
+                                userInfo: info, provider: idp, organization: organization, groupValues: [])
+                            return subject
+                        } catch let error as Abort where error.status == .conflict {
+                            return nil
+                        }
+                    }
+                }
+                return try await group.reduce(into: [String]()) { result, subject in
+                    if let subject { result.append(subject) }
+                }
+            }
+            #expect(winners.count == 1)
+            #expect(try await User.find(user.id!, on: app.db)?.oidcSubject == winners.first)
         }
     }
 

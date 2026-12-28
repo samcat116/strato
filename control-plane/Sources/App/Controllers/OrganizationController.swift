@@ -7,6 +7,7 @@ struct OrganizationController: RouteCollection {
         let organizations = routes.grouped("api", "organizations")
         organizations.get(use: index)
         organizations.get("all", use: listAll)
+        organizations.get("invitations", use: myInvitations)
         organizations.post(use: create)
 
         organizations.group(":organizationID") { org in
@@ -16,6 +17,9 @@ struct OrganizationController: RouteCollection {
             org.post("switch", use: switchToOrganization)
             org.get("members", use: getMembers)
             org.post("members", use: addMember)
+            org.get("invitations", use: sentInvitations)
+            org.post("invitations", ":invitationID", "accept", use: acceptInvitation)
+            org.delete("invitations", ":invitationID", use: cancelInvitation)
             org.delete("members", ":userID", use: removeMember)
             org.patch("members", ":userID", use: updateMemberRole)
         }
@@ -480,16 +484,8 @@ struct OrganizationController: RouteCollection {
             throw Abort(.notFound, reason: "User not found")
         }
 
-        // Check if user is already a member
-        let existingMembership = try await UserOrganization.query(on: req.db)
-            .filter(\.$user.$id == targetUser.id!)
-            .filter(\.$organization.$id == organizationID)
-            .first()
-
-        if existingMembership != nil {
-            throw Abort(.conflict, reason: "User is already a member of this organization")
-        }
-
+        let targetID = try targetUser.requireID()
+        let actorID = try currentUser.requireID()
         let node = IAMNode(type: .organization, id: organizationID)
         let resolved: MemberRoleResolver.Resolved?
         if let roleID = addRequest.role {
@@ -498,32 +494,32 @@ struct OrganizationController: RouteCollection {
             resolved = nil
         }
 
-        let membership = UserOrganization(
-            userID: targetUser.id!,
-            organizationID: organizationID,
-            roleID: resolved?.id
-        )
-        // Org admins (and any role granted by UUID) get a binding on the org
-        // node; bare membership maps to no binding — and with no binding there
-        // is nothing for a ceiling to narrow (#484).
+        try await RoleBindingService.withMembershipNodeLocked(node, on: req.db) { db in
+            try await Self.requireNonMember(targetID, organizationID: organizationID, on: db)
+            if let pending = try await OrganizationInvitation.query(on: db)
+                .filter(\.$user.$id == targetID)
+                .filter(\.$organization.$id == organizationID)
+                .first()
+            {
+                guard pending.expiresAt <= Date() else {
+                    throw Abort(.conflict, reason: "This user already has a pending invitation")
+                }
+                try await pending.delete(on: db)
+            }
+            try await OrganizationInvitation(
+                userID: targetID, organizationID: organizationID, invitedBy: actorID, roleID: resolved?.id
+            ).save(on: db)
+        }
+
+        // Show the inviter the current ceiling analysis for the proposed grant.
         let proposed = resolved.map { resolved in
             ProposedBinding(
                 principalType: .user,
-                principalID: targetUser.id!,
+                principalID: targetID,
                 roleActions: resolved.actions,
                 roleLabel: resolved.displayName,
                 node: node
             )
-        }
-
-        let actorID = currentUser.id
-        try await req.db.transaction { db in
-            try await membership.save(on: db)
-            if let resolved {
-                try await RoleBindingService.insertExclusiveGrant(
-                    principalType: .user, principalID: targetUser.id!, roleID: resolved.id,
-                    node: node, createdBy: actorID, on: db)
-            }
         }
 
         return try await report(for: proposed, req: req).encodeResponse(status: .created, for: req)

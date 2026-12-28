@@ -193,12 +193,49 @@ struct SCIMProvisioningIntegrationTests {
                 .first()
             let createdUser = try #require(created)
             #expect(createdUser.scimProvisioned == true)
+            #expect(createdUser.scimOrganizationID == fixture.organization.id)
 
             let membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == createdUser.id!)
                 .filter(\.$organization.$id == fixture.organization.id!)
                 .first()
             #expect(membership != nil)
+        }
+    }
+
+    @Test("Membership in a second organization does not transfer SCIM authority")
+    func onlyProvisioningOrganizationCanModifyOwnedUser() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let owner = try await builder.createOrganization(name: "Owner")
+            let second = try await makeSCIMFixture(app)
+            let user = User(
+                username: "owned", email: "owned@example.com", displayName: "Owned",
+                source: .scim, scimProvisioned: true, scimOrganizationID: owner.id)
+            try await user.save(on: app.db)
+            for org in [owner, second.organization] {
+                try await builder.addUserToOrganization(user: user, organization: org)
+            }
+            let path = "/organizations/\(second.organization.id!)/scim/v2/Users/\(user.id!)"
+            for method in [HTTPMethod.PUT, .DELETE] {
+                try await app.test(method, path) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: second.rawToken)
+                    if method == .PUT {
+                        req.headers.contentType = HTTPMediaType(type: "application", subType: "scim+json")
+                        req.body = ByteBufferAllocator().buffer(
+                            string: """
+                                {"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],
+                                 "userName":"owned","emails":[{"value":"new@example.com"}]}
+                                """)
+                    }
+                } afterResponse: { res in
+                    #expect(res.status == .notFound)
+                }
+            }
+            let stored = try #require(try await User.find(user.id!, on: app.db))
+            #expect(stored.email == user.email)
+            #expect(stored.scimActive)
+            #expect(stored.scimOrganizationID == owner.id)
         }
     }
 
