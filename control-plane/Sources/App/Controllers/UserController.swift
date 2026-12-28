@@ -474,41 +474,39 @@ struct UserController: RouteCollection {
 
     // MARK: - WebAuthn Registration
 
-    func beginRegistration(req: Request) async throws -> RegistrationBeginResponse {
-        let beginRequest = try req.content.decode(RegistrationBeginRequest.self)
-
-        let user = try await User.query(on: req.db)
-            .filter(\.$username == beginRequest.username)
-            .first()
-
-        // This endpoint is public and finishRegistration logs in whoever the
-        // challenge belongs to, so issuing a challenge here IS authorizing an
-        // enrollment. Only two callers may proceed: a session authenticated as
-        // this user (adding another passkey), or the unauthenticated browser
-        // session that just created the account via /api/users/register (its
-        // first enrollment). Unknown usernames fail with the same error so this
-        // is not a username-enumeration oracle, and options.user.id (the
-        // account UUID) is never handed to an unauthorized caller.
-        guard
-            let user,
-            req.auth.get(User.self)?.id == user.id
-                || req.session.data[Self.pendingEnrollmentUserKey] == user.id?.uuidString
+    /// Recheck the grant at finish as well as begin. A challenge is public
+    /// ceremony data, not proof that the caller owns the browser session.
+    private func authorizeEnrollment(_ user: User, req: Request, on db: Database) async throws {
+        let id = try user.requireID()
+        let owner = req.auth.get(User.self)?.id == id && req.session.authenticated(User.self) == id
+        guard !req.isAPIKeyAuthenticated, req.cliSession == nil,
+            owner || req.session.data[Self.pendingEnrollmentUserKey] == id.uuidString
         else {
             throw Abort(.forbidden, reason: "Passkey enrollment is not authorized for this account")
         }
+        try rejectDisabledAccount(user)
+        try await user.$credentials.load(on: db)
+        guard owner || user.credentials.isEmpty else {
+            throw Abort(.forbidden, reason: "This account already has a passkey; sign in to add another")
+        }
+        guard user.credentials.count < PasskeyController.maxPasskeysPerUser else {
+            throw Abort(.forbidden, reason: "This account has reached the passkey limit")
+        }
+    }
 
-        // Admin-created accounts must enroll their *first* passkey through the
-        // claim invite flow (/auth/claim/*), which is gated by a one-time token.
-        // Refuse to attach a credential to such an account through the open
-        // self-registration endpoint — otherwise anyone knowing the username
-        // could hijack a not-yet-activated invited account.
-        //
-        // Only an *unclaimed* token means "not yet activated". `claimFinish`
-        // stamps `claimedAt` rather than deleting the row, so counting every
-        // token would bar an invited user from ever adding a second passkey —
-        // permanently, since this is the only enrollment endpoint. Once the
-        // invite is spent the account has a credential, and the owner-session
-        // gate below is what protects it.
+    func beginRegistration(req: Request) async throws -> RegistrationBeginResponse {
+        let beginRequest = try req.content.decode(RegistrationBeginRequest.self)
+        guard
+            let user = try await User.query(on: req.db)
+                .filter(\.$username == beginRequest.username)
+                .first()
+        else {
+            throw Abort(.forbidden, reason: "Passkey enrollment is not authorized for this account")
+        }
+        try await authorizeEnrollment(user, req: req, on: req.db)
+
+        // Invited accounts must enroll through the one-time claim flow.
+        // A spent claim must not block later browser enrollment.
         let hasUnclaimedInvite =
             try await AccountClaimToken.query(on: req.db)
             .filter(\.$user.$id == user.requireID())
@@ -516,22 +514,6 @@ struct UserController: RouteCollection {
             .count() > 0
         if hasUnclaimedInvite {
             throw Abort(.forbidden, reason: "This account must be activated using its invitation link")
-        }
-
-        // Get existing credentials to exclude
-        try await user.$credentials.load(on: req.db)
-
-        // This endpoint is public: finishRegistration logs in whoever the
-        // challenge belongs to, so it may only ever perform the *first*
-        // credential enrollment for a brand-new self-registered account. Once an
-        // account already has a passkey, adding another is a privileged
-        // operation that must be authenticated as the account owner — otherwise
-        // anyone who knows the username (including a system admin's) could
-        // enroll their own authenticator and take the account over.
-        if !user.credentials.isEmpty {
-            guard req.auth.get(User.self)?.id == user.id else {
-                throw Abort(.forbidden, reason: "This account already has a passkey; sign in to add another")
-            }
         }
 
         let excludeCredentials = user.credentials.map { credential in
@@ -560,32 +542,32 @@ struct UserController: RouteCollection {
     func finishRegistration(req: Request) async throws -> RegistrationFinishResponse {
         let finishRequest = try req.content.decode(RegistrationFinishRequest.self)
 
-        // Reject disabled accounts before finishRegistration persists the new
-        // credential (and consumes the challenge) — a user disabled by an SSF
-        // signal must not be able to add passkeys.
-        if let challengeRecord = try await AuthenticationChallenge.query(on: req.db)
-            .filter(\.$challenge == finishRequest.challenge)
-            .first(),
-            let challengeUserID = challengeRecord.userID,
-            let challengeUser = try await User.find(challengeUserID, on: req.db)
-        {
-            try rejectDisabledAccount(challengeUser)
+        guard
+            let challengeRecord = try await AuthenticationChallenge.query(on: req.db)
+                .filter(\.$challenge == finishRequest.challenge)
+                .filter(\.$operation == "registration")
+                .first(),
+            let id = challengeRecord.userID
+        else { throw WebAuthnError.challengeNotFound }
+
+        let (credential, user) = try await req.db.transaction { db -> (UserCredential, User) in
+            // Serialize concurrent finishes for the same pending enrollment.
+            guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+            try await sql.raw("SELECT id FROM users WHERE id = \(bind: id) FOR UPDATE").run()
+            guard let user = try await User.find(id, on: db) else { throw WebAuthnError.challengeNotFound }
+            try await authorizeEnrollment(user, req: req, on: db)
+            let credential = try await req.webAuthn.finishRegistration(
+                challenge: finishRequest.challenge,
+                credentialCreationData: finishRequest.response,
+                transports: finishRequest.transports,
+                on: db
+            )
+            guard credential.$user.id == id else { throw WebAuthnError.challengeNotFound }
+            if req.session.data[Self.pendingEnrollmentUserKey] == id.uuidString, user.credentials.isEmpty {
+                try await req.registrationPolicy.joinDefaultOrganization(for: user, on: db)
+            }
+            return (credential, user)
         }
-
-        let credential = try await req.webAuthn.finishRegistration(
-            challenge: finishRequest.challenge,
-            credentialCreationData: finishRequest.response,
-            transports: finishRequest.transports,
-            on: req.db
-        )
-
-        // Load the user for this credential
-        try await credential.$user.load(on: req.db)
-        let user = credential.user
-
-        // Accounts disabled by an SSF signal must not get a session; the
-        // middleware only sees authenticated requests, so check here too.
-        try rejectDisabledAccount(user)
 
         // Create session - log the user in automatically
         req.auth.login(user)
@@ -594,13 +576,6 @@ struct UserController: RouteCollection {
         req.session.data[Self.pendingEnrollmentUserKey] = nil
         req.stampSessionEpoch(for: user)
         await req.recordAuthEvent(.register, user: user)
-
-        // If this is a system admin (first user), skip default organization setup
-        // They'll create their organization through the onboarding flow
-        if !user.isSystemAdmin {
-            // Ensure user belongs to default organization
-            try await ensureUserInDefaultOrganization(user: user, req: req)
-        }
 
         return RegistrationFinishResponse(
             credentialID: credential.credentialID.base64EncodedString(),
@@ -824,7 +799,12 @@ struct UserController: RouteCollection {
             )
         } catch {
             await req.recordAuthEvent(.loginFailed, metadata: ["error": "\(error)"])
-            throw error
+            switch error {
+            case WebAuthnError.challengeNotFound, WebAuthnError.credentialNotFound, WebAuthnError.invalidAssertion:
+                throw Abort(.unauthorized, reason: "Passkey authentication failed")
+            default:
+                throw error
+            }
         }
 
         // Accounts disabled by an SSF signal must not get a session; the
@@ -839,11 +819,6 @@ struct UserController: RouteCollection {
         req.auth.login(user)
         req.stampSessionEpoch(for: user)
         await req.recordAuthEvent(.login, user: user)
-
-        // Ensure user belongs to default organization (skip for system admins)
-        if !user.isSystemAdmin {
-            try await ensureUserInDefaultOrganization(user: user, req: req)
-        }
 
         return AuthenticationFinishResponse(
             user: user.asPublic(),
@@ -1216,51 +1191,6 @@ extension UserController {
         let base = configuration.requiredString(.webauthnRelyingPartyOrigin)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return "\(base)/claim?token=\(token)"
-    }
-
-    private func ensureUserInDefaultOrganization(user: User, req: Request) async throws {
-        // Find or create default organization
-        let defaultOrg = try await findOrCreateDefaultOrganization(req: req)
-
-        // Check if user is already in the organization
-        let existingMembership = try await UserOrganization.query(on: req.db)
-            .filter(\.$user.$id == user.id!)
-            .filter(\.$organization.$id == defaultOrg.id!)
-            .first()
-
-        if existingMembership == nil {
-            // Add user to default organization as member
-            let membership = UserOrganization(
-                userID: user.id!,
-                organizationID: defaultOrg.id!
-            )
-            try await membership.save(on: req.db)
-        }
-
-        // Set as current organization if user doesn't have one
-        if user.currentOrganizationId == nil {
-            user.currentOrganizationId = defaultOrg.id
-            try await user.save(on: req.db)
-        }
-    }
-
-    private func findOrCreateDefaultOrganization(req: Request) async throws -> Organization {
-        // Try to find existing default organization
-        if let existingOrg = try await Organization.query(on: req.db)
-            .filter(\.$name == "Default Organization")
-            .first()
-        {
-            return existingOrg
-        }
-
-        // Create default organization if it doesn't exist
-        let defaultOrg = Organization(
-            name: "Default Organization",
-            description: "Default organization for all users"
-        )
-        try await defaultOrg.save(on: req.db)
-
-        return defaultOrg
     }
 }
 

@@ -492,6 +492,7 @@ struct OIDCController: RouteCollection {
             let provider = try await OIDCProvider.query(on: req.db)
                 .filter(\.$id == providerID)
                 .filter(\.$organization.$id == organizationID)
+                .filter(\.$enabled == true)
                 .with(\.$organization)
                 .first()
         else {

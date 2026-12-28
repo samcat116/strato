@@ -13,6 +13,14 @@ first account can always be created, so first-run setup works with it disabled.
 See [Self-registration](./overview.md#self-registration) for the full semantics
 and the bootstrap path.
 
+By default, self-registration leaves the account without an organization.
+To grant new self-registered users bare membership in an existing organization,
+set `DEFAULT_ORGANIZATION_ID` to its UUID on the control plane. During upgrades,
+set this explicitly if you want to keep automatic enrollment. The setting also
+protects that organization from deletion. Organization names have no special
+meaning. The bootstrap administrator, invite claims, subsequent logins and
+additional passkeys do not trigger automatic membership.
+
 ## WebAuthn (passkeys)
 
 Interactive sign-in is WebAuthn only; there is no password fallback.

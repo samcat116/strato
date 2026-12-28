@@ -213,7 +213,7 @@ private func tokenResponseJSON(idToken: String) -> String {
 /// Fake Vapor `Client` standing in for the IdP: responses are scripted per URL
 /// substring, and every outgoing request is recorded so tests can assert on
 /// the exact shape of the token-exchange POST.
-private final class FakeIdPClient: Client, Sendable {
+final class FakeIdPClient: Client, Sendable {
     struct Stub {
         var status: HTTPStatus
         var body: String
@@ -535,6 +535,23 @@ final class OIDCAuthFlowTests {
     }
 
     // MARK: Callback CSRF / replay
+
+    @Test("Disabling a provider invalidates a pending login before token exchange")
+    func disabledDuringLogin() async throws {
+        try await withFlowApp { app, org, provider, client in
+            let login = try await startLogin(app: app, org: org, provider: provider)
+            provider.enabled = false
+            try await provider.save(on: app.db)
+
+            try await callback(
+                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
+            ) { res in
+                #expect(res.status == .notFound)
+            }
+            #expect(client.requests(urlContaining: "/token").isEmpty)
+            #expect(try await userCount(on: app.db) == 0)
+        }
+    }
 
     @Test("Callback with a state that does not match the session is rejected")
     func testStateMismatchRejected() async throws {

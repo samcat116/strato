@@ -314,7 +314,7 @@ struct OrganizationController: RouteCollection {
             "org:delete", organizationID: organizationID, on: req)
 
         // Check if this is the default organization
-        if organization.name == "Default Organization" {
+        if organizationID == req.registrationPolicy.defaultOrganizationID {
             throw Abort(.badRequest, reason: "Cannot delete the default organization")
         }
 

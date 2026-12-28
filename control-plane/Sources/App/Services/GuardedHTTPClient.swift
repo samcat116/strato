@@ -38,7 +38,7 @@ import Vapor
 ///    its own pinned client — `dnsOverride` is fixed at client construction.
 ///
 /// `app.client` and `app.http.client.shared` stay for **operator-configured**
-/// destinations only: Loki, the audit/SSF forwarders, and
+/// destinations only: Loki, the audit forwarder, and
 /// `AgentUpdateArtifacts` (whose base URL is `AGENT_UPDATE_ARTIFACT_BASE_URL`,
 /// which attaches no credentials and needs GitHub's release-CDN 302 — that
 /// exemption is a decision, not an oversight). Anything a tenant can steer

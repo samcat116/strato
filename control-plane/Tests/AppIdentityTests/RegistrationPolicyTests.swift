@@ -68,6 +68,34 @@ final class RegistrationPolicyTests: BaseTestCase {
         #expect(RegistrationPolicy.fromConfiguration(configuration).selfRegistrationEnabled)
     }
 
+    @Test("Only an explicitly configured organization UUID can grant initial membership")
+    func configuredMembership() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let user = try await builder.createUser()
+            let named = try await builder.createOrganization(name: "Default Organization")
+            let configured = try await builder.createOrganization(name: "New users")
+            for settings in [[:], ["DEFAULT_ORGANIZATION_ID": UUID().uuidString]] {
+                let configuration = try await ControlPlaneConfiguration.load(
+                    environmentVariables: settings, for: .testing)
+                try await RegistrationPolicy.fromConfiguration(configuration)
+                    .joinDefaultOrganization(for: user, on: app.db)
+                #expect(user.currentOrganizationId == nil)
+            }
+            let configuration = try await ControlPlaneConfiguration.load(
+                environmentVariables: ["DEFAULT_ORGANIZATION_ID": try configured.requireID().uuidString],
+                for: .testing)
+            try await RegistrationPolicy.fromConfiguration(configuration)
+                .joinDefaultOrganization(for: user, on: app.db)
+            #expect(user.currentOrganizationId == configured.id)
+            let memberships = try await UserOrganization.query(on: app.db)
+                .filter(\.$user.$id == user.requireID()).all()
+            #expect(memberships.count == 1)
+            #expect(memberships.first?.$organization.id == configured.id)
+            #expect(user.currentOrganizationId != named.id)
+        }
+    }
+
     // MARK: - The public endpoint
 
     @Test("an empty deployment reports bootstrap, whatever the setting")

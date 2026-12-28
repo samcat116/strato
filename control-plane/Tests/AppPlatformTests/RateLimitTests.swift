@@ -27,12 +27,14 @@ struct RateLimitTests {
                 ))
             // General API route (scope: api).
             app.get("api", "things") { _ in "ok" }
-            // Auth route that always fails (scope: auth) — drives the backoff.
-            app.post("auth", "login", "finish") { _ in Response(status: .unauthorized) }
-            // Auth route that fails by *throwing* (the real controllers do this).
-            app.post("auth", "login", "throw") { _ -> Response in throw Abort(.unauthorized) }
-            // Auth route that succeeds (scope: auth) — clears failure state.
-            app.post("auth", "login", "ok") { _ in Response(status: .ok) }
+            app.post("auth", "login", "begin") { _ in Response(status: .ok) }
+            app.post("auth", "login", "finish") { req -> Response in
+                switch req.headers.first(name: "X-Test-Outcome") {
+                case "throw": throw Abort(.unauthorized)
+                case "success": return Response(status: .ok)
+                default: return Response(status: .unauthorized)
+                }
+            }
             // Session probes may return or throw 401; neither is a failed login.
             app.get("auth", "session") { req -> Response in
                 if req.headers.first(name: "X-Test-Session") == "valid" {
@@ -116,11 +118,11 @@ struct RateLimitTests {
         // Low auth limit, high api limit: auth throttles while api keeps flowing.
         try await withRateLimitedApp(config: baseConfig(authLimit: 2, apiLimit: 1000)) { app in
             for _ in 0..<2 {
-                try await app.test(.POST, "/auth/login/ok") { res async throws in
+                try await app.test(.POST, "/auth/login/begin") { res async throws in
                     #expect(res.status == .ok)
                 }
             }
-            try await app.test(.POST, "/auth/login/ok") { res async throws in
+            try await app.test(.POST, "/auth/login/begin") { res async throws in
                 #expect(res.status == .tooManyRequests)
             }
         }
@@ -146,7 +148,7 @@ struct RateLimitTests {
                 #expect(res.headers.first(name: "X-RateLimit-Remaining") == "0")
                 #expect(res.headers.first(name: "Retry-After") != nil)
             }
-            try await app.test(.POST, "/auth/login/ok") { res async throws in
+            try await app.test(.POST, "/auth/login/begin") { res async throws in
                 #expect(res.status == .ok)
             }
         }
@@ -280,11 +282,15 @@ struct RateLimitTests {
         let config = baseConfig(authLimit: 1000, failureThreshold: 2, failureBaseDelay: 5)
         try await withRateLimitedApp(config: config) { app in
             for _ in 0..<3 {
-                try await app.test(.POST, "/auth/login/throw") { res async throws in
+                try await app.test(.POST, "/auth/login/begin") { res async throws in
+                    #expect(res.status == .ok)
+                }
+                try await app.test(.POST, "/auth/login/finish", headers: ["X-Test-Outcome": "throw"]) {
+                    res async throws in
                     #expect(res.status == .unauthorized)
                 }
             }
-            try await app.test(.POST, "/auth/login/throw") { res async throws in
+            try await app.test(.POST, "/auth/login/finish", headers: ["X-Test-Outcome": "throw"]) { res async throws in
                 #expect(res.status == .tooManyRequests)
                 #expect(res.headers.first(name: "Retry-After") != nil)
             }
@@ -302,7 +308,8 @@ struct RateLimitTests {
                 }
             }
             // A success clears the counter.
-            try await app.test(.POST, "/auth/login/ok") { res async throws in
+            try await app.test(.POST, "/auth/login/finish", headers: ["X-Test-Outcome": "success"]) {
+                res async throws in
                 #expect(res.status == .ok)
             }
             // Failures start over: a single further failure must not lock out.
