@@ -235,9 +235,12 @@ enum VMCreationWorkflow {
         // Create the VM instance from the image.
         // Pre-compute values to avoid complex expression
         let cpuValue = createRequest.cpu ?? image.defaultCpu ?? 1
-        let memoryValue = createRequest.memory ?? image.defaultMemory ?? Int64(1024 * 1024 * 1024)
-        let requestedDiskValue =
-            createRequest.disk ?? image.defaultDisk ?? Int64(10 * 1024 * 1024 * 1024)
+        // Typed constants, because inline `Int64(...)` literals in these `??` chains are
+        // slow to type-check.
+        let fallbackMemoryBytes: Int64 = 1024 * 1024 * 1024
+        let fallbackDiskBytes: Int64 = 10 * 1024 * 1024 * 1024
+        let memoryValue: Int64 = createRequest.memory ?? image.defaultMemory ?? fallbackMemoryBytes
+        let requestedDiskValue: Int64 = createRequest.disk ?? image.defaultDisk ?? fallbackDiskBytes
         guard requestedDiskValue > 0 else {
             throw Abort(.badRequest, reason: "'disk' must be positive")
         }

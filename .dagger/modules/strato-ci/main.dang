@@ -147,8 +147,8 @@ type StratoCi {
 
   """Compile the Linux agent and its path dependencies."""
   pub agentBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "agent", "swift-6.4-", ["agent/**", "shared/**", "SwiftFirecracker/**"])
-      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions"])
+    swiftEnv(ws, "agent", "swift-6.4-nodebug-", ["agent/**", "shared/**", "SwiftFirecracker/**"])
+      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions", "-debug-info-format", "none"])
       .sync
     null
   }
@@ -171,8 +171,8 @@ type StratoCi {
 
   """Compile the Linux control plane; this does not run its database tests."""
   pub controlPlaneBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "control-plane", "swift-6.4-", ["control-plane/**", "shared/**"])
-      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions"])
+    swiftEnv(ws, "control-plane", "swift-6.4-nodebug-", ["control-plane/**", "shared/**"])
+      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions", "-debug-info-format", "none"])
       .sync
     null
   }

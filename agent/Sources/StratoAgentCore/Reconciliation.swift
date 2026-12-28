@@ -388,6 +388,11 @@ public actor Reconciler {
         let refusalChanged = applyTeardownGuard(
             to: &items, syncId: message.syncID, present: plan.population)
 
+        // Kept out of the metadata literal, where it is slow to type-check. A closure, so it
+        // still runs only when debug logging is on.
+        let presentSnapshotCount = { () -> Int in
+            plan.population.filter { $0.key.isSnapshotArtifact }.values.reduce(0, +)
+        }
         logger.debug(
             "Applying desired-state sync",
             metadata: [
@@ -399,8 +404,7 @@ public actor Reconciler {
                 "desiredVolumes": .stringConvertible(message.volumes.values.count),
                 "presentVolumes": .stringConvertible(plan.population[.volume] ?? 0),
                 "desiredSnapshots": .stringConvertible(message.snapshots.values.count),
-                "presentSnapshots": .stringConvertible(
-                    plan.population.filter { $0.key.isSnapshotArtifact }.values.reduce(0, +)),
+                "presentSnapshots": .stringConvertible(presentSnapshotCount()),
                 "unrecognized": .stringConvertible(plan.unrecognized.count),
                 "workItems": .stringConvertible(items.count),
             ])
