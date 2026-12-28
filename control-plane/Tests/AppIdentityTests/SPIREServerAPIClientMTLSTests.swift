@@ -46,20 +46,21 @@ struct SPIREServerAPIClientMTLSTests {
         }
     }
 
-    @Test("Splits concatenated DER values and rejects malformed buffers")
-    func splitsConcatenatedDER() throws {
+    @Test("Control-plane identities require a nonempty, well-framed trust bundle")
+    func rejectsInvalidTrustBundle() throws {
         let pki = try MTLSTestPKI()
-        let concatenated = pki.leafDER + pki.caDER
-        let split = try WorkloadAPISVIDSource.splitConcatenatedDER(concatenated)
-        #expect(split.count == 2)
-        #expect(split[0] == pki.leafDER)
-        #expect(split[1] == pki.caDER)
-
-        #expect(throws: SPIREServerAPIError.self) {
-            _ = try WorkloadAPISVIDSource.splitConcatenatedDER([0x31, 0x01, 0x00])
-        }
-        #expect(throws: SPIREServerAPIError.self) {
-            _ = try WorkloadAPISVIDSource.splitConcatenatedDER(Array(pki.leafDER.dropLast()))
+        for (bundle, diagnostic) in [
+            (Data(), "SVID response contains no trust bundle"),
+            (Data(pki.caDER.dropLast()), "Malformed DER: value at offset 0 exceeds buffer"),
+        ] {
+            var response = pki.workloadResponse()
+            response.svids[0].bundle = bundle
+            do {
+                _ = try WorkloadAPISVIDSource.makeIdentity(from: response)
+                Issue.record("Expected the invalid trust bundle to fail")
+            } catch SPIREServerAPIError.workloadIdentityUnavailable(let message) {
+                #expect(message == diagnostic)
+            }
         }
     }
 
@@ -232,19 +233,13 @@ struct SPIREServerAPIClientMTLSTests {
                 .mTLS(
                     certificateChain: [
                         .bytes(
-                            Array(
-                                WorkloadAPISVIDSource.pemEncode(
-                                    der: Data(certDER), label: "CERTIFICATE"
-                                ).utf8), format: .pem)
+                            Array(SPIFFEPEM.certificate(Data(certDER)).utf8), format: .pem)
                     ],
                     privateKey: .bytes(Array(key.pemRepresentation.utf8), format: .pem)
                 ) { config in
                     config.trustRoots = .certificates([
                         .bytes(
-                            Array(
-                                WorkloadAPISVIDSource.pemEncode(
-                                    der: Data(pki.caDER), label: "CERTIFICATE"
-                                ).utf8), format: .pem)
+                            Array(SPIFFEPEM.certificate(Data(pki.caDER)).utf8), format: .pem)
                     ])
                 })
         )

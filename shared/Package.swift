@@ -43,13 +43,14 @@ let package = Package(
                 .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
             ]
         ),
-        // SPIFFE peer-identity verification shared by the control plane (its
+        // SVID conversion and peer verification shared by the control plane (its
         // SPIRE server admin client) and the agent (its control-plane socket).
         // A separate target so StratoShared consumers don't inherit NIOSSL and
         // swift-certificates.
         .target(
             name: "SPIFFEVerification",
             dependencies: [
+                "SPIFFEKit",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOSSL", package: "swift-nio-ssl"),
                 .product(name: "X509", package: "swift-certificates"),
@@ -60,7 +61,7 @@ let package = Package(
                 .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
             ]
         ),
-        // Protobuf messages shared by the agent's SPIRE clients and the
+        // Protobuf messages and encoding helpers for the agent and the
         // control plane's SPIRE server client. Keeping these in one target
         // removes two generated copies without exposing SPIFFE API messages
         // through StratoShared.
@@ -70,6 +71,14 @@ let package = Package(
                 .product(name: "SwiftProtobuf", package: "swift-protobuf")
             ],
             exclude: ["Generated/README.md", "Generated/proto"],
+            swiftSettings: [
+                .enableUpcomingFeature("InferIsolatedConformances"),
+                .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+            ]
+        ),
+        .testTarget(
+            name: "SPIFFEKitTests",
+            dependencies: ["SPIFFEKit"],
             swiftSettings: [
                 .enableUpcomingFeature("InferIsolatedConformances"),
                 .enableUpcomingFeature("NonisolatedNonsendingByDefault"),

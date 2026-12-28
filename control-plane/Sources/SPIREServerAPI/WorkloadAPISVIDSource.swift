@@ -4,7 +4,7 @@ import GRPCNIOTransportHTTP2Posix
 import GRPCProtobuf
 import Logging
 import SwiftProtobuf
-import X509
+import SPIFFEVerification
 
 // MARK: - Client identity
 
@@ -170,83 +170,23 @@ public actor WorkloadAPISVIDSource: SPIREClientIdentityProvider {
                 "Workload API response contains no SVIDs")
         }
 
-        let certificateDERs = try splitConcatenatedDER(Array(proto.x509Svid))
-        guard let leafDER = certificateDERs.first else {
-            throw SPIREServerAPIError.workloadIdentityUnavailable(
-                "SVID response contains no certificates")
-        }
-
-        // The leaf determines the SVID's lifetime (and thus refresh timing).
-        let leaf: Certificate
+        let material: WorkloadSVIDMaterial
         do {
-            leaf = try Certificate(derEncoded: leafDER)
+            material = try WorkloadSVIDMaterial(proto)
         } catch {
-            throw SPIREServerAPIError.workloadIdentityUnavailable(
-                "Failed to parse SVID leaf certificate: \(error)")
+            throw SPIREServerAPIError.workloadIdentityUnavailable(error.description)
         }
-
-        let bundleDERs = try splitConcatenatedDER(Array(proto.bundle))
-        guard !bundleDERs.isEmpty else {
+        guard !material.trustBundle.isEmpty else {
             throw SPIREServerAPIError.workloadIdentityUnavailable(
                 "SVID response contains no trust bundle")
         }
 
         return SPIREClientIdentity(
             spiffeID: proto.spiffeID,
-            certificateChainPEM: certificateDERs.map { pemEncode(der: Data($0), label: "CERTIFICATE") },
-            privateKeyPEM: pemEncode(der: proto.x509SvidKey, label: "PRIVATE KEY"),
-            trustBundlePEM: bundleDERs.map { pemEncode(der: Data($0), label: "CERTIFICATE") },
-            expiresAt: leaf.notValidAfter
+            certificateChainPEM: material.certificateChain,
+            privateKeyPEM: material.privateKey,
+            trustBundlePEM: material.trustBundle,
+            expiresAt: material.expiresAt
         )
-    }
-
-    /// Split a buffer of back-to-back DER-encoded values (as the Workload API
-    /// delivers certificate chains and bundles) into the individual values by
-    /// walking the outer SEQUENCE headers.
-    static func splitConcatenatedDER(_ bytes: [UInt8]) throws -> [[UInt8]] {
-        var values: [[UInt8]] = []
-        var index = 0
-
-        while index < bytes.count {
-            guard bytes[index] == 0x30, index + 1 < bytes.count else {
-                throw SPIREServerAPIError.workloadIdentityUnavailable(
-                    "Malformed DER: expected SEQUENCE at offset \(index)")
-            }
-
-            let first = Int(bytes[index + 1])
-            var headerLength = 2
-            var contentLength = 0
-
-            if first < 0x80 {
-                contentLength = first
-            } else {
-                let lengthBytes = first & 0x7F
-                guard lengthBytes >= 1, lengthBytes <= 4, index + 1 + lengthBytes < bytes.count else {
-                    throw SPIREServerAPIError.workloadIdentityUnavailable(
-                        "Malformed DER: invalid length at offset \(index)")
-                }
-                for offset in 0..<lengthBytes {
-                    contentLength = (contentLength << 8) | Int(bytes[index + 2 + offset])
-                }
-                headerLength = 2 + lengthBytes
-            }
-
-            let totalLength = headerLength + contentLength
-            guard index + totalLength <= bytes.count else {
-                throw SPIREServerAPIError.workloadIdentityUnavailable(
-                    "Malformed DER: value at offset \(index) exceeds buffer")
-            }
-
-            values.append(Array(bytes[index..<(index + totalLength)]))
-            index += totalLength
-        }
-
-        return values
-    }
-
-    /// Wrap DER bytes in a PEM envelope.
-    static func pemEncode(der: Data, label: String) -> String {
-        let base64 = der.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
-        return "-----BEGIN \(label)-----\n\(base64)\n-----END \(label)-----\n"
     }
 }

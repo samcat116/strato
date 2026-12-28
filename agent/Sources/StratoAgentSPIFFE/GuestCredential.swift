@@ -79,7 +79,7 @@ public struct GuestCredential: Sendable, Equatable {
                     return nil
                 } ?? []
             key = try Certificate.PrivateKey(
-                pemEncoded: WorkloadAPIConversion.pemEncode(der: Data(privateKey), label: "PRIVATE KEY"))
+                pemEncoded: SPIFFEPEM.privateKey(Data(privateKey)))
         } catch {
             // The error can describe the key's bytes, so only its type goes on.
             throw Invalid.unreadable("\(type(of: error))")

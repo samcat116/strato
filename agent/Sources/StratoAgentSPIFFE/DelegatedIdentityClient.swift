@@ -3,6 +3,7 @@ import GRPCCore
 import GRPCNIOTransportHTTP2Posix
 import GRPCProtobuf
 import Logging
+import SPIFFEKit
 import X509
 
 // MARK: - Selector
@@ -539,11 +540,8 @@ enum DelegatedIdentityConversion {
 
             return DelegatedX509SVID(
                 spiffeID: spiffeID,
-                certificateChain: proto.certChain.map {
-                    WorkloadAPIConversion.pemEncode(der: $0, label: "CERTIFICATE")
-                },
-                privateKey: WorkloadAPIConversion.pemEncode(
-                    der: entry.x509SvidKey, label: "PRIVATE KEY"),
+                certificateChain: proto.certChain.map { SPIFFEPEM.certificate($0) },
+                privateKey: SPIFFEPEM.privateKey(entry.x509SvidKey),
                 federatesWith: federatesWith,
                 expiresAt: leaf.notValidAfter,
                 hint: proto.hint.isEmpty ? nil : proto.hint
@@ -584,8 +582,7 @@ enum DelegatedIdentityConversion {
             let trustDomain = SPIFFEIdentity(uri: key)?.trustDomain ?? key
             // Unlike the SVID chain, this value *is* a concatenation of DER
             // certificates, so it does need splitting.
-            let authorities = try WorkloadAPIConversion.splitConcatenatedDER(Array(der))
-                .map { WorkloadAPIConversion.pemEncode(der: Data($0), label: "CERTIFICATE") }
+            let authorities = try WorkloadAPIConversion.bundleCertificates(der)
             bundles[trustDomain] = SPIFFETrustBundle(
                 trustDomain: trustDomain,
                 x509Authorities: authorities
