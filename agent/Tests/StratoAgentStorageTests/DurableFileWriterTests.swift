@@ -1,4 +1,6 @@
 import Foundation
+import Logging
+import StratoAgentTestSupport
 import Synchronization
 import Testing
 #if canImport(Glibc)
@@ -586,5 +588,61 @@ struct DurableFileWriterTests {
         }
 
         #expect(calls.events == [.synchronizeFileAt("/vol/disk.partial")])
+    }
+
+    @Test("An agent update flushes the new binary before the swap and the directory after it")
+    func agentUpdateIsDurable() async throws {
+        let calls = RecordingDurableFileSystemCalls()
+        try await applyAgentUpdate(calls: calls) { directory, result in
+            _ = try result.get()
+            let binary = try String(contentsOfFile: directory + "/strato-agent", encoding: .utf8)
+            #expect(binary == "new build")
+
+            try #require(calls.events.count == 4)
+            guard case .synchronizeFileAt(let staged) = calls.events[0] else {
+                Issue.record("the staged binary was not flushed first: \(calls.events)")
+                return
+            }
+            #expect(staged.hasPrefix(directory + "/.strato-agent-update-"))
+            #expect(calls.events[1...] == [.openDirectory(directory), .synchronizeDirectory(20), .close(20)])
+        }
+    }
+
+    @Test("An agent update that cannot be flushed leaves the running binary alone")
+    func unflushedAgentUpdateIsNotInstalled() async throws {
+        let calls = RecordingDurableFileSystemCalls()
+        calls.failFileSynchronization()
+        try await applyAgentUpdate(calls: calls) { directory, result in
+            #expect(throws: AgentUpdateError.self) { try result.get() }
+            let binary = try String(contentsOfFile: directory + "/strato-agent", encoding: .utf8)
+            #expect(binary == "old build")
+            #expect(!FileManager.default.fileExists(atPath: directory + "/strato-agent.prev"))
+        }
+    }
+
+    private func applyAgentUpdate(
+        calls: RecordingDurableFileSystemCalls,
+        check: (_ directory: String, Result<AgentUpdateOutcome, any Error>) throws -> Void
+    ) async throws {
+        let directory = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let binary = directory + "/strato-agent"
+        let artifact = directory + "/artifact"
+        try "old build".write(toFile: binary, atomically: true, encoding: .utf8)
+        try "new build".write(toFile: artifact, atomically: true, encoding: .utf8)
+        var updater = AgentUpdater(
+            logger: Logger(label: "test.agent-updater"), installMode: .supervisedBinary, binaryPath: binary,
+            probe: { _ in })
+        updater.durableFiles = DurableFileWriter(systemCalls: calls)
+        let result: Result<AgentUpdateOutcome, any Error>
+        do {
+            result = .success(
+                try await updater.applyUpdate(
+                    artifactURL: "file://" + artifact, sha256: try AgentUpdater.sha256Hex(ofFileAt: artifact),
+                    artifactKind: .binary, tarballMember: nil))
+        } catch {
+            result = .failure(error)
+        }
+        try check(directory, result)
     }
 }

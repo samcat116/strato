@@ -33,7 +33,7 @@ extension Agent {
             ]
         } else {
             let systemd = SystemdHostAdapter()
-            let spireVersionCache = NodeDependencyProbeCache<String?>()
+            let spireVersionCache = NodeDependencyProbeCache<String>()
             guard let svidManager else {
                 throw AgentError.spiffeConfigurationError(
                     "dependency observation started before the SVID manager")
@@ -75,7 +75,7 @@ extension Agent {
                     warnings: { [weak self] in
                         await self?.hostResourceTelemetry?.memoryWarnings.values ?? []
                     }))
-            let libvirtVersionCache = NodeDependencyProbeCache<String?>()
+            let libvirtVersionCache = NodeDependencyProbeCache<String>()
             registry.append(
                 LibvirtNodeDependencyModule(
                     systemd: systemd,
@@ -87,7 +87,7 @@ extension Agent {
                     },
                     probe: { await LibvirtProbe.probe() }))
 
-            let cephVersionCache = NodeDependencyProbeCache<String?>()
+            let cephVersionCache = NodeDependencyProbeCache<String>()
             registry.append(
                 CephClientNodeDependencyModule(
                     version: {
@@ -113,8 +113,8 @@ extension Agent {
             #endif
 
             if effectiveNetworkMode == .ovn {
-                let ovsVersionCache = NodeDependencyProbeCache<String?>()
-                let ovnVersionCache = NodeDependencyProbeCache<String?>()
+                let ovsVersionCache = NodeDependencyProbeCache<String>()
+                let ovnVersionCache = NodeDependencyProbeCache<String>()
                 let service = networkService
                 registry.append(
                     OVNOVSNodeDependencyModule(
@@ -166,7 +166,7 @@ extension Agent {
 
     #if os(Linux)
     func frrDependencyModule(systemd: any SystemdControlling) -> FRRDependencyModule {
-        let versionCache = NodeDependencyProbeCache<String?>()
+        let versionCache = NodeDependencyProbeCache<String>()
         let host = FRRHost()
         return FRRDependencyModule(
             systemd: systemd,
