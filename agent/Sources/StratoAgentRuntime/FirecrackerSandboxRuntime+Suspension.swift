@@ -290,7 +290,14 @@ extension FirecrackerSandboxRuntime {
         guard (record.storageReservationBytes ?? 0) <= storageBudgetBytes else {
             throw ConvergenceError.sourceNotReady("internal checkpoint storage has not been admitted")
         }
-        let originalWasRunning = try await managed.manager.getInstanceInfo().state == .running
+        let originalWasRunning: Bool
+        do {
+            originalWasRunning = try await managed.manager.getInstanceInfo().state == .running
+        } catch {
+            guard await isProcessGone(sandboxId: sandboxId, managed: managed) else { throw error }
+            throw SandboxRuntimeError.notSnapshottable(
+                "its microVM is no longer running, so there is no memory left to save")
+        }
         guard !automatic || originalWasRunning else { throw SandboxSuspensionGuard.GateError.stale }
         try saveSuspension(record)
         var committed = false

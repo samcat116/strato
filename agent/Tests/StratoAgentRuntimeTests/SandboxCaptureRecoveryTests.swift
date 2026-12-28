@@ -240,6 +240,32 @@ struct SandboxCaptureRecoveryTests {
         #expect(await agent.rawHostCapacitySnapshot().reserved.memoryBytes == suspendedMemory)
         try await agent.eventLoopGroup.shutdownGracefully()
     }
+
+    @Test("Starting a sandbox that lost its microVM gives it a new one first", arguments: [false, true])
+    func startingRebuildsALostMicroVM(lost: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = UUID()
+        let spec = SandboxSpec(image: "test", cpus: 1, memoryBytes: 128 * 1024 * 1024)
+        var record = SandboxSuspensionRecord(
+            sandboxId: id, snapshotId: UUID(), generation: 3, activityEpoch: 0, jailUID: 100000, spec: spec)
+        record.phase = .resumed
+        let runtime = CaptureRecoveryRuntime(record: record)
+        await runtime.setLost(lost)
+        let agent = Agent(
+            agentID: "lost-microvm", webSocketURL: "ws://localhost/agent/ws",
+            configuration: runtimeTestConfiguration(
+                path: root.path, simulation: SimulationConfig(enabled: true, memoryMB: 4096)),
+            logger: Logger(label: "lost-microvm"))
+        await agent.seedCaptureRecovery(runtime: runtime, record: record)
+        let desired = DesiredSandboxState(sandboxId: id, spec: spec, desiredStatus: .running, generation: 4)
+        try await agent.sandboxReconcileBoot(
+            ReconcileWorkItem(
+                kind: .sandbox, id: id.uuidString, generation: 4, steps: [.boot], target: .sandbox(desired)))
+        #expect(await runtime.rebuildCount == (lost ? 1 : 0))
+        #expect(await runtime.bootCount == 1)
+        try await agent.eventLoopGroup.shutdownGracefully()
+    }
 }
 
 private extension Agent {
@@ -300,8 +326,17 @@ private actor CaptureRecoveryRuntime: SandboxRuntimeService {
     }
     init(record: SandboxSuspensionRecord) { self.record = record }
     func suspensionRecord(sandboxId: String) -> SandboxSuspensionRecord? { record }
+    private var lost = false
+    private(set) var rebuildCount = 0
+    func setLost(_ lost: Bool) { self.lost = lost }
+    func hasLostMicroVM(sandboxId: String) -> Bool { lost }
+    func rebuildSandbox(sandboxId: String, networkAttachments: [ResolvedNetworkAttachment]) {
+        rebuildCount += 1
+        lost = false
+    }
     func bootSandbox(sandboxId: String) throws {
         bootCount += 1
+        if record.phase == .resumed, record.guestFence == nil, !lost { return }
         guard record.requiresOriginalGuestRollback else { throw SandboxSuspensionGuard.GateError.stale }
         record.guestFence?.state = .released
     }

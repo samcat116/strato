@@ -312,7 +312,7 @@ extension FirecrackerSandboxRuntime {
         networkAttachments: [ResolvedNetworkAttachment]
     ) async throws {
         let vm = try await provisionColdMicroVM(
-            vmId: sandboxId, spec: spec, rootfsSourcePath: materialized.rootfsPath,
+            vmId: sandboxId, spec: spec, rootfs: .image(materialized.rootfsPath),
             configData: configData, guestImage: guestImage, networkAttachments: networkAttachments)
         sandboxes[sandboxId] = Managed(
             spec: spec, rootfsPath: vm.rootfsPath, configPath: vm.configPath,
@@ -325,6 +325,25 @@ extension FirecrackerSandboxRuntime {
                 "strato.sandbox.id": .string(sandboxId),
                 "jailed": .stringConvertible(vm.jail != nil),
             ])
+    }
+
+    /// Where a cold microVM's root disk comes from.
+    enum RootfsSource {
+        /// The shared copy of an image: cloned, and grown to the sandbox's size.
+        case image(String)
+        /// The disk this sandbox already has: linked, so nothing is copied.
+        case existingDisk(String)
+    }
+
+    private func stageRootfs(_ source: RootfsSource, at path: String, spec: SandboxSpec) async throws {
+        switch source {
+        case .image(let image):
+            try await reflinkCopy(from: image, to: path)
+            try await SandboxRootfsDisk(logger: logger).grow(imageAt: path, to: spec.optionalDiskBytes)
+        case .existingDisk(let disk):
+            // Never a copy: the original would then be the stale one.
+            try FileManager.default.linkItem(atPath: disk, toPath: path)
+        }
     }
 
     /// The staged artifacts and live Firecracker session `provision*` hands
@@ -366,7 +385,7 @@ extension FirecrackerSandboxRuntime {
     func provisionColdMicroVM(
         vmId: String,
         spec: SandboxSpec,
-        rootfsSourcePath: String,
+        rootfs: RootfsSource,
         configData: Data,
         guestImage: SandboxGuestImage,
         networkAttachments: [ResolvedNetworkAttachment]
@@ -394,8 +413,7 @@ extension FirecrackerSandboxRuntime {
                 atPath: plan.jailRoot + "/run", withIntermediateDirectories: true)
 
             rootfsPath = plan.hostPath(forInJail: SandboxJailPlan.rootfsPathInJail)
-            try await reflinkCopy(from: rootfsSourcePath, to: rootfsPath)
-            try await SandboxRootfsDisk(logger: logger).grow(imageAt: rootfsPath, to: spec.optionalDiskBytes)
+            try await stageRootfs(rootfs, at: rootfsPath, spec: spec)
             configPath = plan.hostPath(forInJail: SandboxJailPlan.configPathInJail)
             try configData.write(to: URL(fileURLWithPath: configPath))
             // Kernel/initramfs are shared read-only artifacts: hard-link when
@@ -447,8 +465,7 @@ extension FirecrackerSandboxRuntime {
             if FileManager.default.fileExists(atPath: rootfsPath) {
                 try FileManager.default.removeItem(atPath: rootfsPath)
             }
-            try await reflinkCopy(from: rootfsSourcePath, to: rootfsPath)
-            try await SandboxRootfsDisk(logger: logger).grow(imageAt: rootfsPath, to: spec.optionalDiskBytes)
+            try await stageRootfs(rootfs, at: rootfsPath, spec: spec)
             configPath = dir + "/config.img"
             try configData.write(to: URL(fileURLWithPath: configPath))
             vsockUdsPath = vsockUDSPath(vmId)
@@ -1169,7 +1186,14 @@ extension FirecrackerSandboxRuntime {
         // Firecracker cannot stop-and-keep-state, so a "stopped" sandbox is a
         // paused microVM. Only a running one needs pausing; a not-started or
         // already-paused sandbox is idempotently satisfied.
-        let info = try await managed.manager.getInstanceInfo()
+        let info: InstanceInfo
+        do {
+            info = try await managed.manager.getInstanceInfo()
+        } catch {
+            // A sandbox whose process is gone is as stopped as it can be.
+            guard await confirmMicroVMLost(sandboxId: sandboxId) else { throw error }
+            return
+        }
         if info.state == .running {
             logger.info("Stopping sandbox", metadata: ["strato.sandbox.id": .string(sandboxId)])
             try await managed.manager.pause()
@@ -1223,6 +1247,10 @@ extension FirecrackerSandboxRuntime {
         try BurstableRuntimeGate.requireSupport(
             resourceClass: spec.optionalResourceClass, enforcement: burstableEnforcement)
         if let managed = sandboxes[sandboxId] {
+            // No guest to check. Whoever starts it gives it a new microVM.
+            if await hasLostMicroVM(sandboxId: sandboxId) {
+                return try await getSandboxStatus(sandboxId: sandboxId)
+            }
             try await validateResourceLimits(sandboxId: sandboxId, spec: spec)
             // A replayed sync can race adoption; if already managed, adoption is
             // satisfied only after a running guest has passed the strict
@@ -1279,12 +1307,21 @@ extension FirecrackerSandboxRuntime {
         if FileManager.default.fileExists(atPath: flatSocketPath), spec.resourceClass.policy.kind != .burstable {
             candidates.append((nil, nil, flatSocketPath))
         }
+        // An absent or unconnectable socket is not process-death proof.
+        func confirmGone() async throws {
+            try await confirmNoSandboxProcessBeforeReportingGone(sandboxId, jailUID: jailUID)
+        }
         guard !candidates.isEmpty else {
+            if let status = try await adoptSandboxWithoutProcess(
+                sandboxId: sandboxId, spec: spec, jailUID: jailUID,
+                confirmGone: confirmGone)
+            {
+                return status
+            }
             if try loadSuspensionRecord(sandboxId: sandboxId) != nil {
                 return try await recoverSuspendedContext(sandboxId: sandboxId, jailUID: jailUID)
             }
-            try await confirmNoSandboxProcessBeforeReportingGone(
-                sandboxId, jailUID: jailUID)
+            try await confirmGone()
             throw SandboxRuntimeError.adoptionTargetGone(
                 "sandbox \(sandboxId) has no Firecracker API socket at \(flatSocketPath) nor inside its jail")
         }
@@ -1316,15 +1353,39 @@ extension FirecrackerSandboxRuntime {
             }
         }
         guard let (manager, info, jailPlan) = adoption else {
+            if let status = try await adoptSandboxWithoutProcess(
+                sandboxId: sandboxId, spec: spec, jailUID: jailUID,
+                confirmGone: confirmGone)
+            {
+                return status
+            }
             if try loadSuspensionRecord(sandboxId: sandboxId) != nil {
                 return try await recoverSuspendedContext(sandboxId: sandboxId, jailUID: jailUID)
             }
-            // An absent or unconnectable socket is not process-death proof.
-            try await confirmNoSandboxProcessBeforeReportingGone(
-                sandboxId, jailUID: jailUID)
+            try await confirmGone()
             throw SandboxRuntimeError.adoptionTargetGone(
                 "sandbox \(sandboxId) has no live Firecracker API socket: \(lastError?.localizedDescription ?? "unknown error")"
             )
+        }
+
+        let unfinished = try isUnfinishedRebuild(
+            sandboxId: sandboxId, state: info.state, jailed: jailPlan != nil)
+        // Under the other `sandbox_jailer_mode` it can't be replaced. It is
+        // adopted then, and the kept disk stays for when the mode is back.
+        if unfinished, (jailPlan != nil) == jailNewSandboxes {
+            logger.warning(
+                "Replacing a microVM that an earlier agent didn't finish building",
+                metadata: ["strato.sandbox.id": .string(sandboxId)])
+            try await client.destroyVM(vmId: sandboxId)
+            guard
+                let status = try await adoptSandboxWithoutProcess(
+                    sandboxId: sandboxId, spec: spec, jailUID: jailUID,
+                    confirmGone: confirmGone)
+            else {
+                throw SandboxRuntimeError.adoptionTargetGone(
+                    "sandbox \(sandboxId) has an unfinished microVM and no usable disk to build another from")
+            }
+            return status
         }
 
         let rootfsPath: String
@@ -1348,6 +1409,8 @@ extension FirecrackerSandboxRuntime {
             spec: spec, rootfsPath: rootfsPath, configPath: configPath,
             vsockUdsPath: vsockUdsPath, identityNonce: identityNonce, jail: jailPlan,
             manager: manager, lastExitCode: nil)
+        // Left by an agent that stopped before it could let go of it.
+        if !unfinished { dropKeptDisk(sandboxId: sandboxId) }
 
         let status = await mappedStatus(
             instance: info.state, udsPath: vsockUdsPath, sandboxId: sandboxId)
@@ -1390,7 +1453,10 @@ extension FirecrackerSandboxRuntime {
         do {
             info = try await managed.manager.getInstanceInfo()
         } catch {
-            return .unknown
+            // Reported, so that a sandbox that should run is started again and
+            // one that isn't running doesn't look as if it were.
+            guard await confirmMicroVMLost(sandboxId: sandboxId) else { return .unknown }
+            return sandboxes[sandboxId]?.lastExitCode != nil ? .exited : .stopped
         }
         return await mappedStatus(instance: info.state, udsPath: managed.vsockUdsPath, sandboxId: sandboxId)
     }

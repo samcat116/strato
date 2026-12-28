@@ -322,7 +322,15 @@ extension FirecrackerSandboxRuntime {
             // recorded jail identity before permitting a replacement.
             try await confirmNoSandboxProcessBeforeReportingGone(
                 sandboxId, jailUID: managed.jail?.uid)
+            // The jail of a process this agent never tracked, such as one from
+            // before a host reboot, is still there, and its socket and device
+            // nodes would stop a new process from starting.
+            if let plan = managed.jail {
+                await removeJailArtifacts(plan, removingNetns: false)
+            }
         }
+        // The checkpoint's disk replaces it.
+        try removeKeptDisks(sandboxId: sandboxId)
 
         let newManager: FirecrackerManager
         if let plan = managed.jail {
@@ -371,11 +379,11 @@ extension FirecrackerSandboxRuntime {
             // Unjailed: replace the live rootfs with the checkpointed copy
             // and load memory/vmstate straight from the archive (Firecracker
             // only reads the memory file for a file-backed load).
+            // The config drive goes last, so having one means the disk is whole.
+            try? FileManager.default.removeItem(atPath: managed.configPath)
             try? FileManager.default.removeItem(atPath: managed.rootfsPath)
             try await reflinkCopy(from: archiveRootfs, to: managed.rootfsPath)
-            if !FileManager.default.fileExists(atPath: managed.configPath) {
-                try await reflinkCopy(from: archiveConfig, to: managed.configPath)
-            }
+            try await reflinkCopy(from: archiveConfig, to: managed.configPath)
             // The restored vsock device re-binds the deterministic UDS; a
             // stale file from the old process would make that bind fail.
             try? FileManager.default.removeItem(atPath: managed.vsockUdsPath)

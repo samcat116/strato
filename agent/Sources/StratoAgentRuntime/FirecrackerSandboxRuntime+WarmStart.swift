@@ -117,7 +117,7 @@ extension FirecrackerSandboxRuntime {
             let templateAttachments = try await prepareTemplateNIC(
                 templateId: templateId, nicCount: key.nicCount)
             let provisioned = try await provisionColdMicroVM(
-                vmId: templateId, spec: spec, rootfsSourcePath: materialized.rootfsPath,
+                vmId: templateId, spec: spec, rootfs: .image(materialized.rootfsPath),
                 configData: configData, guestImage: guestImage,
                 networkAttachments: templateAttachments)
             vm = provisioned

@@ -110,6 +110,38 @@ struct SandboxCheckpointManifestTests {
         }
     }
 
+    @Test(arguments: SandboxSnapshotArtifactKind.knownCases)
+    func missingArtifactIsNamedToTheUser(_ kind: SandboxSnapshotArtifactKind) throws {
+        try withArchive { directory in
+            try publish(directory)
+            try FileManager.default.removeItem(atPath: directory + "/" + kind.filename)
+            let error = try #require(throws: SandboxCheckpointManifest.CheckpointError.self) {
+                try verify(directory)
+            }
+            #expect(error == .ioFailure(ENOENT, file: kind.filename))
+            #expect(
+                error.localizedDescription
+                    == "The sandbox's saved state is incomplete: \(kind.filename) is missing")
+        }
+    }
+
+    @Test func everyCheckpointErrorSaysWhatIsWrong() {
+        let ioError = String(cString: strerror(EIO))
+        let noFile = String(cString: strerror(ENOENT))
+        let descriptions: [(SandboxCheckpointManifest.CheckpointError, String)] = [
+            (.invalidManifest, "The sandbox's saved state has an unreadable or missing integrity record"),
+            (.invalidArtifact, "The sandbox's saved state has a file that is empty or not a plain file"),
+            (.identityMismatch, "The saved state belongs to a different sandbox or checkpoint"),
+            (.integrityMismatch, "The sandbox's saved state is damaged: its files changed after they were saved"),
+            (.ioFailure(EIO), "Could not access the sandbox's saved state: \(ioError)"),
+            (.ioFailure(EIO, file: "memory.snap"), "Could not access memory.snap: \(ioError)"),
+            (.ioFailure(ENOENT), "Could not access the sandbox's saved state: \(noFile)"),
+        ]
+        for (error, description) in descriptions {
+            #expect(error.localizedDescription == description)
+        }
+    }
+
     @Test func identityIsBoundToArchive() throws {
         try withArchive { directory in
             try publish(directory)

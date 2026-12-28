@@ -61,12 +61,30 @@ public struct SandboxCheckpointManifest: Codable, Sendable, Equatable {
         }
     }
 
-    public enum CheckpointError: Error, Sendable, Equatable {
+    public enum CheckpointError: Error, LocalizedError, Sendable, Equatable {
         case invalidManifest
         case invalidArtifact
         case identityMismatch
         case integrityMismatch
-        case ioFailure(Int32)
+        /// An `errno`, with the saved file it is about when only one is.
+        case ioFailure(Int32, file: String? = nil)
+
+        public var errorDescription: String? {
+            switch self {
+            case .invalidManifest:
+                "The sandbox's saved state has an unreadable or missing integrity record"
+            case .invalidArtifact:
+                "The sandbox's saved state has a file that is empty or not a plain file"
+            case .identityMismatch:
+                "The saved state belongs to a different sandbox or checkpoint"
+            case .integrityMismatch:
+                "The sandbox's saved state is damaged: its files changed after they were saved"
+            case .ioFailure(ENOENT, .some(let file)):
+                "The sandbox's saved state is incomplete: \(file) is missing"
+            case .ioFailure(let code, let file):
+                "Could not access \(file ?? "the sandbox's saved state"): \(String(cString: strerror(code)))"
+            }
+        }
     }
 
     /// Flush each pinned regular artifact, hash its bytes, then publish and
@@ -173,7 +191,7 @@ public struct SandboxCheckpointManifest: Codable, Sendable, Equatable {
         kind: SandboxSnapshotArtifactKind, archive: Int32, version: Int, flush: Bool
     ) throws -> Artifact {
         let fd = openat(archive, kind.filename, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
-        guard fd >= 0 else { throw CheckpointError.ioFailure(errno) }
+        guard fd >= 0 else { throw CheckpointError.ioFailure(errno, file: kind.filename) }
         defer { _ = close(fd) }
         let before = try regularFile(fd)
         guard before.st_size > 0 else { throw CheckpointError.invalidArtifact }

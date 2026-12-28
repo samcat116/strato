@@ -452,6 +452,46 @@ silently re-owned during adoption. VMs (the
 `FirecrackerService` path) remain unjailed for now; extending the barrier to
 them is future work.
 
+### When the Firecracker process is gone
+
+A sandbox that is neither suspended nor deleted has a Firecracker process, also
+while it is stopped. The process can still go away: it crashes, the kernel kills
+it for memory, or the host reboots. The sandbox's memory is then lost, but its
+disk is not, so it is treated like a machine after a power cut (STR-474):
+
+- It is reported as `stopped`, or as `exited` if its workload had finished. If it
+  should be running, the reconciler starts it again on its own, and the workload
+  starts from the beginning.
+- Starting it builds a new microVM on the disk it has
+  (`FirecrackerSandboxRuntime+LostMicroVM.swift`). Files survive, as far as the
+  guest had written them out. The sandbox keeps its id, address, jail uid and
+  identity nonce, so its checkpoints can still be restored in place.
+- After a host reboot, adoption finds the disk and does the same. It creates the
+  sandbox again from its image only when there is no usable disk left.
+- A checkpoint is used only by a sandbox that is suspended. Once a sandbox has
+  been woken, its disk is newer than the checkpoint.
+
+None of this happens before the process is proven gone. An API socket that
+doesn't answer is no proof, so the agent searches `/proc` for the sandbox's id,
+its jail root and its uid. If it can't tell, the status is `unknown` and a start
+fails and is tried again, because two microVMs on one disk would destroy it.
+
+Building a microVM replaces the whole jail. Until the new one is there, hard
+links in `<chroot base>/.kept-disks/<sandbox id>` hold on to the disk and the
+config drive (`SandboxKeptDisk`), so a failed start or an agent restart in
+between loses nothing. The agent links only plain files that belong to the
+sandbox's uid, since a jailed process controls what is in its jail.
+
+An agent that stops while it builds a microVM leaves a process that answers but
+may have no kernel or drives yet. A kept disk beside a microVM that never
+started is the sign of that, and adoption then replaces the microVM. If a disk
+can't be inspected, adoption fails and is tried again: only a disk that is
+proven missing or unusable lets the sandbox be created from its image.
+
+A sandbox made under the other `sandbox_jailer_mode` can't be rebuilt this way.
+One without a process has to be deleted, or is created again after an agent
+restart.
+
 ## Exec, attach, and workload logs
 
 What makes sandboxes feel like sandboxes: getting into them and seeing their
