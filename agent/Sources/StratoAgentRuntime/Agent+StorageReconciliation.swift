@@ -788,6 +788,18 @@ extension Agent {
             try await backend.prepareAttachmentForQEMU(disk)
         }
 
+        // Ask whether there is a domain to plug into before anything is
+        // recorded (STR-489). The planner reads a recorded attachment as
+        // attached, so a lookup that fails after the record is written would
+        // leave a volume that shows as attached and is in no domain. Failing
+        // here records nothing, and the next sync plans the attach again.
+        let liveService: (any HypervisorService)?
+        if let service = getHypervisorServiceForVM(vmId: vmId), try await service.hasLiveSession(vmId: vmId) {
+            liveService = service
+        } else {
+            liveService = nil
+        }
+
         // Record first, then hot-plug. A crash in between leaves a recorded
         // attachment whose hot-plug the next sync re-drives (idempotently);
         // the other order would leave a plugged device nothing remembers, and
@@ -813,8 +825,7 @@ extension Agent {
         // Reporting it as active before attachDisk succeeds would claim XML
         // that the domain may have rejected.
         let pendingSpec = spec.withAppliedBlockPolicy(nil)
-        let orderedBootVolumeIds = await recordVolumeAttachment(
-            pendingSpec, onVM: vmId, entry: entry)
+        let orderedBootVolumeIds = try await recordVolumeAttachment(pendingSpec, onVM: vmId)
 
         // A VM with no hypervisor-side record yet (not created on this host,
         // or an orphan not yet re-adopted) needs no device call at all: the
@@ -822,7 +833,7 @@ extension Agent {
         // disk set from the manifest. (A defined-but-stopped libvirt domain
         // does not take this path — hasLiveSession resolves the domain and
         // attachDisk lands in its persistent definition.)
-        guard let service = getHypervisorServiceForVM(vmId: vmId), await service.hasLiveSession(vmId: vmId) else {
+        guard let service = liveService else {
             logger.info(
                 "Recorded volume attachment for a VM with no live session; it lands at its next boot",
                 metadata: ["volumeId": .string(item.id), "strato.vm.id": .string(vmId)])
@@ -888,10 +899,13 @@ extension Agent {
             appliedBlockPolicy: entry.spec.volumes.values.first {
                 $0.volumeID == desired.volumeID
             }.flatMap { $0.optionalAppliedBlockPolicy })
-        _ = await recordVolumeAttachment(spec, onVM: vmId, entry: entry)
+        _ = try await recordVolumeAttachment(spec, onVM: vmId)
 
+        // A lookup that fails is thrown, not read as "no domain" (STR-489):
+        // that would report a dependency wait for limits that are simply not
+        // applied yet.
         guard let service = getHypervisorServiceForVM(vmId: vmId),
-            await service.hasLiveSession(vmId: vmId)
+            try await service.hasLiveSession(vmId: vmId)
         else {
             throw ConvergenceError.sourceNotReady(
                 "VM \(vmId) has no libvirt domain to apply volume \(item.id)'s I/O limits to")
@@ -926,8 +940,15 @@ extension Agent {
                 guard case .vmNotFound = error else { throw error }
             }
         }
-        let remaining = entry.spec.volumes.values.filter { $0.volumeID != volumeId }
-        let updated = entry.with(spec: entry.spec.withVolumes(remaining))
+        // Read the entry again: the awaits above let other work in (STR-492).
+        // A detach with no desired attachment holds only the volume's lane, so
+        // a second detach from the same VM, a resize or the VM's own delete
+        // can all have written since `entry` was captured. Writing that copy
+        // back would re-attach the other volume on paper, undo the resize, or
+        // bring a deleted VM back as an orphan holding capacity.
+        guard let current = managedVMs[vmId] ?? orphanedVMs[vmId] else { return }
+        let remaining = current.spec.volumes.values.filter { $0.volumeID != volumeId }
+        let updated = current.with(spec: current.spec.withVolumes(remaining))
         if managedVMs[vmId] != nil {
             managedVMs[vmId] = updated
         } else {
@@ -941,9 +962,15 @@ extension Agent {
     /// authoritative VMSpec sequence of explicitly ordered volume ids. The
     /// libvirt driver uses that sequence to rewrite dense persistent boot orders
     /// after the device's `affectLiveAndConfig` attach has landed.
-    func recordVolumeAttachment(
-        _ spec: VolumeSpec, onVM vmId: String, entry: VMManifestEntry
-    ) async -> [String] {
+    ///
+    /// The entry is read here, not passed in (STR-492). Every caller awaits
+    /// between looking the VM up and recording, and a copy from before those
+    /// awaits would overwrite whatever was written during them. A VM that was
+    /// deleted meanwhile is a dependency that is gone, not one to write back.
+    func recordVolumeAttachment(_ spec: VolumeSpec, onVM vmId: String) async throws -> [String] {
+        guard let entry = managedVMs[vmId] ?? orphanedVMs[vmId] else {
+            throw ConvergenceError.sourceNotReady("VM \(vmId) is no longer present on this agent")
+        }
         let recording = ManifestVolumeOrder.recording(
             spec, in: entry.spec.volumes.values, authoritative: desiredVMVolumeSpecs[vmId])
         let updated = entry.with(spec: entry.spec.withVolumes(recording.volumes))
@@ -1048,8 +1075,7 @@ extension Agent {
                 !currentVolume.hasAppliedBlockPolicy,
                 currentVolume.blockMode == volume.blockMode
             else { return }
-            _ = await recordVolumeAttachment(
-                currentVolume.withAppliedBlockPolicy(policy), onVM: vmId, entry: current)
+            _ = try await recordVolumeAttachment(currentVolume.withAppliedBlockPolicy(policy), onVM: vmId)
         } catch {
             logger.debug(
                 "Block policy read-back pending",
