@@ -20,12 +20,14 @@ struct OperationCredentialScopeTests {
         let vm: VM
         let otherVM: VM
 
-        /// A key of `user` limited to `node`.
-        func key(for user: User? = nil, limitedTo node: IAMNode) async throws -> String {
+        /// A key of `user` limited to `actions`, and to `node` if there is one.
+        func key(
+            for user: User? = nil, actions: [String] = ["*"], limitedTo node: IAMNode?
+        ) async throws -> String {
             try await (user ?? self.user).generateAPIKey(
                 on: app.db,
                 restriction: try .validated(
-                    actions: ["*"], nodeType: node.type.rawValue, nodeID: node.id))
+                    actions: actions, nodeType: node?.type.rawValue, nodeID: node?.id))
         }
 
         func projectKey(for user: User? = nil) async throws -> String {
@@ -89,6 +91,24 @@ struct OperationCredentialScopeTests {
             // after the VM is gone.
             try await fixture.vm.delete(on: fixture.app.db)
             #expect(try await fixture.status(of: inside, token: token) == .ok)
+        }
+    }
+
+    @Test("A key reads its owner's command result only when it covers running commands")
+    func commandResultNeedsTheCommandAction() async throws {
+        try await withFixture { fixture in
+            let command = try await fixture.command(on: fixture.vm)
+            let delete = try await fixture.delete(fixture.vm, finished: true)
+            let project = IAMNode(type: .project, id: try fixture.project.requireID())
+
+            for node in [project, nil] {
+                let reader = try await fixture.key(actions: ["vm:read"], limitedTo: node)
+                let runner = try await fixture.key(actions: ["vm:runCommand"], limitedTo: node)
+                #expect(try await fixture.status(of: command, token: reader) == .forbidden)
+                #expect(try await fixture.status(of: command, token: runner) == .ok)
+                // A delete's answer is only its status, so any action will do.
+                #expect(try await fixture.status(of: delete, token: reader) == .ok)
+            }
         }
     }
 

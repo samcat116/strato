@@ -54,14 +54,15 @@ struct OperationController: RouteCollection {
 
     /// Captured output can contain guest secrets and is therefore part of the
     /// root-level command privilege, not ordinary VM visibility. The actor may
-    /// always poll the command they initiated, within the node their credential is
-    /// limited to; every other caller must still
-    /// hold `vm:runCommand` on the VM at read time.
+    /// always poll the command they initiated, as long as their credential covers
+    /// `vm:runCommand` where the command ran; every other caller must still hold
+    /// `vm:runCommand` on the VM at read time.
     private func authorizeCommandExecution(
         _ execution: VMCommandExecution, for user: User, req: Request
     ) async throws {
         if execution.actorType == .user, execution.actorID == user.id {
             try await req.authorizeOwnOperation(
+                requiring: "vm:runCommand",
                 on: IAMNode(type: .virtualMachine, id: execution.vmID), projectID: execution.projectID)
             return
         }

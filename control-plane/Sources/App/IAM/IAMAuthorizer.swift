@@ -571,25 +571,35 @@ extension Request {
 
     /// Allow the caller to read an operation because they started it (STR-584).
     ///
-    /// No role decides this, but a credential limited to a node still only
-    /// reaches the operations that ran under that node. The place comes from the
-    /// operation's own record, because a delete outlives its resource. An
-    /// operation without a recorded project is refused, since it could have run
-    /// anywhere.
+    /// No role decides this, but a restricted credential stays within its limits.
+    /// One limited to a node only reaches the operations that ran under that
+    /// node. The place comes from the operation's own record, because a delete
+    /// outlives its resource. An operation without a recorded project is refused,
+    /// since it could have run anywhere.
     ///
     /// - Parameters:
+    ///   - action: the action a credential limited to certain actions must cover.
+    ///     Pass one whenever the answer holds more than the operation's status:
+    ///     a command's result carries the guest's output, which a key limited to
+    ///     `vm:read` must not see.
     ///   - resource: what the operation acted on. Its row may be gone.
     ///   - projectID: the project the operation recorded.
-    func authorizeOwnOperation(on resource: IAMNode, projectID: UUID?) async throws {
+    func authorizeOwnOperation(
+        requiring action: String? = nil, on resource: IAMNode, projectID: UUID?
+    ) async throws {
         iamAuthState.decisionEvaluated.withLockedValue { $0 = true }
-        guard let scope = iamAuthState.restriction.node else { return }
-        var chain = [resource]
-        if let projectID {
-            chain += try await IAMResourceTree.resolve(
-                IAMNode(type: .project, id: projectID), cache: iamCache, on: db
-            ).chain
+        let restriction = iamAuthState.restriction
+        var permitted = action.map { restriction.permits(action: $0) } ?? true
+        if permitted, let scope = restriction.node {
+            var chain = [resource]
+            if let projectID {
+                chain += try await IAMResourceTree.resolve(
+                    IAMNode(type: .project, id: projectID), cache: iamCache, on: db
+                ).chain
+            }
+            permitted = chain.contains(scope)
         }
-        guard chain.contains(scope) else {
+        guard permitted else {
             await recordCredentialRestrictionDenial(.operationOutsideScope)
             throw Abort(.forbidden, reason: CredentialDenialReason.operationOutsideScope.deniedReason)
         }

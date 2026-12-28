@@ -153,8 +153,8 @@ enum CredentialDenialReason: String, Sendable {
     /// A mutation whose handler declared its authorization to be row scoping
     /// (`markRowScopedAuthorization`).
     case rowScopedMutation = "row_scoped_mutation"
-    /// A poll of the caller's own operation, which ran outside the node the
-    /// credential is limited to (`authorizeOwnOperation`).
+    /// A poll of the caller's own operation, which the credential's node or
+    /// actions do not cover (`authorizeOwnOperation`).
     case operationOutsideScope = "operation_outside_scope"
 
     /// The 403 reason phrase. Deliberately says *restricted*, not "forbidden":
@@ -167,7 +167,7 @@ enum CredentialDenialReason: String, Sendable {
         case .rowScopedMutation:
             return "This credential is restricted and cannot perform this operation"
         case .operationOutsideScope:
-            return "This credential is restricted and does not cover the resource this operation acted on"
+            return "This credential is restricted and does not cover this operation"
         }
     }
 }

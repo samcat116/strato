@@ -539,7 +539,8 @@ intersect with. `CredentialRestrictionMiddleware` refuses a *restricted*
 credential any **mutation** there — which is what stops a `vm:read` key from
 minting an unrestricted successor at `POST /api/api-keys`. The same rule covers
 handlers that call `markRowScopedAuthorization`. A node-scoped credential that
-polls its owner's operation outside its node is refused the same way
+polls its owner's operation outside its node is refused the same way, and so is
+a credential that doesn't cover `vm:runCommand` when it polls a command's result
 (`authorizeOwnOperation`). These refusals write a
 `credential_restricted` decision row naming the route and the credential; they
 are the only credential denials without a Cedar verdict behind them.
@@ -949,9 +950,11 @@ Every registered route falls into exactly one class:
 
 - **Rows scoped to their initiator**: `GET /api/operations/:id` for a VM
   command, or after the underlying resource is deleted. Declared with
-  `req.authorizeOwnOperation(on:projectID:)`, which compares the project the
-  operation recorded with the credential's node scope. A key limited to one
-  project follows what its owner started there and nothing outside it.
+  `req.authorizeOwnOperation(requiring:on:projectID:)`, which compares the
+  project the operation recorded with the credential's node scope. A key limited
+  to one project follows what its owner started there and nothing outside it. A
+  command's result holds the guest's output, so a key limited to certain actions
+  needs `vm:runCommand` among them.
 - **API keys** (`/api/api-keys`), which answer only for the caller's own keys.
 - **The list-scoping bound in `ProjectVisibility`.** The project-scoped lists
   (`/api/volumes`, `/api/networks`, `/api/security-groups`,
