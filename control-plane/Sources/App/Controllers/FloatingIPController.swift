@@ -24,6 +24,7 @@ struct FloatingIPController: RouteCollection {
         floatingIPs.post(use: allocateFloatingIP)
         floatingIPs.get(":floatingIpId", use: getFloatingIP)
         floatingIPs.delete(":floatingIpId", use: releaseFloatingIP)
+        floatingIPs.put(":floatingIpId", use: updateFloatingIP)
         floatingIPs.post(":floatingIpId", "attach", use: attachFloatingIP)
         floatingIPs.post(":floatingIpId", "detach", use: detachFloatingIP)
     }
@@ -389,7 +390,7 @@ struct FloatingIPController: RouteCollection {
     @Sendable
     func allocateFloatingIP(req: Request) async throws -> FloatingIPResponse {
         _ = try req.auth.require(User.self)
-        let request = try req.content.decode(CreateFloatingIPRequest.self)
+        let request = try req.content.decodeValidated(CreateFloatingIPRequest.self)
 
         let project = try await req.authorizedProjectForCreate(
             requested: request.projectId,
@@ -408,6 +409,9 @@ struct FloatingIPController: RouteCollection {
             throw Abort(.conflict, reason: "Pool '\(pool.name)' does not serve this project's organization scope")
         }
 
+        let labels = try await req.authorizedInitialLabels(
+            request.labels, in: IAMNode(type: .project, id: projectId))
+
         let creatorID = req.actingUserID
         let floatingIP: FloatingIP
         do {
@@ -418,6 +422,8 @@ struct FloatingIPController: RouteCollection {
                     address: address,
                     projectID: projectId,
                     createdByID: creatorID)
+                row.labels = labels
+                row.annotations = request.annotations ?? [:]
                 try await row.save(on: db)
                 return row
             }
@@ -443,6 +449,21 @@ struct FloatingIPController: RouteCollection {
         let loadBalancer = try await loadedLoadBalancer(of: floatingIP, on: req.db)
         return try FloatingIPResponse(
             from: floatingIP, interface: interface, loadBalancer: loadBalancer)
+    }
+
+    /// PUT /api/floating-ips/:floatingIpId — its labels and annotations, the
+    /// only part of it that can change apart from what it is attached to.
+    @Sendable
+    func updateFloatingIP(req: Request) async throws -> FloatingIPResponse {
+        let floatingIP = try await fetchFloatingIPWithAction(req: req, action: "floatingip:update")
+        let request = try req.content.decodeValidated(UpdateFloatingIPRequest.self)
+        try await req.applyLabels(
+            request.labels, annotations: request.annotations, to: floatingIP,
+            at: IAMNode(type: .floatingIP, id: floatingIP.requireID()))
+        try await floatingIP.save(on: req.db)
+        return try FloatingIPResponse(
+            from: floatingIP, interface: try await loadedInterface(of: floatingIP, on: req.db),
+            loadBalancer: try await loadedLoadBalancer(of: floatingIP, on: req.db))
     }
 
     /// DELETE /api/floating-ips/:floatingIpId — release the address back to

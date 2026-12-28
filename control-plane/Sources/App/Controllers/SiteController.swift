@@ -60,25 +60,11 @@ struct SiteController: RouteCollection {
         return trimmed
     }
 
-    /// Trim label keys and values so a stored key never carries surrounding
-    /// whitespace (consistent with how `locationLabel`/`regionCode` normalize).
-    /// A key that trims to empty is left empty here and rejected by validation.
-    private static func normalizedLabels(_ labels: [String: String]?) -> [String: String]? {
-        guard let labels else { return nil }
-        var out: [String: String] = [:]
-        for (key, value) in labels {
-            out[key.trimmingCharacters(in: .whitespacesAndNewlines)] =
-                value.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return out
-    }
-
     /// Validates the descriptive metadata shared by create and update. Cheap,
     /// range-and-length only — location is advisory, so the bar is "not
     /// obviously garbage", not canonical correctness.
     private static func validateMetadata(
-        latitude: Double?, longitude: Double?, locationLabel: String?, regionCode: String?,
-        labels: [String: String]?
+        latitude: Double?, longitude: Double?, locationLabel: String?, regionCode: String?
     ) throws {
         // Coordinates are only meaningful as a pair.
         guard (latitude == nil) == (longitude == nil) else {
@@ -95,19 +81,6 @@ struct SiteController: RouteCollection {
         }
         if let region = normalized(regionCode), region.count > 64 {
             throw Abort(.badRequest, reason: "regionCode must be 64 characters or fewer")
-        }
-        if let labels {
-            guard labels.count <= 64 else {
-                throw Abort(.badRequest, reason: "A site may have at most 64 labels")
-            }
-            for (key, value) in labels {
-                guard !key.isEmpty, key.count <= 128 else {
-                    throw Abort(.badRequest, reason: "Label keys must be 1-128 characters")
-                }
-                guard value.count <= 256 else {
-                    throw Abort(.badRequest, reason: "Label value for '\(key)' must be 256 characters or fewer")
-                }
-            }
         }
     }
 
@@ -222,10 +195,9 @@ struct SiteController: RouteCollection {
         try await scope.validateExists(on: req.db)
         try await requireManageAgents(req, scope: scope)
 
-        let labels = Self.normalizedLabels(create.labels)
         try Self.validateMetadata(
             latitude: create.latitude, longitude: create.longitude,
-            locationLabel: create.locationLabel, regionCode: create.regionCode, labels: labels)
+            locationLabel: create.locationLabel, regionCode: create.regionCode)
 
         let site = Site(
             name: create.name,
@@ -235,7 +207,8 @@ struct SiteController: RouteCollection {
             longitude: create.longitude,
             locationLabel: Self.normalized(create.locationLabel),
             regionCode: Self.normalized(create.regionCode),
-            labels: labels ?? [:],
+            labels: try await req.authorizedInitialLabels(create.labels, in: scope.checkNode),
+            annotations: create.annotations ?? [:],
             organizationScope: scope)
         do {
             try await site.save(on: req.db)
@@ -297,10 +270,9 @@ struct SiteController: RouteCollection {
         let update = try req.content.decodeValidated(UpdateSiteRequest.self)
         let instant = try await ClusterClock.read(on: req.db)
 
-        let labels = Self.normalizedLabels(update.labels)
         try Self.validateMetadata(
             latitude: update.latitude, longitude: update.longitude,
-            locationLabel: update.locationLabel, regionCode: update.regionCode, labels: labels)
+            locationLabel: update.locationLabel, regionCode: update.regionCode)
 
         site.description = update.description
         site.$networkControllerAgent.id = update.networkControllerAgentId
@@ -312,7 +284,8 @@ struct SiteController: RouteCollection {
         site.longitude = update.longitude
         site.locationLabel = Self.normalized(update.locationLabel)
         site.regionCode = Self.normalized(update.regionCode)
-        site.labels = labels ?? [:]
+        try await req.applyLabels(
+            update.labels, annotations: update.annotations, to: site, at: IAMNode(type: .site, id: site.requireID()))
         try await req.db.transaction { db in
             let siteID = try site.requireID()
             try await Site.lockMembership(siteID, for: .update, on: db)

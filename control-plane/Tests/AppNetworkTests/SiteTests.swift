@@ -238,7 +238,7 @@ final class SiteTests {
                         organizationId: orgId, organizationalUnitId: nil,
                         status: .draining, latitude: 38.9445, longitude: -77.4558,
                         locationLabel: "  Equinix DC1  ", regionCode: "us-east-1",
-                        labels: ["tier": "production", "provider": "equinix"]))
+                        annotations: ["tier": "production", "provider": "equinix"]))
             } afterResponse: { res in
                 #expect(res.status == .ok)
                 let site = try res.content.decode(SiteResponse.self)
@@ -248,14 +248,14 @@ final class SiteTests {
                 // Location label is trimmed on the way in.
                 #expect(site.locationLabel == "Equinix DC1")
                 #expect(site.regionCode == "us-east-1")
-                #expect(site.labels == ["tier": "production", "provider": "equinix"])
+                #expect(site.annotations == ["tier": "production", "provider": "equinix"])
                 #expect(site.updatedAt != nil)
                 siteId = site.id
             }
             let id = try #require(siteId)
 
             // A PUT that omits status leaves the lifecycle untouched, but
-            // full-replaces the descriptive fields (labels omitted → empty).
+            // full-replaces the descriptive fields. Annotations stay too.
             try await app.test(.PUT, "/api/sites/\(id.uuidString)") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 try req.content.encode(
@@ -266,7 +266,7 @@ final class SiteTests {
                 #expect(site.status == .draining)  // unchanged
                 #expect(site.regionCode == "us-east-2")
                 #expect(site.latitude == nil)  // cleared by full-replace
-                #expect(site.labels.isEmpty)  // cleared by full-replace
+                #expect(site.annotations == ["tier": "production", "provider": "equinix"])  // unchanged
             }
 
             // Sending status explicitly changes it.
@@ -277,24 +277,6 @@ final class SiteTests {
                 #expect(res.status == .ok)
                 let site = try res.content.decode(SiteResponse.self)
                 #expect(site.status == .active)
-            }
-        }
-    }
-
-    @Test("Label keys and values are trimmed on the way in")
-    func siteLabelsAreTrimmed() async throws {
-        try await withSiteTestApp { app, _, project, token in
-            let orgId = project.$organization.id
-            try await app.test(.POST, "/api/sites") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateSiteRequest(
-                        name: "labels-trim", organizationId: orgId,
-                        labels: ["  tier  ": "  production  "]))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let site = try res.content.decode(SiteResponse.self)
-                #expect(site.labels == ["tier": "production"])
             }
         }
     }

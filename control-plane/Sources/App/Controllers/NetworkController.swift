@@ -208,6 +208,9 @@ struct NetworkController: RouteCollection {
             resolverEnabled: request.resolverEnabled ?? true,
             siteID: siteId
         )
+        network.labels = try await req.authorizedInitialLabels(
+            request.labels, in: IAMNode(type: .project, id: projectId))
+        network.annotations = request.annotations ?? [:]
         do {
             try await DatabaseTransactionRetry.run(on: req.db) { db in
                 DatabaseTransactionRetry.resetNewModel(network)
@@ -436,6 +439,8 @@ struct NetworkController: RouteCollection {
         } else {
             requestedPrimaryZoneName = nil
         }
+        let labels = try await req.authorizedLabelChange(
+            request.labels, of: network, at: IAMNode(type: .network, id: networkID))
 
         do {
             // Everything above prepares and authorizes the requested values.
@@ -566,6 +571,11 @@ struct NetworkController: RouteCollection {
                     }
                     current.externalAccess = externalAccess
                 }
+
+                // Not part of what agents realize, so these never advance the
+                // generation.
+                if let labels { current.labels = labels }
+                if let annotations = request.annotations { current.annotations = annotations }
 
                 if request.dhcpEnabled != nil { current.dhcpEnabled = prepared.dhcpEnabled }
                 if request.dnsServers != nil { current.dnsServersRaw = prepared.dnsServersRaw }

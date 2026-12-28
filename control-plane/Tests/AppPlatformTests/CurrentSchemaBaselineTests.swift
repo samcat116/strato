@@ -93,6 +93,7 @@ struct CurrentSchemaBaselineTests {
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
+            try await AddLabelsToNetworkResources().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
@@ -209,6 +210,7 @@ struct CurrentSchemaBaselineTests {
             try await AddAgentNetworkDatabaseSite().prepare(on: app.db)
             try await AddLabelsAndAnnotations().prepare(on: app.db)
             try await AddLabelsToStorageResources().prepare(on: app.db)
+            try await AddLabelsToNetworkResources().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -268,9 +270,9 @@ struct CurrentSchemaBaselineTests {
             // STR-465 adds labels to vms, and labels and annotations to
             // organizations, organizational_units and projects, each with an index.
             #expect(upgradedCounts.tables == 94)
-            #expect(upgradedCounts.columns == 1275)
+            #expect(upgradedCounts.columns == 1292)
             #expect(upgradedCounts.constraints == 442)
-            #expect(upgradedCounts.indexes == 322)
+            #expect(upgradedCounts.indexes == 340)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 7)
             #expect(upgradedCounts.functions == baselineCounts.functions + 5)
@@ -318,6 +320,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddLabelsToNetworkResources().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
@@ -406,6 +409,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await AddLabelsToNetworkResources().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
@@ -451,6 +455,7 @@ struct CurrentSchemaBaselineTests {
             try await AddAgentNetworkPorts().prepare(on: app.db)
             try await AddAgentGuestCertificateHealth().prepare(on: app.db)
             try await AddAgentNetworkDatabaseSite().prepare(on: app.db)
+            try await AddLabelsToNetworkResources().prepare(on: app.db)
             let preserved = try await Agent.find(agent.requireID(), on: app.db)
             #expect(preserved?.updateDesiredVersion == "next-version")
             #expect(preserved?.updateAssignmentSource == .manual)

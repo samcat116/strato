@@ -1617,14 +1617,20 @@ struct AgentController: RouteCollection {
 
     // MARK: - Agent Properties
 
-    struct AgentPatchRequest: Content {
+    struct AgentPatchRequest: Content, ValidatedRequestBody {
         /// Enroll in (or withdraw from) declarative auto-update (issue #434).
         var autoUpdate: Bool?
+        var labels: [String: String]? = nil
+        var annotations: [String: String]? = nil
+
+        mutating func validate() throws {
+            try Validate.labels(labels, annotations: annotations)
+        }
     }
 
-    /// Updates mutable agent properties. Currently only `autoUpdate`; scoped
-    /// to `agent#manage` like the update action, since enrollment authorizes
-    /// future restarts of this capacity.
+    /// Updates mutable agent properties: `autoUpdate`, labels and annotations.
+    /// Scoped to `agent#manage` like the update action, since enrollment
+    /// authorizes future restarts of this capacity.
     func patchAgent(req: Request) async throws -> AgentResponse {
         let agentId = try req.requireUUIDParameter("agentId", reason: "Invalid agent ID")
         guard let agent = try await Agent.find(agentId, on: req.db) else {
@@ -1632,8 +1638,10 @@ struct AgentController: RouteCollection {
         }
         try await req.requireAgentAction("agent:manage", on: agent)
 
-        let patch = try req.content.decode(AgentPatchRequest.self)
+        let patch = try req.content.decodeValidated(AgentPatchRequest.self)
         let instant = try await ClusterClock.read(on: req.db)
+        try await req.applyLabels(
+            patch.labels, annotations: patch.annotations, to: agent, at: IAMNode(type: .agent, id: agentId))
 
         if let autoUpdate = patch.autoUpdate, autoUpdate != agent.autoUpdate {
             agent.autoUpdate = autoUpdate
@@ -1668,6 +1676,8 @@ struct AgentController: RouteCollection {
             // Push a sync so a withdrawn agent stops seeing the desired
             // update now rather than on the next periodic backstop.
             await req.agentService.syncDesiredState(agentId: agentId.uuidString)
+        } else if patch.labels != nil || patch.annotations != nil {
+            try await agent.save(on: req.db)
         }
 
         return try AgentResponse(

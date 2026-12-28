@@ -54,4 +54,28 @@ struct AddLabelsAndAnnotationsTests {
         }
         try await app.shutdownForTesting()
     }
+
+    @Test("Existing site labels become annotations, none stays a label, and reverting restores them")
+    func siteLabelsBecomeAnnotations() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Site Labels Org")
+            _ = try await builder.createSite(organizationScope: .organization(organization.requireID()))
+            let sql = try #require(app.db as? any SQLDatabase)
+            func text(_ column: String) async throws -> String? {
+                try await sql.raw("SELECT \(ident: column)::text AS value FROM sites")
+                    .first(decodingColumn: "value", as: String.self)
+            }
+
+            try await AddLabelsToNetworkResources().revert(on: app.db)
+            try await sql.raw("UPDATE sites SET labels = '{\"provider\": \"equinix\"}'").run()
+            try await AddLabelsToNetworkResources().prepare(on: app.db)
+            #expect(try await text("annotations") == "{\"provider\": \"equinix\"}")
+            #expect(try await text("labels") == "{}")
+
+            try await AddLabelsToNetworkResources().revert(on: app.db)
+            #expect(try await text("labels") == "{\"provider\": \"equinix\"}")
+            try await AddLabelsToNetworkResources().prepare(on: app.db)
+        }
+    }
 }

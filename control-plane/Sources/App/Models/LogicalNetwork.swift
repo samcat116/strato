@@ -193,6 +193,14 @@ final class LogicalNetwork: Model, @unchecked Sendable {
     @OptionalParent(key: "created_by_id")
     var createdBy: User?
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -245,6 +253,8 @@ final class LogicalNetwork: Model, @unchecked Sendable {
         self.failedGeneration = nil
         self.lastErrorAt = nil
         self.convergenceDeadline = nil
+        self.labels = [:]
+        self.annotations = [:]
     }
 
     /// The addresses to put on the wire for this network's resolver, or nil when
@@ -351,6 +361,8 @@ struct CreateNetworkRequest: Content, ValidatedRequestBody {
     /// Site to pin the network to; its VMs then only place on that site's
     /// agents, where the shared OVN deployment spans it across nodes.
     let siteId: UUID
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     // Explicit init so the DHCP fields default when omitted (e.g. in tests) while
     // JSON decoding still populates them via the synthesized Codable conformance.
@@ -379,6 +391,7 @@ struct CreateNetworkRequest: Content, ValidatedRequestBody {
     }
 
     mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
         name = try Validate.name(name)
         // `dnsServers` entries are parsed as addresses by `validatedDNS`, so
         // only their count is open-ended here.
@@ -427,6 +440,8 @@ struct UpdateNetworkRequest: Content, ValidatedRequestBody, Sendable {
     /// Apply the update only while this zone is still the network's primary,
     /// so a caller acting on an older view cannot undo someone else's choice.
     let expectedPrimaryDnsZoneId: UUID?
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     init(
         name: String? = nil, subnet: String? = nil, gateway: String? = nil,
@@ -456,6 +471,7 @@ struct UpdateNetworkRequest: Content, ValidatedRequestBody, Sendable {
     }
 
     mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
         name = try Validate.name(name)
         try Validate.list(dnsServers, "dnsServers", max: LogicalNetwork.maxDNSServers)
     }
@@ -505,6 +521,8 @@ struct NetworkResponse: Content {
     /// (STR-448). Nil while it doesn't.
     let announcement: NetworkAnnouncementKind?
     let conditions: ResourceConditions
+    let labels: [String: String]
+    let annotations: [String: String]
     let createdAt: Date?
     let updatedAt: Date?
 
@@ -541,6 +559,8 @@ struct NetworkResponse: Content {
         self.uplinkWarning = uplink.warning(for: network)
         self.announcement = network.announcement
         self.conditions = network.conditions
+        self.labels = network.labels
+        self.annotations = network.annotations
         self.createdAt = network.createdAt
         self.updatedAt = network.updatedAt
     }

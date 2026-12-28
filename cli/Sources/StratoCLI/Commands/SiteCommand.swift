@@ -31,7 +31,7 @@ struct SiteCommand: AsyncParsableCommand {
         @Option(
             name: .long,
             help:
-                "CreateSiteRequest JSON file. Required fields include name. Optional fields include description, organizationId, organizationalUnitId, status, latitude, longitude, locationLabel, regionCode, labels. Specify exactly one of organizationId or organizationalUnitId."
+                "CreateSiteRequest JSON file. Required fields include name. Optional fields include description, organizationId, organizationalUnitId, status, latitude, longitude, locationLabel, regionCode, labels, annotations. Specify exactly one of organizationId or organizationalUnitId."
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
@@ -51,13 +51,15 @@ struct SiteCommand: AsyncParsableCommand {
     struct Update: APIResultCommand {
         static let configuration = CommandConfiguration(
             commandName: "update",
-            abstract: "Replace site settings. Omitted descriptive fields, labels and network controller are cleared.")
+            abstract:
+                "Replace site settings. Omitted descriptive fields and network controller are cleared, but omitted labels and annotations are kept."
+        )
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Site id.") var site: String
         @Option(
             name: .long,
             help:
-                "UpdateSiteRequest JSON file. Optional fields include burstableResourcePolicy, description, networkControllerAgentId, status, latitude, longitude, locationLabel, regionCode, labels."
+                "UpdateSiteRequest JSON file. Optional fields include burstableResourcePolicy, description, networkControllerAgentId, status, latitude, longitude, locationLabel, regionCode, labels, annotations."
         )
         var file: String
         @Flag(name: .long, help: "Confirm replacement of the site settings, including removal of omitted fields.")

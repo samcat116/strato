@@ -80,6 +80,9 @@ struct LoadBalancerController: RouteCollection {
             projectID: projectID,
             on: req.db)
 
+        let labels = try await req.authorizedInitialLabels(
+            request.labels, in: IAMNode(type: .project, id: projectID))
+
         let creatorID = req.actingUserID
         let loadBalancer: LoadBalancer
         do {
@@ -94,6 +97,8 @@ struct LoadBalancerController: RouteCollection {
                     protocolName: request.protocol,
                     healthCheck: healthCheck,
                     createdByID: creatorID)
+                row.labels = labels
+                row.annotations = request.annotations ?? [:]
                 try await row.save(on: db)
                 return row
             }
@@ -119,7 +124,12 @@ struct LoadBalancerController: RouteCollection {
         let request = try req.content.decodeValidated(UpdateLoadBalancerRequest.self)
         let id = try loadBalancer.requireID()
 
-        if request.name == nil, request.protocol == nil, request.healthCheck == nil {
+        let labels = try await req.authorizedLabelChange(
+            request.labels, of: loadBalancer, at: IAMNode(type: .loadBalancer, id: id))
+        // Agents realize neither labels nor annotations, so changing only those
+        // must not make them do anything.
+        let realizedChange = request.name != nil || request.protocol != nil || request.healthCheck != nil
+        if !realizedChange, labels == nil, request.annotations == nil {
             return try await response(for: loadBalancer, on: req.db)
         }
         let name = request.name
@@ -131,17 +141,21 @@ struct LoadBalancerController: RouteCollection {
                 if let name { current.name = name }
                 if let protocolName = request.protocol { current.protocolName = protocolName }
                 if let healthCheck = request.healthCheck { current.healthCheck = healthCheck }
-                current.observedState = .pending
-                current.lastError = nil
+                if let labels { current.labels = labels }
+                if let annotations = request.annotations { current.annotations = annotations }
+                if realizedChange {
+                    current.observedState = .pending
+                    current.lastError = nil
+                }
                 try await current.save(on: db)
-                try await Self.bumpGeneration(of: id, on: db)
+                if realizedChange { try await Self.bumpGeneration(of: id, on: db) }
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(
                 .conflict, reason: "A load balancer named '\(name ?? loadBalancer.name)' already exists in this project"
             )
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        if realizedChange { await req.application.agentService.syncDesiredStateToFleet() }
         guard let refreshed = try await LoadBalancer.find(id, on: req.db) else { throw Abort(.notFound) }
         return try await response(for: refreshed, on: req.db)
     }

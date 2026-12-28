@@ -354,5 +354,6 @@ extension Application {
         // STR-465: labels for access decisions, annotations for everything else.
         migrations.add(AddLabelsAndAnnotations())
         migrations.add(AddLabelsToStorageResources())
+        migrations.add(AddLabelsToNetworkResources())
     }
 }
