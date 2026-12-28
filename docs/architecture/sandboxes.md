@@ -444,7 +444,8 @@ disk is not, so it is treated like a machine after a power cut:
 - After a host reboot, adoption finds the disk and does the same. It creates the
   sandbox again from its image only when there is no usable disk left. Its
   checkpoints survive that too: only deleting the sandbox, or the checkpoint
-  itself, removes them.
+  itself, removes them. The new microVM has a new identity nonce, and a restore
+  in place goes back to the checkpoint's.
 - A checkpoint is used only by a sandbox that is suspended. Once a sandbox has
   been woken, its disk is newer than the checkpoint.
 

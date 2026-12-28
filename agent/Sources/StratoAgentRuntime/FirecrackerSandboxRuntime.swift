@@ -177,7 +177,8 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         /// Host UDS backing the vsock device for host→guest control traffic.
         let vsockUdsPath: String
         /// The boot nonce stamped into the config drive, echoed by the guest.
-        let identityNonce: String
+        /// A restore in place replaces it with the checkpoint's.
+        var identityNonce: String
         /// Learned from a validated current-version `pong`. Nil means only that
         /// a paused guest was adopted before the host could query it; such a
         /// guest must resume and verify before it can be checkpointed.

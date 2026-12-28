@@ -330,8 +330,10 @@ extension FirecrackerSandboxRuntime {
                 await removeJailArtifacts(plan, removingNetns: false)
             }
         }
-        // The checkpoint's disk replaces it.
+        // The checkpoint's disk replaces it, and with it the identity. The two
+        // differ when the sandbox was created again after the checkpoint.
         try removeKeptDisks(sandboxId: sandboxId)
+        sandboxes[sandboxId]?.identityNonce = archivedConfig.identityNonce
 
         let newManager: FirecrackerManager
         if let plan = managed.jail {
@@ -425,12 +427,12 @@ extension FirecrackerSandboxRuntime {
             try await newManager.resume()
         }
 
-        // Health check: the restored guest must answer with this sandbox's
-        // identity (the checkpointed memory carries the original nonce).
+        // Health check: the restored guest must answer with the identity in
+        // the checkpoint, which its memory carries.
         let response = try await sendControl(.ping, udsPath: managed.vsockUdsPath, timeout: 20)
-        guard identityMatches(response, sandboxId: sandboxId, expectedNonce: managed.identityNonce) else {
+        guard identityMatches(response, sandboxId: sandboxId, expectedNonce: archivedConfig.identityNonce) else {
             throw GuestControlError.identityMismatch(
-                expected: "\(sandboxId)/\(managed.identityNonce)", got: "\(response)")
+                expected: "\(sandboxId)/\(archivedConfig.identityNonce)", got: "\(response)")
         }
         sandboxes[sandboxId]?.guestControlProtocolVersion = response.controlProtocolVersion
         if let record = try loadSuspensionRecord(sandboxId: sandboxId), record.guestFence != nil {
