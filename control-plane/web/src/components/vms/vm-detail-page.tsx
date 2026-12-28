@@ -472,7 +472,7 @@ export function VMDetailPage({ id }: { id: string }) {
                     {vm.guestAgentEnabled === false ? (
                       <>
                         <p>Strato guest agent channel is disabled for this VM.</p>
-                        <p>Recreation is required to enable it. Create a Linux/QEMU VM with the guest agent opt-in; cloud-init installs it at first boot. {supportsConsole ? "Use Console to access this VM." : "Serial console is unavailable for Apple Virtualization."}</p>
+                        <p>It can&apos;t be turned on later. Create a new Linux VM on QEMU with the guest agent. {supportsConsole ? "Use Console to access this VM." : "Serial console is unavailable for Apple Virtualization."}</p>
                       </>
                     ) : (
                       <>
@@ -529,9 +529,8 @@ export function VMDetailPage({ id }: { id: string }) {
                       This VM was created without a display.
                     </p>
                     <p className="text-muted-foreground text-sm mt-2">
-                      The display device is fixed when the VM is created, so it
-                      cannot be added later. Create a new VM with the display
-                      enabled to use a graphical console.
+                      A display can&apos;t be added later. For a graphical
+                      console, create a new VM with one.
                     </p>
                   </>
                 )}

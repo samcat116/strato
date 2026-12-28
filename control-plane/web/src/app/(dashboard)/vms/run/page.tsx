@@ -125,14 +125,14 @@ export default function FleetRunPage() {
         backHref="/vms"
         backLabel="Back to Virtual Machines"
         title="Fleet Command"
-        info="Run one recorded command across up to 100 VMs. Accepted commands continue if you leave this page."
+        info="Run one command on up to 100 VMs. Commands keep running if you leave this page."
       />
 
       <Card>
         <CardHeader>
           <CardTitle
             className="text-lg font-semibold"
-            info="Review the exact command and targets before confirming."
+            info="You check the command and its VMs before anything runs."
           >
             New run
           </CardTitle>
@@ -148,7 +148,7 @@ export default function FleetRunPage() {
             <div className="space-y-2">
               <WithInfo
                 label="Selector"
-                info="Use a project with optional environment and tag filters, or ids=<uuid;uuid> for an explicit list."
+                info="Name a project and, if you like, an environment and tags. Or list VMs with ids=<uuid;uuid>."
               >
                 <Label htmlFor="fleet-selector">Selector</Label>
               </WithInfo>
@@ -192,7 +192,7 @@ export default function FleetRunPage() {
         <CardHeader>
           <CardTitle
             className="text-lg font-semibold"
-            info="Load the results of a run by the ID shown when it was resolved."
+            info="Load the results of an earlier run by its ID."
           >
             Earlier run
           </CardTitle>
@@ -251,9 +251,9 @@ export default function FleetRunPage() {
             </pre>
             {!fleet.confirmed && (
               <p className="text-sm text-muted-foreground">
-                Preview expires at {formatDateTime(fleet.deadline)}. VMs without
-                command permission are skipped; eligibility and permissions are
-                checked again at confirmation.
+                Confirm before {formatDateTime(fleet.deadline)}. VMs where you
+                may not run commands are skipped. This is checked again when you
+                confirm.
               </p>
             )}
             <div className="divide-y rounded-lg border">

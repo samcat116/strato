@@ -7,7 +7,7 @@ export default function PoliciesPage() {
   return (
     <OrgAccessPage
       title="Policies"
-      info="Cedar policies that permit or forbid actions across the organization. A forbid ceilings access even over a role grant."
+      info="Cedar policies that permit or forbid actions in the organization. A forbid always wins, even over a role."
     >
       {({ orgId, canManage }) => (
         <PoliciesSection ownerType="organization" ownerId={orgId} canManage={canManage} />

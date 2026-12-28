@@ -123,7 +123,7 @@ function ActivateForm() {
           </CardTitle>
           <CardDescription className="text-muted-foreground">
             {outcome === "approved"
-              ? "You can return to your terminal — the CLI will finish signing in on its own."
+              ? "Return to your terminal. The CLI finishes signing in on its own."
               : "The sign-in request was denied. You can close this page."}
           </CardDescription>
         </CardHeader>

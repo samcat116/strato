@@ -165,7 +165,7 @@ function WebhookForm({
           info={
             isEdit
               ? undefined
-              : "Receive signed HTTP POST notifications when events happen in this organization."
+              : "Sends a signed HTTP POST when something happens in this organization."
           }
         >
           {isEdit ? `Edit ${webhook?.name}` : "Create Webhook"}
@@ -231,7 +231,7 @@ function WebhookForm({
         <Field
           id="webhookUrl"
           label="Endpoint URL"
-          info="Events are POSTed to this URL as JSON, signed with the webhook's secret."
+          info="Strato sends events here as JSON, signed with the webhook's secret."
         >
           <Input
             id="webhookUrl"
@@ -245,7 +245,7 @@ function WebhookForm({
           <legend className="mb-2 flex items-center gap-1.5 text-sm font-medium">
             Event Types
             <InfoTip label="Event Types">
-              Leave all unchecked to subscribe to every event type.
+              Leave all unchecked to get every type.
             </InfoTip>
           </legend>
           <div className="grid gap-x-4 gap-y-3 rounded-md border border-border p-4 sm:grid-cols-3">

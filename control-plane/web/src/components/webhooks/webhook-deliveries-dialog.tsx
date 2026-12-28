@@ -108,7 +108,7 @@ export function WebhookDeliveriesDialog({
     >
       <DialogContent className="bg-card border-border text-foreground sm:max-w-4xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle info="Recent delivery records, most recently updated first. Pending deliveries retry automatically; this list refreshes every few seconds.">
+          <DialogTitle info="The latest changes are first. Pending deliveries are retried, and this list refreshes by itself.">
             Deliveries — {webhook?.name}
           </DialogTitle>
         </DialogHeader>
@@ -227,7 +227,7 @@ function DeliveryRows({
                 ? `Next attempt ${formatDetailedDateTime(delivery.nextAttemptAt)}`
                 : delivery.status === "dropped"
                   ? (delivery.lastError ??
-                    "Dropped to enforce this subscription's pending-delivery ceiling")
+                    "Dropped because this webhook had too many pending deliveries")
                 : delivery.status === "succeeded" && delivery.deliveredAt
                   ? `Delivered ${formatDetailedDateTime(delivery.deliveredAt)}`
                   : undefined

@@ -109,7 +109,7 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
   return (
     <>
       <DialogHeader>
-        <DialogTitle info="Creates a local account and generates a one-time invitation link the new user opens to set up their passkey.">
+        <DialogTitle info="Creates a local account. You get a one-time link that the new user opens to set up a passkey.">
           Create User
         </DialogTitle>
       </DialogHeader>

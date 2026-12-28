@@ -85,7 +85,7 @@ export function CreateSCIMTokenDialog({
             info={
               createdToken
                 ? undefined
-                : "A bearer token for your identity provider's SCIM provisioning integration."
+                : "Your identity provider uses it to add and remove users over SCIM."
             }
           >
             {createdToken ? "SCIM Token Created" : "Create SCIM Token"}
@@ -108,9 +108,9 @@ export function CreateSCIMTokenDialog({
 
             <div className="p-4 bg-info/10 rounded-lg border border-info/30">
               <p className="text-sm text-info">
-                <strong>Important:</strong> Configure this token in your
-                identity provider now. For security reasons, it cannot be
-                retrieved again after you close this dialog.
+                <strong>Important:</strong> Add this token to your identity
+                provider now. You can&apos;t see it again after you close this
+                dialog.
               </p>
               {createdToken.expiresAt && (
                 <p className="text-sm text-muted-foreground mt-2">

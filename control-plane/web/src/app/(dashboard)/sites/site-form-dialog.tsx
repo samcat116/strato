@@ -60,14 +60,14 @@ export function SiteFormDialog({
             info={
               editingSite
                 ? undefined
-                : `An availability zone${organizationName ? ` in ${organizationName}` : ""} for agents that share one network fabric.`
+                : `An availability zone${organizationName ? ` in ${organizationName}` : ""} for agents that share one network.`
             }
           >
             {editingSite ? `Edit ${editingSite.name}` : "New site"}
           </DialogTitle>
           {editingSite && (
             <DialogDescription>
-              Changes affect where agents and site-pinned networks operate.
+              Changes affect the agents and networks in this site.
             </DialogDescription>
           )}
         </DialogHeader>
@@ -192,11 +192,11 @@ export function SiteFormDialog({
               <legend className="flex items-center gap-1.5 px-1 text-sm font-medium">
                 Workload resource classes
                 <InfoTip label="Workload resource classes">
-                  Guaranteed is the fixed default, with 1:1 CPU and memory accounting. Burstable lets workloads share host CPUs, and memory above a ratio of 1. These settings set its policy; the allowed ranges are not a recommendation for safe overcommit. Changes apply to new placement and growth, and existing workloads keep what they have.
+                  Guaranteed is the default and reserves CPU and memory 1:1. Burstable workloads share host CPUs, and memory too if its ratio is above 1. These settings are for burstable. Not every value you can enter is safe. Changes only affect new and growing workloads.
                 </InfoTip>
               </legend>
               <p className="text-xs text-muted-foreground">
-                A workload above the memory high threshold is slowed down, to a near standstill on hosts without swap. Lower it only if you raise the memory ratio.
+                A workload above the memory high threshold slows down, almost to a stop on hosts without swap. Lower it only if you raise the memory ratio.
               </p>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {([

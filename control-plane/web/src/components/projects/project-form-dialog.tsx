@@ -236,10 +236,10 @@ export function ProjectFormDialog({
             label="Location"
             hint={
               locationLocked
-                ? "Project transfer and organization admin permissions are required to change location."
+                ? "To change this, you need to be an organization admin and allowed to transfer the project."
                 : undefined
             }
-            info="Where this project belongs in the organization hierarchy."
+            info="The folder that holds this project, if any."
           >
             <NativeSelect
               id="projectLocation"
@@ -263,7 +263,7 @@ export function ProjectFormDialog({
               label="Environments"
               hint={
                 isEdit
-                  ? "Environments in use by existing VMs cannot be removed."
+                  ? "An environment that VMs use can't be removed."
                   : undefined
               }
             >

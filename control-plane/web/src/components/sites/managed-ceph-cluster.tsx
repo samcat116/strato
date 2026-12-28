@@ -101,7 +101,7 @@ export function CreateManagedCephClusterForm({ site, onClose }: { site: Site; on
       <div>
         <WithInfo
           label="Hosts"
-          info="Strato creates a Ceph cluster on this site's hosts and runs it. One host, the storage controller, sets it up and looks after it. Ceph takes only the disks that you mark for it under Storage → Devices."
+          info="Strato creates and runs a Ceph cluster on this site's hosts. One of them, the storage controller, looks after it. Ceph takes only the disks that you mark for it under Storage → Devices."
         >
           <div className="text-sm font-medium">Hosts</div>
         </WithInfo>

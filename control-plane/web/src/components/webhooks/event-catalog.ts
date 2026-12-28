@@ -12,12 +12,12 @@ export const WEBHOOK_EVENT_TYPES = [
   {
     type: "operation.completed",
     label: "Operation completed",
-    description: "An async VM or sandbox operation succeeded.",
+    description: "An operation on a VM or sandbox succeeded.",
   },
   {
     type: "operation.failed",
     label: "Operation failed",
-    description: "An async VM or sandbox operation failed.",
+    description: "An operation on a VM or sandbox failed.",
   },
   {
     type: "vm.state_changed",
@@ -37,7 +37,7 @@ export const WEBHOOK_EVENT_TYPES = [
   {
     type: "quota.threshold_exceeded",
     label: "Quota threshold exceeded",
-    description: "A quota pool crossed 80% or 100% of its limit.",
+    description: "Use of a quota crossed 80% or 100%.",
   },
 ] satisfies WebhookEventTypeInfo[];
 

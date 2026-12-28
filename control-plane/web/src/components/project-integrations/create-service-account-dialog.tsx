@@ -22,7 +22,7 @@ export function CreateServiceAccountDialog({
       open
       onOpenChange={onOpenChange}
       title="Create Service Account"
-      info="An identity for software that calls the Strato API. Give it a role and a SPIFFE ID once it exists."
+      info="An identity for software that calls the Strato API. After creating it, give it a role and a SPIFFE ID."
       submitLabel="Create Service Account"
       pendingLabel="Creating…"
       successMessage={`Service account "${name.trim()}" created`}

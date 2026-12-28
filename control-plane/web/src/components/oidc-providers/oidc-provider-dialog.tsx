@@ -200,7 +200,7 @@ function ProviderForm({
           info={
             isEdit
               ? undefined
-              : "Connect an OpenID Connect identity provider (Okta, Entra ID, Google Workspace, ...) so members can sign in with SSO."
+              : "Lets members sign in with Okta, Entra ID, Google Workspace or another OpenID Connect provider."
           }
         >
           {isEdit ? `Edit ${provider?.name}` : "Create SSO Provider"}
@@ -292,7 +292,7 @@ function ProviderForm({
             <div className="space-y-4 border-t border-border pt-4">
               <WithInfo
                 label="Endpoints"
-                info="With a discovery URL, these endpoints are filled in automatically. Without one, the authorization and token endpoints and the JWKS URI are required."
+                info="Filled in for you if you give a discovery URL. If not, enter the authorization and token endpoints and the JWKS URI."
               >
                 <p className="text-sm font-medium">Endpoints</p>
               </WithInfo>
@@ -357,7 +357,7 @@ function ProviderForm({
                   id="oidcUseNonce"
                   label="Require nonce"
                   hint="Uncheck only if the provider never returns it."
-                  info="Recommended. With providers that never return the OIDC nonce, such as Discord, every login would fail."
+                  info="A provider that never returns the nonce, such as Discord, would fail every sign-in."
                   checked={useNonce}
                   onCheckedChange={setUseNonce}
                 />

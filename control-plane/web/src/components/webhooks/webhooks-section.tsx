@@ -127,8 +127,7 @@ export function WebhooksSection({ orgId, canManage }: WebhooksSectionProps) {
       <CardContent>
         {!canManage && (
           <p className="text-sm text-muted-foreground mb-4">
-            You need admin rights on this organization to create, edit, or
-            delete webhooks.
+            You need admin rights on this organization to change webhooks.
           </p>
         )}
 
@@ -191,9 +190,9 @@ export function WebhooksSection({ orgId, canManage }: WebhooksSectionProps) {
           <DialogHeader>
             <DialogTitle>Rotate secret for {rotateTarget?.name}?</DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              A new signing secret is generated and shown once. The current
-              secret stops working immediately, so deliveries will fail
-              signature verification until your endpoint uses the new one.
+              You get a new signing secret, shown once. The current one stops
+              working at once, so signature checks fail until your endpoint has
+              the new one.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -232,8 +231,8 @@ export function WebhooksSection({ orgId, canManage }: WebhooksSectionProps) {
           <DialogHeader>
             <DialogTitle>Delete {deleteTarget?.name}?</DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              The webhook and its delivery history are removed, and no further
-              events will be sent to this endpoint. This cannot be undone.
+              This deletes the webhook and its delivery history, and can&apos;t be
+              undone. No more events are sent to this endpoint.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

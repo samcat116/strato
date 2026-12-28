@@ -91,9 +91,9 @@ export function CloneVolumeDialog({
           <div className="space-y-4 py-4">
             {volume.vmId && (
               <p className="text-sm text-muted-foreground">
-                A VM is using this volume. The clone will hold what the disk
-                would after a power loss, without writes the VM hasn&apos;t
-                flushed yet.
+                A VM is using this volume. As after a power loss, the clone
+                won&apos;t have writes that the VM hasn&apos;t flushed to disk
+                yet.
               </p>
             )}
             <div className="space-y-2">

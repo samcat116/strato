@@ -94,7 +94,7 @@ export function AttachVolumeDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={`Attach ${volume.name}`}
-      info="Attach this volume to a virtual machine as an additional disk."
+      info="Adds this volume to a VM as another disk."
       submitLabel="Attach"
       pendingLabel="Attaching…"
       isPending={isLoading}

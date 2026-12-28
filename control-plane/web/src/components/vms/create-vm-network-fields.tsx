@@ -64,16 +64,16 @@ export function VMNetworkInterfacesFields({
     <>
       {nativeNAT && (
         <p className="text-xs text-muted-foreground">
-          Apple Virtualization uses DHCP behind outbound NAT. The selected network
-          chooses the site; managed IP addresses, DNS registration, and security
-          groups are unavailable.
+          Apple Virtualization uses DHCP behind outbound NAT. The network you
+          select only decides the site. Managed addresses, DNS names and
+          security groups don&apos;t work.
         </p>
       )}
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-3">
           <WithInfo
             label="Network interfaces"
-            info="Add up to eight NICs. Duplicate network selections are allowed."
+            info="Up to eight interfaces. You can use a network more than once."
           >
             <Label className="text-foreground">Network interfaces</Label>
           </WithInfo>
@@ -179,7 +179,7 @@ export function VMNetworkInterfacesFields({
                   })}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Default group is used when none are selected.
+                  If you choose none, it gets the default group.
                 </p>
               </fieldset>
             )}

@@ -74,7 +74,7 @@ export function EditGuardrailDialog({
         <Field
           id="guardrail-cedar"
           label="Cedar Policy"
-          info="It can only forbid, and only within the place it is set on."
+          info="It can only forbid, and only where it is set."
         >
           <Textarea
             id="guardrail-cedar"

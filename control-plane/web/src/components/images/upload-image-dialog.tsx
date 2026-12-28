@@ -390,7 +390,7 @@ export function UploadImageDialog({
               <Field
                 id="source-url"
                 label="Image URL"
-                info="Strato streams the image directly from the source. HTTP(S) endpoints are supported."
+                info="An HTTP or HTTPS address that Strato downloads the image from."
               >
                 <Input
                   id="source-url"

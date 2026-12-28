@@ -163,7 +163,7 @@ export function OIDCAccessFields({
       <div className="grid gap-6 border-t border-border pt-4 sm:grid-cols-2">
         <MappingRows
           kind="role"
-          info="Sets the organization role at each sign-in. The first match wins, after the administrator values."
+          info="Sets the organization role at each sign-in. Administrator values come first, then the first match here."
           query={roles}
           mappings={value.roleMappings}
           onChange={(roleMappings) => set({ roleMappings })}

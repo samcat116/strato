@@ -160,8 +160,7 @@ export function LoginForm() {
 
         {!isWebAuthnSupported && (
           <div className="p-3 bg-destructive/10 border border-destructive/40 rounded-md text-sm text-destructive">
-            WebAuthn is not supported in this browser. Please use a modern
-            browser with passkey support.
+            This browser doesn&apos;t support passkeys. Use one that does.
           </div>
         )}
 

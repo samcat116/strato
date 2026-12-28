@@ -58,7 +58,7 @@ export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) 
     const confirmed = await confirmAction({
       title: `Delete ${token.name}?`,
       description:
-        "Your identity provider will immediately lose access, and SCIM provisioning will stop working until you configure a new token. This can't be undone.",
+        "Your identity provider loses access at once, and can't add or remove users until it has a new token. This can't be undone.",
       confirmLabel: "Delete",
     });
     if (!confirmed) return;
@@ -75,7 +75,7 @@ export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) 
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <CardTitle
           className="text-lg font-semibold text-foreground"
-          info="Bearer tokens that let your identity provider (Okta, Entra ID, ...) provision and deprovision users in this organization via SCIM."
+          info="Let your identity provider, such as Okta or Entra ID, add and remove users in this organization over SCIM."
         >
           SCIM Provisioning Tokens
         </CardTitle>

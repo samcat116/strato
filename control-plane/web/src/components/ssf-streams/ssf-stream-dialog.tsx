@@ -149,7 +149,7 @@ function StreamForm({
           info={
             isEdit
               ? undefined
-              : "Receive CAEP/RISC security events (session revocation, credential change, ...) from your identity provider via the Shared Signals Framework."
+              : "Receives security events from your identity provider, such as a revoked session or a changed credential, over the Shared Signals Framework (CAEP and RISC)."
           }
         >
           {isEdit ? `Edit ${stream?.name}` : "Create SSF Stream"}
@@ -237,8 +237,8 @@ function StreamForm({
             hint={isEdit ? "Can't be changed after creation." : undefined}
             info={
               deliveryMethod === "push"
-                ? "The transmitter delivers events to a Strato endpoint."
-                : "Strato periodically fetches events from the transmitter."
+                ? "The transmitter sends events to Strato."
+                : "Strato regularly fetches events from the transmitter."
             }
           >
             <NativeSelect

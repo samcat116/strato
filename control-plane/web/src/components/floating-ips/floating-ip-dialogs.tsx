@@ -58,7 +58,7 @@ export function AllocateFloatingIPDialog({
             ? "There are no address pools yet. An organization administrator can create one."
             : undefined
         }
-        info="The address can only be used by VMs and load balancers at the pool's site."
+        info="Works only for VMs and load balancers at the pool's site."
       >
         <NativeSelect
           id="allocation-pool"
@@ -129,7 +129,7 @@ export function AttachFloatingIPDialog({
       <Field
         id="attach-target"
         label="Attach to"
-        info="A load balancer is listed when its network has external access, it is at the address's site, and it has no floating IP yet."
+        info="Shows load balancers at the address's site that have external access and no floating IP yet."
       >
         <NativeSelect
           id="attach-target"

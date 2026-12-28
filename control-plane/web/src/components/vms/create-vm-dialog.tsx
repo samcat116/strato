@@ -624,7 +624,7 @@ export function CreateVMDialog({
               <Field
                 id="sshPublicKey"
                 label="SSH Public Key (optional)"
-                info="Authorized for the guest's default user via cloud-init. Leave blank for no SSH login."
+                info="cloud-init adds it for the guest's default user. Leave blank for no SSH login."
               >
                 <Input
                   id="sshPublicKey"
@@ -650,7 +650,7 @@ export function CreateVMDialog({
                   }
                   info={
                     isAppleVirtualization
-                      ? "Requires a Mac matching the image architecture. Uses NAT networking and seed ISO bootstrap."
+                      ? "Needs a Mac with the same architecture as the image. Uses NAT networking and a seed ISO."
                       : "Automatic picks one that can run the selected image."
                   }
                 >
@@ -691,7 +691,7 @@ export function CreateVMDialog({
                   }
                   info={
                     selectedPool?.mode === "ceph"
-                      ? "An RBD image that any Ceph client in this site can start."
+                      ? "Any host at this site that uses the Ceph cluster can start the VM."
                       : undefined
                   }
                 >

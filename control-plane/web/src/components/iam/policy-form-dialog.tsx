@@ -158,7 +158,7 @@ function PolicyForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle info="Authored Cedar policies are compiled into the policy set alongside role permits. A permit widens access; a forbid ceilings it, even over a role grant. The effect is read from the text.">
+        <DialogTitle info="Cedar policies apply alongside roles. A permit gives access. A forbid takes it away, even if a role gives it.">
           {isEdit ? "Edit policy" : "Create policy"}
         </DialogTitle>
       </DialogHeader>

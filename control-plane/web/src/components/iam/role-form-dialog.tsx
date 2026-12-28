@@ -212,7 +212,7 @@ function RoleForm({
     // correctly-id'd starting point. Needs at least one action to generate.
     if (selectedActions.size === 0) {
       toast.error(
-        "Select at least one action first — it seeds the Cedar you can then refine."
+        "Select at least one action first. It becomes the Cedar that you then edit."
       );
       return;
     }
@@ -270,7 +270,7 @@ function RoleForm({
     if (isEdit && !advanced && customCedar) {
       if (
         !await confirmAction(
-          "This role has custom Cedar conditions the action picker can't represent. Saving from the picker replaces them with the canonical permit for the selected actions, which may widen access. Continue?"
+          "This role has Cedar conditions that the action picker can't show. Saving from the picker removes them, which may give more access. Continue?"
         )
       ) {
         return;
@@ -329,14 +329,14 @@ function RoleForm({
           info={
             readOnly
               ? undefined
-              : "Pick the actions this role grants, then optionally refine the generated Cedar policy directly."
+              : "Pick the actions this role gives. You can also edit its Cedar policy."
           }
         >
           {readOnly ? "View role" : isEdit ? "Edit role" : "Create role"}
         </DialogTitle>
         {readOnly && (
           <DialogDescription>
-            This is a seeded default role and can&apos;t be changed.
+            This is a built-in role and can&apos;t be changed.
           </DialogDescription>
         )}
       </DialogHeader>
@@ -396,8 +396,8 @@ function RoleForm({
             <TabsContent value="actions" className="mt-3">
               {advanced && (
                 <p className="text-xs text-warning mb-3">
-                  You&apos;re editing raw Cedar. The action picker is disabled;
-                  turn off advanced editing on the Cedar tab to use it.
+                  You&apos;re editing Cedar directly. To use the action picker,
+                  turn off advanced editing on the Cedar tab.
                 </p>
               )}
               {catalogLoading ? (
@@ -533,8 +533,8 @@ function RoleForm({
                     label="the generated policy"
                     info={
                       <>
-                        Edit it directly to add conditions an action list
-                        can&apos;t express (for example{" "}
+                        Edit it to add conditions that actions alone can&apos;t
+                        express (for example{" "}
                         <span className="font-mono">
                           resource.environment == &quot;staging&quot;
                         </span>

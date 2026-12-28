@@ -24,7 +24,7 @@ describe("Guest-agent opt-in", () => {
     expect(option).not.toBeChecked();
     expect(screen.getAllByText("Can't be changed after creation.")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: /About Install Strato guest agent/ }));
-    expect(screen.getByRole("tooltip")).toHaveTextContent(/as a root systemd daemon/);
+    expect(screen.getByRole("tooltip")).toHaveTextContent(/run commands in this VM as root/);
     fireEvent.click(option);
     expect(change).toHaveBeenCalledWith(true);
     expect(screen.getByLabelText(/^Cloud-init user data/)).toHaveValue("#!/bin/sh\necho tenant");

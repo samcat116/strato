@@ -33,7 +33,7 @@ export function MoveFolderDialog({
       open
       onOpenChange={(open) => !open && onClose()}
       title={`Move ${row.folder.name}`}
-      description="Everything in the folder moves with it. Access and policies inherited from the current location stop applying, and those of the new location start."
+      description="Everything in the folder moves too. It then inherits access and policies from the new location instead of the current one."
       submitLabel="Move Folder"
       pendingLabel="Moving…"
       disabled={parentId === currentParentId}

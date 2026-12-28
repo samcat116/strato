@@ -216,7 +216,7 @@ function SecurityGroupRules({
       <p className="text-sm font-medium text-foreground">{label}</p>
       {rules.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No {label.toLowerCase()} rules — this direction allows no traffic.
+          No {label.toLowerCase()} rules, so no traffic is allowed in this direction.
         </p>
       ) : (
         <ul className="divide-y divide-border rounded-md border border-border">
@@ -259,7 +259,7 @@ function SecurityGroupRules({
   return (
     <>
       <DialogHeader>
-        <DialogTitle info="Rules are allow-only: traffic not matched by any rule is dropped.">
+        <DialogTitle info="Rules only allow traffic. What no rule matches is dropped.">
           Rules for {group.name}
         </DialogTitle>
       </DialogHeader>
@@ -334,7 +334,7 @@ function SecurityGroupRules({
                   info={
                     isIcmp
                       ? "Leave empty to match all ICMP types."
-                      : "Leave empty to match all ports; a single value matches one port."
+                      : "Leave empty to match all ports. One value matches one port."
                   }
                 >
                   <Input
@@ -435,7 +435,7 @@ function SecurityGroupRules({
               id="ruleLog"
               label="Log matching packets"
               hint="Expensive to leave on for busy traffic."
-              info="Records every flow this rule admits in the hypervisor's firewall log. If nothing appears, the host's agent may be too old to log."
+              info="Records all traffic this rule allows in the host's firewall log. If nothing appears, the host's agent may be too old."
               checked={form.log}
               onCheckedChange={(log) => setForm({ ...form, log })}
             />

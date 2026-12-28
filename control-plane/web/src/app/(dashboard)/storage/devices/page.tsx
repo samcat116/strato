@@ -21,7 +21,7 @@ export default function StorageDevicesPage() {
     <PageShell>
       <PageHeader
         title="Devices"
-        info="Inspect agent-reported physical disks and choose the ones that Ceph may use."
+        info="The disks in your hosts. Choose the ones that Ceph may use."
       />
 
       <StorageDeviceInventory

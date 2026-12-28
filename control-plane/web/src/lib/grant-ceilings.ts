@@ -33,7 +33,7 @@ export function warnAboutGrantCeilings(
   // all-clear — the one reading the server can't correct later.
   if (result?.analysisUnavailable) {
     toast.warning(`Couldn't check guardrails against ${subject}`, {
-      description: `${result.analysisUnavailable}. Any guardrails narrowing this grant are still enforced, but can't be listed here.`,
+      description: `${result.analysisUnavailable}. Guardrails still limit this grant, but they can't be listed here.`,
       duration: 10000,
     });
     return;

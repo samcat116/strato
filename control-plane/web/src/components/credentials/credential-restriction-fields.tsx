@@ -13,13 +13,13 @@ const ACCESS_MODES: { value: AccessMode; label: string; description: string }[] 
   {
     value: "full",
     label: "Full access",
-    description: "Everything you can do. The key is still bound by your own role bindings.",
+    description: "Everything you can do. If your roles change, so does the key.",
   },
   {
     value: "readOnly",
     label: "Read only",
     description:
-      "Every action whose name says it reads — no starts, no writes, no console. Stays current as actions are added.",
+      "Can look, but not change or start anything or open a console. Includes read actions added later.",
   },
   {
     value: "custom",
@@ -86,7 +86,7 @@ export function restrictionFromDraft(
   const nodeType = draft.nodeType.trim();
   const nodeId = draft.nodeId.trim();
   if (!!nodeType !== !!nodeId) {
-    throw new Error("A node scope needs both a resource type and an id");
+    throw new Error("Enter both a resource type and an ID");
   }
   return nodeType ? { actions, nodeType, nodeId } : { actions };
 }
@@ -136,8 +136,8 @@ export function CredentialRestrictionFields({
         <legend className="mb-2 flex items-center gap-1.5 text-sm font-medium">
           Limit to one resource (optional)
           <InfoTip label="Limit to one resource">
-            The key can only act on this resource and everything beneath it: a CI
-            token for one project, say.
+            The key only works on this resource and what is inside it, such as
+            one project.
           </InfoTip>
         </legend>
         <div className="grid grid-cols-[1fr_2fr] gap-2">

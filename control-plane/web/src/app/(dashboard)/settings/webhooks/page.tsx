@@ -8,7 +8,7 @@ export default function WebhooksPage() {
   return (
     <OrgAccessPage
       title="Webhooks"
-      info="Webhooks deliver signed HTTP POST notifications to your endpoints when events happen: operations completing or failing, VM state changes, agents connecting or disconnecting, and quota thresholds. Endpoints that fail continuously are disabled automatically."
+      info="Webhooks send a signed HTTP POST to your endpoint when something happens, such as a VM changing state or an operation failing. An endpoint that keeps failing is turned off."
     >
       {({ orgId }) => (
         <OrgIntegrationAccess orgId={orgId} service="webhook" resource="webhooks">

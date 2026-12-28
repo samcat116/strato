@@ -93,8 +93,8 @@ export function VMGuestOptionsFields({
           }
           info={
             isAppleVirtualization
-              ? "The seed ISO still supplies guest bootstrap data."
-              : "Lets the guest read its configuration and identity from 169.254.169.254. Turn it off to deny the service outright, whatever its security groups allow. You can change this later."
+              ? "The guest still gets its setup data from the seed ISO."
+              : "Lets the guest read its settings and identity from 169.254.169.254. When off, that is blocked whatever the security groups allow. You can change this later."
           }
         />
 
@@ -108,12 +108,10 @@ export function VMGuestOptionsFields({
           disabled={isLoading || isFirecracker || isAppleVirtualization}
           info={
             <>
-              Runs a checksum-verified agent as a root systemd daemon, so
-              authorized Strato users can run commands in this VM. Needs
-              Linux on QEMU, cloud-init, Python 3, systemd and HTTPS access to
-              GitHub; without them it can&apos;t install. It is added to the
-              first-boot user data, where the guest can see it, and yours is
-              kept. No automatic updates.
+              Lets authorized Strato users run commands in this VM as root.
+              Needs Linux on QEMU, cloud-init, Python 3, systemd and HTTPS
+              access to GitHub. Strato adds the install to your user data, where
+              the guest can see it. The agent doesn&apos;t update itself.
             </>
           }
           hint="Can't be changed after creation."
@@ -130,9 +128,9 @@ export function VMGuestOptionsFields({
           info={
             <>
               Lets any program in this VM get the VM&apos;s SPIFFE certificate
-              from <code>/run/spire/sockets/agent.sock</code>. It has the same
-              requirements as the guest agent, but runs without root. The
-              first-boot user data never contains a key or certificate.
+              from <code>/run/spire/sockets/agent.sock</code>. It needs the same
+              as the guest agent, but doesn&apos;t run as root. The user data
+              never contains a key or certificate.
             </>
           }
           hint="Can't be changed after creation."
@@ -153,7 +151,7 @@ export function VMGuestOptionsFields({
         info={
           <>
             {isFirecracker
-              ? "Delivered through Firecracker MMDS. The rootfs must include cloud-init with its EC2 datasource, and the kernel command line must not disable it."
+              ? "Delivered through Firecracker MMDS. The image needs cloud-init with its EC2 datasource, and the kernel command line must not turn it off."
               : "Runs in the guest at first boot."}{" "}
             Accepts any cloud-init format: <code>#cloud-config</code>, a{" "}
             <code>#!</code> script, <code>#include</code>, a Jinja template, or
@@ -207,7 +205,7 @@ function bootstrapSourceInfo({
     return "The seed ISO is used because none of the selected networks publish instance metadata.";
   }
   if (selectedImage?.architecture === "arm64" && metadataSource === "iso") {
-    return "ARM64 QEMU defaults to the seed ISO until it has an equivalent NoCloudNet discovery hint.";
+    return "ARM64 VMs use the seed ISO by default, because they can't find the metadata service at boot yet.";
   }
   if (metadataSource === "imds") {
     return "Where cloud-init reads the hostname, SSH keys, and user data. A small ISO gets the guest online; the rest comes from 169.254.169.254.";

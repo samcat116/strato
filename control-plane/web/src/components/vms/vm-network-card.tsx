@@ -120,7 +120,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
     if (!nic.id) return;
     const confirmed = await confirmAction({
       title: "Detach network interface",
-      description: `Detach ${nic.deviceName}? The VM may become networkless. Addresses, security groups, and a floating IP remain reserved until the agent confirms the device is absent.`,
+      description: `Detach ${nic.deviceName}? The VM may lose its network. Its addresses, security groups and floating IP stay reserved until the agent confirms that the interface is gone.`,
       confirmLabel: "Detach",
     });
     if (!confirmed) return;
@@ -207,10 +207,9 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
           <div className="mb-3 flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
-              Security groups are <strong>not enforced</strong> on this VM&apos;s
-              host: the agent realizing it predates security-group support, so
-              the groups below filter nothing. Upgrade the agent to enforce
-              them.
+              Security groups are <strong>not enforced</strong> on this VM,
+              because its host&apos;s agent is too old. The groups below filter
+              nothing until you update the agent.
             </span>
           </div>
         )}
@@ -388,7 +387,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
         open={showAttach}
         onOpenChange={(open) => (open ? setShowAttach(true) : resetAttach())}
         title="Attach Network Interface"
-        info="The interface receives the lowest free net0–net7 slot. QEMU can attach it while this VM is running or stopped."
+        info="The interface gets the lowest free slot, net0 to net7. The VM can be running or stopped."
         submitLabel="Attach Interface"
         pendingLabel="Attaching…"
         isPending={isSubmitting}
@@ -433,7 +432,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
           >
             <WithInfo
               label="Security groups"
-              info="The project default is used when none are selected."
+              info="If you choose none, it gets the default group."
             >
               <Label id="attach-security-groups">Security groups</Label>
             </WithInfo>

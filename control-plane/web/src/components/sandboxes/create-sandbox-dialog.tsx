@@ -274,7 +274,7 @@ export function CreateSandboxDialog({
                     ? "This project has no networks yet. The sandbox will be created without an interface."
                     : undefined
                 }
-                info="With a network, an IP is allocated automatically. Without one, there is no interface."
+                info="On a network, the sandbox gets an address. Without one, it has no network access."
               >
                 <NativeSelect
                   id="network"
@@ -301,8 +301,8 @@ export function CreateSandboxDialog({
                   <legend className="mb-2 flex items-center gap-1.5 text-sm font-medium">
                     Security Groups
                     <InfoTip label="Security Groups">
-                      Default group is used when none selected. Up to{" "}
-                      {MAX_SECURITY_GROUPS_PER_NIC} groups.
+                      Up to {MAX_SECURITY_GROUPS_PER_NIC} groups. If you choose
+                      none, it gets the default group.
                     </InfoTip>
                   </legend>
                   <div className="grid max-h-24 gap-x-3 gap-y-1.5 overflow-y-auto sm:grid-cols-2">
@@ -352,7 +352,7 @@ export function CreateSandboxDialog({
             </div>
 
             <div className="space-y-4">
-              <Field id="image" label="OCI Image" info="Private registries use the pull credentials configured for the project.">
+              <Field id="image" label="OCI Image" info="Private images use the project's registry credentials.">
                 <Input
                   id="image"
                   placeholder="ghcr.io/acme/worker:v3"
@@ -403,8 +403,8 @@ export function CreateSandboxDialog({
                 label="Environment (optional)"
                 info={
                   <>
-                    One <code>KEY=value</code> per line. Merged over the
-                    image&apos;s environment.
+                    One <code>KEY=value</code> per line. These override the
+                    image&apos;s own values.
                   </>
                 }
               >

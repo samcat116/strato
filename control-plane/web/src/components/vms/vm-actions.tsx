@@ -267,8 +267,7 @@ export function VMActions({ vm, onActionComplete, allowedActions }: VMActionsPro
           <DialogHeader>
             <DialogTitle>Delete {vm.name}?</DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              This will permanently delete the virtual machine and its disk.
-              This action cannot be undone.
+              This permanently deletes the VM and its disk, and can&apos;t be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

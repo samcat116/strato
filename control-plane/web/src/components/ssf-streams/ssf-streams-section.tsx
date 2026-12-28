@@ -146,7 +146,7 @@ export function SSFStreamsSection({ orgId, canManage }: SSFStreamsSectionProps) 
     const confirmed = await confirmAction({
       title: `Delete ${stream.name}?`,
       description:
-        "The stream is also deleted at the transmitter, and security events from it will no longer be received or acted on. This can't be undone.",
+        "The stream is also deleted at the transmitter, and Strato no longer gets security events from it. This can't be undone.",
       confirmLabel: "Delete",
     });
     if (!confirmed) return;
@@ -173,7 +173,7 @@ export function SSFStreamsSection({ orgId, canManage }: SSFStreamsSectionProps) 
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <CardTitle
           className="text-lg font-semibold text-foreground"
-          info="Shared Signals Framework receiver streams consume CAEP/RISC security events from your identity provider, such as revoking a member's Strato sessions when their IdP session is revoked or their account is disabled. After creating a stream, register it at the transmitter to start receiving events."
+          info="Your identity provider reports security events over the Shared Signals Framework. For example, Strato signs a member out when their account there is disabled. After creating a stream, register it with your provider to start receiving events."
         >
           Security Event Streams (SSF)
         </CardTitle>
@@ -390,10 +390,9 @@ function PushTokenDialog({
 
           <div className="p-4 bg-info/10 rounded-lg border border-info/30">
             <p className="text-sm text-info">
-              <strong>Important:</strong> Configure the endpoint and token in
-              your identity provider&apos;s SSF transmitter now. The
-              transmitter authenticates its deliveries with this bearer token,
-              which cannot be retrieved again after you close this dialog.
+              <strong>Important:</strong> Add the endpoint and token to your
+              identity provider&apos;s SSF transmitter now. You can&apos;t see
+              the token again after you close this dialog.
             </p>
           </div>
 

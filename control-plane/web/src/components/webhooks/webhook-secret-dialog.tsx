@@ -58,10 +58,9 @@ export function WebhookSecretDialog({
 
           <div className="p-4 bg-info/10 rounded-lg border border-info/30">
             <p className="text-sm text-info">
-              <strong>Important:</strong> Store this secret in your receiving
-              service now and use it to verify the signature on incoming
-              deliveries. It cannot be retrieved again after you close this
-              dialog{rotated ? ", and the previous secret no longer works" : ""}
+              <strong>Important:</strong> Add this secret to your service now,
+              to check the signature of each delivery. You can&apos;t see it
+              again after you close this dialog{rotated ? ", and the previous secret no longer works" : ""}
               .
             </p>
           </div>

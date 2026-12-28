@@ -96,25 +96,23 @@ export function AgentUpdateAction({ agent, size = "default" }: AgentUpdateAction
             <DialogDescription className="text-muted-foreground" asChild>
               <div className="space-y-2">
                 <p>
-                  The agent is told which build to run; it downloads the new binary,
-                  verifies its checksum, and restarts into it on its next sync. During
-                  the restart:
+                  The agent downloads the new version, checks it and restarts.
+                  During the restart:
                 </p>
                 <ul className="list-disc pl-5 space-y-1">
-                  <li>The agent briefly disconnects; it re-registers automatically.</li>
+                  <li>The agent disconnects briefly and comes back on its own.</li>
                   <li>
-                    Running VMs (QEMU and Firecracker) keep running and are re-adopted
-                    afterwards.
+                    VMs keep running.
                   </li>
                   <li>
-                    Running sandboxes are <span className="font-medium">not</span> yet
-                    re-adopted — they keep running but can only be deleted afterwards.
+                    Sandboxes keep running too, but afterwards you can{" "}
+                    <span className="font-medium">only delete</span> them.
                   </li>
                 </ul>
                 <p>
-                  If the update fails verification, the current binary stays in place. The
-                  replaced binary is kept next to it as <code>.prev</code> for manual
-                  rollback.
+                  If the check fails, the current version stays. After an
+                  update, the old one is kept as <code>.prev</code>, so you can
+                  roll back by hand.
                 </p>
               </div>
             </DialogDescription>

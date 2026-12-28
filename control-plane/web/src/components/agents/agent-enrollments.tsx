@@ -61,7 +61,7 @@ export function AgentEnrollments({
   return (
     <PageSection
       title={`Pending Enrollments (${pending.length})`}
-      info="Hosts that were given an install command and haven't registered yet. Revoke one you no longer need, even after it expires."
+      info="Hosts with an install command that haven't registered yet. Revoke those you don't need, expired ones too."
     >
       <QueryErrorNotice
         resource="pending enrollments"

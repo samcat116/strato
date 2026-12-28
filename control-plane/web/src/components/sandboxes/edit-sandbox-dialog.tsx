@@ -62,7 +62,7 @@ export function EditSandboxDialog({
         hint={
           initial.ttlSeconds
             ? "The sandbox is deleted after being idle this long."
-            : "The sandbox is deleted after being idle this long. Once set, it can be changed but not removed."
+            : "The sandbox is deleted after being idle this long. Once set, you can change it but not remove it."
         }
       >
         <Input

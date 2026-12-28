@@ -32,13 +32,13 @@ import {
 } from "./storage-device-model";
 
 const blockedMessages: Record<NonNullable<StorageDevice["osdEligibilityBlockedReason"]>, string> = {
-  missingIdentity: "The device has no stable WWN or serial identity.",
-  notPresent: "The device is no longer present on the agent.",
+  missingIdentity: "The disk reports no stable WWN or serial number.",
+  notPresent: "The disk is no longer in the host.",
   inUse: "The device is already in use.",
   draining: "The device is draining.",
   faulted: "The device is faulted.",
   agentOffline: "The agent is offline.",
-  staleObservation: "The device observation is older than 60 seconds.",
+  staleObservation: "The agent last reported this disk over a minute ago.",
 };
 
 const DEVICE_COLUMNS: ResourceColumn[] = [

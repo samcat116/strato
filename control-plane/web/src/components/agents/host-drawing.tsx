@@ -96,7 +96,7 @@ export function HostDrawing({ agent }: { agent: Agent }) {
         <p className="text-sm text-muted-foreground">
           {agent.networkPorts
             ? "The agent found no network cards in this host."
-            : "This agent hasn't reported its network ports. It does so once it runs a version that can."}
+            : "This agent hasn't reported its network ports. Its version may be too old."}
         </p>
       )}
     </div>

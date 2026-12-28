@@ -33,7 +33,7 @@ export function VMExecSessionsCard({ vmId }: { vmId: string }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle info="Interactive sessions update every five seconds. Abandoned sessions close after 15 minutes without input or resize. Recorded commands appear in operation history.">
+        <CardTitle info="A session closes after 15 minutes without input. Recorded commands are in the operation history.">
           Live exec sessions
         </CardTitle>
       </CardHeader>

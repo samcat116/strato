@@ -69,7 +69,7 @@ export function AddOrganizationMemberDialog({
         info={
           role
             ? "Applies to every folder and project in the organization."
-            : "Without a role, the user only gets access you grant them on folders and projects."
+            : "Without a role, they only have the access you give them on folders and projects."
         }
       >
         <NativeSelect

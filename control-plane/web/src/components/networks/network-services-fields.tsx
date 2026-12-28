@@ -106,7 +106,7 @@ export function NetworkServicesFields({
         <CheckboxField
           id="networkDhcp"
           label="OVN DHCP"
-          info="Answers guests with their allocated IP and gateway. DNS edits reach running guests on their next renew. When off, cloud-init sets addresses and DNS once, at VM creation."
+          info="Gives guests their address, gateway and DNS servers. Running guests get DNS changes at their next renewal. When off, cloud-init sets all of this once, when the VM is created."
           checked={dhcp.dhcpEnabled}
           onCheckedChange={(dhcpEnabled) =>
             onDhcpChange({ ...dhcp, dhcpEnabled })
@@ -125,14 +125,14 @@ export function NetworkServicesFields({
               </>
             ) : undefined
           }
-          info="Serves the DNS zones attached to this network, and forwards other names through the hypervisor, so guests without external access can still resolve them."
+          info="Answers for the DNS zones on this network and forwards other names through the host, so guests without external access can resolve them too."
           checked={resolverEnabled}
           onCheckedChange={onResolverEnabledChange}
         />
         <CheckboxField
           id="networkMetadata"
           label="Instance metadata service"
-          info="Lets guests read their own metadata at 169.254.169.254, and at fd00:ec2::254 on dual-stack networks. Turning it off removes the address."
+          info="Lets guests read their own metadata at 169.254.169.254, and at fd00:ec2::254 on dual-stack networks."
           checked={metadataEnabled}
           onCheckedChange={onMetadataEnabledChange}
         />
@@ -143,7 +143,7 @@ export function NetworkServicesFields({
           label={resolverEnabled ? "Upstream DNS forwarders" : "DNS servers"}
           info={
             resolverEnabled
-              ? "IPv4 or IPv6, separated by commas. The resolver asks these for names it doesn't serve; left empty, it refuses them."
+              ? "IPv4 or IPv6, separated by commas. The resolver asks these for names outside your zones. If empty, it refuses those names."
               : "IPv4 or IPv6, separated by commas. Given to guests over DHCP, or by cloud-init when DHCP is off."
           }
         >
@@ -160,7 +160,7 @@ export function NetworkServicesFields({
         <Field
           id="domainName"
           label="Search domain (optional)"
-          info="Added to unqualified hostname lookups. Needs at least two labels, like a DNS zone name."
+          info="Completes short hostnames. Needs at least two parts, such as internal.example."
         >
           <Input
             id="domainName"

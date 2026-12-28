@@ -291,7 +291,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
           <CardTitle
             className="text-lg font-semibold text-foreground"
-            info="Memory, device state, and the root filesystem captured together."
+            info="The memory, devices and disk, saved together."
           >
             Snapshots
           </CardTitle>
@@ -365,7 +365,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                         snapshot.status !== "ready" || isExporting
                       }
                       onClick={() => exportSnapshot(snapshot)}
-                      title="Copy this snapshot to object storage so it survives agent loss and can restore or fork on other agents"
+                      title="Copy this snapshot to object storage, so that other agents can use it and it survives losing this one"
                     >
                       {exportingId === snapshot.id ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -452,7 +452,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         open={showCreate}
         onOpenChange={setCreateOpen}
         title="Take a snapshot"
-        info={`Captures “${sandbox.name}” as it is now, including its memory, device state, and root filesystem. The snapshot starts on this sandbox's agent. Export it afterward to keep a copy in object storage and use it on other compatible agents.`}
+        info={`Saves the memory, devices and disk of “${sandbox.name}” as they are now, on this sandbox's agent. Export the snapshot afterward to keep a copy in object storage and use it on other agents.`}
         submitLabel={
           { resume: "Take Snapshot", stop: "Snapshot and Stop", suspend: "Snapshot and Suspend" }[
             afterSnapshot
@@ -507,12 +507,12 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         title="Fork from snapshot"
         info={
           <>
-            Creates running sandboxes from “{selected?.name}”, each with a new
-            identity, in the source sandbox&apos;s project.{" "}
+            Starts new sandboxes from “{selected?.name}” in the same project,
+            each with its own identity.{" "}
             {selected?.exportedAt
-              ? "Forks can restore on any compatible agent, because the snapshot is exported."
-              : "Forks are restored on the agent that stores this snapshot. Export the snapshot to spread them across agents."}{" "}
-            Open TCP connections from the source are not portable.
+              ? "They can run on any compatible agent, because the snapshot is exported."
+              : "They run on the agent that has the snapshot. Export it to use other agents."}{" "}
+            Open TCP connections don&apos;t carry over.
           </>
         }
         submitLabel={copiesAreValid && copyCount > 1 ? `Fork ${copyCount} Sandboxes` : "Fork Sandbox"}

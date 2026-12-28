@@ -48,7 +48,7 @@ export function GuardrailsSection({
       description: `Delete "${guardrail.name}"? ${
         inherited
           ? `It is set on the ${nodeTypeLabel(guardrail.node.type).toLowerCase()} above this project, so every project under it loses the limit too.`
-          : "The actions it forbids become available again to everyone whose role includes them."
+          : "Everyone whose role includes these actions can do them again."
       }`,
       confirmLabel: "Delete",
     });
