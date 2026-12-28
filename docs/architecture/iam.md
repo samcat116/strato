@@ -46,9 +46,11 @@ Org
 - **A folder is changed by whoever has the role on it.** Renaming, deleting and
   adding folders inside each take the `folder:*` action on that folder (the
   organization, for the top level) and nothing above it. A move takes
-  `folder:update` on the folder and on the place it leaves, and `folder:create`
-  where it goes: the folder stops inheriting from its old place, so its admin
-  alone can't move it out from under a guardrail set there.
+  `folder:update` on the folder and on every place it leaves, and
+  `folder:create` where it goes. The places it leaves are its parent and each
+  one further up that isn't above the new place too. The folder stops inheriting
+  from them, so nobody can move it out from under a guardrail set where they
+  have no say.
 - **Org, folder, and project are themselves resources.** Permissions to
   manipulate them (`project:create`, `iam:setPolicy`, `project:transfer`) flow
   through the same evaluator as `vm:start`.
