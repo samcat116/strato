@@ -296,7 +296,7 @@ extension NetworkServiceLinux {
         // process: CoreDNS binds these addresses, and `bind` naming one that
         // does not exist makes it refuse to start — for every network at once,
         // now that one process serves them all.
-        await reconcileResolverHostPorts(resolverNetworks)
+        let builtPorts = await reconcileResolverHostPorts(resolverNetworks)
 
         let zones = dnsZones ?? []
         let ipv6 = ResolverSupervisionPolicy.supportsIPv6()
@@ -309,15 +309,17 @@ extension NetworkServiceLinux {
                 upstreams: network.upstreams,
                 searchDomain: network.searchDomain)
         }
-        await resolverSupervisor.reconcile(ResolverRenderRequest(networks: networks))
+        await resolverSupervisor.reconcile(
+            ResolverRenderRequest(networks: networks), addressesAppeared: builtPorts)
         #endif
     }
 
     /// Converge the host-namespace interface that terminates each network's
-    /// resolver localport, plus its policy routing.
-    func reconcileResolverHostPorts(_ desired: [ResolverNetworkConfig]) async {
+    /// resolver localport, plus its policy routing and rate limit. Returns
+    /// whether it built one, so that there is a new address to bind.
+    func reconcileResolverHostPorts(_ desired: [ResolverNetworkConfig]) async -> Bool {
         #if os(Linux)
-        guard let ovsManager, let ipBinaryPath, let sysctlBinaryPath else { return }
+        guard let ovsManager, let ipBinaryPath, let sysctlBinaryPath else { return false }
         let observed: [ObservedResolverHostPort]
         do {
             observed = try await observedResolverHostPorts(ovsManager, ipBinaryPath: ipBinaryPath)
@@ -325,7 +327,7 @@ extension NetworkServiceLinux {
             logger.error(
                 "Could not read resolver host ports; skipping this pass",
                 metadata: ["error": .string(error.localizedDescription)])
-            return
+            return false
         }
         // The same addresses that CoreDNS is told to bind: on a host without IPv6
         // the setup of the other one fails, and would take the whole foot with it.
@@ -335,22 +337,91 @@ extension NetworkServiceLinux {
                 ($0.networkId, ResolverSupervisionPolicy.bindable($0.addresses, ipv6Available: ipv6))
             }, uniquingKeysWith: { first, _ in first })
 
+        var limited = Set(
+            observed.filter { $0.isIntact && wanted[$0.networkId] == $0.addresses }.map(\.interfaceName))
+        var builtPort = false
         for action in ResolverHostPortReconciler.actions(desired: wanted, observed: observed) {
             switch action {
             case .realize(let networkId, let addresses):
-                await attemptResolverHostPortSetup(
-                    networkId: networkId, addresses: addresses, ipBinaryPath: ipBinaryPath,
-                    sysctlBinaryPath: sysctlBinaryPath)
+                guard
+                    let interface = await attemptResolverHostPortSetup(
+                        networkId: networkId, addresses: addresses, ipBinaryPath: ipBinaryPath,
+                        sysctlBinaryPath: sysctlBinaryPath)
+                else { continue }
+                builtPort = true
+                limited.insert(interface)
             case .remove(let networkId, let interfaceName, let addresses):
                 await removeResolverHostPort(
                     networkId: networkId, interfaceName: interfaceName, addresses: addresses,
                     ipBinaryPath: ipBinaryPath)
             }
         }
+        await restoreResolverRateLimits(on: limited)
+        return builtPort
+        #else
+        return false
         #endif
     }
 
     #if os(Linux)
+    /// Put back the limits that Open vSwitch took away since they were set (see
+    /// `IngressRateLimit.limitedDevices`), and try the ones again that could not
+    /// be set. The ports themselves stay up.
+    func restoreResolverRateLimits(on interfaces: Set<String>) async {
+        guard let tcBinaryPath, linkLocalServiceRatePPS > 0, !interfaces.isEmpty else { return }
+        let limited: Set<String>
+        do {
+            limited = try IngressRateLimit.limitedDevices(await run(tcBinaryPath, IngressRateLimit.query))
+        } catch {
+            logger.warning(
+                "Could not read the rate limits of the resolver's ports; leaving them as they are",
+                metadata: ["error": .string(error.localizedDescription)])
+            return
+        }
+        // A limit that failed at its second command left the discipline behind,
+        // so the discipline alone doesn't prove that there is a limit.
+        let missing = interfaces.filter { !limited.contains($0) || missingRateLimits[$0] != nil }
+        for interface in missing.sorted() {
+            await apply(
+                IngressRateLimit(
+                    device: interface, ratePPS: linkLocalServiceRatePPS, tcBinaryPath: tcBinaryPath),
+                to: interface)
+        }
+    }
+
+    /// Set a service port's rate limit, or log that the port goes without one.
+    ///
+    /// Open vSwitch can delete the discipline between the two commands, while it
+    /// is still catching up with the port's setup, so a failure is tried again
+    /// from the start. A host whose `tc` or kernel is too old for the limit
+    /// fails every time, so a limit already known to be missing gets one try
+    /// and no second warning.
+    func apply(_ limit: IngressRateLimit?, to interface: String) async {
+        guard let limit else { return }
+        let isKnownMissing = missingRateLimits[interface] != nil
+        let attempts = isKnownMissing ? 1 : Self.rateLimitAttempts
+        for attempt in 1...attempts {
+            do {
+                for command in limit.commands { try await runNetnsCommand(command) }
+                missingRateLimits[interface] = nil
+                return
+            } catch {
+                guard attempt < attempts else {
+                    missingRateLimits[interface] = limit
+                    logger.log(
+                        level: isKnownMissing ? .debug : .warning,
+                        "Could not limit how fast guests may send to a service port; it works without a limit",
+                        metadata: [
+                            "interface": .string(interface),
+                            "error": .string(error.localizedDescription),
+                        ])
+                    return
+                }
+                try? await Task.sleep(for: Self.rateLimitRetryDelay)
+            }
+        }
+    }
+
     func observedResolverHostPorts(_ ovsManager: OVSManager, ipBinaryPath: String) async throws
         -> [ObservedResolverHostPort]
     {
@@ -391,9 +462,10 @@ extension NetworkServiceLinux {
             routeJSON6: ipv6 ? await run(ipBinaryPath, ResolverHostNetwork.routeQuery(ipv6: true)) : nil)
     }
 
+    /// Returns the interface it built, or nil when it failed.
     func attemptResolverHostPortSetup(
         networkId: UUID, addresses: [String], ipBinaryPath: String, sysctlBinaryPath: String
-    ) async {
+    ) async -> String? {
         // A missing `tc` costs the policer, not the resolver: an unlimited but
         // working resolver beats no resolver, and the host preflight already
         // reports the tool as absent.
@@ -411,6 +483,7 @@ extension NetworkServiceLinux {
             for command in plan.setup {
                 try await runNetnsCommand(command)
             }
+            await apply(plan.rateLimit, to: plan.interfaceName)
             logger.info(
                 "Realized resolver host port",
                 metadata: [
@@ -418,6 +491,7 @@ extension NetworkServiceLinux {
                     "interface": .string(plan.interfaceName),
                     "addresses": .string(addresses.joined(separator: ",")),
                 ])
+            return plan.interfaceName
         } catch {
             logger.error(
                 "Failed to realize resolver host port",
@@ -432,6 +506,7 @@ extension NetworkServiceLinux {
             await removeResolverHostPort(
                 networkId: networkId, interfaceName: plan.interfaceName, addresses: addresses,
                 ipBinaryPath: ipBinaryPath, quiet: true)
+            return nil
         }
     }
 
@@ -439,6 +514,7 @@ extension NetworkServiceLinux {
         networkId: UUID, interfaceName: String, addresses: [String], ipBinaryPath: String,
         quiet: Bool = false
     ) async {
+        missingRateLimits[interfaceName] = nil
         let removal = ResolverHostPortPlan.teardownPlan(
             networkId: networkId, interfaceName: interfaceName, addresses: addresses,
             ipBinaryPath: ipBinaryPath, bridge: Self.ovnIntegrationBridge,
@@ -487,6 +563,9 @@ extension NetworkServiceLinux {
             return
         }
 
+        for port in observed {
+            await apply(missingRateLimits[port.interfaceName], to: port.interfaceName)
+        }
         for action in ChassisServiceReconciler.actions(desired: desired, observed: observed) {
             switch action {
             case .realize(let networkId):
@@ -572,6 +651,7 @@ extension NetworkServiceLinux {
             for command in plan.interfaceSetup {
                 try await runNetnsCommand(command)
             }
+            await apply(plan.rateLimit, to: plan.interfaceName)
             // Re-read after the move. Moving a TAP out from under OVS silently
             // kills its port while the rows survive (STR-99); an internal port
             // is a different animal and should be fine, but "should be fine" is
@@ -618,6 +698,7 @@ extension NetworkServiceLinux {
     func removeChassisServicePort(
         networkId: UUID, interfaceName: String, quiet: Bool = false
     ) async {
+        missingRateLimits[interfaceName] = nil
         // Like sandbox teardown, cleanup falls back to the PATH-resolved name:
         // it must attempt something on a host whose iproute2 was never resolved,
         // rather than refuse and leak a namespace forever.

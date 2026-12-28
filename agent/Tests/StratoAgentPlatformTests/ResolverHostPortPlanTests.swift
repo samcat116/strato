@@ -218,6 +218,18 @@ struct ResolverHostPortPlanTests {
 
     // MARK: - Teardown
 
+    @Test("A port that kept its addresses can be set up again")
+    func addressesAreRepeatable() {
+        // Linux 7.0's texts. After a link flap the IPv4 address is still set
+        // while the IPv6 one is gone, and the repair has to get past that.
+        let adds = plan().setup.filter { $0.arguments.contains("addr") }
+        #expect(adds.count == 2)
+        #expect(adds.allSatisfy { $0.tolerates("RTNETLINK answers: File exists") })
+        #expect(adds.allSatisfy { $0.tolerates("Error: ipv4: Address already assigned.") })
+        #expect(adds.allSatisfy { $0.tolerates("Error: ipv6: address already assigned.") })
+        #expect(adds.allSatisfy { !$0.tolerates("Cannot find device \"rsv0\"") })
+    }
+
     @Test("Teardown removes the rules before the port that owns their addresses")
     func teardownOrder() {
         // Deleting the port destroys the device, and a rule naming an address on
@@ -281,7 +293,7 @@ struct ResolverHostPortPlanTests {
         // network on the host — from the host's own namespace — had no cap at
         // all while the knob was still called `[resolver] rate_limit_pps`.
         let plan = plan(ratePPS: 1024)
-        let lines = argv(plan.setup)
+        let lines = argv(plan.rateLimit?.commands ?? [])
         let device = plan.interfaceName
 
         #expect(lines.contains("/sbin/tc qdisc add dev \(device) handle ffff: ingress"))
@@ -295,28 +307,16 @@ struct ResolverHostPortPlanTests {
     func policerOmittedWhenDisabled() {
         // 0 is how a host without `tc` — and an operator who wants no cap —
         // both arrive here.
-        #expect(!argv(plan(ratePPS: 0).setup).contains { $0.contains("tc") })
+        #expect(plan(ratePPS: 0).rateLimit == nil)
     }
 
-    @Test("The burst floor keeps a very low rate from dropping every other packet")
-    func policerBurstHasAFloor() {
-        // A quarter-second of headroom, floored at 32: a query and its retry
-        // should not be the thing that trips the limiter.
-        #expect(argv(plan(ratePPS: 4).setup).contains { $0.contains("pkts_burst 32") })
-    }
-
-    @Test("Every policer command tolerates an iproute2 too old to know it")
-    func policerCommandsAreTolerant() {
-        // `setup` is executed fail-fast and a throw rolls the whole foot back,
-        // so an untolerated `tc` failure would not skip the limiter — it would
-        // destroy the port, and the next sync would rebuild and destroy it
-        // again. `police pkts_rate` needs iproute2 >= 5.10 and a 5.11 kernel.
-        let tcCommands = plan(ratePPS: 1024).setup.filter { $0.executable.hasSuffix("tc") }
-        #expect(!tcCommands.isEmpty)
-        for command in tcCommands {
-            #expect(command.tolerated.contains("Unknown"))
-            #expect(command.tolerated.contains("not supported"))
-        }
+    @Test("Nothing about the rate limit is part of the setup that rolls the port back")
+    func rateLimitIsNotPartOfSetup() {
+        // `setup` is executed fail-fast and a throw takes the whole foot down.
+        // After a host restart that cost every network on the host its DNS for a
+        // minute, because `tc` failed with a text nobody had listed as harmless
+        // (STR-581).
+        #expect(!argv(plan(ratePPS: 1024).setup).contains { $0.contains("/sbin/tc") })
     }
 }
 

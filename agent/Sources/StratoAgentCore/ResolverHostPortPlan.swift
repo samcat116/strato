@@ -44,6 +44,8 @@ public struct ResolverHostPortPlan: Sendable, Equatable {
     /// Everything done to the interface once OVS has created it: addressing,
     /// isolation sysctls, and the policy routing that returns replies.
     public let setup: [NetnsCommand]
+    /// Runs after `setup`, and never undoes it. Nil when there is no limit.
+    public let rateLimit: IngressRateLimit?
 
     /// `ovs-vsctl` arguments removing the internal port from the bridge.
     public let ovsDetach: [String]
@@ -139,7 +141,7 @@ public struct ResolverHostPortPlan: Sendable, Equatable {
         }
 
         if let v4 {
-            setup.append(ip(["addr", "add", "\(v4)/32", "dev", device], ["File exists"]))
+            setup.append(ip(["addr", "add", "\(v4)/32", "dev", device], NetnsCommand.addressPresent))
         }
         if let v6 {
             // For IPv6 the device's own `forwarding` does not stop the host from
@@ -153,7 +155,7 @@ public struct ResolverHostPortPlan: Sendable, Equatable {
             // EADDRNOTAVAIL — and one failed bind here costs *every* network on
             // the host its resolver, because one process binds them all.
             setup.append(
-                ip(["addr", "add", "\(v6)/128", "dev", device, "nodad"], ["File exists"]))
+                ip(["addr", "add", "\(v6)/128", "dev", device, "nodad"], NetnsCommand.addressPresent))
         }
 
         // **Policy routing is what replaces the namespace's default route.**
@@ -203,38 +205,7 @@ public struct ResolverHostPortPlan: Sendable, Equatable {
         // Policed on ingress so a flood is paid for before the resolver wakes
         // up, and in packets rather than bytes because a DNS query is small to
         // send and not small to answer.
-        if ratePPS > 0 {
-            // Every policer command tolerates its own unavailability, for
-            // `ChassisServicePlan`'s reason: `setup` is executed fail-fast and a
-            // throw rolls the whole foot back, so an untolerated `tc` failure
-            // would not merely skip the limiter — it would destroy the port and
-            // the next sync would rebuild and destroy it again, costing this
-            // network its resolver entirely. `police pkts_rate` needs iproute2
-            // >= 5.10 and a 5.11 kernel, so an older LTS host rejects these as
-            // unknown arguments. An unlimited resolver beats no resolver.
-            let unsupported = [
-                "Unknown", "unknown", "Illegal", "illegal", "invalid", "Invalid", "Usage:",
-                "not supported", "No such file or directory",
-            ]
-            let tc = { (args: [String], tolerated: [String]) in
-                NetnsCommand(tcBinaryPath, args, tolerated: tolerated)
-            }
-            setup.append(
-                tc(["qdisc", "add", "dev", device, "handle", "ffff:", "ingress"], ["File exists"] + unsupported))
-            setup.append(
-                tc(
-                    [
-                        "filter", "replace", "dev", device, "parent", "ffff:",
-                        "handle", "0x1", "prio", "1", "protocol", "all", "matchall",
-                        "action", "police",
-                        "pkts_rate", String(ratePPS),
-                        // A quarter-second of headroom, floored so a very low
-                        // configured rate still admits a burst of one query and
-                        // its retry rather than dropping every other packet.
-                        "pkts_burst", String(max(ratePPS / 4, 32)),
-                        "conform-exceed", "drop",
-                    ], unsupported))
-        }
+        let rateLimit = IngressRateLimit(device: device, ratePPS: ratePPS, tcBinaryPath: tcBinaryPath)
 
         let timeout = "--timeout=\(ovsTimeoutSeconds)"
         return ResolverHostPortPlan(
@@ -256,6 +227,7 @@ public struct ResolverHostPortPlan: Sendable, Equatable {
             ],
             ovsVerify: [timeout, "get", "Interface", device, "ofport", "error"],
             setup: setup,
+            rateLimit: rateLimit,
             ovsDetach: [timeout, "--if-exists", "del-port", bridge, device])
     }
 

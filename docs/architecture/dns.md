@@ -293,7 +293,9 @@ namespace has only link-local addresses and no egress.
   answering ARP there for its other addresses, and `accept_ra=0` keeps guests'
   router advertisements out of the host's routing table. An ingress `tc` policer
   caps guest packets at `[resolver] rate_limit_pps` (default 1024).
-  `ResolverHostPortPlanTests` asserts these.
+  `ResolverHostPortPlanTests` asserts these. Open vSwitch removes the policer when
+  it restarts or when the port's link changes, so each reconcile puts back a
+  missing one. A port never goes down for want of its policer.
 - **Host `rp_filter`.** The kernel uses the larger of `conf.all.rp_filter` and
   the interface's value, so a host with `net.ipv4.conf.all.rp_filter=1` drops
   every guest query. `HostPreflight` reports that as an advisory check and does
