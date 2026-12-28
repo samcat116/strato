@@ -279,7 +279,13 @@ struct VNCWebSocketController: RouteCollection {
                 ws.onText { _, _ in }
             }
 
+            // Without a word, because the stream is RFB by now.
+            let access = req.watchAccess("vm:viewConsole", on: IAMNode(type: .virtualMachine, id: vmId)) {
+                try? await ws.close(code: .policyViolation)
+            }
+
             ws.onClose.whenComplete { result in
+                access.cancel()
                 switch result {
                 case .success:
                     req.logger.info(

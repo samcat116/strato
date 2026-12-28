@@ -563,8 +563,7 @@ struct OIDCController: RouteCollection {
             )
 
             // Authenticate user
-            req.auth.login(user)
-            req.stampSessionEpoch(for: user)
+            try await req.beginSession(for: user)
 
             // Retain what RP-initiated logout needs: the provider that issued
             // this session and the raw ID token (sent as id_token_hint so the

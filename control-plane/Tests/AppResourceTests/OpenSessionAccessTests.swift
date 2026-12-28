@@ -1,0 +1,104 @@
+import AppTestSupport
+import Fluent
+import Foundation
+import NIOCore
+import StratoShared
+import Testing
+import Vapor
+
+@testable import App
+
+/// Shells and consoles end when the sign-in or the permission they were opened
+/// with is gone, instead of lasting until the browser closes them (#1949).
+@Suite("Access of open sessions", .serialized, .postgresFixture)
+struct OpenSessionAccessTests {
+
+    enum Loss: CaseIterable, Sendable {
+        case account, key, role
+
+        func happen(to user: User, on db: any Database) async throws {
+            switch self {
+            case .account:
+                user.disabledAt = Date()
+                try await user.save(on: db)
+            case .key:
+                let id = try user.requireID()
+                try await APIKey.query(on: db).filter(\.$user.$id == id).set(\.$isActive, to: false).update()
+            case .role:
+                user.isSystemAdmin = false
+                try await user.save(on: db)
+            }
+        }
+    }
+
+    private func withFixture(_ test: (Application, Int, ExecFixture, User) async throws -> Void) async throws {
+        try await withRunningExecApp { app, port in
+            app.openSessionCheckInterval = .milliseconds(100)
+            let fixture = try await ExecFixture.make(on: app, agentApp: app, agentPort: port)
+            let user = try #require(try await User.find(fixture.userID, on: app.db))
+            try await test(app, port, fixture, user)
+        }
+    }
+
+    @Test("A shell ends, and so does its command", arguments: Loss.allCases)
+    func shell(loss: Loss) async throws {
+        try await withFixture { app, port, fixture, user in
+            let minted = try await fixture.mint(.sandbox, port: port, on: app)
+            let client = try await fixture.attach(
+                minted.content.decode(ExecMintResponse.self), port: port, on: app)
+            #expect(try await fixture.nextForAgent().type == .guestExecStart)
+            // Several checks pass without a word.
+            try await Task.sleep(for: .milliseconds(500))
+
+            try await loss.happen(to: user, on: app.db)
+            let frame = try await client.nextControlFrame()
+            #expect(frame.type == "error")
+            #expect(frame.message == "You no longer have access to this sandbox")
+            try await client.waitForClose()
+            #expect(try await fixture.nextForAgent().type == .guestExecClose)
+        }
+    }
+
+    @Test("A VM's shell ends")
+    func virtualMachineShell() async throws {
+        try await withFixture { app, port, fixture, user in
+            let minted = try await fixture.mint(.virtualMachine, port: port, on: app)
+            let client = try await fixture.attach(
+                minted.content.decode(ExecMintResponse.self), port: port, on: app)
+            #expect(try await fixture.nextForAgent().type == .guestExecStart)
+            try await Loss.key.happen(to: user, on: app.db)
+            #expect(try await client.nextControlFrame().message == "You no longer have access to this VM")
+            try await client.waitForClose()
+        }
+    }
+
+    @Test("The serial and the graphics console end", arguments: [false, true])
+    func console(graphics: Bool) async throws {
+        try await withFixture { app, port, fixture, user in
+            var headers = HTTPHeaders()
+            headers.bearerAuthorization = .init(token: fixture.apiKey)
+            var path = "\(fixture.path(.virtualMachine))/console"
+            if graphics {
+                let vm = try #require(try await VM.find(fixture.vmID, on: app.db))
+                vm.graphicsConsole = true
+                try await vm.save(on: app.db)
+                let minted = try await app.client.post(
+                    URI(string: "http://127.0.0.1:\(port)\(path)/vnc"), headers: headers)
+                #expect(minted.status == .created)
+                path = try minted.content.decode(VNCWebSocketController.VNCSessionResponse.self).websocketPath
+            }
+            let client = try await ExecWSClient.connect(
+                url: "ws://127.0.0.1:\(port)\(path)", headers: headers, on: app.eventLoopGroup)
+            #expect(try await fixture.nextForAgent().type == .consoleConnect)
+            try await Task.sleep(for: .milliseconds(500))
+
+            try await Loss.role.happen(to: user, on: app.db)
+            if !graphics {
+                #expect(
+                    try await client.nextFrame() == .text("error: You no longer have access to this VM console"))
+            }
+            try await client.waitForClose()
+            #expect(try await fixture.nextForAgent().type == .consoleDisconnect)
+        }
+    }
+}

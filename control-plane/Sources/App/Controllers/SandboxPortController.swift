@@ -9,7 +9,8 @@ import Vapor
 ///
 /// `SandboxPortFrame` describes what is said on it. It needs the permission
 /// that exec needs, because whoever can run commands in a sandbox can reach
-/// its ports already.
+/// its ports already. An open connection ends when its caller loses that
+/// permission.
 struct SandboxPortController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         let port = routes.grouped("api", "sandboxes", ":sandboxID", "ports", ":port")
@@ -61,6 +62,11 @@ struct SandboxPortController: RouteCollection {
                 await stream.close()
             }
             defer { departure.cancel() }
+            let access = req.watchAccess("sandbox:exec", on: IAMNode(type: .sandbox, id: target.sandboxID)) {
+                await client.fail(SandboxStreamError(.failed, "You no longer have access to this sandbox"))
+                await stream.close()
+            }
+            defer { access.cancel() }
             do {
                 try await client.start()
                 try await stream.relay(with: client)
@@ -120,14 +126,13 @@ extension SandboxPortController {
         else {
             throw Abort(.badRequest, reason: "The path must begin with a single / and be percent-encoded")
         }
-        let principal = try req.requireActingPrincipal()
-        guard let source = req.sandboxPreviewSource else {
+        _ = try req.requireActingPrincipal()
+        guard let signIn = req.signIn else {
             throw Abort(.unauthorized, reason: "This sign-in cannot open previews")
         }
         let pass = SandboxPreviewPass(
-            kind: .access, target: target, principalType: principal.type, principalID: principal.id,
-            sessionEpoch: principal.type == .user ? req.auth.get(User.self)?.sessionEpoch : nil,
-            source: source, credentialExpiresAt: req.tokenExpiresAt)
+            kind: .access, target: target, principalType: signIn.principalType, principalID: signIn.principalID,
+            sessionEpoch: signIn.sessionEpoch, source: signIn.source, credentialExpiresAt: req.tokenExpiresAt)
         let (token, expiresAt) = try previews.token(for: pass)
         return PreviewResponse(
             url: try previews.url(opening: pass, path: path), origin: previews.address.origin(of: target),

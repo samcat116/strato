@@ -92,7 +92,8 @@ struct GuestExecSessionResponse: Content {
 /// browser then connects to that resource's exec attach route. This handler
 /// re-authorizes (`vm:exec` or `sandbox:exec`), consumes the pending
 /// session, sends the `GuestExecStartMessage` to the agent, and relays
-/// frames until the exec ends or the browser disconnects.
+/// frames until the exec ends, the browser disconnects, or the user loses the
+/// permission.
 ///
 /// Browser frame contract:
 /// - browser → CP: binary frames are stdin bytes; text frames are JSON
@@ -387,6 +388,11 @@ struct GuestExecWebSocketController: RouteCollection {
                 eventContinuation.yield(.terminate(reason))
             }
 
+            let access = req.watchAccess(resource.iamAction, on: IAMNode(type: resource.nodeType, id: resourceId)) {
+                manager.requestTermination(
+                    sessionId: sessionId, reason: "You no longer have access to this \(resource.displayName)")
+            }
+
             let received: @Sendable (ExecInputQueue.Admission) -> Void = { admission in
                 manager.noteActivity(sessionId: sessionId)
                 switch admission {
@@ -424,6 +430,7 @@ struct GuestExecWebSocketController: RouteCollection {
             }
 
             ws.onClose.whenComplete { result in
+                access.cancel()
                 switch result {
                 case .success:
                     req.logger.info(

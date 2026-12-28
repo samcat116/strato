@@ -394,6 +394,29 @@ final class UserCreationAndClaimTests: BaseTestCase {
         }
     }
 
+    @Test("Registering hands the first passkey's grant to a new session, not to one planted in the browser")
+    func registrationRenewsSession() async throws {
+        try await withTestApp { app in
+            try await setupCommonTestData(on: app.db)
+            func register(_ name: String, cookie: String?) async throws -> String {
+                let response = try await app.sendRequest(
+                    .POST, "/api/users/register",
+                    headers: cookie.map { ["Cookie": "vapor-session=\($0)"] } ?? [:],
+                    beforeRequest: {
+                        try $0.content.encode(
+                            CreateUserRequest(username: name, email: "\(name)@example.com", displayName: name))
+                    })
+                #expect(response.status == .ok)
+                return try #require(response.headers.setCookie?["vapor-session"]?.string)
+            }
+            let planted = try await register("mallory", cookie: nil)
+            let session = try await register("trinity", cookie: planted)
+            #expect(session != planted)
+            #expect(try await app.peekSession(SessionID(string: planted)) == nil)
+            #expect(try await app.peekSession(SessionID(string: session)) != nil)
+        }
+    }
+
     /// A *spent* invite must stop blocking enrollment (STR-178).
     ///
     /// `claimFinish` stamps `claimedAt` rather than deleting the row, so a gate

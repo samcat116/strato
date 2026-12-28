@@ -523,6 +523,14 @@ establishes *who*; what they may do is looked up in the stores.
 - Sessions are revoked by session epoch, and the
   [SSF/CAEP receiver](../deployment/shared-signals.md) makes revocation
   effective on the next request.
+- **Signing in starts a new session** (`Request.beginSession`). The ID the
+  browser had before is deleted, so an ID planted there is worth nothing.
+- **What stays open is checked again.** A shell, a VM console or a connection to
+  a sandbox port can last for hours after its request was allowed. Every 15
+  seconds `RequestSignIn` asks the database again whether the user, the session
+  or credential it was opened with, and the permission still exist, and closes it
+  if not. `req.can` can't do this: it remembers its first answer. An error is no
+  answer and closes nothing.
 - SCIM- and OIDC-claim-driven group and role sync is **provisioning**: claims
   mutate persistent membership and bindings at login, and requests are
   evaluated from the store. The token is never a standing grant.

@@ -177,6 +177,8 @@ struct UserController: RouteCollection {
         // this user to this session (or to a session authenticated as the
         // user). Without this, anyone who knows the username could enroll
         // their own authenticator first and take the account over.
+        // The grant is worth an account, so nobody else may know its session.
+        if req.auth.get(User.self) == nil { try await req.renewSession() }
         req.session.data[Self.pendingEnrollmentUserKey] = try user.requireID().uuidString
 
         return user.asPublic()
@@ -571,12 +573,13 @@ struct UserController: RouteCollection {
             return (credential, user)
         }
 
-        // Create session - log the user in automatically
-        req.auth.login(user)
-        // The one-shot enrollment grant from /api/users/register is spent; the
-        // session is now authenticated, which is the only way to add more.
-        req.session.data[Self.pendingEnrollmentUserKey] = nil
-        req.stampSessionEpoch(for: user)
+        // Log the user in automatically, unless they are adding a passkey to the
+        // account they are signed in to. The new session also drops the one-shot
+        // enrollment grant from /api/users/register; being signed in is now the
+        // only way to add more.
+        if req.session.authenticated(User.self) != id {
+            try await req.beginSession(for: user)
+        }
         await req.recordAuthEvent(.register, user: user)
 
         return RegistrationFinishResponse(
@@ -739,8 +742,7 @@ struct UserController: RouteCollection {
         let user = credential.user
         try rejectDisabledAccount(user)
 
-        req.auth.login(user)
-        req.stampSessionEpoch(for: user)
+        try await req.beginSession(for: user)
         await req.recordAuthEvent(.register, user: user)
 
         // Admin-created accounts are org-managed by the admin (via the member
@@ -817,9 +819,7 @@ struct UserController: RouteCollection {
         }
         try rejectDisabledAccount(user)
 
-        // Create session
-        req.auth.login(user)
-        req.stampSessionEpoch(for: user)
+        try await req.beginSession(for: user)
         await req.recordAuthEvent(.login, user: user)
 
         return AuthenticationFinishResponse(
