@@ -22,6 +22,8 @@ struct UserController: RouteCollection {
         auth.post("register", "finish", use: finishRegistration)
         auth.post("login", "begin", use: beginAuthentication)
         auth.post("login", "finish", use: finishAuthentication)
+        auth.post("dbsc", "start", use: DeviceSessionMiddleware.start)
+        auth.post("dbsc", "refresh", use: DeviceSessionMiddleware.refresh)
         auth.post("logout", use: logout)
         auth.get("session", use: getSession)
 
@@ -841,7 +843,8 @@ struct UserController: RouteCollection {
         // abort logout — leaving the session and its stored ID token alive
         // would be worse than skipping the IdP redirect.
         var sloUrl: String?
-        if let providerIDString = req.session.data["oidc_login_provider_id"],
+        if req.storage[DeviceSessionMiddleware.LocalLogout.self] != true,
+            let providerIDString = req.session.data["oidc_login_provider_id"],
             let providerID = UUID(uuidString: providerIDString),
             let provider = try? await OIDCProvider.find(providerID, on: req.db)
         {

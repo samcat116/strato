@@ -523,6 +523,18 @@ final class SandboxSnapshotTests {
             #expect(stored?.generation == 2)
             // Distinct from the fork lineage field, which a rewind never touches.
             #expect(stored?.restoredFromSnapshotId == nil)
+
+            try await app.test(
+                .DELETE, "/api/sandboxes/\(sandbox.id!)/snapshots/\(snapshot.id!)"
+            ) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .conflict)
+            }
+            let restored = try #require(stored)
+            restored.observedGeneration = restored.generation
+            try await restored.save(on: app.db)
+            #expect(try await SnapshotDeletionGuard.blocker(for: snapshot, on: app.db) == nil)
         }
     }
 

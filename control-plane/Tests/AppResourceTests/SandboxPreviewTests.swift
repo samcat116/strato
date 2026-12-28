@@ -38,7 +38,7 @@ struct SandboxPreviewTests {
                 POST /app?x=1 HTTP/1.1
                 Host: 3000-\(id).previews.test
                 Origin: \(preview.origin)
-                Cookie: theme=dark; \(cookie.prefix { $0 != ";" }); vapor-session=secret
+                Cookie: theme=dark; \(cookie.prefix { $0 != ";" }); vapor-session=secret; __Host-strato-dbsc=private
                 X-Forwarded-Host: 3000-\(id).previews.test
                 Tailscale-User-Login: someone@example.com
                 Content-Length: 5
@@ -519,6 +519,7 @@ struct SandboxPreviewPartsTests {
             "Strict-Transport-Security": "max-age=1", "Clear-Site-Data": "\"cookies\"", "Transfer-Encoding": "chunked",
         ])
         #expect(headers["set-cookie"] == ["mine=1; HttpOnly"])
+        #expect(rewritten(["Set-Cookie": "__Host-strato-dbsc=x; Secure; Path=/"])["set-cookie"].isEmpty)
         #expect(headers["connection"] == ["close"])
         #expect(headers["transfer-encoding"] == ["chunked"])
         #expect(headers.count == 3)

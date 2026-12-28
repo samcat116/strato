@@ -27,7 +27,9 @@ info:
       enables it, authenticating a registered service account or workload
       rather than a user (see below).
     - `cookieAuth` — the `vapor-session` cookie set after a WebAuthn/passkey
-      login.
+      login. HTTPS sign-ins offer Device Bound Session Credentials. Once enrolled,
+      the browser also supplies the short-lived `__Host-strato-dbsc` cookie.
+      Send bearer credentials separately from enrolled browser sessions.
 
     ### Workload credentials (JWT-SVID)
 
@@ -4318,6 +4320,81 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /auth/dbsc/start:
+    post:
+      operationId: registerDeviceSession
+      summary: Bind a signed-in HTTPS browser session to a public key
+      description: >-
+        The browser signs the one-time challenge from Secure-Session-Registration.
+        Browsers that ignore the offer retain ordinary cookie authentication.
+      tags: [Authentication]
+      security:
+        - cookieAuth: []
+      parameters:
+        - in: header
+          name: Secure-Session-Response
+          required: true
+          schema: { type: string }
+          description: A dbsc+jwt registration proof with an ES256 or RS256 public JWK.
+      responses:
+        "200":
+          description: The browser configuration and the first ten-minute companion cookie.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session_identifier, refresh_url, scope, credentials]
+                properties:
+                  session_identifier: { type: string }
+                  refresh_url: { type: string }
+                  scope:
+                    type: object
+                    required: [include_site]
+                    properties:
+                      include_site: { type: boolean }
+                  credentials:
+                    type: array
+                    items:
+                      type: object
+                      required: [type, name, attributes]
+                      properties:
+                        type: { type: string }
+                        name: { type: string }
+                        attributes: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: The session changed concurrently. }
+  /auth/dbsc/refresh:
+    post:
+      operationId: refreshDeviceSession
+      summary: Renew a device-bound browser credential
+      description: >-
+        The browser requests a challenge and signs it with the enrolled key.
+        The long-lived session cookie must still identify an active session.
+      tags: [Authentication]
+      security:
+        - cookieAuth: []
+      parameters:
+        - in: header
+          name: Sec-Secure-Session-Id
+          required: true
+          schema: { type: string }
+          description: The session identifier returned at enrollment.
+        - in: header
+          name: Secure-Session-Response
+          schema: { type: string }
+          description: A dbsc+jwt proof of the current challenge.
+      responses:
+        "200":
+          description: The browser receives a new ten-minute companion cookie.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: A new proof is required or access is forbidden.
+          headers:
+            Secure-Session-Challenge:
+              schema: { type: string }
+              description: A one-time challenge with the session ID when a new proof is required.
+        "409": { description: The session changed concurrently. }
   /auth/logout:
     post:
       operationId: logout
@@ -4326,7 +4403,9 @@ paths:
         Destroys the whole session (including any stored OIDC ID token). Succeeds
         even when no session is present. When the session was established through
         an OIDC provider that advertises an `end_session_endpoint`, `sloUrl`
-        carries the IdP logout URL the frontend should navigate to.
+        carries the IdP logout URL the frontend should navigate to. An enrolled
+        browser without a valid companion cookie signs out locally only and
+        receives no `sloUrl`.
       tags: [Authentication]
       security: []
       responses:
@@ -15560,7 +15639,8 @@ components:
       type: object
       description: >-
         Logout result. `sloUrl` is the IdP's RP-initiated logout URL when the
-        session was OIDC-established and the provider supports it.
+        session was OIDC-established and the provider supports it. Omitted
+        during local logout after loss of a device credential.
       properties:
         sloUrl:
           type: string

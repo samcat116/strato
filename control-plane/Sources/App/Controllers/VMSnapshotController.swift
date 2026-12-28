@@ -256,10 +256,9 @@ extension VMController {
             .restore, on: vm, actor: .user(userID), dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
-            // Re-checked inside the mutation's transaction, under the VM's row
-            // lock: the preflight above ran before it, and a checkpoint can be
-            // deleted in between.
-            guard let current = try await VMSnapshot.find(snapshotID, on: db), current.canRestore else {
+            // Serialize with both retention and explicit deletion until the
+            // restore nonce and its target generation have committed.
+            guard try await snapshot.lockAndRefresh(on: db), snapshot.canRestore else {
                 throw Abort(.conflict, reason: "Checkpoint is no longer restorable")
             }
             vm.requestRestore(snapshotID: snapshotID)

@@ -189,6 +189,18 @@ struct ResourceQuotaController: RouteCollection {
         // Verify user has admin access to quota
         try await verifyQuotaAdminAccess(quota: quota, on: req)
 
+        return try await req.db.transaction { db in
+            guard let current = try await QuotaEnforcementService.lockedQuotas([quota], on: db).first else {
+                throw Abort(.notFound, reason: "Resource quota not found")
+            }
+            return try await self.applyUpdate(updateRequest, to: current, on: db)
+        }
+    }
+
+    private func applyUpdate(
+        _ updateRequest: UpdateResourceQuotaRequest, to quota: ResourceQuota, on db: any Database
+    ) async throws -> ResourceQuotaResponse {
+        let quotaID = try quota.requireID()
         if quota.environment != nil,
             updateRequest.maxNetworks != nil || updateRequest.maxLoadBalancers != nil
         {
@@ -203,17 +215,14 @@ struct ResourceQuotaController: RouteCollection {
         // below. The stored counters are only a cache of the last resync — zero for
         // any quota row nothing has resynced yet — so reading them let an admin set
         // a limit under real usage (issue #742). The refreshed figures are persisted
-        // by the `save` at the end, healing the row on the way past. A concurrent
-        // create can land between the measurement and the save, but admission
-        // always resyncs before it checks, so a momentarily low cache can't
-        // over-commit anything.
-        try await QuotaEnforcementService.resyncReservations(quota, on: req.db)
+        // by the `save` at the end, healing the row on the way past.
+        try await QuotaEnforcementService.resyncReservations(quota, on: db)
 
         // Update fields
         if let name = updateRequest.name {
             try await validateQuotaNameUniqueness(
                 name: name, organizationID: quota.$organization.id, ouID: quota.$organizationalUnit.id,
-                projectID: quota.$project.id, environment: quota.environment, excludeQuotaID: quotaID, on: req.db)
+                projectID: quota.$project.id, environment: quota.environment, excludeQuotaID: quotaID, on: db)
             quota.name = name
         }
 
@@ -323,7 +332,7 @@ struct ResourceQuotaController: RouteCollection {
         // fixes it. Every limit this request *did* change was checked against the
         // same fresh figures above.
         try quota.validate()
-        try await saveQuota(quota, on: req.db)
+        try await saveQuota(quota, on: db)
 
         return ResourceQuotaResponse(from: quota)
     }
@@ -377,7 +386,7 @@ struct ResourceQuotaController: RouteCollection {
             .sort(\.$name)
             .all()
 
-        return quotas.map { ResourceQuotaResponse(from: $0) }
+        return try await readableQuotas(quotas, on: req).map { ResourceQuotaResponse(from: $0) }
     }
 
     func createForOrganization(req: Request) async throws -> ResourceQuotaResponse {
@@ -437,7 +446,7 @@ struct ResourceQuotaController: RouteCollection {
             .sort(\.$name)
             .all()
 
-        return quotas.map { ResourceQuotaResponse(from: $0) }
+        return try await readableQuotas(quotas, on: req).map { ResourceQuotaResponse(from: $0) }
     }
 
     func createForOU(req: Request) async throws -> ResourceQuotaResponse {
@@ -498,7 +507,7 @@ struct ResourceQuotaController: RouteCollection {
             .sort(\.$name)
             .all()
 
-        return quotas.map { ResourceQuotaResponse(from: $0) }
+        return try await readableQuotas(quotas, on: req).map { ResourceQuotaResponse(from: $0) }
     }
 
     func createForProject(req: Request) async throws -> ResourceQuotaResponse {

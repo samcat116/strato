@@ -76,8 +76,12 @@ extension in `Bootstrap/`. The ordering is load-bearing.
       that the future-based session middleware severs;
    7. rate limiting, audit, cross-origin checks, credential restriction, and
       user security (SSF revocation enforcement);
-   8. `IdempotencyMiddleware` (see [idempotency](./idempotency.md));
-   9. `AuthorizationMiddleware`, the structurally default-deny gate. It runs
+   8. `DeviceSessionMiddleware` offers device binding after HTTPS sign-in.
+      Browsers that enroll need a short-lived companion cookie. Renewal
+      requires proof of the device key and passes the same revocation checks
+      as other browser requests.
+   9. `IdempotencyMiddleware` (see [idempotency](./idempotency.md));
+   10. `AuthorizationMiddleware`, the structurally default-deny gate. It runs
       in every environment, including tests.
 3. **State stores** (`StateStoresBootstrap`, called from the pipeline phase
    because sessions are middleware). Two Valkey-backed stores are configured
@@ -91,7 +95,10 @@ extension in `Bootstrap/`. The ordering is load-bearing.
    Startup fails if either endpoint is missing or unreachable. Session keys
    carry an idle TTL (`SESSION_TTL_SECONDS`, default 7 days) that every read
    slides; the driver skips the write-back when a request left the session
-   unchanged. Under `.testing` the stores are `InMemoryCoordinationStore` and
+   unchanged. The session record holds the device binding and outstanding
+   challenge. Valkey compares the original record before saving changes so
+   only one replica can accept a given proof. Under `.testing` the stores are
+   `InMemoryCoordinationStore` and
    Fluent sessions. This phase also configures secrets encryption.
 4. **Database** (`DatabaseBootstrap`). Waits for Postgres, registers the
    migrations and applies them with `SchemaMigrator`. There is no separate

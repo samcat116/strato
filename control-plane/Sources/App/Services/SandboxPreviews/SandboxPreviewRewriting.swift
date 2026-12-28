@@ -25,7 +25,7 @@ struct SandboxPreviewRewriting: Sendable {
     /// Cookies ignore ports, so a preview on Strato's own host name is sent
     /// Strato's session cookie too.
     private static let privateCookies: Set<String> = [
-        "vapor-session", cookieName(isSecure: true), cookieName(isSecure: false),
+        "vapor-session", DeviceSessionMiddleware.cookie, cookieName(isSecure: true), cookieName(isSecure: false),
     ]
 
     static func cookies(in headers: HTTPHeaders) -> [(name: String, value: String)] {

@@ -91,18 +91,22 @@ struct FirecrackerServiceLifecycleTests {
 }
 
 /// A stand-in for the `firecracker` binary: serves the API socket it was given
-/// and, like the real one, exits when the guest is told to shut down.
+/// and, like the real one, refuses resource IDs with anything but alphanumerics
+/// and underscores, reads a drive's size only when it is configured, and exits
+/// when the guest is told to shut down. It writes the size its guest started
+/// with to `<binary>.disk-size`.
 private let fakeFirecrackerScript = """
     #!/usr/bin/env python3
-    import json, os, socket, sys, threading
+    import json, os, re, socket, sys, threading
     path = sys.argv[sys.argv.index("--api-sock") + 1]
     state = "Not started"
+    disk_size = None
     server = socket.socket(socket.AF_UNIX)
     server.bind(path)
     server.listen(8)
 
     def serve(connection):
-        global state
+        global state, disk_size
         stream = connection.makefile("rwb")
         while True:
             request = stream.readline().split()
@@ -117,14 +121,20 @@ private let fakeFirecrackerScript = """
                     length = int(header.split(b":")[1])
             body = json.loads(stream.read(length)) if length else {}
             action = body.get("action_type")
+            resource = re.match(rb"/(?:drives|network-interfaces)/(.*)", request[1])
+            invalid_id = resource and not re.fullmatch(rb"[A-Za-z0-9_]+", resource[1])
+            if "path_on_host" in body:
+                disk_size = os.path.getsize(body["path_on_host"])
             if action == "InstanceStart":
                 state = "Running"
+                with open(sys.argv[0] + ".disk-size", "w") as report:
+                    report.write(str(disk_size))
             if request[0] == b"GET":
                 reply = json.dumps(
                     {"id": "x", "state": state, "vmm_version": "1", "app_name": "Firecracker"}).encode()
                 stream.write(b"HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\n\\r\\n" % len(reply))
                 stream.write(reply)
-            elif os.path.exists(sys.argv[0] + ".refuse"):
+            elif invalid_id or os.path.exists(sys.argv[0] + ".refuse"):
                 stream.write(b"HTTP/1.1 400 Bad Request\\r\\nContent-Length: 0\\r\\n\\r\\n")
             else:
                 stream.write(b"HTTP/1.1 204 No Content\\r\\n\\r\\n")
@@ -255,6 +265,46 @@ struct FirecrackerServiceProcessEvidenceTests {
         }
     }
 
+    @Test("a disk larger than its image grows after the VM is created, and the guest starts with the new size")
+    func diskGrowsBeforeFirstBoot() async throws {
+        try await withAgent { host, agent, item in
+            let service = host.service()
+            try await agent.install(service, spec: host.spec, storagePath: host.directory)
+            try await agent.reconcileCreate(item([.create]))
+            await agent.requestVolumeSize(4096, vmId: host.vmId)
+            await #expect(throws: ConvergenceError.self) { try await agent.reconcileBoot(item([.boot])) }
+
+            #expect(try await agent.attachedVolumeSteps(vmId: host.vmId, sizeBytes: 4096) == [.resize])
+            try await agent.growVolume(vmId: host.vmId, to: 4096)
+            #expect(try await agent.attachedVolumeSteps(vmId: host.vmId, sizeBytes: 4096) == [])
+            try await agent.reconcileBoot(item([.boot]))
+
+            #expect(try await service.getVMStatus(vmId: host.vmId) == .running)
+            #expect(try String(contentsOfFile: host.binary + ".disk-size", encoding: .utf8) == "4096")
+            await #expect(throws: ConvergenceError.self) { try await agent.growVolume(vmId: host.vmId, to: 8192) }
+            try await agent.reconcileDelete(item([.delete]))
+        }
+    }
+
+    @Test("an attached volume needs no steps unless it asks for I/O limits Firecracker cannot apply")
+    func attachedVolumeConverges() async throws {
+        try await withAgent { host, agent, item in
+            let service = host.service()
+            try await agent.install(service, spec: host.spec, storagePath: host.directory)
+            try await agent.reconcileCreate(item([.create]))
+            try await agent.reconcileBoot(item([.boot]))
+            #expect(try await agent.attachedVolumeSteps(vmId: host.vmId) == [])
+            #expect(
+                try await agent.attachedVolumeSteps(vmId: host.vmId, limits: VolumeIOLimits(iopsTotal: 100))
+                    == [.throttle])
+
+            try await service.shutdownVM(vmId: host.vmId)
+            try await host.waitUntilStopped(service)
+            #expect(try await agent.attachedVolumeSteps(vmId: host.vmId) == [])
+            try await agent.reconcileDelete(item([.delete]))
+        }
+    }
+
     @Test(
         "a restart that failed to build the new VMM succeeds on the next attempt",
         arguments: ReplacementFailure.allCases)
@@ -356,8 +406,14 @@ struct FirecrackerServiceProcessEvidenceTests {
                         volumeId: UUID(), deviceName: .disk(0),
                         attachment: .file(path: disk, format: .raw), bootOrder: 0)
                 ])
-            try fakeFirecrackerScript.write(toFile: binary, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary)
+            // Another process writes the binary. A test that forks while this one
+            // holds it open for writing makes executing it fail with ETXTBSY.
+            let script = directory + "/firecracker.py"
+            try fakeFirecrackerScript.write(toFile: script, atomically: true, encoding: .utf8)
+            let install = try Process.run(
+                URL(fileURLWithPath: "/usr/bin/install"), arguments: ["-m", "755", script, binary])
+            install.waitUntilExit()
+            #expect(install.terminationStatus == 0)
         }
 
         func service(
@@ -417,6 +473,47 @@ extension Agent {
         #expect(FileManager.default.createFile(atPath: path, contents: Data()))
         desiredVolumeStates[volume.volumeID] = DesiredVolumeState(
             volumeId: volumeId, desiredStatus: .present, generation: 1, sizeBytes: 1024, format: "raw")
+    }
+
+    /// What the planner makes of the VM's boot volume as this agent observes it.
+    fileprivate func attachedVolumeSteps(
+        vmId: String, sizeBytes: Int64 = 1024, limits: VolumeIOLimits? = nil
+    ) async throws -> [ReconcileStep] {
+        let volume = try #require(managedVMs[vmId]?.spec.volumes.values.first)
+        let presence = try #require(await observedVolumePresence()?[volume.volumeID])
+        guard case .managed(let facts) = presence else {
+            Issue.record("the volume is not managed")
+            return []
+        }
+        let desired = try attachedVolume(volume.volumeID, vmId: vmId, sizeBytes: sizeBytes, limits: limits)
+        return Reconciler.volumeSteps(desired: desired, observed: facts)
+    }
+
+    private func attachedVolume(
+        _ volumeId: String, vmId: String, sizeBytes: Int64, limits: VolumeIOLimits? = nil
+    ) throws -> DesiredVolumeState {
+        DesiredVolumeState(
+            volumeId: try #require(UUID(uuidString: volumeId)), desiredStatus: .present, generation: 1,
+            sizeBytes: sizeBytes, format: "raw",
+            attachment: DesiredVolumeAttachment(vmId: try #require(UUID(uuidString: vmId)), deviceName: .disk(0)),
+            ioLimits: limits)
+    }
+
+    fileprivate func requestVolumeSize(_ sizeBytes: Int64, vmId: String) {
+        for volume in managedVMs[vmId]?.spec.volumes.values ?? [] {
+            desiredVolumeStates[volume.volumeID]?.sizeBytes = sizeBytes
+        }
+    }
+
+    fileprivate func growVolume(vmId: String, to sizeBytes: Int64) async throws {
+        let volume = try #require(managedVMs[vmId]?.spec.volumes.values.first)
+        let desired = try attachedVolume(volume.volumeID, vmId: vmId, sizeBytes: sizeBytes)
+        try await performVolume(
+            .resize,
+            item: ReconcileWorkItem(
+                kind: .volume, id: volume.volumeID, generation: 1, steps: [.resize], target: .volume(desired)))
+        // The mock records the new size without touching the file.
+        #expect(truncate(try FirecrackerDiskAttachment.hostPath(for: volume.attachment), off_t(sizeBytes)) == 0)
     }
 
     fileprivate func seedOrphan(vmId: String, spec: VMSpec) {

@@ -36,7 +36,8 @@ struct ValkeySessionDriverTests {
             return entry.value
         }
 
-        func write(_ key: String, value: ByteBuffer, ttl: Int) async throws {
+        func write(_ key: String, value: ByteBuffer, ttl: Int, replacing expected: ByteBuffer?) async throws {
+            if let expected, entries[key]?.value != expected { throw Abort(.conflict) }
             writes += 1
             entries[key] = Entry(value: value, ttl: ttl)
         }
@@ -162,6 +163,27 @@ struct ValkeySessionDriverTests {
         }
     }
 
+    @Test("A concurrent response cannot consume a challenge twice or restore a deleted session")
+    func staleWriteBack() async throws {
+        try await withDriver { driver, store, app in
+            let id = try await driver.createSession(["nonce": "pending"], for: request(on: app)).get()
+            let first = request(on: app)
+            let second = request(on: app)
+            _ = try await driver.readSession(id, for: first).get()
+            _ = try await driver.readSession(id, for: second).get()
+            _ = try await driver.updateSession(id, to: ["binding": "first"], for: first).get()
+            await #expect(throws: Abort.self) {
+                try await driver.updateSession(id, to: ["binding": "second"], for: second).get()
+            }
+            #expect(try await store.storedData(for: key(for: id))?["binding"] == "first")
+            try await driver.deleteSession(id, for: second).get()
+            await #expect(throws: Abort.self) {
+                try await driver.updateSession(id, to: ["binding": "late"], for: first).get()
+            }
+            #expect(try await store.storedData(for: key(for: id)) == nil)
+        }
+    }
+
     // MARK: - Expiry
 
     @Test("Creating and updating a session sets the TTL")
@@ -267,7 +289,7 @@ struct ValkeySessionDriverTests {
         struct Unreachable: Error {}
         struct FailingStore: SessionStore {
             func read(_ key: String, refreshingTTL ttl: Int?) async throws -> ByteBuffer? { throw Unreachable() }
-            func write(_ key: String, value: ByteBuffer, ttl: Int) async throws {}
+            func write(_ key: String, value: ByteBuffer, ttl: Int, replacing expected: ByteBuffer?) async throws {}
             func delete(_ key: String) async throws {}
         }
 

@@ -88,6 +88,7 @@ extension Request {
     /// stamp no longer matches the user's epoch are destroyed by
     /// `UserSecurityMiddleware`.
     func stampSessionEpoch(for user: User) {
+        storage[DeviceSessionMiddleware.InteractiveLogin.self] = true
         session.data[UserSecurityMiddleware.sessionEpochKey] = String(user.sessionEpoch)
     }
 }

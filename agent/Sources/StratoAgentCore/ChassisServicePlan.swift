@@ -70,6 +70,9 @@ public struct ChassisServicePlan: Sendable, Equatable {
     /// has to know which index in a flat list the OVS attach belongs between —
     /// the same split `SandboxNetnsAttachmentPlan` makes.
     public let interfaceSetup: [NetnsCommand]
+    /// Runs after `interfaceSetup`, and never undoes it. Nil when there is no
+    /// limit.
+    public let rateLimit: IngressRateLimit?
 
     /// `ovs-vsctl` arguments removing the internal port from the bridge.
     public let ovsDetach: [String]
@@ -163,13 +166,13 @@ public struct ChassisServicePlan: Sendable, Equatable {
         setup.append(
             ip(
                 ["-n", namespace, "addr", "add", InstanceMetadataEndpoint.cidr, "dev", device],
-                ["File exists"]))
+                NetnsCommand.addressPresent))
         setup.append(
             ip(
                 [
                     "-n", namespace, "addr", "add", InstanceMetadataEndpoint.cidrV6, "dev", device,
                     "nodad",
-                ], ["File exists"]))
+                ], NetnsCommand.addressPresent))
 
         // Replies go to the guest's tenant address, for which the namespace has
         // no route otherwise. A default route is unambiguous here because the
@@ -201,50 +204,8 @@ public struct ChassisServicePlan: Sendable, Equatable {
         // Policed on *ingress*, so the cost of a flood is paid before the
         // listener wakes up, and in packets rather than bytes because a DNS
         // query is small and cheap to send but not cheap to answer.
-        //
-        // `replace` with an explicit handle rather than `add`: setup re-runs on
-        // every retry and after every agent restart, and `tc filter add` would
-        // stack a second identical policer each time — halving the effective
-        // rate on each pass.
-        if ratePPS > 0 {
-            // **Every policer command tolerates its own unavailability.**
-            // `interfaceSetup` is executed fail-fast, and a throw there rolls
-            // the whole namespace back — so an untolerated `tc` failure would
-            // not merely skip the limiter, it would destroy the namespace and
-            // the OVS port, and the next sync would rebuild and destroy them
-            // again. That loop would take instance metadata down on hosts where
-            // it works today.
-            //
-            // It is a real risk rather than a hypothetical: `police pkts_rate`
-            // needs iproute2 >= 5.10 and a 5.11 kernel, so an older LTS host
-            // rejects these as unknown arguments. The type doc already argues
-            // an unlimited resolver beats no resolver; these tolerations are
-            // what make the code agree with it.
-            let unsupported = [
-                "Unknown", "unknown", "Illegal", "illegal", "invalid", "Invalid", "Usage:",
-                "not supported", "No such file or directory",
-            ]
-            let tc = { (args: [String], tolerated: [String]) in
-                NetnsCommand(tcBinaryPath, args, tolerated: tolerated)
-            }
-            setup.append(
-                tc(
-                    ["-n", namespace, "qdisc", "add", "dev", device, "handle", "ffff:", "ingress"],
-                    ["File exists"] + unsupported))
-            setup.append(
-                tc(
-                    [
-                        "-n", namespace, "filter", "replace", "dev", device, "parent", "ffff:",
-                        "handle", "0x1", "prio", "1", "protocol", "all", "matchall",
-                        "action", "police",
-                        "pkts_rate", String(ratePPS),
-                        // A quarter-second of headroom, floored so a very low
-                        // configured rate still admits a burst of one query and
-                        // its retry rather than dropping every other packet.
-                        "pkts_burst", String(max(ratePPS / 4, 32)),
-                        "conform-exceed", "drop",
-                    ], unsupported))
-        }
+        let rateLimit = IngressRateLimit(
+            device: device, namespace: namespace, ratePPS: ratePPS, tcBinaryPath: tcBinaryPath)
 
         // No `rp_filter` or `disable_ipv6` sysctls here, deliberately. Both
         // looked necessary and are not: network sysctls are per-namespace and a
@@ -271,6 +232,7 @@ public struct ChassisServicePlan: Sendable, Equatable {
             ovsVerify: [timeout, "get", "Interface", device, "ofport", "error"],
             namespaceSetup: namespaceSetup,
             interfaceSetup: setup,
+            rateLimit: rateLimit,
             ovsDetach: [timeout, "--if-exists", "del-port", bridge, device],
             teardown: [
                 // Deleting the OVS port destroys the device, so only the

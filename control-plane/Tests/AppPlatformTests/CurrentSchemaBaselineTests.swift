@@ -92,6 +92,7 @@ struct CurrentSchemaBaselineTests {
             // clusters, the STR-158 members of theirs, the STR-159 operations, the
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons and the STR-463 traces.
+            try await CountSuspendedSandboxesAsConverged().revert(on: app.db)
             try await EnforceQuotaNames().revert(on: app.db)
             try await AddSandboxAssemblyFailure().revert(on: app.db)
             try await PreserveVolumeCreateSource().revert(on: app.db)
@@ -198,6 +199,7 @@ struct CurrentSchemaBaselineTests {
             try await PreserveVolumeCreateSource().prepare(on: app.db)
             try await AddSandboxAssemblyFailure().prepare(on: app.db)
             try await EnforceQuotaNames().prepare(on: app.db)
+            try await CountSuspendedSandboxesAsConverged().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -251,6 +253,7 @@ struct CurrentSchemaBaselineTests {
             // four foreign keys and a unique user/organization pair.
             // STR-510 adds two volume columns with a trigger and function,
             // three sandbox assembly columns and three quota indexes.
+            // STR-579 rebuilds one sweep index with another predicate and adds nothing.
             #expect(upgradedCounts.tables == 94)
             #expect(upgradedCounts.columns == 1254)
             #expect(upgradedCounts.constraints == 442)
@@ -302,6 +305,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await CountSuspendedSandboxesAsConverged().revert(on: app.db)
             try await EnforceQuotaNames().revert(on: app.db)
             try await AddSandboxAssemblyFailure().revert(on: app.db)
             try await PreserveVolumeCreateSource().revert(on: app.db)
@@ -385,6 +389,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await CountSuspendedSandboxesAsConverged().revert(on: app.db)
             try await EnforceQuotaNames().revert(on: app.db)
             try await AddSandboxAssemblyFailure().revert(on: app.db)
             try await PreserveVolumeCreateSource().revert(on: app.db)

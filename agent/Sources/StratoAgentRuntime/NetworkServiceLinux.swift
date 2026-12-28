@@ -110,6 +110,9 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     var ovnSouthboundManager: OVNManager?
     var ovsManager: OVSManager?
     var isConnected = false
+    /// The rate limits that could not be set, by service port. Each reconcile
+    /// pass tries them again.
+    var missingRateLimits: [String: IngressRateLimit] = [:]
     var connecting: Task<Void, any Error>?
     var disconnecting = false
     var southboundConnecting: Task<Void, any Error>?
@@ -210,6 +213,10 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// waits for `ovs-vswitchd`, so this only covers a narrow assignment window.
     static let ovsBindingReadbackAttempts = 3
     static let ovsBindingReadbackDelay: Duration = .milliseconds(50)
+
+    /// How often to try a service port's rate limit, and the pause in between.
+    static let rateLimitAttempts = 3
+    static let rateLimitRetryDelay: Duration = .milliseconds(100)
 
     /// Bound on each `ip`/`tc` invocation in the sandbox namespace path, so a
     /// wedged child cannot park the attach forever. Generous: these are local

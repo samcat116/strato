@@ -203,7 +203,13 @@ public actor ResolverSupervisor {
     /// most here: a control plane that cannot describe this host must not take
     /// DNS away from every network on it. A request with no networks *is* an
     /// opinion and stops the process.
-    public func reconcile(_ request: ResolverRenderRequest?) async {
+    ///
+    /// `addressesAppeared` says that this pass gave the host an address that
+    /// CoreDNS binds. The exits so far were most likely about that address, so
+    /// the resolver starts now instead of waiting out a delay that has grown to
+    /// a minute (STR-581). The failures still count until a run lasts, so if
+    /// something else is wrong the delay goes on growing.
+    public func reconcile(_ request: ResolverRenderRequest?, addressesAppeared: Bool = false) async {
         guard let request else { return }
         if !adopted {
             adoptFromDisk()
@@ -231,6 +237,11 @@ public actor ResolverSupervisor {
         // no longer authorized even if there is no live process for `.stop` to
         // reap.
         if desired.servesNothing { cancelScheduledRestart() }
+
+        if addressesAppeared {
+            state.nextStartAllowedAt = nil
+            cancelScheduledRestart()
+        }
 
         _ = await applyActions(for: desired)
     }

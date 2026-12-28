@@ -330,6 +330,33 @@ final class RegistryPullSecretTests {
         }
     }
 
+    @Test("Minting and digest resolution isolate pull secrets with the same username")
+    func tokenCacheIsolatesCredentials() async throws {
+        try await withRegistryClient { client, fake in
+            fake.stub(
+                urlContaining: "ghcr.io/v2/",
+                status: .unauthorized,
+                headers: ["WWW-Authenticate": #"Bearer realm="https://ghcr.io/token",service="ghcr.io""#],
+                body: "")
+            fake.stub(urlContaining: "ghcr.io/token", status: .ok, body: #"{"token":"first"}"#)
+            fake.stub(
+                urlContaining: "/manifests/v3", status: .ok,
+                headers: ["Docker-Content-Digest": sampleDigest], body: "{}")
+
+            let ref = try #require(OCIImageReference.parse("ghcr.io/acme/worker:v3"))
+            let first = RegistryBasicCredential(username: "robot", password: "one")
+            let second = RegistryBasicCredential(username: "robot", password: "two")
+            #expect(try await client.mintPullToken(for: ref, credential: first)?.token == "first")
+
+            fake.stub(urlContaining: "ghcr.io/token", status: .ok, body: #"{"token":"second"}"#)
+            _ = try await client.resolveDigest(for: ref, credential: second)
+            let manifest = try #require(fake.requests(urlContaining: "/manifests/v3").first)
+            #expect(manifest.headers.bearerAuthorization?.token == "second")
+            #expect(try await client.mintPullToken(for: ref, credential: first)?.token == "first")
+            #expect(fake.requests(urlContaining: "ghcr.io/token").count == 2)
+        }
+    }
+
     @Test("Basic-challenge registries mint no token and resolve with Basic auth")
     func basicOnlyRegistry() async throws {
         try await withRegistryClient { client, fake in

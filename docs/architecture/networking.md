@@ -341,7 +341,8 @@ Each service has two halves with different owners:
   last local NIC leaves the network.
 
 Guests may send at most `[resolver] rate_limit_pps` packets per second (default
-1024) to each service interface, policed on ingress with `tc`.
+1024) to each service interface, policed on ingress with `tc`. A port whose limit
+can't be set stays up without it, with a warning in the agent's log.
 
 ### Instance metadata
 
