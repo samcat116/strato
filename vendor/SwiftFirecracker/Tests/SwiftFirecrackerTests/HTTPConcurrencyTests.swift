@@ -339,7 +339,6 @@ private final class EchoingAPIServer: Sendable {
     private let padBodyTo: Int?
     private let silent: Bool
     private let listenFD: Int32
-    private let queue = DispatchQueue(label: "echoing-api-server")
     private let state: NIOLockedValueBox<State>
     /// How many more requests to swallow before answering normally — a VMM that
     /// is wedged for a while and then comes back, counted across connections so
@@ -394,14 +393,14 @@ private final class EchoingAPIServer: Sendable {
     }
 
     func start() {
-        queue.async { [self] in
+        BlockingServer.run { [self] in
             while !isStopped() {
                 let conn = accept(listenFD, nil, nil)
                 if conn < 0 { break }
                 state.withLockedValue { $0.connections.append(conn) }
-                // Each connection gets its own queue so a pipelined client is
+                // Each connection gets its own thread so a pipelined client is
                 // never serialised behind the accept loop.
-                DispatchQueue.global().async { [self] in
+                BlockingServer.run { [self] in
                     serveConnection(conn)
                     close(conn)
                 }
@@ -416,7 +415,7 @@ private final class EchoingAPIServer: Sendable {
             state.connections = []
             return open
         }
-        close(listenFD)
+        BlockingServer.closeListener(listenFD)
         // `Int32(...)` is load-bearing: Glibc imports SHUT_RDWR as `Int`,
         // Darwin as `Int32`, so the bare constant compiles only on Darwin.
         open.forEach { _ = shutdown($0, Int32(SHUT_RDWR)) }
