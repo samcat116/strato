@@ -68,6 +68,8 @@ enum CedarSchemaBuilder {
     /// is a tier-0 invariant worth encoding where the validator can see it.
     static func resourceTypes(for action: String) -> [CedarEntityType] {
         if action == "project:create" { return [.folder, .organization] }
+        // Asked on the site too, whose routing table it changes.
+        if action == "network:announce" { return [.network, .site] + projectContainers }
         let service = action.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
         switch service {
         case "vm": return [.vm, .vmSnapshot] + projectContainers

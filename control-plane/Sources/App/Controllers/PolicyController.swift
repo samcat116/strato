@@ -5,7 +5,8 @@ import Vapor
 /// policies written directly in Cedar, owned by an org or project.
 ///
 /// Same posture as roles and guardrails — a policy is policy, not data. Every
-/// write is `iam:setPolicy` on the policy's owner, runs inside
+/// write is `iam:setPolicy` on the policy's owner (for a policy that exists, or
+/// above it: `requireRuleAdministration`), runs inside
 /// `withPolicySetChange` so the row and its version bump commit together, and
 /// announces the change so every replica recompiles. Reading a policy is
 /// `iam:readPolicy`: what a policy permits or forbids is a statement about who
@@ -132,7 +133,7 @@ struct PolicyController: RouteCollection {
             throw Abort(.badRequest, reason: "ownerType and ownerId query parameters are required")
         }
         let owner = try IAMPolicySetOwner(type: ownerType, id: ownerId, kind: .policy)
-        try await owner.requirePolicyAdmin(write: false, req: req)
+        try await owner.requireRuleAdministration(write: false, req: req)
 
         let policies = try await PolicyStore.owned(by: owner.type, ownerID: owner.id, on: req.db)
         return PolicyListResponse(policies: try policies.map(PolicyDTO.init))
@@ -142,7 +143,7 @@ struct PolicyController: RouteCollection {
     func get(req: Request) async throws -> PolicyDTO {
         _ = try req.auth.require(User.self)
         let policy = try await find(req)
-        try await owner(of: policy).requirePolicyAdmin(write: false, req: req)
+        try await owner(of: policy).requireRuleAdministration(write: false, req: req)
         return try PolicyDTO(policy)
     }
 
@@ -192,7 +193,7 @@ struct PolicyController: RouteCollection {
         let user = try req.auth.require(User.self)
         let existing = try await find(req)
         let owner = try owner(of: existing)
-        try await owner.requirePolicyAdmin(write: true, req: req)
+        try await owner.requireRuleAdministration(write: true, req: req)
         guard let id = existing.id else {
             throw Abort(.internalServerError, reason: "Policy row is missing its id")
         }
@@ -255,7 +256,7 @@ struct PolicyController: RouteCollection {
     func delete(req: Request) async throws -> HTTPStatus {
         let user = try req.auth.require(User.self)
         let policy = try await find(req)
-        try await owner(of: policy).requirePolicyAdmin(write: true, req: req)
+        try await owner(of: policy).requireRuleAdministration(write: true, req: req)
         guard let id = policy.id else {
             throw Abort(.internalServerError, reason: "Policy row is missing its id")
         }
