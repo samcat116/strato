@@ -39,6 +39,7 @@ struct ServicePortRateLimitTests {
                     [ -e "$4.ingress" ] && { echo "Error: Exclusivity flag on, cannot modify." >&2; exit 2; }
                     touch "$4.ingress" ;;
                 "filter replace"*)
+                    [ -e refuse ] && { echo "Error: Specified filter kind not found." >&2; exit 2; }
                     left=$(cat failures)
                     if [ "$left" -gt 0 ]; then echo $((left - 1)) > failures; rm -f "$4.ingress"; fi
                     [ -e "$4.ingress" ] || { echo "Error: Parent Qdisc doesn't exists." >&2; exit 2; }
@@ -94,6 +95,33 @@ struct ServicePortRateLimitTests {
 
         let before = try tc.log().count
         await service.restoreResolverRateLimits(on: ["rsv0", "rsv1"])
+        #expect(try tc.log().dropFirst(before) == ["-j qdisc show"])
+    }
+
+    @Test("A filter that failed is tried again on the next pass, though its discipline is there")
+    func retriesFailedFilter() async throws {
+        let tc = try FakeTC()
+        let service = service(tc)
+        let refuse = tc.directory.appendingPathComponent("refuse")
+        try Data().write(to: refuse)
+        await service.apply(
+            IngressRateLimit(device: "rsv0", ratePPS: 1024, tcBinaryPath: tc.path), to: "rsv0")
+        #expect(tc.has("rsv0.ingress"))
+        #expect(await service.missingRateLimits.keys.sorted() == ["rsv0"])
+
+        // One try a pass while it keeps failing: a discipline and a filter.
+        var before = try tc.log().count
+        await service.restoreResolverRateLimits(on: ["rsv0"])
+        #expect(try tc.log().count == before + 3)
+        #expect(!tc.has("rsv0.filter"))
+
+        try FileManager.default.removeItem(at: refuse)
+        await service.restoreResolverRateLimits(on: ["rsv0"])
+        #expect(tc.has("rsv0.filter"))
+        #expect(await service.missingRateLimits.isEmpty)
+
+        before = try tc.log().count
+        await service.restoreResolverRateLimits(on: ["rsv0"])
         #expect(try tc.log().dropFirst(before) == ["-j qdisc show"])
     }
 

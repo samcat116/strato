@@ -110,6 +110,9 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     var ovnSouthboundManager: OVNManager?
     var ovsManager: OVSManager?
     var isConnected = false
+    /// The rate limits that could not be set, by service port. Each reconcile
+    /// pass tries them again.
+    var missingRateLimits: [String: IngressRateLimit] = [:]
     var connecting: Task<Void, any Error>?
     var disconnecting = false
     var southboundConnecting: Task<Void, any Error>?

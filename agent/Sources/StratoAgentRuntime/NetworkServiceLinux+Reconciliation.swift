@@ -365,7 +365,8 @@ extension NetworkServiceLinux {
 
     #if os(Linux)
     /// Put back the limits that Open vSwitch took away since they were set (see
-    /// `IngressRateLimit.limitedDevices`). The ports themselves stay up.
+    /// `IngressRateLimit.limitedDevices`), and try the ones again that could not
+    /// be set. The ports themselves stay up.
     func restoreResolverRateLimits(on interfaces: Set<String>) async {
         guard let tcBinaryPath, linkLocalServiceRatePPS > 0, !interfaces.isEmpty else { return }
         let limited: Set<String>
@@ -377,7 +378,10 @@ extension NetworkServiceLinux {
                 metadata: ["error": .string(error.localizedDescription)])
             return
         }
-        for interface in interfaces.subtracting(limited).sorted() {
+        // A limit that failed at its second command left the discipline behind,
+        // so the discipline alone doesn't prove that there is a limit.
+        let missing = interfaces.filter { !limited.contains($0) || missingRateLimits[$0] != nil }
+        for interface in missing.sorted() {
             await apply(
                 IngressRateLimit(
                     device: interface, ratePPS: linkLocalServiceRatePPS, tcBinaryPath: tcBinaryPath),
@@ -390,16 +394,22 @@ extension NetworkServiceLinux {
     /// Open vSwitch can delete the discipline between the two commands, while it
     /// is still catching up with the port's setup, so a failure is tried again
     /// from the start. A host whose `tc` or kernel is too old for the limit
-    /// fails every time.
+    /// fails every time, so a limit already known to be missing gets one try
+    /// and no second warning.
     func apply(_ limit: IngressRateLimit?, to interface: String) async {
         guard let limit else { return }
-        for attempt in 1...Self.rateLimitAttempts {
+        let isKnownMissing = missingRateLimits[interface] != nil
+        let attempts = isKnownMissing ? 1 : Self.rateLimitAttempts
+        for attempt in 1...attempts {
             do {
                 for command in limit.commands { try await runNetnsCommand(command) }
+                missingRateLimits[interface] = nil
                 return
             } catch {
-                guard attempt < Self.rateLimitAttempts else {
-                    logger.warning(
+                guard attempt < attempts else {
+                    missingRateLimits[interface] = limit
+                    logger.log(
+                        level: isKnownMissing ? .debug : .warning,
                         "Could not limit how fast guests may send to a service port; it works without a limit",
                         metadata: [
                             "interface": .string(interface),
@@ -504,6 +514,7 @@ extension NetworkServiceLinux {
         networkId: UUID, interfaceName: String, addresses: [String], ipBinaryPath: String,
         quiet: Bool = false
     ) async {
+        missingRateLimits[interfaceName] = nil
         let removal = ResolverHostPortPlan.teardownPlan(
             networkId: networkId, interfaceName: interfaceName, addresses: addresses,
             ipBinaryPath: ipBinaryPath, bridge: Self.ovnIntegrationBridge,
@@ -552,6 +563,9 @@ extension NetworkServiceLinux {
             return
         }
 
+        for port in observed {
+            await apply(missingRateLimits[port.interfaceName], to: port.interfaceName)
+        }
         for action in ChassisServiceReconciler.actions(desired: desired, observed: observed) {
             switch action {
             case .realize(let networkId):
@@ -684,6 +698,7 @@ extension NetworkServiceLinux {
     func removeChassisServicePort(
         networkId: UUID, interfaceName: String, quiet: Bool = false
     ) async {
+        missingRateLimits[interfaceName] = nil
         // Like sandbox teardown, cleanup falls back to the PATH-resolved name:
         // it must attempt something on a host whose iproute2 was never resolved,
         // rather than refuse and leak a namespace forever.
