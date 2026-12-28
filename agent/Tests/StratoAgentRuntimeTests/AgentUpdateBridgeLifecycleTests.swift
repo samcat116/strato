@@ -5,6 +5,7 @@ import NIOHTTP1
 import NIOPosix
 import NIOWebSocket
 import StratoShared
+import Synchronization
 import Testing
 import WebSocketKit
 
@@ -89,7 +90,75 @@ struct AgentUpdateBridgeLifecycleTests {
         }
     }
 
+    @Test("A silent Ceph cluster doesn't hold back the status of everything else, and its volumes are never left out")
+    func reportsStatusWithoutCeph() async throws {
+        let reports = ReceivedReports()
+        try await withRegisteredAgent(reports: reports) { agent, _, _, _, _, directory in
+            let ceph = SwitchableCeph(path: directory + "/ceph.raw")
+            let vm = UUID().uuidString
+            let hypervisor = try await agent.installReportTestHost(vmId: vm, ceph: ceph)
+            let volume = try await agent.addCephVolume(ceph).volumeID
+
+            try await agent.sendHeartbeat()
+            var report = try #require(await reports.next())
+            #expect(report.vms.values.map(\.status) == [.running])
+            #expect(report.hasVolumes && report.volumes.values.map(\.volumeID) == [volume])
+
+            await ceph.setSilent(true)
+            try await hypervisor.shutdownVM(vmId: vm)
+            try await agent.sendHeartbeat()
+            report = try #require(await reports.next(), "no report arrived while Ceph was silent")
+            #expect(report.vms.values.map(\.status) == [.shutdown])
+            #expect(!report.hasVolumes)
+
+            // The first read is still out, so the next report doesn't add another.
+            try await hypervisor.bootVM(vmId: vm)
+            await agent.convergenceDidChange()
+            report = try #require(await reports.next())
+            #expect(report.vms.values.map(\.status) == [.running])
+            #expect(!report.hasVolumes)
+            #expect(await ceph.hangingReads == 1)
+
+            // A slow answer is still worth a report, with the status as it is now.
+            try await hypervisor.shutdownVM(vmId: vm)
+            await ceph.setSilent(false)
+            report = try #require(await reports.next())
+            #expect(report.vms.values.map(\.status) == [.shutdown])
+            #expect(report.hasVolumes && report.volumes.values.map(\.volumeID) == [volume])
+
+            // The read that hangs may also fail in the end. That is no news.
+            await ceph.setSilent(true)
+            await agent.convergenceDidChange()
+            #expect(try #require(await reports.next()).hasVolumes == false)
+            await ceph.setAnswering(false)
+            await ceph.setSilent(false)
+            #expect(await reports.next(within: .milliseconds(500)) == nil)
+            await ceph.setAnswering(true)
+            await agent.convergenceDidChange()
+            #expect(try #require(await reports.next()).volumes.values.map(\.volumeID) == [volume])
+        }
+    }
+
+    @Test("A late volume read never replaces what a newer one reported")
+    func lateReadOrder() throws {
+        var reads = VolumeReportReads()
+        let first = reads.begin()
+        let second = reads.begin()
+        let slow = try #require(first)
+        let quick = try #require(second)
+        reads.overdue += 1
+        let refused = reads.begin()
+        #expect(refused == nil)
+        #expect(reads.isNews(slow))
+        reads.markReported(.init(number: quick, presence: [:]))
+        #expect(!reads.isNews(slow))
+        reads.overdue -= 1
+        let next = reads.begin()
+        #expect(reads.isNews(try #require(next)))
+    }
+
     private func withRegisteredAgent(
+        reports: ReceivedReports? = nil,
         _ test: (
             Agent, StratoAgentRuntime.WebSocketClient, DesiredStatePoller<ContinuousClock>,
             AsyncStream<String>.Continuation, AsyncStream<String>, String
@@ -104,6 +173,9 @@ struct AgentUpdateBridgeLifecycleTests {
                     ws.onBinary { ws, buffer in
                         do {
                             let envelope = try WireProtocol.decodeEnvelope(Data(buffer.readableBytesView))
+                            if envelope.type == .observedState {
+                                reports?.append(try envelope.decode(as: ObservedStateReport.self))
+                            }
                             guard envelope.type == .agentRegister else { return }
                             let registration = try envelope.decode(as: AgentRegisterMessage.self)
                             let response = AgentRegisterResponseMessage(
@@ -168,7 +240,40 @@ struct AgentUpdateBridgeLifecycleTests {
     }
 }
 
+/// The observed-state reports that the test's control plane received.
+private final class ReceivedReports: Sendable {
+    private let unread = Mutex<[ObservedStateReport]>([])
+
+    func append(_ report: ObservedStateReport) { unread.withLock { $0.append(report) } }
+
+    func next(within limit: Duration = .seconds(10)) async -> ObservedStateReport? {
+        let deadline = ContinuousClock.now + limit
+        repeat {
+            if let report = unread.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) { return report }
+            try? await Task.sleep(for: .milliseconds(10))
+        } while ContinuousClock.now < deadline
+        return nil
+    }
+}
+
 extension Agent {
+    /// A running VM on a simulated hypervisor, and a store whose Ceph side the test controls.
+    fileprivate func installReportTestHost(
+        vmId: String, ceph: SwitchableCeph
+    ) async throws -> MockHypervisorService {
+        let spec = VMSpec(cpus: 1, memoryBytes: 256 << 20, boot: .disk(firmware: nil))
+        let hypervisor = MockHypervisorService(logger: logger, bootDelay: .zero, shutdownDelay: .zero)
+        try await hypervisor.createVM(
+            vmId: vmId, spec: spec, imageInfo: nil, networkAttachments: [], metadata: nil, vsockCID: nil)
+        try await hypervisor.bootVM(vmId: vmId)
+        hypervisorServices[.qemu] = hypervisor
+        managedVMs[vmId] = VMManifestEntry(hypervisorType: .qemu, spec: spec)
+        storageBackends = StorageBackendRegistry(
+            local: MockStorageBackend(logger: logger), makeCeph: { _ in ceph })
+        reconciler = Reconciler(actuator: self, queue: messageQueue, logger: logger, metadataStore: metadataStore)
+        return hypervisor
+    }
+
     fileprivate func installBridgeTestConnection(port: Int) -> StratoAgentRuntime.WebSocketClient {
 
         let client = StratoAgentRuntime.WebSocketClient(

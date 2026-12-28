@@ -43,6 +43,10 @@ public enum StageBudget {
     // waiting and reports its last known view instead. Liveness reporting must
     // not be hostage to hypervisor progress.
     public static let observationSeconds = 5
+    // How long an observed-state report waits for the host's volumes before it
+    // goes out without them. Well inside the heartbeat's budget for the whole
+    // report, which carries the status of everything else too.
+    public static let volumeReportSeconds = 5
     // A call that reaches the QEMU guest agent (issue #563), which libvirt
     // relays over the domain's `org.qemu.guest_agent.0` channel. qga is
     // unresponsive whenever the guest is not running the agent, so a timeout

@@ -44,50 +44,6 @@ private actor CountingFirecrackerDiskRealizer: FirecrackerDiskRealizing {
     }
 }
 
-/// A Ceph pool with one volume, whose cluster can stop answering.
-private actor SwitchableCeph: CephStorageBackend {
-    let attachment: DiskAttachment
-    private var answering = true
-    private(set) var failedReads = 0
-
-    init(path: String) { attachment = .file(path: path, format: .raw) }
-
-    func setAnswering(_ answering: Bool) { self.answering = answering }
-
-    private func read<Value>(_ value: Value) throws -> Value {
-        guard answering else {
-            failedReads += 1
-            throw StorageBackendError.infoFailed("the cluster does not answer")
-        }
-        return value
-    }
-
-    func inspectVolume(volumeId _: String) async throws -> DiskAttachment? { try read(attachment) }
-    func volumeInfo(attachment _: DiskAttachment) async throws -> VolumeInfoResult {
-        try read(VolumeInfoResult(actualSize: 0, virtualSize: 1024, format: "raw", dirty: false, encrypted: false))
-    }
-
-    func listVolumes() async throws -> [String: DiskAttachment] { throw StorageBackendError.infoFailed("unused") }
-    func createVolume(volumeId _: String, sizeBytes _: Int64, format _: DiskFormat) async throws -> DiskAttachment {
-        attachment
-    }
-    func createVolumeFromImage(
-        volumeId _: String, imageInfo _: ImageInfo, format _: DiskFormat, artifactKind _: ArtifactKind
-    ) async throws -> DiskAttachment { attachment }
-    func cloneImageBase(baseVolumeId _: String, targetVolumeId _: String) async throws -> DiskAttachment? { nil }
-    func cloneVolume(
-        sourceVolumeId _: String, sourceAttachment _: DiskAttachment, targetVolumeId _: String
-    ) async throws -> DiskAttachment { attachment }
-    func deleteVolume(volumeId _: String) async throws {}
-    func rejectVolume(volumeId _: String) async throws {}
-    func resizeVolume(attachment _: DiskAttachment, newSizeBytes _: Int64) async throws {}
-    func createSnapshot(
-        volumeId _: String, snapshotId _: String, attachment _: DiskAttachment
-    ) async throws -> String { "" }
-    func deleteSnapshot(volumeId _: String, snapshotId _: String) async throws {}
-    func invalidateForCredentialRevocation() async {}
-}
-
 @Suite("Firecracker service disk lifecycle")
 struct FirecrackerServiceLifecycleTests {
     @Test("A pre-configuration process-create failure releases each krbd reference")
@@ -606,22 +562,6 @@ extension Agent {
             volumeId: UUID(uuidString: spec.volumes.values[0].volumeID)!, desiredStatus: .present, generation: 1,
             sizeBytes: 1024, format: "raw")
         return (store, desired)
-    }
-
-    /// A volume in a Ceph pool that this host is told to hold.
-    fileprivate func addCephVolume(_ ceph: SwitchableCeph) throws -> VolumeSpec {
-        let id = UUID()
-        #expect(
-            FileManager.default.createFile(
-                atPath: try FirecrackerDiskAttachment.hostPath(for: ceph.attachment), contents: Data()))
-        desiredVolumeStates[id.uuidString] = DesiredVolumeState(
-            volumeId: id, desiredStatus: .present, generation: 1, sizeBytes: 1024, format: "raw",
-            storage: .ceph(
-                CephVolumeStorage(
-                    clusterId: UUID(), fsid: UUID().uuidString, pool: "strato", namespace: "p1",
-                    clientName: "client.p1", monEndpoints: ["v2:127.0.0.1:3300"], credentialId: UUID(),
-                    keyring: "unused", messengerMode: .secure)))
-        return VolumeSpec(volumeId: id, deviceName: .disk(1), attachment: ceph.attachment)
     }
 
     /// What the planner makes of the VM's boot volume as this agent observes it.
