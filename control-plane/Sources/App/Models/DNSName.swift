@@ -2,52 +2,19 @@ import Foundation
 import StratoShared
 import Vapor
 
-/// Name syntax for the DNS model (issue #770).
-///
-/// Zone names, VM hostnames, and record owner names all reduce to the same
-/// grammar — a sequence of RFC 1123 labels — so the rules live in one place
-/// rather than being re-derived at each write site. Everything is normalized
-/// to lowercase with no trailing dot: DNS comparison is case-insensitive, but
-/// the uniqueness indexes behind zone names and record names compare strings,
-/// so exactly one spelling may reach the database.
+/// Normalize names before writing them. DNS ignores case, but uniqueness
+/// indexes compare strings, so the database needs one spelling per name.
 enum DNSName {
-    /// RFC 1035 caps a label at 63 octets and a name at 255 octets including
-    /// the length bytes, which leaves 253 characters of text form.
-    static let maxLabelLength = 63
-    static let maxNameLength = 253
+    static let maxLabelLength = DNSNameSyntax.maxLabelLength
+    static let maxNameLength = DNSNameSyntax.maxNameLength
 
     /// The apex of a zone, spelled the way zone files spell it. A record named
     /// `@` owns the zone name itself.
     static let apex = "@"
 
-    /// Whether `label` is a legal RFC 1123 host label: 1–63 characters of
-    /// `[a-z0-9-]`, not starting or ending with a hyphen. (RFC 1123 relaxed
-    /// RFC 952 to permit a leading digit, which is why `0.example` is fine.)
+    /// Stored labels must already be lowercase.
     static func isValidLabel(_ label: String) -> Bool {
-        guard (1...maxLabelLength).contains(label.count) else { return false }
-        guard !label.hasPrefix("-"), !label.hasSuffix("-") else { return false }
-        return label.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-") }
-    }
-
-    /// Whether `label` is legal as a **record owner** label.
-    ///
-    /// `isValidLabel` plus RFC 8552's underscored names: a label may begin with
-    /// `_`, as in `_sip._tcp` or `_dmarc`. Deliberately only on the record path
-    /// — a zone name, a hostname, and a DHCP search domain all stay strict,
-    /// because each of those reaches somewhere (a `Logical_Switch` name, a
-    /// guest's hostname, an OVN option string) where an underscore is either
-    /// meaningless or actively wrong.
-    ///
-    /// Without this, `SRV` is a record type nobody can author in the only form
-    /// it is defined for: RFC 2782 owner names are `_service._proto.name`, and
-    /// the underscore is what keeps that namespace disjoint from host names.
-    /// `TXT` is nearly as affected — `_dmarc` and `_acme-challenge` are most of
-    /// what a TXT record is for.
-    static func isValidRecordLabel(_ label: String) -> Bool {
-        guard label.hasPrefix("_") else { return isValidLabel(label) }
-        // The underscore is a prefix marker, not a character the rest of the
-        // label may use: `_a_b` is not an underscored name.
-        return isValidLabel(String(label.dropFirst()))
+        DNSNameSyntax.isValidLabel(label) && !label.contains(where: \.isUppercase)
     }
 
     /// Whether two normalized names are equal or one lies beneath the other.
@@ -122,10 +89,7 @@ enum DNSName {
         guard normalized.count <= maxNameLength else {
             throw Abort(.badRequest, reason: "Record name must not exceed \(maxNameLength) characters")
         }
-        var labels = normalized.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        let isWildcard = labels.first == "*"
-        if isWildcard { labels.removeFirst() }
-        guard isWildcard || !labels.isEmpty, labels.allSatisfy(isValidRecordLabel) else {
+        guard normalized == "*" || DNSNameSyntax.isValidOwnerName(normalized) else {
             throw Abort(
                 .badRequest,
                 reason: "Record name '\(raw)' is not a valid DNS name: each label must be 1–\(maxLabelLength) "
