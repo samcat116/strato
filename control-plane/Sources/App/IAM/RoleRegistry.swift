@@ -362,8 +362,8 @@ enum IAMRoleRegistry {
     ///
     /// `agent:renewCredentials` issues a credential for the node's identity,
     /// which whoever redeems it can use to read the configuration of every
-    /// workload placed there. Placement ignores folders, so that can include
-    /// projects a folder's `agent:manage` holder has no access to.
+    /// workload placed there. That can include projects that the holder of
+    /// `agent:manage` has no access to.
     ///
     /// `network:announce` puts a project's private subnets into the one routing
     /// table that everything outside a site shares (STR-448). It claims the range

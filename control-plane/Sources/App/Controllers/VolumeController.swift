@@ -247,7 +247,8 @@ struct VolumeController: RouteCollection {
         let requestsIOLimits = request.iopsTotal != nil || request.bpsTotal != nil
         if sourceSnapshot != nil {
             // An older agent would not know what to make the volume from.
-            let agents = try await Self.eligibleAgents(fromExport: true, on: req.db, app: req.application)
+            let agents = try await Self.eligibleAgents(
+                for: projectId, fromExport: true, on: req.db, app: req.application)
             let instant = try await ClusterClock.read(on: req.db)
             let capable =
                 switch pool.mode {
@@ -265,7 +266,8 @@ struct VolumeController: RouteCollection {
                     reason: "No online agent of this storage pool can create volumes from exported snapshots yet")
             }
         } else if requestsIOLimits {
-            let agents = await req.application.agentService.getAgentList()
+            let agents = try await Self.eligibleAgents(
+                for: projectId, fromExport: false, on: req.db, app: req.application)
             let instant = try await ClusterClock.read(on: req.db)
             let capable: Agent?
             switch pool.mode {
@@ -320,7 +322,7 @@ struct VolumeController: RouteCollection {
         let isFromExport = sourceSnapshotID != nil
         let localPlacementAgents =
             pool.mode == .local
-            ? try await Self.eligibleAgents(fromExport: isFromExport, on: req.db, app: app) : []
+            ? try await Self.eligibleAgents(for: projectId, fromExport: isFromExport, on: req.db, app: app) : []
 
         volume.setDesiredStatus(.present)
         volume.generation = 1
@@ -426,7 +428,8 @@ struct VolumeController: RouteCollection {
             .create, resourceType: Volume.self, resourceID: volumeId,
             targetGeneration: accepted.targetGeneration, agentIDs: [],
             strategy: .placement { @Sendable db in
-                let agents = try await Self.eligibleAgents(fromExport: isFromExport, on: db, app: app)
+                let agents = try await Self.eligibleAgents(
+                    for: projectId, fromExport: isFromExport, on: db, app: app)
                 let instant = try await ClusterClock.read(on: db)
                 guard let currentPool = try await StoragePool.find(poolID, on: db) else {
                     throw ResourceMutation.WorkError("The selected storage pool no longer exists")
@@ -457,7 +460,7 @@ struct VolumeController: RouteCollection {
                     {
                         throw ResourceMutation.WorkError(
                             "No agent is available to host this volume: it needs an online, "
-                                + "QEMU-capable agent in the volume's local pool.")
+                                + "QEMU-capable agent in the volume's local pool that serves its organization.")
                     } catch {
                         throw ResourceMutation.WorkError(error.localizedDescription)
                     }
@@ -1745,11 +1748,11 @@ struct VolumeController: RouteCollection {
         return snapshot
     }
 
-    /// The agents that a new volume may be placed on.
+    /// The agents that a new volume of this project may be placed on.
     private static func eligibleAgents(
-        fromExport: Bool, on db: any Database, app: Application
+        for projectID: UUID, fromExport: Bool, on db: any Database, app: Application
     ) async throws -> [Agent] {
-        let agents = await app.agentService.getAgentList()
+        let agents = try await app.agentService.getAgentList().serving(projectID: projectID, on: db)
         guard fromExport else { return agents }
         let capable = try await VolumeService.agents(
             offering: AgentProtocolCompatibility.volumeSnapshotExport, on: db)
