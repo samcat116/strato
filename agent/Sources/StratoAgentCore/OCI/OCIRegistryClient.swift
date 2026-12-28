@@ -46,21 +46,10 @@ public actor OCIRegistryClient {
         }
     }
 
-    private struct MintedToken {
-        let value: String
-        let expiresAt: Date
-    }
-
-    /// Registries occasionally omit `expires_in`; the spec's documented
-    /// default is 60 seconds.
-    private static let defaultTokenLifetime: TimeInterval = 60
-    /// A cached token is considered dead this long before its real expiry.
-    private static let tokenExpiryMargin: TimeInterval = 30
-
     private let transport: any OCIHTTPTransport
     private let logger: Logger
     private let configuration: Configuration
-    private var tokenCache: [String: MintedToken] = [:]
+    private var tokenCache: [RegistryPullToken.CacheKey: RegistryPullToken] = [:]
 
     public init(
         transport: any OCIHTTPTransport = URLSessionOCITransport(),
@@ -125,7 +114,7 @@ public actor OCIRegistryClient {
         }
         let request = OCIHTTPRequest(
             url: url,
-            headers: ["Accept": OCIMediaType.manifestAcceptTypes.joined(separator: ", ")])
+            headers: ["Accept": OCIMediaType.manifestAcceptHeader])
 
         let response = try await authorizedBuffered(request, ref: ref, credential: credential)
         guard response.statusCode == 200 else {
@@ -294,7 +283,7 @@ public actor OCIRegistryClient {
             }
         }
 
-        let cacheKey = "\(ref.registry)|\(ref.repository)|\(credential?.username ?? "")"
+        let cacheKey = RegistryPullToken.CacheKey(reference: ref, username: credential?.username)
         let initialAuthorization = validCachedToken(for: cacheKey).map { "Bearer \($0)" }
 
         let (result, status, challengeHeader) = try await perform(initialAuthorization)
@@ -317,7 +306,7 @@ public actor OCIRegistryClient {
             let token = try await mintToken(
                 realm: realm, service: service, scope: scope, ref: ref, credential: credential)
             tokenCache[cacheKey] = token
-            retryAuthorization = "Bearer \(token.value)"
+            retryAuthorization = "Bearer \(token.token)"
         }
 
         let (retryResult, retryStatus, _) = try await perform(retryAuthorization)
@@ -329,13 +318,13 @@ public actor OCIRegistryClient {
         return retryResult
     }
 
-    private func validCachedToken(for key: String) -> String? {
+    private func validCachedToken(for key: RegistryPullToken.CacheKey) -> String? {
         guard let token = tokenCache[key] else { return nil }
-        guard token.expiresAt.timeIntervalSinceNow > Self.tokenExpiryMargin else {
+        guard token.isReusable() else {
             tokenCache[key] = nil
             return nil
         }
-        return token.value
+        return token.token
     }
 
     /// Mints a pull token from a Bearer challenge's realm. Mirrors the control
@@ -344,19 +333,14 @@ public actor OCIRegistryClient {
     private func mintToken(
         realm: String, service: String?, scope: String?, ref: OCIImageReference,
         credential: RegistryCredential?
-    ) async throws -> MintedToken {
+    ) async throws -> RegistryPullToken {
         guard var components = URLComponents(string: realm), components.scheme != nil else {
             throw OCIError.malformedResponse(detail: "unparseable token realm \(realm)")
         }
 
-        if credential != nil {
-            let scheme = components.scheme?.lowercased()
-            let realmIsSecure =
-                scheme == "https"
-                || (scheme == "http" && OCIImageReference.isLoopbackHost(components.host ?? ""))
-            guard realmIsSecure else {
-                throw OCIError.insecureTokenRealm(registry: ref.registry, realm: realm)
-            }
+        if credential != nil, !OCIAuthChallenge.realmAllowsCredentials(scheme: components.scheme, host: components.host)
+        {
+            throw OCIError.insecureTokenRealm(registry: ref.registry, realm: realm)
         }
 
         var queryItems = components.queryItems ?? []
@@ -380,25 +364,13 @@ public actor OCIRegistryClient {
                 registry: ref.registry, detail: "token endpoint returned HTTP \(response.statusCode)")
         }
 
-        struct TokenResponse: Decodable {
-            let token: String?
-            let accessToken: String?
-            let expiresIn: Int?
-
-            enum CodingKeys: String, CodingKey {
-                case token
-                case accessToken = "access_token"
-                case expiresIn = "expires_in"
-            }
-        }
-        guard let decoded = try? JSONDecoder().decode(TokenResponse.self, from: response.body),
-            let value = decoded.token ?? decoded.accessToken, !value.isEmpty
+        guard let decoded = try? JSONDecoder().decode(RegistryPullToken.Response.self, from: response.body),
+            let token = decoded.pullToken()
         else {
             throw OCIError.authenticationFailed(
                 registry: ref.registry, detail: "token endpoint returned no usable token")
         }
-        let lifetime = decoded.expiresIn.map(TimeInterval.init) ?? Self.defaultTokenLifetime
-        return MintedToken(value: value, expiresAt: Date().addingTimeInterval(lifetime))
+        return token
     }
 
     private static func basicAuthorization(_ credential: RegistryCredential) -> String {

@@ -7,33 +7,7 @@ import StratoShared
 // Docker's v2 media types are aliases of the OCI ones for our purposes and
 // decode through the same structures.
 
-/// OCI/Docker media types the agent understands, and the mapping from layer
-/// media type to compression algorithm.
-public enum OCIMediaType {
-    public static let ociManifest = "application/vnd.oci.image.manifest.v1+json"
-    public static let ociIndex = "application/vnd.oci.image.index.v1+json"
-    public static let dockerManifest = "application/vnd.docker.distribution.manifest.v2+json"
-    public static let dockerManifestList = "application/vnd.docker.distribution.manifest.list.v2+json"
-    public static let ociConfig = "application/vnd.oci.image.config.v1+json"
-
-    /// Every manifest flavor the client accepts, for the `Accept` header on
-    /// manifest requests (same set the control plane's
-    /// `DistributionRegistryClient` advertises).
-    public static let manifestAcceptTypes = [
-        ociIndex, ociManifest, dockerManifestList, dockerManifest,
-    ]
-
-    /// True when the media type names a multi-platform index (OCI index or
-    /// Docker manifest list) that must be narrowed to one platform manifest.
-    public static func isIndex(_ mediaType: String) -> Bool {
-        mediaType == ociIndex || mediaType == dockerManifestList
-    }
-
-    /// True when the media type names a single-platform image manifest.
-    public static func isManifest(_ mediaType: String) -> Bool {
-        mediaType == ociManifest || mediaType == dockerManifest
-    }
-}
+public typealias OCIMediaType = StratoShared.OCIMediaType
 
 /// Compression wrapping a layer blob's tar stream.
 public enum OCILayerCompression: Sendable, Equatable {

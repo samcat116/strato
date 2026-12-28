@@ -12,13 +12,6 @@ struct RegistryBasicCredential: Sendable {
     let password: String
 }
 
-/// A short-lived distribution bearer token minted from a registry's token
-/// service, scoped to pulling one repository.
-struct RegistryPullToken: Sendable {
-    let token: String
-    let expiresAt: Date
-}
-
 /// Registry operations the control plane needs for sandboxes (issue #414):
 /// tag→digest resolution at sync assembly and minting the short-lived pull
 /// credentials carried in `DesiredSandboxState`. Protocol-typed on
@@ -95,20 +88,10 @@ final class DistributionRegistryClient: RegistryClientProtocol {
     private let app: Application
     private let tokenCache = TokenCache()
 
-    /// Registries occasionally omit `expires_in`; the spec's documented
-    /// default is 60 seconds.
-    private static let defaultTokenLifetime: TimeInterval = 60
     /// Bound every registry round-trip, so a wedged registry cannot occupy a
     /// lookup slot indefinitely. How long a sync waits for the answer is
     /// `sandboxRegistryWaitBudget`, which is shorter.
     private static let requestTimeout: TimeAmount = .seconds(15)
-
-    private static let manifestAcceptTypes = [
-        "application/vnd.oci.image.index.v1+json",
-        "application/vnd.oci.image.manifest.v1+json",
-        "application/vnd.docker.distribution.manifest.list.v2+json",
-        "application/vnd.docker.distribution.manifest.v2+json",
-    ]
 
     init(app: Application) {
         self.app = app
@@ -124,7 +107,7 @@ final class DistributionRegistryClient: RegistryClientProtocol {
         }
 
         var headers = HTTPHeaders()
-        headers.add(name: .accept, value: Self.manifestAcceptTypes.joined(separator: ", "))
+        headers.add(name: .accept, value: OCIMediaType.manifestAcceptHeader)
         if let token = try await mintPullToken(for: ref, credential: credential) {
             headers.bearerAuthorization = BearerAuthorization(token: token.token)
         } else if let credential {
@@ -165,7 +148,7 @@ final class DistributionRegistryClient: RegistryClientProtocol {
     func mintPullToken(
         for ref: OCIImageReference, credential: RegistryBasicCredential?
     ) async throws -> RegistryPullToken? {
-        let cacheKey = "\(ref.registry)|\(ref.repository)|\(credential?.username ?? "")"
+        let cacheKey = RegistryPullToken.CacheKey(reference: ref, username: credential?.username)
         if let cached = await tokenCache.validToken(for: cacheKey) {
             return cached
         }
@@ -193,14 +176,8 @@ final class DistributionRegistryClient: RegistryClientProtocol {
         // must be trustworthy: HTTPS anywhere, or plain HTTP only on a real
         // loopback host (dev registries). A plaintext non-loopback realm —
         // misconfigured or malicious challenge — must never see credentials.
-        if credential != nil {
-            let scheme = tokenURI.scheme?.lowercased()
-            let realmIsSecure =
-                scheme == "https"
-                || (scheme == "http" && OCIImageReference.isLoopbackHost(tokenURI.host ?? ""))
-            guard realmIsSecure else {
-                throw RegistryClientError.insecureTokenRealm(registry: ref.registry, realm: realm)
-            }
+        if credential != nil, !OCIAuthChallenge.realmAllowsCredentials(scheme: tokenURI.scheme, host: tokenURI.host) {
+            throw RegistryClientError.insecureTokenRealm(registry: ref.registry, realm: realm)
         }
         var query: [String] = ["scope=repository:\(urlQueryEncode(ref.repository)):pull"]
         if let service {
@@ -224,33 +201,20 @@ final class DistributionRegistryClient: RegistryClientProtocol {
                     "Token endpoint for \(ref.registry) returned \(response.status.code) for \(ref.repository)")
         }
 
-        struct TokenResponse: Decodable {
-            let token: String?
-            let accessToken: String?
-            let expiresIn: Int?
-
-            enum CodingKeys: String, CodingKey {
-                case token
-                case accessToken = "access_token"
-                case expiresIn = "expires_in"
-            }
-        }
         // Decode straight from the body: token endpoints don't reliably set a
         // JSON content-type, which Vapor's content negotiation would reject.
         guard let body = response.body,
             let bodyData = body.getData(at: body.readerIndex, length: body.readableBytes),
-            let decoded = try? JSONDecoder().decode(TokenResponse.self, from: bodyData)
+            let decoded = try? JSONDecoder().decode(RegistryPullToken.Response.self, from: bodyData)
         else {
             throw Abort(
                 .badGateway, reason: "Token endpoint for \(ref.registry) returned an unparseable response")
         }
-        guard let tokenValue = decoded.token ?? decoded.accessToken, !tokenValue.isEmpty else {
+        guard let token = decoded.pullToken() else {
             throw Abort(
                 .badGateway, reason: "Token endpoint for \(ref.registry) returned no usable token")
         }
 
-        let lifetime = decoded.expiresIn.map(TimeInterval.init) ?? Self.defaultTokenLifetime
-        let token = RegistryPullToken(token: tokenValue, expiresAt: Date().addingTimeInterval(lifetime))
         await tokenCache.store(token, for: cacheKey)
         return token
     }
@@ -283,22 +247,18 @@ final class DistributionRegistryClient: RegistryClientProtocol {
     }
 
     private actor TokenCache {
-        /// Reuse margin: a token is considered expired this long before its
-        /// real expiry, so an agent-bound token isn't already dead on arrival.
-        private static let expiryMargin: TimeInterval = 30
+        private var tokens: [RegistryPullToken.CacheKey: RegistryPullToken] = [:]
 
-        private var tokens: [String: RegistryPullToken] = [:]
-
-        func validToken(for key: String) -> RegistryPullToken? {
+        func validToken(for key: RegistryPullToken.CacheKey) -> RegistryPullToken? {
             guard let token = tokens[key] else { return nil }
-            guard token.expiresAt.timeIntervalSinceNow > Self.expiryMargin else {
+            guard token.isReusable() else {
                 tokens[key] = nil
                 return nil
             }
             return token
         }
 
-        func store(_ token: RegistryPullToken, for key: String) {
+        func store(_ token: RegistryPullToken, for key: RegistryPullToken.CacheKey) {
             tokens[key] = token
         }
     }

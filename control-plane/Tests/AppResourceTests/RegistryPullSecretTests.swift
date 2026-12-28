@@ -269,7 +269,8 @@ final class RegistryPullSecretTests {
                 status: .unauthorized,
                 headers: [
                     "WWW-Authenticate":
-                        #"Bearer realm="https://ghcr.io/token",scope="repository:other/repo:pull,push",service="ghcr.io""#
+                        #"Bearer realm="https://ghcr.io/token?tenant=dev","#
+                        + #"scope="repository:other/repo:pull,push",service="ghcr.io""#
                 ],
                 body: "")
             fake.stub(
@@ -294,12 +295,14 @@ final class RegistryPullSecretTests {
             let tokenURL = try #require(tokenRequests.first?.url.string)
             #expect(tokenURL.contains("scope=repository:acme%2Fworker:pull"))
             #expect(tokenURL.contains("service=ghcr.io"))
+            #expect(tokenURL.contains("tenant=dev"))
             #expect(!tokenURL.contains("other"))
             #expect(!tokenURL.contains("push"))
             #expect(tokenRequests.first?.headers.basicAuthorization?.username == "acme-bot")
 
             // The manifest request presented the minted token, not Basic auth.
             let manifestRequests = fake.requests(urlContaining: "/manifests/v3")
+            #expect(manifestRequests.first?.headers.first(name: .accept) == OCIMediaType.manifestAcceptHeader)
             #expect(manifestRequests.first?.headers.bearerAuthorization?.token == "short-lived-jwt")
             #expect(manifestRequests.first?.headers.basicAuthorization == nil)
         }
