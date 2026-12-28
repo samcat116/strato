@@ -38,6 +38,18 @@ enum OperationResourceKind: String, Codable, CaseIterable, Sendable, Hashable {
         }
     }
 
+    /// The IAM tree node type of this kind.
+    var nodeType: IAMNodeType {
+        switch self {
+        case .virtualMachine: .virtualMachine
+        case .sandbox: .sandbox
+        case .volume: .volume
+        case .volumeSnapshot: .volumeSnapshot
+        case .vmCheckpoint: .vmSnapshot
+        case .sandboxSnapshot: .sandboxSnapshot
+        }
+    }
+
     /// Short noun for client-facing messages ("This VM no longer exists").
     var displayName: String {
         switch self {

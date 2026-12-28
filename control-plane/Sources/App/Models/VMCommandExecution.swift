@@ -18,6 +18,10 @@ final class VMCommandExecution: Model, @unchecked Sendable {
     @OptionalField(key: "actor_username") var actorUsername: String?
     @OptionalField(key: "api_key_id") var apiKeyID: UUID?
     @OptionalField(key: "organization_id") var organizationID: UUID?
+    /// The VM's project when the command started. An API key limited to one
+    /// project is compared with this when its owner polls the command (STR-584).
+    /// Nil for a row whose VM was gone before the column existed.
+    @OptionalField(key: "project_id") var projectID: UUID?
     @OptionalField(key: "source_ip") var sourceIP: String?
     @Field(key: "admin_bypass") var adminBypass: Bool
     @Field(key: "agent_key") var agentKey: String
@@ -38,6 +42,7 @@ final class VMCommandExecution: Model, @unchecked Sendable {
         actorUsername: String? = nil,
         apiKeyID: UUID? = nil,
         organizationID: UUID? = nil,
+        projectID: UUID? = nil,
         sourceIP: String? = nil,
         adminBypass: Bool = false
     ) {
@@ -48,6 +53,7 @@ final class VMCommandExecution: Model, @unchecked Sendable {
         self.actorUsername = actorUsername
         self.apiKeyID = apiKeyID
         self.organizationID = organizationID
+        self.projectID = projectID
         self.sourceIP = sourceIP
         self.adminBypass = adminBypass
         self.agentKey = agentKey

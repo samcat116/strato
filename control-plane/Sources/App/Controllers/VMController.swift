@@ -1502,6 +1502,7 @@ struct VMController: RouteCollection {
                 actorUsername: auditContext.username,
                 apiKeyID: auditContext.apiKeyID,
                 organizationID: auditContext.organizationID,
+                projectID: vm.$project.id,
                 sourceIP: auditContext.sourceIP,
                 adminBypass: auditContext.adminBypass)
             try await execution.create(command: run.command, on: db)
