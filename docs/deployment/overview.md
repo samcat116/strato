@@ -81,6 +81,27 @@ request slides the expiry, so only abandoned sessions are reclaimed.
 |---|---|---|
 | `SESSION_TTL_SECONDS` | `604800` (7 days) | Idle window in seconds. It bounds inactivity, not total session age. A value under 60 stops startup. |
 
+When `HTTP_TLS_ENABLED=true`, Strato automatically offers [Device Bound Session
+Credentials](https://developer.chrome.com/docs/web-platform/device-bound-session-credentials)
+after passkey or OIDC sign-in. Existing sessions, browsers that ignore the offer,
+and HTTP deployments keep the ordinary session cookie. No additional setting is required.
+
+After enrollment, the browser must also present a ten-minute `__Host-strato-dbsc`
+cookie. It renews that cookie by signing a challenge with the device key. Losing
+the key requires a fresh sign-in. Logout, account disablement and session
+revocation also stop renewal. The ten-minute limit applies to the companion
+cookie independently of the idle window above.
+
+Terminate HTTPS with a trusted certificate and forward `/auth/dbsc/*`, cookies,
+and the `Secure-Session-*` and `Sec-Secure-Session-Id` headers intact. Preserve
+the refresh endpoint's 403 response and challenge header. Exclude these headers
+and cookies from access logs.
+
+If the session store uses a custom Valkey ACL, allow `EVAL` as well as the
+session read and write commands. Strato compares the stored session before
+saving changes so concurrent requests cannot consume the same challenge or
+restore a revoked binding.
+
 By default sessions share the Valkey instance that the coordination layer uses.
 Coordination is fail-open and session storage is not, so a coordination problem
 on a shared instance can log everyone out. Give sessions their own endpoint

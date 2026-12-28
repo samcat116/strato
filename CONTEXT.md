@@ -304,6 +304,12 @@ Architecture maps live in `docs/architecture/` and decisions in
 
 ## Identity
 
+- **Device-bound browser session** — a browser session that has completed
+  Device Bound Session Credentials (DBSC) enrollment. The session cookie
+  identifies the session. A second, short-lived cookie authorizes requests.
+  To renew it, the browser must prove possession of the enrolled private key.
+  An offer alone leaves the session unchanged.
+
 - **Instance identity** — the SPIFFE ID a VM is registered under,
   `spiffe://<trust-domain>/vm/<vm-id>` with the id lowercased. One
   `workload_registrations` row per VM (`kind = workload`, linked by `vm_id`),
