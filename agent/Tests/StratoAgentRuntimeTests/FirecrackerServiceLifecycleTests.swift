@@ -378,8 +378,14 @@ struct FirecrackerServiceProcessEvidenceTests {
                         volumeId: UUID(), deviceName: .disk(0),
                         attachment: .file(path: disk, format: .raw), bootOrder: 0)
                 ])
-            try fakeFirecrackerScript.write(toFile: binary, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary)
+            // Another process writes the binary. A test that forks while this one
+            // holds it open for writing makes executing it fail with ETXTBSY.
+            let script = directory + "/firecracker.py"
+            try fakeFirecrackerScript.write(toFile: script, atomically: true, encoding: .utf8)
+            let install = try Process.run(
+                URL(fileURLWithPath: "/usr/bin/install"), arguments: ["-m", "755", script, binary])
+            install.waitUntilExit()
+            #expect(install.terminationStatus == 0)
         }
 
         func service(
