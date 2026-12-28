@@ -572,6 +572,35 @@ extension Agent: ReconcileActuator {
         return presence
     }
 
+    /// What the start of a VM needs to know about its volumes, read from their
+    /// own storage. Nothing else on the host is asked, so a Ceph cluster that
+    /// does not answer holds back only the VMs with a disk on it. A volume that
+    /// is not there is left out; one that can't be read makes the VM wait.
+    private func bootVolumeFacts(
+        vmId: String, volumeIds: Set<String>
+    ) async throws -> [String: ObservedVolumeFacts] {
+        let attachments = recordedVolumeAttachments()
+        var facts: [String: ObservedVolumeFacts] = [:]
+        for volumeId in volumeIds {
+            guard let desired = desiredVolumeStates[volumeId] else { continue }
+            let found: DiskAttachment?
+            do {
+                found = try await requireStorageBackend(desired: desired).inspectVolume(volumeId: volumeId)
+            } catch {
+                throw ConvergenceError.sourceNotReady(
+                    "managed volume \(volumeId) of VM \(vmId) can't be read, so the VM stays stopped until it can: "
+                        + error.localizedDescription)
+            }
+            guard let disk = found else { continue }
+            let sizeBytes = await volumeVirtualSize(volumeId: volumeId, attachment: disk)
+            let restoredGeneration = desired.hasRestore ? await volumeRestoredGeneration(desired) : nil
+            facts[volumeId] = ObservedVolumeFacts(
+                attachment: disk, sizeBytes: sizeBytes, attachedVMId: attachments[volumeId]?.vmId,
+                deviceName: attachments[volumeId]?.deviceName, restoredGeneration: restoredGeneration)
+        }
+        return facts
+    }
+
     /// Nil when the record can't be read. The planner then asks for the restore
     /// again, which reads the record itself and reports why it can't.
     private func volumeRestoredGeneration(_ desired: DesiredVolumeState) async -> Int64? {
@@ -589,7 +618,7 @@ extension Agent: ReconcileActuator {
         desiredVMVolumeSpecs = Dictionary(
             desiredVMs.map { (validatedProtocolUUID($0.vmID).uuidString, $0.spec.volumes.values) },
             uniquingKeysWith: { first, _ in first })
-        guard let storageBackend, let storageBackends else { return }
+        guard let storageBackend else { return }
         var formats: [UUID: DiskFormat] = [:]
         for volume in desiredVolumes {
             formats[validatedProtocolUUID(volume.volumeID)] = DiskFormat(rawValue: volume.format)
@@ -614,7 +643,8 @@ extension Agent: ReconcileActuator {
 
         var inventory: [String: DiskAttachment]
         do {
-            inventory = try await storageBackends.inventory(desiredVolumes: desiredVolumes)
+            // Only local disks are adopted, so Ceph has no say here.
+            inventory = try await storageBackend.listVolumes()
         } catch {
             // `observedVolumePresence` will report the authoritative inventory
             // as unreadable and skip this half of convergence.
@@ -838,20 +868,14 @@ extension Agent: ReconcileActuator {
         // A VM start is downstream of its managed boot volume, not merely of a
         // path with that volume's id (STR-242). Image-backed creation produces
         // the source image's native virtual size first and grows it in a later
-        // volume step. Re-check the storage inventory and durable attachment at
+        // volume step. Re-check this VM's volumes and their durable attachment at
         // the last possible moment so a failed or slow grow cannot be followed
         // by a successful boot just because both items were in one sync.
-        guard let volumePresence = await observedVolumePresence() else {
-            throw ConvergenceError.sourceNotReady(
-                "managed boot-volume inventory is unreadable; VM \(item.id) will remain stopped until it can be verified"
-            )
-        }
-        let observedVolumes = volumePresence.reduce(into: [String: ObservedVolumeFacts]()) {
-            result, entry in
-            if case .managed(let facts) = entry.value {
-                result[entry.key] = facts
-            }
-        }
+        // A disk that is still in the stored configuration counts too: a libvirt
+        // domain starts with it until its detach has run.
+        let observedVolumes = try await bootVolumeFacts(
+            vmId: item.id,
+            volumeIds: Set((desired.spec.volumes.values + current.spec.volumes.values).map(\.volumeID)))
         if let reason = VMBootVolumeDependency.pendingReason(
             vmId: item.id,
             spec: desired.spec,
