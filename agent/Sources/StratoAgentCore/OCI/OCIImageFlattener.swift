@@ -92,13 +92,25 @@ public final class OCIImageFlattener {
             $0.key.split(separator: "/").count > $1.key.split(separator: "/").count
         }
         for (path, attributes) in ordered {
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
-                isDirectory.boolValue
-            else { continue }  // replaced by a non-directory in a later layer
-            try FileManager.default.setAttributes(
-                [.posixPermissions: Int(attributes.mode)], ofItemAtPath: path)
-            changeOwner(path: path, uid: attributes.uid, gid: attributes.gid)
+            // The image chose every name in this tree, so the path is never
+            // followed: a symlink left where the directory was would otherwise
+            // aim the mode and owner at a directory on the host (STR-483).
+            let descriptor = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard descriptor >= 0 else {
+                let failure = errno
+                // Gone, or no longer a directory.
+                if [ENOENT, ENOTDIR, ELOOP].contains(failure) { continue }
+                throw OCIError.layerUnpackFailed(
+                    detail: "cannot open directory \(path) to apply its mode (errno \(failure))")
+            }
+            defer { close(descriptor) }
+            guard fchmod(descriptor, mode_t(attributes.mode)) == 0 else {
+                throw OCIError.layerUnpackFailed(
+                    detail: "cannot apply the mode of directory \(path) (errno \(errno))")
+            }
+            guard applyOwnership else { continue }
+            let (uid, gid) = try Self.owner(uid: attributes.uid, gid: attributes.gid, path: path)
+            if fchown(descriptor, uid, gid) != 0 { logFailedChown(path) }
         }
         deferredDirectories.removeAll()
     }
@@ -149,13 +161,13 @@ public final class OCIImageFlattener {
         // Whiteouts are metadata for lower layers, never real files.
         if name == Self.opaqueWhiteout {
             for child in (try? FileManager.default.contentsOfDirectory(atPath: parentPath)) ?? [] {
-                try? FileManager.default.removeItem(atPath: parentPath + "/" + child)
+                try? remove(at: parentPath + "/" + child)
             }
             return
         }
         if name.hasPrefix(Self.whiteoutPrefix) {
             let target = parentPath + "/" + String(name.dropFirst(Self.whiteoutPrefix.count))
-            try? FileManager.default.removeItem(atPath: target)
+            try? remove(at: target)
             return
         }
 
@@ -191,7 +203,7 @@ public final class OCIImageFlattener {
             }
             try FileManager.default.setAttributes(
                 [.posixPermissions: Int(entry.mode)], ofItemAtPath: path)
-            changeOwner(path: path, uid: entry.uid, gid: entry.gid)
+            try changeOwner(path: path, uid: entry.uid, gid: entry.gid)
 
         case .symbolicLink:
             try removeExisting(at: path)
@@ -200,7 +212,7 @@ public final class OCIImageFlattener {
             // unpack is enforced where links are *followed* (parent
             // resolution above), not where they are created.
             try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: entry.linkName)
-            changeOwner(path: path, uid: entry.uid, gid: entry.gid, ofSymlink: true)
+            try changeOwner(path: path, uid: entry.uid, gid: entry.gid, ofSymlink: true)
 
         case .hardLink:
             let targetComponents = pathComponents(of: entry.linkName)
@@ -223,7 +235,7 @@ public final class OCIImageFlattener {
                 if failure == ENOSPC { throw POSIXError(.ENOSPC) }
                 throw OCIError.layerUnpackFailed(detail: "mkfifo failed for \(entry.name) (errno \(failure))")
             }
-            changeOwner(path: path, uid: entry.uid, gid: entry.gid)
+            try changeOwner(path: path, uid: entry.uid, gid: entry.gid)
 
         case .characterDevice, .blockDevice:
             logger.debug(
@@ -286,8 +298,16 @@ public final class OCIImageFlattener {
     /// new non-directory entry can land there.
     private func removeExisting(at path: String) throws {
         if itemExists(at: path) {
-            try FileManager.default.removeItem(atPath: path)
+            try remove(at: path)
         }
+    }
+
+    /// Every removal goes through here, so that a directory which is gone takes
+    /// its recorded mode and owner with it, and so does everything it held.
+    /// `finalize()` must only reach directories this unpack still stands behind.
+    private func remove(at path: String) throws {
+        deferredDirectories = deferredDirectories.filter { $0.key != path && !$0.key.hasPrefix(path + "/") }
+        try FileManager.default.removeItem(atPath: path)
     }
 
     /// For directory entries: an existing directory is kept (its metadata is
@@ -300,7 +320,7 @@ public final class OCIImageFlattener {
         let isSymlink =
             (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil
         if (exists && !isDirectory.boolValue) || isSymlink {
-            try FileManager.default.removeItem(atPath: path)
+            try remove(at: path)
         }
     }
 
@@ -311,17 +331,30 @@ public final class OCIImageFlattener {
             || (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil
     }
 
-    private func changeOwner(path: String, uid: Int, gid: Int, ofSymlink: Bool = false) {
+    private func changeOwner(path: String, uid: Int, gid: Int, ofSymlink: Bool = false) throws {
         guard applyOwnership else { return }
+        let owner = try Self.owner(uid: uid, gid: gid, path: path)
         // Best-effort: a failed chown is logged, not fatal, so dev setups
         // with partial privileges still materialize a usable tree.
         let result = path.withCString { cPath in
-            ofSymlink ? lchown(cPath, uid_t(uid), gid_t(gid)) : chown(cPath, uid_t(uid), gid_t(gid))
+            ofSymlink ? lchown(cPath, owner.uid, owner.gid) : chown(cPath, owner.uid, owner.gid)
         }
-        if result != 0 {
-            logger.debug(
-                "chown failed during layer unpack",
-                metadata: ["path": .string(path), "errno": .stringConvertible(errno)])
+        if result != 0 { logFailedChown(path) }
+    }
+
+    /// An image's ids as the kernel takes them. `TarArchiveReader` already
+    /// refuses ids outside this range; converting them unchecked would stop the
+    /// agent rather than fail the layer if one ever got through (STR-484).
+    static func owner(uid: Int, gid: Int, path: String) throws -> (uid: uid_t, gid: gid_t) {
+        guard let user = uid_t(exactly: uid), let group = gid_t(exactly: gid) else {
+            throw OCIError.layerUnpackFailed(detail: "\(path) has an owner outside the range of ids (\(uid):\(gid))")
         }
+        return (user, group)
+    }
+
+    private func logFailedChown(_ path: String) {
+        logger.debug(
+            "chown failed during layer unpack",
+            metadata: ["path": .string(path), "errno": .stringConvertible(errno)])
     }
 }

@@ -10,13 +10,44 @@ public enum ImportedDiskImageValidation {
 
     public struct InvalidImage: LocalizedError, Sendable {
         public let reason: String
-        public var errorDescription: String? { "Invalid imported qcow2 image: \(reason)" }
+        public var errorDescription: String? { "Invalid imported disk image: \(reason)" }
+    }
+
+    /// What an imported file is, named as `qemu-img -f` names it.
+    ///
+    /// This is decided here, from the file's first bytes, and never by asking
+    /// `qemu-img` to probe: its probe also recognizes formats that are nothing
+    /// but a list of other files to read, such as a text VMDK descriptor, and
+    /// a conversion then copies those host files into the tenant's disk
+    /// (STR-481). A file that carries none of these signatures is raw, so its
+    /// bytes are copied as they are and never interpreted.
+    public enum Format: String, Sendable, CaseIterable {
+        case raw, qcow2, vmdk, vpc, vhdx
+
+        public init(prefix: [UInt8]) {
+            self =
+                Self.signatures.first { prefix.starts(with: $0.magic) }?.format ?? .raw
+        }
+
+        // A fixed VHD has `conectix` only in its last sector. It is raw data
+        // plus that sector, and is imported as such.
+        private static let signatures: [(magic: [UInt8], format: Format)] = [
+            (Array("vhdxfile".utf8), .vhdx),
+            (Array("conectix".utf8), .vpc),
+            (ImportedDiskImageValidation.magic, .qcow2),
+            (Array("KDMV".utf8), .vmdk),
+        ]
     }
 
     public struct PreparedImage: Sendable {
         public let path: String
+        public let format: Format
         private let directory: URL
-        fileprivate init(path: String, directory: URL) { self.path = path; self.directory = directory }
+        fileprivate init(path: String, format: Format, directory: URL) {
+            self.path = path
+            self.format = format
+            self.directory = directory
+        }
         /// Best-effort cleanup of import-only scratch bytes, including on failure.
         public func remove() { try? FileManager.default.removeItem(at: directory) }
     }
@@ -46,8 +77,9 @@ public enum ImportedDiskImageValidation {
             guard attributes[.type] as? FileAttributeType == .typeRegular else {
                 throw InvalidImage(reason: "import source must be a regular file")
             }
-            try validate(filePath: destination.path)
-            return PreparedImage(path: destination.path, directory: directory)
+            let prefix = try self.prefix(ofFileAt: destination.path)
+            try validate(prefix: prefix)
+            return PreparedImage(path: destination.path, format: Format(prefix: prefix), directory: directory)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
@@ -55,16 +87,35 @@ public enum ImportedDiskImageValidation {
     }
 
     public static func validate(filePath: String) throws {
-        let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: filePath))
-        defer { try? handle.close() }
-        try validate(prefix: Array(try handle.read(upToCount: probeLength) ?? Data()))
+        try validate(prefix: prefix(ofFileAt: filePath))
     }
 
+    private static func prefix(ofFileAt filePath: String) throws -> [UInt8] {
+        let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: filePath))
+        defer { try? handle.close() }
+        return Array(try handle.read(upToCount: probeLength) ?? Data())
+    }
+
+    /// A text VMDK descriptor begins with this line. It holds no disk data,
+    /// only the names of the files that do.
+    private static let vmdkDescriptor = Array("# Disk DescriptorFile".utf8)
+
     public static func validate(prefix: [UInt8]) throws {
-        guard prefix.starts(with: magic) else { return }
         func require(_ condition: Bool, _ reason: String) throws {
             guard condition else { throw InvalidImage(reason: reason) }
         }
+        try require(
+            !prefix.starts(with: vmdkDescriptor),
+            "a VMDK descriptor that keeps its data in other files cannot be imported; upload a single-file image")
+        if Format(prefix: prefix) == .vmdk {
+            // A sparse header with no capacity makes QEMU read the embedded
+            // descriptor as a list of other files, like the text form above.
+            // The capacity is the little-endian 64-bit field after the magic,
+            // version and flags.
+            try require(prefix.count >= 20, "truncated VMDK header")
+            try require(prefix[12..<20].contains { $0 != 0 }, "a VMDK that keeps its data in other files")
+        }
+        guard prefix.starts(with: magic) else { return }
         func integer(_ offset: Int, _ count: Int) -> UInt64 {
             prefix[offset..<(offset + count)].reduce(0) { ($0 << 8) | UInt64($1) }
         }

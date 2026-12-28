@@ -189,7 +189,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         var retainSources = false
         defer { if !retainSources { imported.remove() } }
         let preparedSource: (path: String, temporaryDirectory: URL?)
-        do { preparedSource = try await rawImportSource(from: imported.path) } catch {
+        do { preparedSource = try await rawImportSource(from: imported) } catch {
             retainSources = SubprocessBudget.preserveStaging(after: error)
             throw error
         }
@@ -877,21 +877,22 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     }
 
     private func rawImportSource(
-        from source: String
+        from image: ImportedDiskImageValidation.PreparedImage
     ) async throws -> (path: String, temporaryDirectory: URL?) {
+        // Raw bytes go to `rbd import` as they are: nothing interprets them.
+        // Every other format is the one the image's own signature gives, never
+        // one `qemu-img` probed (STR-481).
+        let source = image.path
+        guard image.format != .raw else { return (source, nil) }
+        let format = image.format.rawValue
         let info = try await runCommand(
-            URL(fileURLWithPath: qemuImgPath), ["info", "--output=json", source])
+            URL(fileURLWithPath: qemuImgPath), ImportedImageInspection.arguments(for: image))
         try requireNotRevoked()
         guard info.terminationStatus == 0 else {
             throw StorageBackendError.createFailed(
                 "qemu-img info exited with status \(info.terminationStatus)")
         }
-        guard let object = try? JSONSerialization.jsonObject(with: info.standardOutput) as? [String: Any],
-            let format = object["format"] as? String
-        else {
-            throw StorageBackendError.createFailed("qemu-img info returned malformed JSON")
-        }
-        guard format != DiskFormat.raw.protocolValue else { return (source, nil) }
+        let virtualSize = try ImportedImageInspection.requireSelfContained(info.standardOutput, image: image)
 
         let directory =
             scratchDirectory
@@ -905,7 +906,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             let conversion = try await runCommand(
                 URL(fileURLWithPath: qemuImgPath),
                 ["convert", "-f", format, "-O", DiskFormat.raw.protocolValue, source, converted],
-                budget: .imageWork(bytes: (object["virtual-size"] as? NSNumber)?.int64Value))
+                budget: .imageWork(bytes: virtualSize))
             try requireNotRevoked()
             guard conversion.terminationStatus == 0 else {
                 throw StorageBackendError.createFailed(
