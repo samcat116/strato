@@ -196,6 +196,10 @@ enum SnapshotArtifactMutation {
     /// Every object key is deterministic and the artifacts are immutable once
     /// `.ready`, so the recorded copy keeps describing what is actually stored
     /// no matter how many times the upload is re-driven.
+    ///
+    /// Pass the plain database, not a transaction: `accept` wakes the agent
+    /// when its own transaction returns, and inside an outer one the agent
+    /// would fetch its desired state before this change is committed.
     @discardableResult
     static func requestExport(
         _ snapshot: SandboxSnapshot,
@@ -204,15 +208,36 @@ enum SnapshotArtifactMutation {
         on db: any Database,
         app: Application
     ) async throws -> ResourceMutation.Accepted {
-        try await ResourceMutation(
+        let snapshotID = try snapshot.requireID()
+        return try await ResourceMutation(
             agentDispatch: app.agentService,
             logger: app.logger,
             idempotencyContext: idempotencyContext
         ).accept(
-            .snapshotExport, on: snapshot, actor: actor, dispatch: .stateSync, on: db, app: app
-        ) { @Sendable _ in
-            snapshot.exportDesired = true
-        }
+            .snapshotExport, on: snapshot, actor: actor, dispatch: .stateSync, on: db, app: app,
+            beforeResourceLock: { @Sendable transaction in
+                try await SandboxController.lockSnapshotLineage([snapshotID], on: transaction)
+            },
+            idempotencyResponseBody: { _, _, _ in nil },
+            applying: { @Sendable transaction in
+                guard let current = try await SandboxSnapshot.find(snapshotID, on: transaction), current.isReady
+                else {
+                    throw Abort(.conflict, reason: "Snapshot is no longer exportable")
+                }
+                // The exported copy is a second copy of the same bytes and
+                // draws its own storage from the project's pool (issue #428).
+                // Reserve it here, in the mutation's transaction, so a doomed
+                // export is rejected before it occupies an agent. Skip it when
+                // a complete copy already exists, since re-exporting overwrites
+                // the same keys and adds nothing.
+                if !current.isExported {
+                    let project = try await current.project(on: transaction)
+                    try await QuotaEnforcementService.reserveSnapshotStorage(
+                        for: project, environment: current.environment,
+                        size: current.exportSize ?? current.size ?? 0, on: transaction)
+                }
+                snapshot.exportDesired = true
+            })
     }
 
     /// Whether `agentId` names an agent that can converge snapshot artifacts:

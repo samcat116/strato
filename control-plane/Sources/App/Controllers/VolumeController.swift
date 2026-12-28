@@ -1268,17 +1268,7 @@ struct VolumeController: RouteCollection {
         let request = try req.content.decodeValidated(CreateSnapshotRequest.self)
 
         let pool = try await VolumeService.pool(of: volume, on: req.db)
-        guard volume.canSnapshot(in: pool?.mode ?? .local) else {
-            if volume.$vm.id != nil, pool?.mode != .ceph {
-                throw Abort(
-                    .conflict,
-                    reason: "Attached volumes cannot be snapshotted; detach the volume first")
-            }
-            throw Abort(
-                .conflict,
-                reason: "Volume cannot be snapshotted in status '\(volume.status.rawValue)'. Must be 'available'"
-            )
-        }
+        try Self.requireSnapshottable(volume, in: pool)
 
         // The agent is *recorded* on the snapshot rather than re-derived per
         // request: a desired entry has to appear in exactly one agent's sync,
@@ -1317,6 +1307,15 @@ struct VolumeController: RouteCollection {
         let accepted = try await req.db.transaction { db -> ResourceMutation.Accepted in
             try await IdempotencyService.reserve(
                 req.idempotencyContext, actor: actor, on: db)
+            // Asked again of the row as it is now that no delete, attach,
+            // resize or move of its VM can change it before the insert.
+            guard try await volume.lockAndRefresh(on: db) else {
+                throw Abort(.notFound, reason: "Volume no longer exists")
+            }
+            try volume.requireNotTerminating()
+            try await VMMigrationFreeze.requireSettled(volume, on: db)
+            try Self.requireSnapshottable(volume, in: pool)
+            snapshot.size = volume.size
             try await QuotaEnforcementService.reserveSnapshotStorage(
                 for: project, environment: volume.environment, size: volume.size, on: db)
             let acceptedAt = try await ClusterClock.read(on: db)
@@ -1346,6 +1345,20 @@ struct VolumeController: RouteCollection {
             ])
 
         return try AcceptedMutation(SnapshotResponse(from: snapshot), accepted).acceptedResponse()
+    }
+
+    private static func requireSnapshottable(_ volume: Volume, in pool: StoragePool?) throws {
+        guard volume.canSnapshot(in: pool?.mode ?? .local) else {
+            if volume.$vm.id != nil, pool?.mode != .ceph {
+                throw Abort(
+                    .conflict,
+                    reason: "Attached volumes cannot be snapshotted; detach the volume first")
+            }
+            throw Abort(
+                .conflict,
+                reason: "Volume cannot be snapshotted in status '\(volume.status.rawValue)'. Must be 'available'"
+            )
+        }
     }
 
     // MARK: - Clone Volume

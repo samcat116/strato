@@ -198,6 +198,9 @@ struct ResourceMutation {
             @escaping @Sendable (R, Accepted, any Database) async throws -> Data?,
         applying mutation: @escaping @Sendable (any Database) async throws -> Void
     ) async throws -> Accepted {
+        // The agent is woken when the transaction below returns. Inside an outer
+        // one it would fetch its desired state before anything is committed.
+        assert(!db.inTransaction, "accept opens its own transaction and must not run inside another")
         let resourceID = try resource.requireID()
         let (accepted, placementAgentIDs) = try await db.transaction { db in
             try await IdempotencyService.reserve(idempotencyContext, actor: actor, on: db)
