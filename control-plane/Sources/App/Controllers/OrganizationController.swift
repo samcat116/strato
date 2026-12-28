@@ -129,7 +129,12 @@ struct OrganizationController: RouteCollection {
         let organization = try await req.db.transaction { db -> Organization in
             let organization = Organization(
                 name: createRequest.name,
-                description: createRequest.description ?? ""
+                description: createRequest.description ?? "",
+                // Labels need no check of their own: the creator becomes the
+                // organization's admin below, and a restricted credential was
+                // refused above.
+                labels: createRequest.labels ?? [:],
+                annotations: createRequest.annotations ?? [:]
             )
             try await organization.save(on: db)
             let organizationID = try organization.requireID()
@@ -221,6 +226,9 @@ struct OrganizationController: RouteCollection {
 
         let updateRequest = try req.content.decodeValidated(UpdateOrganizationRequest.self)
 
+        let labels = try await req.authorizedLabelChange(
+            updateRequest.labels, of: organization, at: IAMNode(type: .organization, id: organizationID))
+
         if let name = updateRequest.name {
             // Check if new name conflicts with existing organization
             let existingOrg = try await Organization.query(on: req.db)
@@ -238,6 +246,8 @@ struct OrganizationController: RouteCollection {
         if let description = updateRequest.description {
             organization.description = description
         }
+        if let labels { organization.labels = labels }
+        if let annotations = updateRequest.annotations { organization.annotations = annotations }
 
         try await organization.save(on: req.db)
 

@@ -123,7 +123,7 @@ def check(binary, server, home):
     run(["vm", "interfaces", "attach", ID, "--network-name", "private", "--no-wait"], accepted(VM), 202)
     assert server.calls == [("POST", f"/api/vms/{ID}/interfaces", {}, {"networkName": "private"})]
     metadata = home / "metadata.json"
-    for patch in [{"tags": {}}, {"sshAuthorizedKeys": []}, {"tags": {}, "sshAuthorizedKeys": []}]:
+    for patch in [{"annotations": {}}, {"sshAuthorizedKeys": []}, {"annotations": {}, "sshAuthorizedKeys": []}]:
         metadata.write_text(json.dumps(patch))
         run(["vm", "metadata", ID, "--file", str(metadata)], VM)
         assert server.calls == [("PATCH", f"/api/vms/{ID}", {}, patch)]

@@ -45,7 +45,7 @@ async function fixture(page: Page, options: {
         guestAgentObservation: { checkedAt: "2026-10-16T12:00:00Z", reachable: true },
         resourceClassKind: "guaranteed", resourceClass: { revision: 3 },
         createdAt: "2026-10-01T09:30:00Z", updatedAt: "2026-10-16T11:42:00Z",
-        conditions: {}, tags: { environment: "production", service: "api" },
+        conditions: {}, annotations: { environment: "production", service: "api" },
         sshAuthorizedKeys: [],
         networkInterfaces: [{
           id: "nic-1", deviceName: "net0", network: "production", networkId: "network-1",

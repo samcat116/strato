@@ -266,7 +266,7 @@ viewer   ⊂  operator  ⊂  editor  ⊂  admin
 | `viewer` | `*:read` except the integration reads below, `floatingip:list`, `serviceaccount:list`, `image:download` |
 | `operator` | viewer + `vm:start/stop/restart/pause/resume/migrate`, `sandbox:start/stop/restart/exec` |
 | `editor` | operator + `*:create/update/delete`, `volume:attach/detach/snapshot/clone/restore/export`, `vm:viewConsole`, `vm:snapshot/restore` |
-| `admin` | editor + `iam:setPolicy`, `iam:readPolicy`, `iam:grantExternal`, `project:transfer`, `quota:manage`, `group:manage`, `folder:create`, `agent:manage`, `site:manage`, `webhook:*`, `ssf:*`, `scim:*`, `registrycredential:manage` |
+| `admin` | editor + `iam:setPolicy`, `iam:readPolicy`, `iam:grantExternal`, `project:transfer`, `quota:manage`, `group:manage`, `folder:create`, `label:manage`, `agent:manage`, `site:manage`, `webhook:*`, `ssf:*`, `scim:*`, `registrycredential:manage` |
 
 `IAMRoleRegistry` is the source of truth. Roles are global (one set across all
 resource types), and a new action joins a role by explicit decision, never by
@@ -284,6 +284,22 @@ provisioned and revoked. Registry pull secrets decide `registrycredential:read`
 (`viewer`; only host and username are returned) and
 `registrycredential:manage` (`admin`) on the project. None of these is implied
 by `org:read`, `org:update`, or `iam:setPolicy`.
+
+**Labels and annotations.** Organizations, folders, projects, and VMs each carry
+both, as string maps with at most 64 entries. Neither is inherited.
+
+- *Labels* are meant for access decisions, so changing them takes
+  `label:manage` (`admin`) on the resource, on top of its own update action.
+  Setting labels on a new resource takes it on the container it is created in.
+  A request that changes labels without it is refused as a whole. No policy
+  reads labels yet.
+- *Annotations* are free-form, and the resource's update action is enough to
+  change them. **No policy may read an annotation**: anyone who can edit the
+  resource can write one. A guest reads its VM's annotations as instance tags,
+  and never sees labels.
+
+`Request.authorizedLabelChange` and `authorizedInitialLabels`
+(`ResourceLabels.swift`) make both checks for every type.
 
 **Volume actions.** `volume:export` is separate from `volume:snapshot` because
 an export copies data out of the storage pool. Making a volume from an export

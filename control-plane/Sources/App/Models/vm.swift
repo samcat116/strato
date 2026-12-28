@@ -268,11 +268,15 @@ final class VM: Model, @unchecked Sendable {
     @Field(key: "environment")
     var environment: String
 
-    /// Free-form operator tags published to the guest through instance
-    /// metadata (STR-66). Ordinary metadata only: neither the control plane nor
-    /// the guest may treat a tag as an authorization claim.
-    @Field(key: "tags")
-    var tags: [String: String]
+    /// See `LabeledResource`. Not published to the guest.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// Free-form notes published to the guest as its instance tags (STR-66).
+    /// Ordinary metadata only: neither the control plane nor the guest may
+    /// treat an annotation as an authorization claim.
+    @Field(key: "annotations")
+    var annotations: [String: String]
 
     // Optional reference to the Image used to create this VM (new image system)
     @OptionalParent(key: "image_id")
@@ -455,7 +459,8 @@ final class VM: Model, @unchecked Sendable {
         self.image = image
         self.$project.id = projectID
         self.environment = environment
-        self.tags = [:]
+        self.labels = [:]
+        self.annotations = [:]
         self.cpu = cpu
         self.maxCpu = maxCpu ?? cpu
         self.memory = memory
@@ -807,8 +812,12 @@ struct VMDetailResponse: Content {
     let metadataEnabled: Bool
     /// Guest-bootstrap source selected when the VM was created (STR-64).
     let metadataSource: MetadataSource
-    /// Mutable, guest-visible instance metadata (STR-66). Tags are ordinary
-    /// operator annotations, never identity or authorization input.
+    /// For access decisions, and not visible to the guest (STR-465).
+    let labels: [String: String]
+    /// Mutable, guest-visible instance metadata (STR-66). Ordinary operator
+    /// notes, never identity or authorization input.
+    let annotations: [String: String]
+    /// The former name of `annotations`, for clients from before STR-465.
     let tags: [String: String]
     let sshAuthorizedKeys: [String]
     /// Observed guest-agent view (issue #563). `qgaAvailable` is nil until the
@@ -922,7 +931,9 @@ struct VMDetailResponse: Content {
         self.graphicsConsole = vm.graphicsConsole
         self.metadataEnabled = vm.effectiveMetadataEnabled
         self.metadataSource = vm.metadataSource
-        self.tags = vm.tags
+        self.labels = vm.labels
+        self.annotations = vm.annotations
+        self.tags = vm.annotations
         self.sshAuthorizedKeys = vm.effectiveSSHAuthorizedKeys
         self.qgaAvailable = vm.qgaAvailable
         self.guestAgentObservation = vm.isRunning && vm.guestAgentEnabled ? vm.guestAgentObservation : nil

@@ -76,7 +76,9 @@ extension VMCommand {
             abstract: "Patch guest-visible metadata. Only supplied fields are changed.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "VM id.") var id: String
-        @Option(name: .long, help: "PatchVMMetadataRequest JSON file. Optional fields include tags, sshAuthorizedKeys.")
+        @Option(
+            name: .long,
+            help: "PatchVMMetadataRequest JSON file. Optional fields include annotations, sshAuthorizedKeys.")
         var file: String
         func request(_ client: any APIProtocol) async throws -> Components.Schemas.VMDetail {
             try await client.patchVMMetadata(path: .init(vmID: id), body: .json(requestDocument(file))).ok.body.json

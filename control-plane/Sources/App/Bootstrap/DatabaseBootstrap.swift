@@ -346,5 +346,7 @@ extension Application {
         migrations.add(PreserveVolumeCreateSource())
         migrations.add(AddSandboxAssemblyFailure())
         migrations.add(EnforceQuotaNames())
+        // STR-465: labels for access decisions, annotations for everything else.
+        migrations.add(AddLabelsAndAnnotations())
     }
 }

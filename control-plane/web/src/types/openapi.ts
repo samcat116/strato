@@ -155,7 +155,7 @@ export interface paths {
         head?: never;
         /**
          * Update mutable instance metadata
-         * @description Replaces the VM's tags and/or SSH authorized-key list, advances its desired-state generation in the same transaction, and nudges the placed agent so the new metadata document is served promptly. The metadata changes without rebooting the VM, but cloud-init does not re-read and apply a rotated key inside an already-running guest. That requires a reboot or an explicit `cloud-init clean` and re-run on an IMDS-backed VM; an ISO-backed VM keeps its immutable seed payload. Live key rotation is the guest agent's responsibility.
+         * @description Replaces the VM's annotations and/or SSH authorized-key list, advances its desired-state generation in the same transaction, and nudges the placed agent so the new metadata document is served promptly. The metadata changes without rebooting the VM, but cloud-init does not re-read and apply a rotated key inside an already-running guest. That requires a reboot or an explicit `cloud-init clean` and re-run on an IMDS-backed VM; an ISO-backed VM keeps its immutable seed payload. Live key rotation is the guest agent's responsibility.
          */
         patch: operations["patchVMMetadata"];
         trace?: never;
@@ -6842,7 +6842,7 @@ export interface components {
             result?: components["schemas"]["VMCommandResult"];
         };
         VMFleetPrepareRequest: {
-            /** @description Intersect project=<uuid>,environment=<name>,tag:<key>=<value>; or ids=<uuid;uuid>. Environment/tag filters require a project. At most 100 targets. */
+            /** @description Intersect project=<uuid>,environment=<name>,tag:<key>=<value>; or ids=<uuid;uuid>. `tag:` matches annotations. Environment/tag filters require a project. At most 100 targets. */
             selector: string;
             command: string[];
         };
@@ -6993,6 +6993,8 @@ export interface components {
             /** @description The VM's DNS label. Defaults to a slugified `name`, disambiguated with a numeric suffix against whatever already registers into the target network's primary zone. An explicit value is instead held to strict uniqueness and answers `409` on a collision. */
             hostname?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /**
              * Format: uuid
              * @description Required in practice; the source image to boot from.
@@ -7089,6 +7091,8 @@ export interface components {
             /** @description The VM's DNS label. Renaming the VM deliberately does not move its records, so this is the only way its name in DNS changes. */
             hostname?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description Target boot vCPU count. On a running VM with confirmed sizing it must be at least the current count and must not exceed `maxCpu`; reduce it while stopped. A smaller target may replace growth that has not converged yet. */
             cpu?: number;
             /**
@@ -7106,9 +7110,13 @@ export interface components {
             /** @description Apple Virtualization always disables this service and rejects true. Whether the instance metadata service answers this VM. Editable on a running VM and applied without a restart. Switching it *off* is refused with `409` when the VM sits on an agent too old to honour it, rather than reported as applied while the guest keeps reading its metadata. */
             metadataEnabled?: boolean;
         };
-        /** @description Mutable guest-visible metadata. Omitted properties are unchanged; `{}` clears all tags and `[]` clears all authorized keys. */
+        /** @description Mutable guest-visible metadata. Omitted properties are unchanged; `{}` clears all annotations and `[]` clears all authorized keys. */
         PatchVMMetadataRequest: {
-            /** @description Free-form operator tags published to the guest. Keys are non-empty, single-line, and at most 128 characters. Tags are ordinary metadata and are never authorization claims. The EC2-compatible renderer exposes only keys that are safe as one EC2 tag path segment; other keys remain in Strato's shared metadata document. */
+            annotations?: components["schemas"]["ResourceAnnotations"];
+            /**
+             * @deprecated
+             * @description The former name of `annotations`. Send one or the other; a request with both is refused.
+             */
             tags?: {
                 [key: string]: string;
             };
@@ -7176,7 +7184,12 @@ export interface components {
             metadataEnabled?: boolean;
             /** @description Where this VM reads its first-boot guest configuration. Fixed at creation; VMs created before STR-64 report `iso`. */
             metadataSource?: components["schemas"]["MetadataSource"];
-            /** @description Free-form operator tags published through instance metadata. */
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
+            /**
+             * @deprecated
+             * @description The former name of `annotations`, with the same content.
+             */
             tags?: {
                 [key: string]: string;
             };
@@ -9059,12 +9072,22 @@ export interface components {
             /** Format: date-time */
             refreshTokenExpiresAt: string;
         };
+        /** @description Key/value labels for access decisions. A resource has only the labels set on it; nothing is inherited. Keys are non-empty, single-line, and at most 128 characters. In an update, omit this to keep the labels and send `{}` to remove them all. Changing labels takes `label:manage` on the resource, and setting some on a new resource takes it on the project, folder or organization the resource goes into. The `admin` role has it and `editor` doesn't. Without it, the whole request is refused. */
+        ResourceLabels: {
+            [key: string]: string;
+        };
+        /** @description Free-form key/value notes. They never affect access, so changing them takes only the permission to update the resource. Nothing is inherited. Keys are non-empty, single-line, and at most 128 characters. In an update, omit this to keep the annotations and send `{}` to remove them all. A VM's annotations are published to its guest as instance tags; the EC2-compatible renderer exposes only keys that are safe as one EC2 tag path segment, and the other keys remain in Strato's own metadata document. */
+        ResourceAnnotations: {
+            [key: string]: string;
+        };
         /** @description An organization, optionally annotated with the caller's role in it. */
         OrganizationDetail: {
             /** Format: uuid */
             id?: string;
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: date-time */
             createdAt?: string;
             /**
@@ -9078,11 +9101,15 @@ export interface components {
             name: string;
             /** @description Optional; defaults to an empty string when omitted. */
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         /** @description Omitted fields are left unchanged. */
         UpdateOrganizationRequest: {
             name?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         OrganizationInvitation: {
             /** Format: uuid */
@@ -9130,6 +9157,8 @@ export interface components {
             id?: string;
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             organizationId: string;
             /** Format: uuid */
@@ -9146,6 +9175,8 @@ export interface components {
         CreateFolderRequest: {
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /**
              * Format: uuid
              * @description Parent folder; omit for a top-level folder. Ignored by the child-folder endpoint.
@@ -9156,6 +9187,8 @@ export interface components {
         UpdateFolderRequest: {
             name?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         MoveFolderRequest: {
             /**
@@ -9578,6 +9611,8 @@ export interface components {
             id: string;
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /**
              * Format: uuid
              * @description Set when the project hangs directly off an organization.
@@ -9603,6 +9638,8 @@ export interface components {
         CreateProjectRequest: {
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /**
              * Format: uuid
              * @description Must be omitted when creating directly in an organization; the folder-scoped endpoint takes the folder from the path.
@@ -9617,6 +9654,8 @@ export interface components {
         UpdateProjectRequest: {
             name?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             defaultEnvironment?: string;
             environments?: string[];
             /** Format: uuid */

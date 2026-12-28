@@ -114,8 +114,14 @@ struct OrganizationalUnitController: RouteCollection {
                 target: IAMNode(type: .organizationalUnit, id: parentOUID), on: req)
         }
 
+        let container =
+            createRequest.parentOuId.map { IAMNode(type: .organizationalUnit, id: $0) }
+            ?? IAMNode(type: .organization, id: organizationID)
+        let labels = try await req.authorizedInitialLabels(createRequest.labels, in: container)
+
         let ou = try await FolderTreeService.create(
             name: createRequest.name, description: createRequest.description,
+            labels: labels, annotations: createRequest.annotations ?? [:],
             organizationID: organizationID, parentID: createRequest.parentOuId, on: req.db)
         return OrganizationalUnitResponse(from: ou, childOuCount: 0, projectCount: 0)
     }
@@ -144,6 +150,9 @@ struct OrganizationalUnitController: RouteCollection {
             "folder:update", organizationID: organizationID,
             target: IAMNode(type: .organizationalUnit, id: ouID), on: req)
 
+        let labels = try await req.authorizedLabelChange(
+            updateRequest.labels, of: ou, at: IAMNode(type: .organizationalUnit, id: ouID))
+
         // Update fields
         if let name = updateRequest.name {
             // Check name uniqueness in same scope
@@ -169,6 +178,8 @@ struct OrganizationalUnitController: RouteCollection {
         if let description = updateRequest.description {
             ou.description = description
         }
+        if let labels { ou.labels = labels }
+        if let annotations = updateRequest.annotations { ou.annotations = annotations }
 
         try await ou.save(on: req.db)
 
@@ -386,8 +397,12 @@ struct OrganizationalUnitController: RouteCollection {
             "folder:create", organizationID: organizationID,
             target: IAMNode(type: .organizationalUnit, id: parentOUID), on: req)
 
+        let labels = try await req.authorizedInitialLabels(
+            createRequest.labels, in: IAMNode(type: .organizationalUnit, id: parentOUID))
+
         let ou = try await FolderTreeService.create(
             name: createRequest.name, description: createRequest.description,
+            labels: labels, annotations: createRequest.annotations ?? [:],
             organizationID: organizationID, parentID: parentOUID, on: req.db)
         return OrganizationalUnitResponse(from: ou, childOuCount: 0, projectCount: 0)
     }
