@@ -146,6 +146,41 @@ strato vm list
 `login` opens your browser to approve the sign-in and stores the token per
 context; `strato context use` switches between control planes.
 
+See [CLI workflows](./cli.md) for VM and sandbox setup, diagnostics and administration,
+and [storage from the CLI](./cli-storage.md) for images, volumes and snapshots.
+
+### List resources
+
+The CLI follows all pages by default for VMs, migrations, sandboxes, sandbox
+snapshots, volumes, images, networks, agents, quotas, DNS zones and DNS records.
+Use `--offset` to skip results and `--limit` to cap the total returned across
+pages. With `-o json` the command prints one array after all requests succeed.
+
+```bash
+strato vm list --org <organization-id> --offset 50 --limit 25 -o json
+strato volume list --project <project-id> --type data --status attached
+strato quota list --level folder
+```
+
+`sandbox list` and `agent list` also accept `--org`. Use `--project` to narrow
+`network list` to one project. These filters are opt-in, so an unfiltered
+VM list still spans all organizations you can access.
+
+### Edit a resource class
+
+Inspect a site's resource classes before changing its burstable policy.
+The CLI keeps settings you omit. For example, the following edit changes
+only the CPU weight for future placement and growth.
+
+```bash
+strato resource-class list --site <site-id>
+strato resource-class configure --site <site-id> --cpu-weight 250
+```
+
+Configuration requires a control plane with the conditional burstable policy endpoint.
+If another operator edits the policy after the CLI reads it, the server returns HTTP 409.
+List the classes again and review the current settings before retrying.
+
 ### Work with a sandbox
 
 Run a command in a running sandbox, open an interactive shell, or read what its

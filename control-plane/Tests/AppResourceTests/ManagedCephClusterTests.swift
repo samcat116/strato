@@ -222,9 +222,12 @@ struct ManagedCephClusterTests {
         }
     }
 
-    @Test("An agent that becomes the storage controller while it is being deregistered goes, and can be replaced")
+    @Test("A controller chosen during deregistration stays until control is handed over")
     func controllerIsChosenDuringDeregistration() async throws {
         try await withFixture(connections: 3) { fixture in
+            // Register the replacement first so the departing host does not
+            // also own the site's network controller designation.
+            let next = try await fixture.addAgent("b")
             let controller = try await fixture.addAgent("a")
             let siteID = try fixture.site.requireID()
             let deregistration = try await fixture.app.db.transaction { db in
@@ -248,16 +251,19 @@ struct ManagedCephClusterTests {
                 #expect(isWaiting)
                 return deregistration
             }
-            // Its credentials are gone by then, so it can't stay.
-            #expect(try await [.noContent, .accepted].contains(deregistration.value))
-            #expect(try await Agent.find(controller, on: fixture.app.db) == nil)
-            #expect(try await fixture.current().management?.storageControllerIssue != nil)
-            let next = try await fixture.addAgent("b")
+            // Membership is now locked before SPIRE revocation. The new
+            // controller is still usable, so refuse until the handover.
+            #expect(try await deregistration.value == .conflict)
+            #expect(try await Agent.find(controller, on: fixture.app.db) != nil)
+            #expect(try await fixture.desired(controller)?.hasController == true)
             let handover = try await fixture.send(
                 .PUT, fixture.path("/storage-controller"),
                 body: UpdateStorageControllerRequest(storageControllerAgentId: next))
             #expect(handover.status == .ok)
             #expect(try await fixture.desired(next)?.hasController == true)
+            let retry = try await fixture.send(.DELETE, "/api/agents/\(controller)")
+            #expect([.noContent, .accepted].contains(retry.status))
+            #expect(try await Agent.find(controller, on: fixture.app.db) == nil)
         }
     }
 

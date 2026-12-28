@@ -460,6 +460,51 @@ final class ResourceQuotaTests {
 
     // MARK: - Update Quota Tests
 
+    @Test("Quota rename respects scope and environment", arguments: [false, true])
+    func quotaNameCollision(environmentScoped: Bool) async throws {
+        try await withQuotaTestApp { app, _, _, project, token in
+            func quota(_ name: String) -> ResourceQuota {
+                ResourceQuota(
+                    name: name, projectID: project.id, maxVCPUs: 4, maxMemory: 1 << 30,
+                    maxStorage: 1 << 30, maxVMs: 2, environment: environmentScoped ? "development" : nil)
+            }
+            try await quota("taken").save(on: app.db)
+            let editable = quota("original")
+            try await editable.save(on: app.db)
+            for name in ["original", "taken"] {
+                try await app.test(.PUT, "/api/quotas/\(try editable.requireID())") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(["name": name])
+                } afterResponse: { response in
+                    #expect(response.status == (name == "original" ? .ok : .conflict))
+                }
+            }
+            #expect(try await ResourceQuota.find(editable.id, on: app.db)?.name == "original")
+            await #expect(throws: (any Error).self) {
+                try await quota("taken").save(on: app.db)
+            }
+        }
+    }
+
+    @Test("Upgrading a scope with duplicate quota names preserves limits and existing suffixes")
+    func existingQuotaCollisions() async throws {
+        try await withQuotaTestApp { app, _, org, _, _ in
+            let migration = EnforceQuotaNames()
+            try await migration.revert(on: app.db)
+            for (index, name) in ["limit", "limit-2", "limit"].enumerated() {
+                let quota = ResourceQuota(
+                    name: name, organizationID: org.id, maxVCPUs: index + 1,
+                    maxMemory: 1 << 30, maxStorage: 1 << 30, maxVMs: 1)
+                try await quota.save(on: app.db)
+            }
+            try await migration.prepare(on: app.db)
+            let quotas = try await ResourceQuota.query(on: app.db)
+                .filter(\.$organization.$id == org.requireID()).sort(\.$maxVCPUs).all()
+            #expect(quotas.map(\.name) == ["limit", "limit-2", "limit-3"])
+            #expect(quotas.map(\.maxVCPUs) == [1, 2, 3])
+        }
+    }
+
     @Test("Update quota limits")
     func testUpdateQuotaLimits() async throws {
         try await withQuotaTestApp { app, testUser, testOrganization, testProject, authToken in

@@ -139,13 +139,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.server.closed.set()
 
 
-def launch(binary, fixture, directory, args, **kwargs):
+def launch(binary, fixture, directory, args, command="exec", **kwargs):
     config = pathlib.Path(directory) / "strato"
     config.mkdir(exist_ok=True)
     (config / "credentials.json").write_text(json.dumps({"default": {
         "accessToken": "fixture-token", "refreshToken": "fixture-refresh"}}))
     env = dict(os.environ, XDG_CONFIG_HOME=directory)
-    return subprocess.Popen([binary, fixture.resource, "exec", "vm-test", "--server",
+    return subprocess.Popen([binary, fixture.resource, command, "vm-test", "--server",
                              f"http://127.0.0.1:{fixture.server_port}", *args], env=env, **kwargs)
 
 
@@ -167,12 +167,17 @@ def check(binary):
                 fixture.shutdown()
                 print(f"PASS: {resource} session {attempt + 1}: immediate ready, pipe I/O, exit, close")
 
-        for termination_signal in [signal.SIGTERM, signal.SIGINT]:
-            fixture = Fixture("terminal")
+        for resource, termination_signal in [
+            ("vm", signal.SIGTERM), ("vm", signal.SIGINT),
+            ("sandbox", signal.SIGTERM), ("sandbox", signal.SIGINT),
+        ]:
+            command = "attach" if resource == "sandbox" else "exec"
+            fixture = Fixture("terminal", resource=resource)
             master, slave = os.openpty()
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
             before = termios.tcgetattr(slave)
-            process = launch(binary, fixture, directory, [], stdin=slave, stdout=slave, stderr=subprocess.PIPE)
+            process = launch(binary, fixture, directory, [], command=command,
+                             stdin=slave, stdout=slave, stderr=subprocess.PIPE)
             assert fixture.ready.wait(10)
             assert fixture.minted["command"] == ["/bin/sh"] and fixture.minted["tty"] is True
             assert (fixture.minted["rows"], fixture.minted["cols"]) == (24, 80)
@@ -195,7 +200,7 @@ def check(binary):
             os.close(master)
             os.close(slave)
             fixture.shutdown()
-            print(f"PASS: default shell, PTY resize, guest Ctrl-C, external {termination_signal.name} cleanup/restoration")
+            print(f"PASS: {resource} {command}, PTY resize, guest Ctrl-C, external {termination_signal.name} cleanup/restoration")
 
         fixture = Fixture("pipe")
         master, slave = os.openpty()

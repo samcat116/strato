@@ -23,6 +23,21 @@ struct Strato: AsyncParsableCommand {
             OrgCommand.self,
             QuotaCommand.self,
             OperationCommand.self,
+            LoadBalancerCommand.self,
+            FloatingIPCommand.self,
+            SecurityGroupCommand.self,
+            FolderCommand.self,
+            GroupCommand.self,
+            SiteCommand.self,
+            StorageDeviceCommand.self,
+            CephCommand.self,
+            ServiceAccountCommand.self,
+            IAMCommand.self,
+            GuardrailCommand.self,
+            RoleCommand.self,
+            PolicyCommand.self,
+            AuditCommand.self,
+            WebhookCommand.self,
         ]
     )
 }

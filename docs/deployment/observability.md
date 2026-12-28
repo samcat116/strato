@@ -257,7 +257,7 @@ PostgreSQL's two-`int4` advisory-lock space:
 | 5 | `quota` | 14 | `vm_placement` |
 | 6 | `ipam` | 15 | `folder_tree` |
 | 7 | `floating_ip_pool` | 16 | `dns_export` |
-| 8 | `resolver_index` | | |
+| 8 | `resolver_index` | 17 | `agent_placement` |
 
 List held and waiting Strato locks with signed digests that match the
 application's logs:
@@ -274,7 +274,7 @@ SELECT pid,
 FROM pg_locks
 WHERE locktype = 'advisory'
   AND objsubid = 2
-  AND classid::bigint BETWEEN 0 AND 16
+  AND classid::bigint BETWEEN 0 AND 17
 ORDER BY granted, namespace, object_digest;
 ```
 

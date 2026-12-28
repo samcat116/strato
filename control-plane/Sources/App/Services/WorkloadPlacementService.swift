@@ -479,6 +479,7 @@ actor WorkloadPlacementService {
     private func requireNetworkAuthority(
         forAgentId agentId: String, workloadId: String, consequence: String, on db: Database
     ) async throws {
+        try await Agent.requirePlacementTarget(agentId, on: db)
         guard let agentUUID = UUID(uuidString: agentId),
             let agent = try await Agent.find(agentUUID, on: db)
         else { return }

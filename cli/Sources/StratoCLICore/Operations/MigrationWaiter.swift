@@ -39,17 +39,26 @@ public struct MigrationWaiter: Sendable {
     /// the VM is on its new host.
     @discardableResult
     public func wait(for accepted: VMMigration, client: any APIProtocol) async throws -> VMMigration {
-        var current = accepted
-        let deadline = Date().addingTimeInterval(timeout)
-        while !current.isTerminal {
-            guard Date() < deadline else {
-                throw CLIError.timedOut(
-                    "Timed out after \(Int(timeout))s waiting for the move of VM \(accepted.vmId); "
-                        + "check it later with 'strato vm migrations \(accepted.vmId)'.")
+        let deadline = try PollingDeadline(
+            timeout: timeout,
+            message: "Timed out after \(timeout)s waiting for migration \(accepted.id); "
+                + "check it later with 'strato vm migrations \(accepted.vmId)'.")
+        let current = try await deadline.run {
+            var migration = accepted
+            var delay = pollInterval
+            while !migration.isTerminal {
+                try await deadline.pause(delay, using: sleeper)
+                do {
+                    migration = try await client.getVMMigration(
+                        path: .init(vmID: accepted.vmId, migrationID: accepted.id)
+                    ).ok.body.json
+                    delay = pollInterval
+                } catch {
+                    guard case .api(status: 429, message: _) = CLIError.from(error) else { throw error }
+                    delay = max(pollInterval, OperationWaiter.rateLimitPause)
+                }
             }
-            try await sleeper(pollInterval)
-            current = try await client.getVMMigration(path: .init(vmID: accepted.vmId, migrationID: accepted.id))
-                .ok.body.json
+            return migration
         }
         guard current.status == .succeeded else {
             throw CLIError.operationFailed(

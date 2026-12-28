@@ -112,16 +112,21 @@ public struct ConfigStore: Sendable {
     }
 
     private func tomlQuote(_ value: String) -> String {
-        let escaped =
-            value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        return "\"\(escaped)\""
+        var result = "\""
+        for scalar in value.unicodeScalars {
+            switch scalar {
+            case "\"": result += "\\\""
+            case "\\": result += "\\\\"
+            case "\u{0}"..."\u{1F}", "\u{7F}": result += String(format: "\\u%04X", scalar.value)
+            default: result.unicodeScalars.append(scalar)
+            }
+        }
+        return result + "\""
     }
 
     /// Bare keys allow only [A-Za-z0-9_-]; anything else must be quoted.
     private func tomlKey(_ name: String) -> String {
-        let bare = name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
+        let bare = name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
         return bare && !name.isEmpty ? name : tomlQuote(name)
     }
 }
