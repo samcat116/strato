@@ -127,6 +127,7 @@ public struct AlloyDependencyModule: NodeDependencyModule {
         switch unit.supervisorState {
         case .failed: code = .failedUnit
         case .inactive: code = .inactiveUnit
+        case .missing: return .init(code: .missingUnit, message: "\(unit.name) is not installed, so \(effect)")
         default: return nil
         }
         return .init(code: code, message: "\(unit.name) is \(unit.activeState), so \(effect)")

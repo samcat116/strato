@@ -153,10 +153,13 @@ struct DependencyVersionTests {
 
     @Test("Alloy is found under its new and its old service name")
     func alloyNames() async {
-        let new = await alloy(["strato-alloy.service": "active", "alloy.service": "failed"], isOldServiceOurs: true)
+        let new = await alloy(
+            ["strato-alloy.service": "active", "alloy.service": "failed", "spiffe-helper.service": "active"],
+            isOldServiceOurs: true)
         #expect(new.isHealthy && new.isNeeded)
         #expect(new.installedVersion == "strato-alloy.service")
-        let old = await alloy(["alloy.service": "active"], isOldServiceOurs: true)
+        let old = await alloy(
+            ["alloy.service": "active", "spiffe-helper.service": "active"], isOldServiceOurs: true)
         #expect(old.isHealthy && old.isNeeded)
         #expect(old.installedVersion == "alloy.service")
 
@@ -164,7 +167,7 @@ struct DependencyVersionTests {
         #expect(!AlloyDependencyModule.isOurs(unitFile: "[Unit]\nDescription=Vendor-agnostic OpenTelemetry\n"))
     }
 
-    @Test("A stopped Alloy or spiffe-helper says what no longer works")
+    @Test("A stopped Alloy, or a stopped or missing spiffe-helper, says what no longer works")
     func stoppedAlloy() async {
         let stopped = await alloy(["strato-alloy.service": "inactive", "spiffe-helper.service": "active"])
         #expect(stopped.functionalState == .unhealthy)
@@ -174,6 +177,10 @@ struct DependencyVersionTests {
         let helper = await alloy(["strato-alloy.service": "active", "spiffe-helper.service": "failed"])
         #expect(helper.functionalState == .unhealthy)
         #expect(helper.reason?.code == .failedUnit)
+        let noHelper = await alloy(["strato-alloy.service": "active"])
+        #expect(noHelper.functionalState == .unhealthy)
+        #expect(noHelper.reason?.code == .missingUnit)
+        #expect(noHelper.reason?.message.contains("spiffe-helper.service is not installed") == true)
     }
 
     @Test("CoreDNS and Alloy are reported only to a control plane that knows them")
