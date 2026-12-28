@@ -165,6 +165,8 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// creates, so teardown can identify its own objects without relying on name
     /// prefixes (which an operator or another feature might also use).
     static let managedKey = "strato-managed"
+    /// The floating IP a router policy belongs to.
+    static let floatingIPKey = "strato-floating-ip"
     static let managedValue = "true"
     /// Distinguishes the external/provider logical switch from tenant switches
     /// (both are `Logical_Switch`es), which are torn down on different terms:

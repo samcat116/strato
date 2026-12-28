@@ -530,6 +530,7 @@ extension NetworkServiceLinux: NetworkActuator {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
+        try await ensureStrayTrafficDrop(router: routerName, externalIP: rule.externalIP, rule: rule)
         // Idempotent by external IP (the rule's identity): reuse a matching
         // rule; re-point one whose attachment (logical IP/port) drifted —
         // that's a floating IP moving to another VM, which must update in
@@ -564,12 +565,46 @@ extension NetworkServiceLinux: NetworkActuator {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
+        // First, because only the NAT rule brings a failed removal back here. A
+        // policy left behind would cut off the address's next VM.
+        try await ensureStrayTrafficDrop(router: routerName, externalIP: externalIP, rule: nil)
         for rule in try await snatRules(onRouter: routerName)
         where rule.natType == "dnat_and_snat" && rule.external_ip == externalIP {
             if let uuid = rule.uuid { try await ovnManager.deleteNATRule(uuid: uuid) }
         }
         #endif
     }
+
+    #if os(Linux)
+    /// Keeps one policy per floating IP that drops `strayTrafficMatch`, and
+    /// removes it when there is no rule or the rule is centralized.
+    private func ensureStrayTrafficDrop(router routerName: String, externalIP: String, rule: DesiredDNATRule?)
+        async throws
+    {
+        guard let ovnManager else {
+            throw NetworkError.notConnected("OVN manager not connected")
+        }
+        var match = rule?.strayTrafficMatch(router: routerName)
+        let attached = Set(try await ovnManager.getLogicalRouter(named: routerName)?.policies ?? [])
+        if !attached.isEmpty {
+            for policy in try await ovnManager.getPolicies()
+            where policy.external_ids?[Self.floatingIPKey] == externalIP && Self.isManaged(policy.external_ids) {
+                guard let uuid = policy.uuid, attached.contains(uuid) else { continue }
+                if policy.match == match, policy.action == "drop" {
+                    match = nil
+                } else {
+                    try await ovnManager.deletePolicy(uuid: uuid)
+                }
+            }
+        }
+        guard let match else { return }
+        _ = try await ovnManager.createPolicy(
+            OVNLogicalRouterPolicy(
+                priority: 1000, match: match, action: "drop",
+                external_ids: [Self.managedKey: Self.managedValue, Self.floatingIPKey: externalIP]),
+            onRouter: routerName)
+    }
+    #endif
 
     func removeSwitchRouterPort(name: String) async throws {
         #if os(Linux)

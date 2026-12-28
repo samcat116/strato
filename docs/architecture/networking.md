@@ -480,6 +480,13 @@ list names its own chassis, so a late cleanup cannot disturb the next move.
 Releasing the VM on the source removes its TAP device and OVS port, never the
 logical port.
 
+For a moment the guest runs on the target while the port still belongs to the
+source. OVN applies a floating IP's distributed NAT only on the port's own host. If
+the target is the gateway host, it would send the VM's packets from the project's
+shared address, and the connections they are from would break. A router policy per
+floating IP drops these packets instead (`strato-floating-ip` in its
+`external_ids`), and TCP sends them again.
+
 On a switch with a localnet port, OVN tunnels all traffic of a port that requests
 several chassis. The tunnel network's MTU has to be large enough for the
 encapsulated frames, or large packets are lost during the move.
@@ -1297,7 +1304,7 @@ or switches. Every session had BFD, which gives a link up after 0.9 seconds.
 | Orderly reboot of the gateway host, for VMs on the other host | 0.4 s |
 | The gateway host loses all its links and keeps its tunnels | 1.8 to 3.7 s |
 | The network controller's host loses all its links | none on the other host |
-| Live migration of a VM with a floating IP | 0.5 s |
+| Live migration of a VM with a floating IP | 0.5 s, or up to 0.8 s to the gateway host |
 | The gateway is moved through the API | under 0.35 s |
 | The router's FRR restarts | 3 to 5 s, for everything |
 

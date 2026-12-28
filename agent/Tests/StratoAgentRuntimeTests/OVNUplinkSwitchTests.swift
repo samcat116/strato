@@ -158,6 +158,53 @@ final class OVNUplinkSwitchTests {
         }
     }
 
+    /// Otherwise a VM that migrates to the gateway host sends a few packets from
+    /// the project's shared address, which breaks the connections they are from.
+    @Test("A floating IP's VM can't send from a host that isn't its own yet, and the drop goes with the address")
+    func strayTrafficIsDropped() async throws {
+        try await withNorthbound { northbound in
+            let agent = try await northbound.agent(uplink: OVNUplinkConfig(externalCIDR: "203.0.113.2/24"))
+            let manager = try await northbound.manager()
+            let uplink = Uplink(agent: agent)
+            let theirs = "ip4.dst == 192.0.2.1"
+            func expectDrops(_ expected: String...) async throws {
+                #expect(try await manager.getPolicies().map(\.match).sorted() == (expected + [theirs]).sorted())
+            }
+            func drop(_ project: Project, port: String? = nil) -> String {
+                let port = port ?? OVNNaming.vmPortName(vmId: project.id.uuidString, nicIndex: 0)
+                return "ip4.src == 10.\(project.octet).0.5 && outport == \"lrp-ext-\(project.key)\" "
+                    + "&& !is_chassis_resident(\"\(port)\")"
+            }
+            try await reconcile([a.network(17), b.network(18)], on: uplink)
+            _ = try await manager.createPolicy(
+                OVNLogicalRouterPolicy(priority: 7, match: theirs, action: "drop"), onRouter: "lr-a")
+            try await expectDrops(drop(a), drop(b))
+            let uuids = Set(try await manager.getPolicies().compactMap(\.uuid))
+
+            // Nothing is written again while nothing changes.
+            try await reconcile([a.network(17), b.network(18)], on: uplink)
+            #expect(Set(try await manager.getPolicies().compactMap(\.uuid)) == uuids)
+
+            // The address moves to another VM, then to the gateway host alone.
+            func move(to port: String?) async throws {
+                try await agent.ensureDNAT(
+                    router: "lr-a",
+                    rule: DesiredDNATRule(
+                        externalIP: "203.0.113.101", logicalIP: "10.1.0.5", logicalPort: port,
+                        externalMAC: port == nil ? nil : "02:01:cb:00:71:65"))
+            }
+            try await move(to: "vm-other")
+            try await expectDrops(drop(a, port: "vm-other"), drop(b))
+            try await move(to: nil)
+            try await expectDrops(drop(b))
+
+            // Detaching removes the drop, and an operator's own policy stays.
+            try await move(to: "vm-other")
+            try await agent.removeDNAT(router: "lr-a", externalIP: "203.0.113.101")
+            try await expectDrops(drop(b))
+        }
+    }
+
     @Test("Without uplink addresses each project keeps a switch of its own")
     func noRangeKeepsOwnSwitches() async throws {
         try await withNorthbound { northbound in
