@@ -436,23 +436,25 @@ private final class EchoingAPIServer: Sendable {
                 // never serialised behind the accept loop.
                 BlockingServer.run { [self] in
                     serveConnection(conn)
-                    close(conn)
+                    // Forgotten before it closes: `stop()` must not shut down
+                    // whatever another test opened under the same number since.
+                    state.withLockedValue { state in
+                        state.connections.removeAll { $0 == conn }
+                        close(conn)
+                    }
                 }
             }
         }
     }
 
     func stop() {
-        let open = state.withLockedValue { state -> [Int32] in
+        state.withLockedValue { state in
             state.stopped = true
-            let open = state.connections
-            state.connections = []
-            return open
+            // `Int32(...)` is load-bearing: Glibc imports SHUT_RDWR as `Int`,
+            // Darwin as `Int32`, so the bare constant compiles only on Darwin.
+            state.connections.forEach { _ = shutdown($0, Int32(SHUT_RDWR)) }
         }
         BlockingServer.closeListener(listenFD)
-        // `Int32(...)` is load-bearing: Glibc imports SHUT_RDWR as `Int`,
-        // Darwin as `Int32`, so the bare constant compiles only on Darwin.
-        open.forEach { _ = shutdown($0, Int32(SHUT_RDWR)) }
         try? FileManager.default.removeItem(atPath: socketPath)
     }
 
