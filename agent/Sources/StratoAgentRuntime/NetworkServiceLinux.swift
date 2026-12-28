@@ -211,6 +211,10 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     static let ovsBindingReadbackAttempts = 3
     static let ovsBindingReadbackDelay: Duration = .milliseconds(50)
 
+    /// How often to try a service port's rate limit, and the pause in between.
+    static let rateLimitAttempts = 3
+    static let rateLimitRetryDelay: Duration = .milliseconds(100)
+
     /// Bound on each `ip`/`tc` invocation in the sandbox namespace path, so a
     /// wedged child cannot park the attach forever. Generous: these are local
     /// netlink operations that answer in milliseconds.
