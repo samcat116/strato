@@ -3,6 +3,7 @@
 import { Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ResourceReport } from "./resource-reports";
 import { UsageBar } from "./usage-bar";
 import type { HierarchyQuota } from "@/types/api";
 
@@ -120,6 +121,7 @@ export function QuotaCard({
         )}
       </div>
 
+      {quota.id && <ResourceReport kind="quota" name={quota.name} id={quota.id} />}
       {(!quota.environment || maxVolumes === null) && (
         <div className="text-xs text-muted-foreground">
           {!quota.environment && (

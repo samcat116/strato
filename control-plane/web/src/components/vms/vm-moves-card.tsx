@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
 import { FormDialogFrame } from "@/components/ui/form-dialog";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -69,6 +70,26 @@ export function VMMovesCard({ vm }: { vm: VM }) {
 
   const activeMove = moves.find(isMoveActive);
 
+  const [recovery, setRecovery] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const destination = agents.find((agent) => agent.id === activeMove?.targetAgentId);
+  const { permissions: hostPermissions } = usePermissions(
+    activeMove
+      ? [
+          {
+            key: "manage",
+            action: "agent:manage",
+            node: { type: "agent", id: activeMove.targetAgentId },
+          },
+        ]
+      : []
+  );
+  const canRecover =
+    permissions.migrate &&
+    hostPermissions.manage &&
+    (activeMove?.status === "running" || activeMove?.status === "cancelling") &&
+    (!destination || destination.status === "offline");
+
   // The VM changes hosts without a new generation, so nothing else refetches it.
   const phase = activeMove?.status;
   const previousPhase = useRef(phase);
@@ -103,9 +124,12 @@ export function VMMovesCard({ vm }: { vm: VM }) {
     }
   };
 
-  const cancelMove = async (move: VMMigration) => {
+  const cancelMove = async (move: VMMigration, targetIsGone = false) => {
     try {
-      await cancel.mutateAsync(move.id);
+      await cancel.mutateAsync(
+        targetIsGone ? { migrationId: move.id, targetIsGone: true } : move.id
+      );
+      setRecovery("");
     } catch (error) {
       toast.error(errorMessage(error, "Failed to cancel the move"));
     }
@@ -113,6 +137,31 @@ export function VMMovesCard({ vm }: { vm: VM }) {
 
   return (
     <>
+      {canRecover && activeMove && recovery === activeMove.id && (
+        <FormDialogFrame
+          open
+          onOpenChange={() => setRecovery("")}
+          title="Declare target permanently offline?"
+          description={`Only proceed after verifying that ${destination?.name ?? "the target"} is powered off permanently. If it still runs this VM, both hosts can write to the same disks and corrupt them.`}
+          destructive
+          submitLabel="Recover on source"
+          isPending={cancel.isPending}
+          disabled={confirmation !== activeMove.targetAgentId}
+          onSubmit={() => void cancelMove(activeMove, true)}
+        >
+          <Field
+            id="confirm-target"
+            label="Enter the target agent ID to confirm"
+            hint={activeMove.targetAgentId}
+          >
+            <Input
+              id="confirm-target"
+              value={confirmation}
+              onChange={(e) => setConfirmation(e.target.value)}
+            />
+          </Field>
+        </FormDialogFrame>
+      )}
       <Card className="bg-card border-border">
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
           <CardTitle
@@ -180,6 +229,19 @@ export function VMMovesCard({ vm }: { vm: VM }) {
                     </p>
                     {move.error && <p className="mt-1 text-xs text-destructive">{move.error}</p>}
                   </div>
+                  {canRecover && move.id === activeMove?.id && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={cancel.isPending}
+                      onClick={() => {
+                        setRecovery(move.id);
+                        setConfirmation("");
+                      }}
+                    >
+                      Recover move
+                    </Button>
+                  )}
                   {move.status === "running" && permissions.migrate && (
                     <Button
                       size="sm"

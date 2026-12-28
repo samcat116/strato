@@ -22,32 +22,6 @@ public enum LogMetadata {
         public static let sessionKind = "strato.session.kind"
     }
 
-    /// Legacy spellings accepted at log-handler boundaries during the STR-284
-    /// migration. Producers should emit only the canonical keys above.
-    public static let legacyAliases: [String: String] = [
-        "requestID": Key.requestID,
-        "requestId": Key.requestID,
-        "request_id": Key.requestID,
-        "request-id": Key.requestID,
-        "vmID": Key.vmID,
-        "vmId": Key.vmID,
-        "vm_id": Key.vmID,
-        "sandboxID": Key.sandboxID,
-        "sandboxId": Key.sandboxID,
-        "sandbox_id": Key.sandboxID,
-        "projectID": Key.projectID,
-        "projectId": Key.projectID,
-        "project_id": Key.projectID,
-    ]
-
-    /// The producer-compatibility window is intentionally time-bounded. Remove
-    /// the aliases after this date once every producer emits canonical names.
-    public static let legacyAliasRemovalDate = "2026-12-01"
-
-    public static func canonicalKey(for key: String) -> String {
-        legacyAliases[key] ?? key
-    }
-
     /// Select the canonical entity key for the two guest-exec resource kinds.
     public static func guestResourceIDKey(for kind: GuestResourceKind) -> String {
         switch kind {

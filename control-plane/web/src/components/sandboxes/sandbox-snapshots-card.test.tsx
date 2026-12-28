@@ -7,6 +7,10 @@ import type { AcceptedMutation, Sandbox } from "@/types/api";
 import { SandboxSnapshotsCard } from "./sandbox-snapshots-card";
 
 const push = vi.hoisted(() => vi.fn());
+vi.mock("@/providers", () => ({ useProjectContext: () => ({ projects: [{id:"dst", name:"Destination", environments:["qa"]}] }) }));
+vi.mock("@/lib/hooks/use-networks", () => ({ useNetworks: () => ({}) }));
+vi.mock("@/lib/hooks/use-security-groups", () => ({ useSecurityGroups: () => ({}) }));
+vi.mock("@/components/ui/workload-resource-class-field", () => ({ WorkloadResourceClassField: () => null }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/providers/confirmation-provider", () => ({
   confirmAction: () => Promise.resolve(true),
@@ -77,6 +81,21 @@ describe("SandboxSnapshotsCard", () => {
       expect.any(String)
     );
     expect(watch.mock.calls.map(([entry]) => entry.resourceName)).toEqual(["try-1", "try-2"]);
+  });
+
+  it("sends per-copy overrides instead of a count, with the destination and idle budget", async () => {
+    const fork=vi.spyOn(sandboxesApi,"forkSnapshot").mockReturnValue(new Promise(()=>{}));
+    render(<SandboxSnapshotsCard sandbox={{id:"sb",name:"source",projectId:"source"} as Sandbox}/>);
+    fireEvent.click(screen.getAllByRole("button",{name:"Fork"})[0]);
+    fireEvent.change(screen.getByLabelText("Destination project"),{target:{value:"dst"}});
+    fireEvent.change(screen.getByLabelText("Project environment"),{target:{value:"qa"}});
+    fireEvent.change(screen.getByLabelText("Idle TTL (seconds)"),{target:{value:"500"}});
+    fireEvent.change(screen.getByLabelText("Copies"),{target:{value:"2"}});
+    fireEvent.change(screen.getByLabelText("Copy 2 name"),{target:{value:"other"}});
+    fireEvent.change(screen.getByLabelText("Copy 2 variables"),{target:{value:"TAG=blue"}});
+    fireEvent.click(screen.getByText("Fork 2 Sandboxes"));
+    await waitFor(()=>expect(fork).toHaveBeenCalled());
+    expect(fork.mock.calls[0][2]).toEqual({name:"source-fork",projectId:"dst",environment:"qa",ttlSeconds:500,forks:[{},{name:"other",env:{TAG:"blue"}}]});
   });
 
   it("can suspend the sandbox after the snapshot and limit how long it is kept", async () => {

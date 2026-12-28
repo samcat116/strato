@@ -65,37 +65,35 @@ export function useDeleteGroup(orgId: string) {
   });
 }
 
-export function useAddGroupMembers(orgId: string, groupId: string) {
+// A bulk request may fail after some members have already changed.
+function useRefreshMembership(orgId: string, groupId: string) {
   const queryClient = useQueryClient();
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["group-members", orgId, groupId] }),
+      queryClient.invalidateQueries({ queryKey: ["organization-groups", orgId] }),
+    ]);
+}
+
+export function useAddGroupMembers(orgId: string, groupId: string) {
+  const refreshMembership = useRefreshMembership(orgId, groupId);
 
   return useMutation({
     mutationFn: (userIds: string[]) =>
       groupsApi.addMembers(orgId, groupId, userIds),
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["group-members", orgId, groupId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["organization-groups", orgId],
-      });
-    },
+    onSettled: refreshMembership,
   });
 }
 
 export function useRemoveGroupMember(orgId: string, groupId: string) {
-  const queryClient = useQueryClient();
+  const refreshMembership = useRefreshMembership(orgId, groupId);
 
   return useMutation({
-    mutationFn: (userId: string) =>
-      groupsApi.removeMember(orgId, groupId, userId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["group-members", orgId, groupId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["organization-groups", orgId],
-      });
-    },
+    mutationFn: (userId: string | string[]) =>
+      Array.isArray(userId)
+        ? groupsApi.removeMembers(orgId, groupId, userId)
+        : groupsApi.removeMember(orgId, groupId, userId),
+    onSettled: refreshMembership,
   });
 }
 

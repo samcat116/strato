@@ -3,6 +3,7 @@
 import { api, apiClient } from "./client";
 import { listAllPages } from "./pagination";
 import { buildLogQueryString } from "./logs";
+import type { components } from "@/types/openapi";
 import { operationsApi } from "./operations";
 import type {
   Sandbox,
@@ -187,29 +188,26 @@ export const sandboxesApi = {
       `/api/sandboxes/${id}/exec`, body
     );
     if ("websocketPath" in result) return result;
-    const deadline = Date.now() + 30_000;
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      const sandbox = await api.get<Sandbox>(`/api/sandboxes/${id}`);
-      const restoreFailed = "Sandbox restore failed; retry after recovery";
-      if (sandbox.conditions.degraded?.sinceGeneration === result.targetGeneration) {
-        throw new Error(restoreFailed);
-      }
-      if (sandbox.conditions.targetGeneration !== result.targetGeneration) {
-        // A failed wake moves the target too, and the sandbox soon forgets why.
-        const wake = await operationsApi.get(result.mutationId);
-        if (wake.status === "failed") throw new Error(restoreFailed);
-        throw new Error("Sandbox wake was superseded by another mutation");
-      }
-      if (sandbox.conditions.converged && sandbox.status === "Running") {
-        const session = await api.post<SandboxExecSession | AcceptedMutation<Sandbox>>(
-          `/api/sandboxes/${id}/exec`, body
-        );
-        if ("websocketPath" in session) return session;
-        throw new Error("Sandbox suspended again before exec admission; retry");
-      }
-    }
-    throw new Error("Sandbox restore is still pending; retry exec when running");
+    await waitForWake(id, result);
+    const session = await api.post<SandboxExecSession | AcceptedMutation<Sandbox>>(
+      `/api/sandboxes/${id}/exec`, body
+    );
+    if ("websocketPath" in session) return session;
+    throw new Error("Sandbox suspended again before exec admission; retry");
+  },
+
+  async runCommand(id: string, body: components["schemas"]["GuestExecRunRequest"]) {
+    // Only a 202 wake means the command was never dispatched. Never replay
+    // after a transport failure or timeout.
+    const submit = () => api.post<components["schemas"]["GuestExecRunResult"] | AcceptedMutation<Sandbox>>(
+      `/api/sandboxes/${id}/exec/run`, body
+    );
+    const first = await submit();
+    if ("sessionId" in first) return first;
+    await waitForWake(id, first);
+    const second = await submit();
+    if ("sessionId" in second) return second;
+    throw new Error("Sandbox suspended again before command admission");
   },
 
   getLogs(
@@ -222,3 +220,25 @@ export const sandboxesApi = {
     );
   },
 };
+
+async function waitForWake(id: string, result: AcceptedMutation<Sandbox>) {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const sandbox = await api.get<Sandbox>(`/api/sandboxes/${id}`);
+    const restoreFailed = "Sandbox restore failed; retry after recovery";
+    if (sandbox.conditions.degraded?.sinceGeneration === result.targetGeneration) {
+      throw new Error(restoreFailed);
+    }
+    if (sandbox.conditions.targetGeneration !== result.targetGeneration) {
+      // A failed wake moves the target too, and the sandbox soon forgets why.
+      const wake = await operationsApi.get(result.mutationId);
+      if (wake.status === "failed") throw new Error(restoreFailed);
+      throw new Error("Sandbox wake was superseded by another mutation");
+    }
+    if (sandbox.conditions.converged && sandbox.status === "Running") {
+      return;
+    }
+  }
+  throw new Error("Sandbox restore is still pending; retry exec when running");
+}

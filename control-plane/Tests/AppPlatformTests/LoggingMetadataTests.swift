@@ -33,8 +33,8 @@ struct LoggingMetadataTests {
         #expect(metadata["service.version"] == "dev")
     }
 
-    @Test("Request log metadata retains Vapor's key and adds the canonical key")
-    func requestMetadataTransition() async throws {
+    @Test("Request log metadata replaces Vapor's key with the canonical key")
+    func requestMetadataKeys() async throws {
         let app = try await Application.make(.testing)
         do {
             app.middleware.use(RequestLogMetadataMiddleware())
@@ -48,7 +48,7 @@ struct LoggingMetadataTests {
             try await app.test(.GET, "/metadata", headers: ["X-Request-ID": "request-284"]) {
                 response async throws in
                 #expect(response.status == .ok)
-                #expect(response.body.string == "request-284|request-284")
+                #expect(response.body.string == "missing|request-284")
             }
         } catch {
             try await app.asyncShutdown()

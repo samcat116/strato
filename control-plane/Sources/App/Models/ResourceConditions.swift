@@ -231,10 +231,8 @@ extension Sandbox: DesiredStateAssemblyFailureObservable {}
 /// and the `desiredSatisfied` term had already drifted: the volume's and all
 /// three snapshot families' `conditions` omitted the `desiredStatus == .present`
 /// their `isConverged` required, and `SandboxSnapshot`'s omitted
-/// `exportSatisfied` as well — the one family where that omission was live,
-/// since the other two then reported `wantsExport == false` and inherited a constant
-/// `true`. Each family now supplies only the term that genuinely differs, and
-/// everything derived from it is written once.
+/// `exportSatisfied` as well. Each family now supplies only the term that
+/// genuinely differs, and everything derived from it is written once.
 protocol ConvergenceDerived: ConvergenceObservable {
     var generation: Int64 { get }
     var observedGeneration: Int64 { get }

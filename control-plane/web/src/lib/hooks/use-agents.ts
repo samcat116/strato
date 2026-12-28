@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { agentsApi } from "@/lib/api/agents";
+import { agentsApi, type AgentUpdateRequest } from "@/lib/api/agents";
 import { ApiError } from "@/lib/api/client";
 import { useInvalidatingMutation } from "@/lib/hooks/use-invalidating-mutation";
 import { useOrganization } from "@/providers";
@@ -46,8 +46,8 @@ export function useAgent(id: string) {
 // show up as `updateDesiredVersion` on the refetched agent.
 export function useUpdateAgent() {
   return useInvalidatingMutation(
-    ({ id, force }: { id: string; force?: boolean }) =>
-      agentsApi.update(id, { force }),
+    ({ id, ...options }: { id: string } & AgentUpdateRequest) =>
+      agentsApi.update(id, options),
     ({ id }) => [["agents"], ["agents", id]],
   );
 }

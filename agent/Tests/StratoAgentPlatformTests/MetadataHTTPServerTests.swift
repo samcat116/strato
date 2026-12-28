@@ -173,6 +173,22 @@ struct MetadataHTTPServerTests {
         #expect(second.body == "web-01")
     }
 
+    /// STR-502: with `autoRead` off, a read that ends partway through a request
+    /// has to be followed by another, or the rest is never taken off the socket.
+    @Test("A request that arrives in two pieces is answered")
+    func splitRequest() async throws {
+        let (port, _, stop) = try await Self.serve()
+        defer { Task { await stop() } }
+
+        let connection = try RawHTTP.Connection(port: port)
+        defer { connection.disconnect() }
+        try connection.write("GET /latest/meta-data/instance-id HTTP/1.1\r\nHo")
+        // Long enough for the server to read the first piece on its own.
+        try await Task.sleep(for: .milliseconds(100))
+        let response = try connection.roundTrip("st: x\r\nConnection: close\r\n\r\n")
+        #expect(response.status == 401)
+    }
+
     @Test("Pipelined responses remain ordered beyond the read-idle deadline")
     func pipelinedResponseOrder() async throws {
         let vmId = UUID()
@@ -250,6 +266,25 @@ struct MetadataHTTPServerTests {
         #expect(throws: RawHTTP.ClientError.self) {
             try connection.roundTrip(
                 "GET /latest/meta-data/instance-id HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        }
+    }
+
+    /// The deadline is for a whole request. If each piece restarted it, one
+    /// guest could hold a connection slot open by sending a byte at a time.
+    @Test("Pieces of a request do not restart the idle deadline")
+    func trickledRequestCloses() async throws {
+        let (port, _, stop) = try await Self.serve(idleTimeout: .milliseconds(200))
+        defer { Task { await stop() } }
+
+        let connection = try RawHTTP.Connection(port: port)
+        defer { connection.disconnect() }
+        try connection.write("GET /latest/meta-data/instance-id HTTP/1.1\r\n")
+        try await Task.sleep(for: .milliseconds(120))
+        try connection.write("Host: x\r\n")
+        try await Task.sleep(for: .milliseconds(150))
+
+        #expect(throws: RawHTTP.ClientError.self) {
+            try connection.roundTrip("Connection: close\r\n\r\n")
         }
     }
 

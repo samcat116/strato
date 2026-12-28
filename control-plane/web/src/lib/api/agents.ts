@@ -1,5 +1,6 @@
 // Agent API endpoints
 
+import type { components } from "@/types/openapi";
 import { api } from "./client";
 import { listAllPages } from "./pagination";
 import type {
@@ -11,6 +12,8 @@ import type {
   AgentUpdateResult,
   CreateAgentEnrollmentRequest,
 } from "@/types/api";
+
+export type AgentUpdateRequest = components["schemas"]["AgentUpdateRequest"];
 
 export const agentsApi = {
   list(organizationId?: string, signal?: AbortSignal): Promise<Agent[]> {
@@ -28,7 +31,7 @@ export const agentsApi = {
   // (STR-145). The agent converges on its next sync; watch
   // `updateDesiredVersion` / `updateBlockedReason` / `updateFailureReason` on
   // the agent for progress.
-  update(id: string, options?: { force?: boolean }): Promise<AgentUpdateResult> {
+  update(id: string, options?: AgentUpdateRequest): Promise<AgentUpdateResult> {
     return api.post<AgentUpdateResult>(`/api/agents/${id}/actions/update`, options ?? {});
   },
 

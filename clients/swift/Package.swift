@@ -23,9 +23,6 @@ let package = Package(
             dependencies: [
                 .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime")
             ],
-            // The generator plugin reads the spec from the target's own input
-            // files, so it has to be declared rather than excluded.
-            resources: [.copy("openapi.yaml")],
             plugins: [
                 .plugin(name: "OpenAPIGenerator", package: "swift-openapi-generator")
             ]

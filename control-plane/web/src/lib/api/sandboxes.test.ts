@@ -13,6 +13,23 @@ describe("sandbox exec wake", () => {
   beforeEach(() => { vi.useFakeTimers(); get.mockReset(); post.mockReset(); });
   afterEach(() => vi.useRealTimers());
 
+  it("submits a captured command once after a confirmed wake", async () => {
+    const body = { command:["/bin/true"], timeoutSeconds:60, maxOutputBytes:512 };
+    post.mockResolvedValueOnce({targetGeneration:4}).mockResolvedValueOnce({sessionId:"s",exitCode:0});
+    get.mockResolvedValueOnce({status:"Running",conditions:{targetGeneration:4,converged:true}});
+    const result = sandboxesApi.runCommand("sandbox",body);
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(result).resolves.toMatchObject({exitCode:0});
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenLastCalledWith("/api/sandboxes/sandbox/exec/run", body);
+  });
+
+  it("does not repeat an ambiguous command failure", async () => {
+    post.mockRejectedValueOnce(new Error("lost connection"));
+    await expect(sandboxesApi.runCommand("sandbox",{command:["/bin/true"],timeoutSeconds:10,maxOutputBytes:20})).rejects.toThrow("lost connection");
+    expect(post).toHaveBeenCalledOnce();
+  });
+
   it("waits for confirmed restore before requesting a session", async () => {
     post.mockResolvedValueOnce({ targetGeneration: 4 }).mockResolvedValueOnce({ websocketPath: "/attach" });
     get.mockResolvedValueOnce({ status: "Suspended", conditions: { targetGeneration: 4, converged: false } })

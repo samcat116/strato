@@ -1,6 +1,6 @@
 // Group API endpoints (scoped to an organization)
 
-import { api } from "./client";
+import { api, apiClient } from "./client";
 import type {
   Group,
   GroupMember,
@@ -42,6 +42,13 @@ export const groupsApi = {
   addMembers(orgId: string, groupId: string, userIds: string[]): Promise<void> {
     return api.post(`/api/organizations/${orgId}/groups/${groupId}/members`, {
       userIds,
+    });
+  },
+
+  removeMembers(orgId: string, groupId: string, userIds: string[]): Promise<void> {
+    return apiClient(`/api/organizations/${orgId}/groups/${groupId}/members`, {
+      method: "DELETE",
+      body: JSON.stringify({ userIds }),
     });
   },
 

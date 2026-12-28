@@ -6,13 +6,14 @@ import { VMMovesCard } from "./vm-moves-card";
 const mocks = vi.hoisted(() => ({
   moves: [] as VMMigration[],
   canMigrate: true,
+  manage: true,
   migrate: vi.fn(),
   cancel: vi.fn(),
   invalidate: vi.fn(),
 }));
 vi.mock("@/lib/hooks", () => ({
   isMoveActive: (move: VMMigration) => !["succeeded", "failed", "cancelled"].includes(move.status),
-  usePermissions: () => ({ permissions: { migrate: mocks.canMigrate } }),
+  usePermissions: () => ({ permissions: { migrate: mocks.canMigrate, manage: mocks.manage } }),
   useVMMigrations: () => ({ data: mocks.moves, error: null }),
   useAgents: () => ({
     data: [
@@ -39,6 +40,7 @@ describe("VM moves", () => {
   beforeEach(() => {
     mocks.moves = [];
     mocks.canMigrate = true;
+    mocks.manage = true;
     vi.clearAllMocks();
   });
   afterEach(cleanup);
@@ -73,6 +75,20 @@ describe("VM moves", () => {
     rerender(<VMMovesCard vm={vm} />);
     expect(mocks.invalidate).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+  });
+
+  it("requires agent management and explicit confirmation for an offline target", async () => {
+    mocks.moves = [move("cancelling", { targetAgentId:"c" })];
+    mocks.manage=false;
+    const {rerender}=render(<VMMovesCard vm={vm}/>);
+    expect(screen.queryByText("Recover move")).toBeNull();
+    mocks.manage=true;
+    rerender(<VMMovesCard vm={vm}/>);
+    fireEvent.click(screen.getByText("Recover move"));
+    expect(screen.getByText("Recover on source")).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Enter the target/),{target:{value:"c"}});
+    fireEvent.click(screen.getByText("Recover on source"));
+    await waitFor(()=>expect(mocks.cancel).toHaveBeenCalledWith({migrationId:"m1",targetIsGone:true}));
   });
 
   it("explains a failure", () => {

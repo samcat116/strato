@@ -41,10 +41,6 @@ protocol SnapshotArtifactResource: FinalizableResource {
     /// keep it until someone deletes it. See `SnapshotRetentionSweep`.
     var expiresAt: Date? { get set }
 
-    /// Whether the control plane wants an exported copy in object storage.
-    /// False for the families that have no off-node representation.
-    var wantsExport: Bool { get }
-
     /// Whether the owning agent's last report said the bytes are here. Derived
     /// from the table's own status enum, whose spelling differs per family;
     /// `applyObservedPresence` is its only writer.
