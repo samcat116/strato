@@ -222,10 +222,7 @@ extension Agent {
                 != nil
         else { return .missing }
         guard let resolverSupervisor else { return .unusable }
-        if let failure = await resolverSupervisor.configurationFailure() { return .unconfigured(reason: failure) }
-        if await resolverSupervisor.isServing() { return .serving }
-        let failures = await resolverSupervisor.failures()
-        return failures == 0 ? .idle : .failing(count: failures)
+        return await resolverSupervisor.dependencyStatus()
     }
 
     func alloyDependencyModule(systemd: any SystemdControlling) -> AlloyDependencyModule {

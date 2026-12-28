@@ -230,10 +230,7 @@ public actor ResolverSupervisor {
         // state. Once the host serves no resolver-enabled network, that work is
         // no longer authorized even if there is no live process for `.stop` to
         // reap.
-        if desired.servesNothing {
-            cancelScheduledRestart()
-            state.configurationFailure = nil
-        }
+        if desired.servesNothing { cancelScheduledRestart() }
 
         _ = await applyActions(for: desired)
     }
@@ -250,10 +247,17 @@ public actor ResolverSupervisor {
     /// unreachable survived because of it.
     public func failures() -> Int { state.consecutiveFailures }
 
-    /// Why the configuration that this host needs could not be written. Without
-    /// it the resolver doesn't start, or goes on with old names, and neither
-    /// counts as a failed start.
-    public func configurationFailure() -> String? { state.configurationFailure }
+    /// What to report about CoreDNS on this host.
+    public func dependencyStatus() -> CoreDNSDependencyModule.Status {
+        // Failures stay recorded after the last network that needs a resolver is
+        // gone, so what is wanted comes first.
+        guard let desired = state.rendering, !desired.servesNothing else { return .idle }
+        // The resolver then doesn't start, or goes on with old names, and neither
+        // counts as a failed start.
+        if let failure = state.configurationFailure { return .unconfigured(reason: failure) }
+        if isServing() { return .serving }
+        return state.consecutiveFailures == 0 ? .idle : .failing(count: state.consecutiveFailures)
+    }
 
     private func observedState() -> ObservedResolver {
         ObservedResolver(

@@ -67,23 +67,37 @@ struct ResolverSupervisorTests {
     func reportsConfigurationFailure() async {
         let host = FakeResolverHost()
         let supervisor = supervisor(host: host)
+        func isUnconfigured() async -> Bool {
+            if case .unconfigured = await supervisor.dependencyStatus() { true } else { false }
+        }
+        #expect(await supervisor.dependencyStatus() == .idle)
         host.failWrites(true)
         await supervisor.reconcile(request([a]))
-        #expect(await supervisor.configurationFailure() != nil)
-        #expect(await supervisor.failures() == 0, "nothing was started, so no start failed")
+        #expect(await isUnconfigured())
 
         await supervisor.reconcile(request([]))
-        #expect(await supervisor.configurationFailure() == nil)
+        #expect(await supervisor.dependencyStatus() == .idle)
 
         await supervisor.reconcile(request([a]))
         host.failWrites(false)
         await supervisor.reconcile(request([a]))
-        #expect(await supervisor.configurationFailure() == nil)
-        #expect(await supervisor.isServing())
+        #expect(await supervisor.dependencyStatus() == .serving)
 
         host.failWrites(true)
         await supervisor.reconcile(request([a, b]))
-        #expect(await supervisor.configurationFailure() != nil, "it still serves the old names")
+        #expect(await isUnconfigured(), "it still serves the old names")
+    }
+
+    @Test("A crash is reported only while a network needs the resolver")
+    func reportsCrashWhileNeeded() async {
+        let host = FakeResolverHost()
+        let supervisor = supervisor(host: host)
+        await supervisor.reconcile(request([a]))
+        await host.kill()
+        #expect(await supervisor.dependencyStatus() == .failing(count: 1))
+
+        await supervisor.reconcile(request([]))
+        #expect(await supervisor.dependencyStatus() == .idle)
     }
 
     @Test("A converged network is left alone on the next sync")
