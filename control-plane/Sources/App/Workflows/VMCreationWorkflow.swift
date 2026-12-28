@@ -695,7 +695,7 @@ enum VMCreationWorkflow {
                             family: .ipv4,
                             address: allocation.ipAddress,
                             prefixLength: allocation.prefixLength,
-                            gateway: resolved.network.gateway
+                            gateway: allocation.gateway
                         ).save(on: db)
                         if let allocation6 {
                             try await VMInterfaceAddress(
@@ -704,7 +704,7 @@ enum VMCreationWorkflow {
                                 family: .ipv6,
                                 address: allocation6.ipAddress,
                                 prefixLength: allocation6.prefixLength,
-                                gateway: resolved.network.gateway6
+                                gateway: allocation6.gateway
                             ).save(on: db)
                         }
                     }

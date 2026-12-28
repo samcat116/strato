@@ -229,6 +229,57 @@ struct OverlapAdmissionRaceTests {
         }
     }
 
+    /// Both take the network's allocation lock, so the one that gets it second
+    /// has to work with what the first one committed.
+    @Test("No address is taken from a subnet that was just replaced", arguments: [true, false])
+    func allocationAndSubnetUpdate(updateFirst: Bool) async throws {
+        try await withFixture { app, user, _, project, site in
+            let network = try await TestDataBuilder(db: app.db).createNetwork(
+                name: "readdressed", project: project, subnet: "10.42.0.0/24", gateway: "10.42.0.1", site: site)
+            network.resolverEnabled = false
+            try await network.save(on: app.db)
+            let networkID = try network.requireID()
+            let updateRequest = try request(
+                app: app, user: user, body: UpdateNetworkRequest(subnet: "10.43.0.0/24", gateway: "10.43.0.1"),
+                parameter: ("networkId", networkID))
+            let projectID = try project.requireID()
+            @Sendable func operation(isUpdate: Bool) async throws -> HTTPStatus {
+                try await status {
+                    if isUpdate {
+                        _ = try await NetworkController().updateNetwork(req: updateRequest)
+                        return
+                    }
+                    // What every create does: it read the network before the lock.
+                    try await app.db.transaction { db in
+                        let allocation = try await IPAMService.allocateIP(for: network, on: db)
+                        try await LoadBalancer(
+                            name: "racing", projectID: projectID, logicalNetworkID: networkID,
+                            vip: allocation.ipAddress, protocolName: .tcp
+                        ).save(on: db)
+                    }
+                }
+            }
+            let key = AdvisoryLockKey.object(.ipam, id: networkID)
+            let (tasks, observed) = try await app.db.transaction { held in
+                try await AdvisoryLock.acquireTransactionLock(key, on: held)
+                let first = Task { try await operation(isUpdate: updateFirst) }
+                let firstWaiting = try await waitForWaiters(1, key: key, on: app.db)
+                let second = Task { try await operation(isUpdate: !updateFirst) }
+                let bothWaiting = try await waitForWaiters(2, key: key, on: app.db)
+                return ([first, second], firstWaiting && bothWaiting)
+            }
+            let completed = await [tasks[0].result, tasks[1].result]
+            #expect(observed, "Both must wait for the network's allocation lock")
+            let results = try completed.map { try $0.get() }
+            #expect(results == [.ok, updateFirst ? .ok : .conflict])
+
+            let current = try #require(try await LogicalNetwork.find(networkID, on: app.db))
+            #expect(current.subnet == (updateFirst ? "10.43.0.0/24" : "10.42.0.0/24"))
+            let loadBalancer = try #require(try await LoadBalancer.query(on: app.db).first())
+            #expect(loadBalancer.vip == (updateFirst ? "10.43.0.2" : "10.42.0.2"))
+        }
+    }
+
     @Test("Independent projects and sites proceed while admission is held", arguments: [false, true])
     func independentScopes(pools: Bool) async throws {
         try await withFixture { app, user, org, project, site in

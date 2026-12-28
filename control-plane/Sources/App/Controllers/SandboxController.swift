@@ -264,7 +264,7 @@ struct SandboxController: RouteCollection {
             family: .ipv4,
             address: allocation.ipAddress,
             prefixLength: allocation.prefixLength,
-            gateway: logicalNetwork.gateway
+            gateway: allocation.gateway
         )
         try await address.save(on: db)
         if let allocation6 {
@@ -274,7 +274,7 @@ struct SandboxController: RouteCollection {
                 family: .ipv6,
                 address: allocation6.ipAddress,
                 prefixLength: allocation6.prefixLength,
-                gateway: logicalNetwork.gateway6
+                gateway: allocation6.gateway
             )
             try await address6.save(on: db)
         }

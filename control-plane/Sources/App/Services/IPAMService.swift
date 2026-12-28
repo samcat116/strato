@@ -19,18 +19,23 @@ enum IPAMService {
         let ipAddress: String
         let netmask: String
         let prefixLength: Int
+        /// The gateway of the network at the time of the allocation.
+        let gateway: String?
     }
 
     struct Allocation6: Equatable {
         /// Canonical (RFC 5952) address text.
         let ipAddress: String
         let prefixLength: Int
+        /// The gateway of the network at the time of the allocation.
+        let gateway: String?
     }
 
     enum IPAMError: Error, LocalizedError, Equatable {
         case invalidSubnet(String)
         case invalidGateway(String)
         case poolExhausted(network: String, subnet: String)
+        case networkGone(String)
 
         var errorDescription: String? {
             switch self {
@@ -40,6 +45,8 @@ enum IPAMService {
                 return "Logical network has an invalid gateway: \(gateway)"
             case .poolExhausted(let network, let subnet):
                 return "No free IP addresses left in network \(network) (\(subnet))"
+            case .networkGone(let network):
+                return "Network \(network) no longer exists"
             }
         }
 
@@ -49,6 +56,7 @@ enum IPAMService {
             case .invalidSubnet: return "invalid_subnet"
             case .invalidGateway: return "invalid_gateway"
             case .poolExhausted: return "pool_exhausted"
+            case .networkGone: return "network_gone"
             }
         }
     }
@@ -82,8 +90,16 @@ enum IPAMService {
         try await AdvisoryLock.acquireTransactionLocks(.ipam, objectIDs: networkIDs, on: db)
     }
 
-    private static func lockNetworkAllocation(_ networkID: UUID, on db: any Database) async throws {
+    /// Takes the network's allocation lock and reads the network again. The
+    /// caller resolved it earlier, and its subnet can have changed until the
+    /// lock was granted: a network with no address in use may be readdressed.
+    private static func lockAndReload(_ network: LogicalNetwork, on db: any Database) async throws -> LogicalNetwork {
+        let networkID = try network.requireID()
         try await AdvisoryLock.acquireTransactionLock(.object(.ipam, id: networkID), on: db)
+        guard let current = try await LogicalNetwork.find(networkID, on: db) else {
+            throw IPAMError.networkGone(network.name)
+        }
+        return current
     }
 
     /// Keyed on the id because pool names are unique only within their owning
@@ -105,8 +121,8 @@ enum IPAMService {
         // backstops concurrent same-table creates; cross-table (VM vs sandbox)
         // races are serialized by the advisory lock, which no unique index
         // covers.
+        let network = try await lockAndReload(network, on: db)
         let networkID = try network.requireID()
-        try await lockNetworkAllocation(networkID, on: db)
         let usedVM = try await VMInterfaceAddress.query(on: db)
             .filter(\.$logicalNetwork.$id == networkID)
             .filter(\.$family == IPFamily.ipv4.protocolValue)
@@ -168,7 +184,8 @@ enum IPAMService {
             if candidate == gatewayValue { continue }
             if used.contains(candidate) { continue }
             return Allocation(
-                ipAddress: formatIPv4(candidate), netmask: cidr.netmask.description, prefixLength: cidr.prefix)
+                ipAddress: formatIPv4(candidate), netmask: cidr.netmask.description, prefixLength: cidr.prefix,
+                gateway: gateway)
         }
 
         throw IPAMError.poolExhausted(network: networkName, subnet: subnet)
@@ -177,11 +194,11 @@ enum IPAMService {
     /// Allocates the next IPv6 address in `network`'s /64, or nil when the
     /// network is v4-only.
     static func allocateIPv6(for network: LogicalNetwork, on db: Database) async throws -> Allocation6? {
-        guard let subnet6 = network.subnet6 else { return nil }
         // Union of VM and sandbox interface IDs on the network (issue #416),
         // for the same reason as the v4 path, under the same advisory lock.
+        let network = try await lockAndReload(network, on: db)
+        guard let subnet6 = network.subnet6 else { return nil }
         let networkID = try network.requireID()
-        try await lockNetworkAllocation(networkID, on: db)
         let usedVM = try await VMInterfaceAddress.query(on: db)
             .filter(\.$logicalNetwork.$id == networkID)
             .filter(\.$family == IPFamily.ipv6.protocolValue)
@@ -246,7 +263,7 @@ enum IPAMService {
         } while candidate == gatewayID || usedInterfaceIDs.contains(candidate)
 
         return Allocation6(
-            ipAddress: base.replacingInterfaceID(candidate).description, prefixLength: cidr.prefix)
+            ipAddress: base.replacingInterfaceID(candidate).description, prefixLength: cidr.prefix, gateway: gateway6)
     }
 
     /// Allocates the lowest free floating address in `pool`'s CIDR (issue
