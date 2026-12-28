@@ -125,6 +125,30 @@ final class ImageObjectStoreTests {
 
     // MARK: - Filesystem backend
 
+    @Test("Filesystem downloads use the binary API media type regardless of extension")
+    func binaryDownloads() async throws {
+        let root = try Self.createTempStorageDirectory()
+        defer { Self.cleanupTempStorageDirectory(root) }
+        let store = FilesystemImageObjectStore(rootPath: root)
+        let app = try await Application.make(.testing)
+        do {
+            for filename in ["initramfs.cpio", "disk.iso", "initramfs.cpio.gz", "vmlinux"] {
+                let request = Request(application: app, on: app.eventLoopGroup.any())
+                let key = "project/image/\(filename)"
+                try await Self.write("artifact", to: key, in: store)
+                let response = try await store.stream(key: key, filename: filename, on: request)
+                #expect(response.status == .ok)
+                #expect(response.headers.contentType == .binary)
+                let received = try await response.body.collect(on: request.eventLoop).get()
+                #expect(received == Self.buffer("artifact"))
+            }
+        } catch {
+            try? await app.asyncShutdown()
+            throw error
+        }
+        try await app.asyncShutdown()
+    }
+
     @Test("Write then read back content, size and existence")
     func writeAndReadBack() async throws {
         let root = try Self.createTempStorageDirectory()

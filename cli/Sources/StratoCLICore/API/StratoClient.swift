@@ -2,10 +2,6 @@ import Foundation
 import OpenAPIRuntime
 import StratoAPIClient
 
-/// The server-side page-size cap (`ListLimitQuery`). List commands request one
-/// max-size page; per-command `--limit`/`--offset` flags are follow-up work.
-public let listPageLimit = 500
-
 /// Builds the generated `StratoAPIClient` clients the CLI talks to.
 ///
 /// There are no hand-written request paths or DTOs left: every call site uses
@@ -35,12 +31,15 @@ public enum StratoClient {
         serverURL: URL,
         contextName: String,
         credentialStore: CredentialStore,
+        explicitNulls: [String] = [],
+        onInterruptedRefresh: @escaping @Sendable () -> Void = {},
         transport: any ClientTransport = URLSessionClientTransport()
     ) -> AuthenticatedSession {
         let session = CredentialSession(
             contextName: contextName,
             store: credentialStore,
-            tokenEndpoint: publicEndpoints(serverURL: serverURL, transport: transport)
+            tokenEndpoint: publicEndpoints(serverURL: serverURL, transport: transport),
+            onInterruptedRefresh: onInterruptedRefresh
         )
         let client = StratoAPIClient.Client(
             serverURL: serverURL,
@@ -50,6 +49,7 @@ public enum StratoClient {
             middlewares: [
                 ErrorMappingMiddleware(),
                 IdempotencyKeyMiddleware(),
+                ExplicitNullMiddleware(fields: explicitNulls),
                 AuthenticationMiddleware(session: session),
             ]
         )
