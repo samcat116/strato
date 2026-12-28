@@ -23,13 +23,13 @@ import Darwin
 /// filesystem, because hard links cannot cross one.
 public struct SandboxKeptDisk: Sendable {
     public enum KeptDiskError: Error, Sendable, Equatable, LocalizedError {
-        /// Something other than the sandbox's own file is at the path.
+        /// The sandbox's own file is not at the path.
         case notTheSandboxsFile(String)
         case io(operation: String, errno: Int32)
 
         public var errorDescription: String? {
             switch self {
-            case .notTheSandboxsFile(let path): "\(path) is not a file that belongs to this sandbox"
+            case .notTheSandboxsFile(let path): "\(path) is missing or is not a file that belongs to this sandbox"
             case .io(let operation, let code): "\(operation) failed: \(String(cString: strerror(code)))"
             }
         }

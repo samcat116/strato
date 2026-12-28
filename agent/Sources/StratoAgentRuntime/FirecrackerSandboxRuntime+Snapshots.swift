@@ -379,9 +379,9 @@ extension FirecrackerSandboxRuntime {
             // Unjailed: replace the live rootfs with the checkpointed copy
             // and load memory/vmstate straight from the archive (Firecracker
             // only reads the memory file for a file-backed load).
-            // The config drive goes last, so having one means the disk is whole.
             try? FileManager.default.removeItem(atPath: managed.configPath)
             try? FileManager.default.removeItem(atPath: managed.rootfsPath)
+            // The config drive is copied last, so having one means the disk is whole.
             try await reflinkCopy(from: archiveRootfs, to: managed.rootfsPath)
             try await reflinkCopy(from: archiveConfig, to: managed.configPath)
             // The restored vsock device re-binds the deterministic UDS; a
