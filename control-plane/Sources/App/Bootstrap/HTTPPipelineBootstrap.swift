@@ -7,9 +7,7 @@ extension Application {
     func bootstrapHTTPPipeline() throws {
         installSecretSafeBaseMiddleware()
 
-        // Vapor supplies `request-id` on every request logger. Mirror it into
-        // the canonical taxonomy before request-aware middleware or controllers
-        // log, retaining the legacy key for the bounded STR-284 transition.
+        // Replace Vapor's request key before downstream middleware and controllers log.
         middleware.use(RequestLogMetadataMiddleware())
 
         // Request logging: one structured line per HTTP request. Matched paths

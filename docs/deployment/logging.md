@@ -103,28 +103,6 @@ version, and build revision; its resolved registration name is attached as
 minimal relay format, and its parent republishes those lines through the agent
 handler with the parent's base metadata.
 
-### Legacy-key transition
-
-Producers must emit canonical keys now. Through **2026-12-01**, the agent handler
-translates only these proven spelling aliases:
-
-- `requestID`, `requestId`, `request_id`, `request-id` → `strato.request.id`
-- `vmID`, `vmId`, `vm_id` → `strato.vm.id`
-- `sandboxID`, `sandboxId`, `sandbox_id` → `strato.sandbox.id`
-- `projectID`, `projectId`, `project_id` → `strato.project.id`
-
-Translation emits only the canonical key. If a layer supplies both spellings,
-the canonical value wins deterministically; later SwiftLog metadata layers still
-override earlier layers. Agent and session variants are not aliases because the
-old names mixed database IDs, operator names, SPIFFE identities, and different
-session kinds.
-
-Vapor continues to attach `request-id` to control-plane request loggers during
-the same transition, and always-on middleware mirrors its value to
-`strato.request.id`. After the date above, delete the handler alias table and
-have the middleware remove Vapor's provider-owned key after copying it; the
-canonical request key remains.
-
 ## Deployment ingestion compatibility
 
 The repository-controlled paths preserve the record boundary and payload:
@@ -144,7 +122,7 @@ The repository-controlled paths preserve the record boundary and payload:
 
 Handler contract tests decode every emitted record as JSON and cover control
 character escaping, typed errors, deterministic metadata, fractional UTC
-timestamps, byte ceilings, truncation signals, alias precedence, and concurrent
+timestamps, byte ceilings, truncation signals, metadata precedence, and concurrent
 write serialization.
 
 ### Production: run under a supervisor that captures stdout/stderr
@@ -203,7 +181,8 @@ responses are logged at `error` level, everything else at `info` — always as t
 same `http_request` event, so it's one status-bearing line per request.
 Thrown errors include only their stable type in `error`; potentially
 request-derived descriptions are omitted and can be correlated through
-`request-id`.
+`strato.request.id`. The always-on request metadata middleware replaces Vapor’s
+`request-id` with this key.
 
 **Toggle:** the `REQUEST_LOGGING` environment variable (`true`/`false`). When
 unset it defaults to **on outside `.production`** and off in production; set

@@ -2,11 +2,7 @@ import Logging
 import StratoShared
 import Vapor
 
-/// Copies Vapor's request identifier into Strato's canonical log taxonomy.
-///
-/// Vapor creates each request logger with `request-id`. Keep that provider-owned
-/// key through the bounded STR-284 compatibility window, while adding the
-/// canonical key for control-plane console and OTLP sinks.
+/// Replaces Vapor's request-id with the canonical key for console and OTLP logs.
 struct RequestLogMetadataMiddleware: AsyncMiddleware {
     func respond(
         to request: Request,
@@ -14,6 +10,7 @@ struct RequestLogMetadataMiddleware: AsyncMiddleware {
     ) async throws -> Response {
         var logger = request.logger
         logger[metadataKey: LogMetadata.Key.requestID] = .string(request.id)
+        logger[metadataKey: "request-id"] = nil
         request.logger = logger
         return try await withLogger(logger) { _ in
             try await next.respond(to: request)

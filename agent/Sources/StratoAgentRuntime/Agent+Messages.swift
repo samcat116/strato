@@ -1006,7 +1006,7 @@ extension Agent {
         logger.info(
             "Console disconnect request",
             metadata: [
-                "vmId": .string(message.vmID),
+                LogMetadata.Key.vmID: .string(message.vmID),
                 "sessionId": .string(message.sessionID),
             ])
 

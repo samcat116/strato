@@ -464,7 +464,7 @@ enum SandboxCreationWorkflow {
             req.logger.info(
                 "Sandbox creation accepted",
                 metadata: [
-                    "sandbox_id": .string(sandboxID.uuidString),
+                    LogMetadata.Key.sandboxID: .string(sandboxID.uuidString),
                     "mutation_id": .string(accepted.mutationID.uuidString),
                     "image": .string(sandbox.image),
                 ])

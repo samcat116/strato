@@ -358,13 +358,6 @@ final class IAMDecisionRecorder: Sendable {
                     "ceiling": .stringConvertible(IAMDecisionQueue.maxSupportedBatchSize),
                 ])
         }
-        if app.controlPlaneConfiguration.isConfigured("IAM_DECISION_LOG_MAX_CONCURRENCY") {
-            app.logger.warning(
-                """
-                IAM_DECISION_LOG_MAX_CONCURRENCY is no longer read; decision rows are written by a \
-                single batching drain (see IAM_DECISION_LOG_MAX_BATCH_SIZE)
-                """)
-        }
     }
 
     /// Queue a check's decisions for the drain. Returns as soon as they are

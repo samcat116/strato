@@ -172,7 +172,7 @@ struct RequestLoggingMiddlewareTests {
         #expect(entry.metadata["path"]?.description == route)
         #expect(entry.metadata["method"]?.description == "GET")
         #expect(entry.metadata["status"]?.description == status)
-        #expect(entry.metadata["request-id"]?.description == requestID)
+        #expect(entry.metadata["request-id"] == nil)
         #expect(entry.metadata["strato.request.id"]?.description == requestID)
     }
 
