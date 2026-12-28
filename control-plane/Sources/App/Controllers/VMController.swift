@@ -277,7 +277,9 @@ struct VMController: RouteCollection {
                     prefixLength: allocation.prefixLength,
                     gateway: allocation.gateway
                 ).save(on: db)
-                if let allocation6 = try await IPAMService.allocateIPv6(for: network, on: db) {
+                if let allocation6 = try await IPAMService.allocateIPv6(
+                    for: network, mtu: request.mtu, on: db)
+                {
                     try await VMInterfaceAddress(
                         interfaceID: interfaceID,
                         logicalNetworkID: networkID,

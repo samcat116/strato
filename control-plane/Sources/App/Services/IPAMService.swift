@@ -36,6 +36,7 @@ enum IPAMService {
         case invalidGateway(String)
         case poolExhausted(network: String, subnet: String)
         case networkGone(String)
+        case mtuTooSmall(network: String)
 
         var errorDescription: String? {
             switch self {
@@ -47,6 +48,8 @@ enum IPAMService {
                 return "No free IP addresses left in network \(network) (\(subnet))"
             case .networkGone(let network):
                 return "Network \(network) no longer exists"
+            case .mtuTooSmall(let network):
+                return "Network \(network) has IPv6 now, which needs an interface MTU of at least 1280"
             }
         }
 
@@ -57,6 +60,7 @@ enum IPAMService {
             case .invalidGateway: return "invalid_gateway"
             case .poolExhausted: return "pool_exhausted"
             case .networkGone: return "network_gone"
+            case .mtuTooSmall: return "mtu_too_small"
             }
         }
     }
@@ -192,12 +196,16 @@ enum IPAMService {
     }
 
     /// Allocates the next IPv6 address in `network`'s /64, or nil when the
-    /// network is v4-only.
-    static func allocateIPv6(for network: LogicalNetwork, on db: Database) async throws -> Allocation6? {
+    /// network is v4-only. The caller checked `mtu` against the network it had
+    /// read, which may not have had IPv6 yet.
+    static func allocateIPv6(
+        for network: LogicalNetwork, mtu: Int? = nil, on db: Database
+    ) async throws -> Allocation6? {
         // Union of VM and sandbox interface IDs on the network (issue #416),
         // for the same reason as the v4 path, under the same advisory lock.
         let network = try await lockAndReload(network, on: db)
         guard let subnet6 = network.subnet6 else { return nil }
+        if let mtu, mtu < 1_280 { throw IPAMError.mtuTooSmall(network: network.name) }
         let networkID = try network.requireID()
         let usedVM = try await VMInterfaceAddress.query(on: db)
             .filter(\.$logicalNetwork.$id == networkID)
@@ -324,4 +332,10 @@ enum IPAMService {
     static func formatIPv4(_ value: UInt32) -> String {
         IPv4Address(raw: value).description
     }
+}
+
+/// Each case is about the network's current state, not about a fault here.
+extension IPAMService.IPAMError: AbortError {
+    var status: HTTPResponseStatus { .conflict }
+    var reason: String { errorDescription ?? "No address could be allocated" }
 }

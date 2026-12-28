@@ -280,6 +280,33 @@ struct OverlapAdmissionRaceTests {
         }
     }
 
+    @Test("An allocation follows changes made since the caller read the network")
+    func allocationReadsTheCurrentNetwork() async throws {
+        try await withFixture { app, _, _, project, site in
+            let network = try await TestDataBuilder(db: app.db).createNetwork(
+                name: "changing", project: project, subnet: "10.42.0.0/24", gateway: "10.42.0.1", site: site)
+            let current = try #require(try await LogicalNetwork.find(try network.requireID(), on: app.db))
+            current.subnet6 = "fd42:1::/64"
+            current.gateway6 = "fd42:1::1"
+            try await current.save(on: app.db)
+            #expect(network.subnet6 == nil)
+
+            let allocation = try await app.db.transaction {
+                try await IPAMService.allocateIPv6(for: network, mtu: 1_280, on: $0)
+            }
+            #expect(allocation?.gateway == "fd42:1::1")
+            await #expect(throws: IPAMService.IPAMError.mtuTooSmall(network: "changing")) {
+                try await app.db.transaction {
+                    _ = try await IPAMService.allocateIPv6(for: network, mtu: 1_000, on: $0)
+                }
+            }
+            try await current.delete(on: app.db)
+            await #expect(throws: IPAMService.IPAMError.networkGone("changing")) {
+                try await app.db.transaction { _ = try await IPAMService.allocateIP(for: network, on: $0) }
+            }
+        }
+    }
+
     @Test("Independent projects and sites proceed while admission is held", arguments: [false, true])
     func independentScopes(pools: Bool) async throws {
         try await withFixture { app, user, org, project, site in
