@@ -684,3 +684,6 @@ has stopped using its files. Therefore:
 Nothing cleans these up by age. To recover, confirm that the process has stopped, and for a krbd
 map inspect `rbd device list` and unmap or verify the exact cluster, pool, namespace, and image
 device. Then remove the retained staging or marker.
+
+The agent records its Firecracker krbd maps in `/var/lib/strato/ceph/krbd-mappings.json`. If that
+file exists but can't be read, the agent keeps it and refuses Ceph disks on Firecracker until it can.
