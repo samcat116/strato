@@ -85,12 +85,10 @@ struct OpenSessionAccessTests {
             try await Task.sleep(for: .seconds(2))
 
             try await database.raw("ALTER TABLE api_keys RENAME TO away").run()
-            let untilEnd = try await ContinuousClock().measure {
-                #expect(
-                    try await client.nextControlFrame().message == "You no longer have access to this sandbox")
-            }
+            let start = ContinuousClock.now
+            #expect(try await client.nextControlFrame().message == "You no longer have access to this sandbox")
             // It would be there at once if the short outage had ended it.
-            #expect(untilEnd > .seconds(1))
+            #expect(ContinuousClock.now - start > .seconds(1))
             try await client.waitForClose()
         }
     }
