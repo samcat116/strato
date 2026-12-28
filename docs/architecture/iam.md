@@ -582,19 +582,13 @@ handlers that call `markRowScopedAuthorization`. These refusals write a
 `credential_restricted` decision row naming the route and the credential; they
 are the only credential denials without a Cedar verdict behind them.
 
-**Membership probes do not carry the restriction.** Two checks ask "are you
-anyone in this organization" rather than the act being gated:
-
-- `AuthorizationMiddleware` answers a collection route (`GET /api/vms`,
-  `POST /api/sandboxes`) with `org:read` on the caller's acting organization.
-  The handler then does the real work: `canFilter("vm:read")` per row for a
-  list, `<type>:create` on the resolved project for a create.
-- The `?organization_id=` narrowing filter does the same in front of lists
-  that decide every row themselves.
+**Membership probes do not carry the restriction.** The `?organization_id=`
+narrowing filter asks "are you anyone in this organization" rather than the act
+being gated, in front of lists that decide every row themselves.
 
 A restriction is stated in the vocabulary of the act (`vm:read`, in project
 P), and neither half can be true of `org:read` on an organization. So the
-restriction is suspended for these two checks
+restriction is suspended for this check
 (`IAMRequestAuthState.membershipProbe()`) and applied in full downstream. The
 bindings half is decided as usual: a non-member is still refused, and a member
 holding a narrowed token gets a filtered, possibly empty page.
@@ -955,14 +949,15 @@ Every registered route falls into exactly one class:
 |---|---|---|
 | public | Login, health, the agent mTLS surfaces, the SCIM data plane | Explicit allowlist |
 | loginOnly | API keys, users, operations, OAuth sessions, the can-i/who-can endpoints | Row scoping in the handler |
-| resource-mapped | `/api/vms`, `/api/sandboxes` | The middleware evaluates the method/path-derived check |
+| resource-mapped | `/api/vms`, `/api/sandboxes` | The middleware evaluates the method/path-derived check on the named resource; the handler decides lists and creates |
 | handlerChecked | Everything else | The handler decides through the evaluator |
 
 - A path matching no class is denied. `assertAllRoutesClassified` fails *boot*
   if a route is registered without one, in every environment.
 - **Unmatched paths return 403, not 404**, because the middleware denies
   before the router can 404.
-- **Handler-checked routes are asserted.** After the handler runs, a
+- **Handler-checked routes are asserted**, and so are the resource-mapped ones,
+  whose lists and creates only the handler decides. After the handler runs, a
   successful request must have evaluated a decision (`req.can`, the evaluator,
   or an explicit `req.markRowScopedAuthorization()` /
   `req.markUndecidedRead()`). A miss is a `500` under `.testing` and an error
@@ -1022,10 +1017,12 @@ Every registered route falls into exactly one class:
   All seven project-scoped creates — VM, sandbox, volume, network, security
   group, floating IP, DNS zone — resolve the project through
   `Request.authorizedProjectForCreate`. A missing project's chain never
-  reaches an organization, so every one answers `403`. VM and sandbox creates
-  additionally require the project to be in the caller's current organization;
-  that check runs after the permission check, so the decision log can show an
-  allow followed by a `403`. Pinned by `ProjectResolutionTests`.
+  reaches an organization, so every one answers `403`. Pinned by
+  `ProjectResolutionTests`.
+- **The organization a user has selected decides nothing.** It is a setting of
+  the web interface. Someone from another organization who holds a role on a
+  project creates and lists VMs and sandboxes there like a member does, and
+  someone with no role anywhere lists none.
 - **No create infers a project.** Omitting it is
   `400 "projectId is required — name the project to <verb> <kind> in."`. An
   organization is provisioned with a first project named "Default Project";

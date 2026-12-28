@@ -50,42 +50,4 @@ extension Request {
         }
         throw Abort(.unauthorized, reason: "Not authenticated")
     }
-
-    /// The organization a request's principal is scoped to, for the
-    /// collection-level checks that ask "are you anyone in this org at all".
-    ///
-    /// Users carry a current organization on their record. Machine principals
-    /// do not — they hold nothing by membership — so their scope comes from
-    /// where they were registered: a service account's project's organization,
-    /// or a workload registration's organization.
-    func actingOrganizationID() async throws -> UUID? {
-        if let user = auth.get(User.self) {
-            return user.currentOrganizationId
-        }
-        guard let workload = authenticatedWorkload else { return nil }
-        return try await WorkloadRegistry.organizationID(for: workload.resolved, on: db)
-    }
-}
-
-extension WorkloadRegistry {
-    /// The organization a machine principal belongs to, or nil when it has
-    /// none (a workload registration with no organization scope).
-    ///
-    /// Administrative scoping only — it grants nothing. It answers "which
-    /// organization's collection endpoints is this principal even talking
-    /// about", which is a routing question; whether the principal may read or
-    /// create anything there is still Cedar's answer.
-    static func organizationID(for resolved: ResolvedWorkload, on db: any Database) async throws -> UUID? {
-        switch resolved {
-        case .agent:
-            return nil
-        case .serviceAccount(let id):
-            guard let account = try await ServiceAccount.find(id, on: db) else { return nil }
-            let project = try await account.$project.get(on: db)
-            return project.$organization.id
-        case .workload(let id):
-            guard let registration = try await WorkloadRegistration.find(id, on: db) else { return nil }
-            return try await registration.currentOrganizationID(on: db)
-        }
-    }
 }

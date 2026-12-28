@@ -120,7 +120,6 @@ enum SandboxCreationWorkflow {
         let (project, environment) = try await req.resolveProjectForCreate(
             requestedProjectId: createRequest.projectId,
             requestedEnvironment: createRequest.environment,
-            user: user,
             action: "sandbox:create",
             resourceKind: "sandboxes"
         )
