@@ -26,13 +26,15 @@ extension VMCommand {
                     path: .init(vmID: id), body: .json(.init(targetAgentId: to))
                 ).accepted.body.json
                 if !noWait {
+                    let tracking = "Migration \(migration.id) accepted. Track it with 'strato vm migrations \(id)'.\n"
+                    FileHandle.standardError.write(Data(tracking.utf8))
                     migration = try await MigrationWaiter().wait(for: migration, client: client)
                 }
                 switch global.output {
                 case .json:
                     print(try renderJSON(migration))
                 case .table where noWait:
-                    print("Accepted: moving VM \(id) to agent \(migration.targetAgentId).")
+                    print("Migration \(migration.id) accepted: moving VM \(id) to agent \(migration.targetAgentId).")
                     print("Track it with 'strato vm migrations \(id)'.")
                 case .table:
                     let pause = migration.downtimeMs.map { ", paused for \($0) ms" } ?? ""
@@ -47,12 +49,18 @@ extension VMCommand {
             abstract: "List a virtual machine's moves between hosts, newest first.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var paging: ListOptions
         @Argument(help: "VM id.") var id: String
 
         func run() async throws {
             try await runHandlingCLIErrors {
-                let migrations = try await CLIEnvironment.resolve(global).makeClient()
-                    .listVMMigrations(path: .init(vmID: id), query: .init(limit: listPageLimit)).ok.body.json.items
+                let client = try CLIEnvironment.resolve(global).makeClient()
+                let migrations = try await paging.collect(id: { $0.id }) { limit, offset in
+                    let page = try await client.listVMMigrations(
+                        path: .init(vmID: id), query: .init(limit: limit, offset: offset)
+                    ).ok.body.json
+                    return (page.items, page.total, page.offset)
+                }
                 try printResult(migrations, format: global.output) {
                     var table = TextTable(headers: ["id", "status", "from", "to", "sent", "pause", "started", "error"])
                     for migration in migrations {

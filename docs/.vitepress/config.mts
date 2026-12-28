@@ -39,6 +39,8 @@ export default defineConfig({
         text: 'User Guides',
         items: [
           { text: 'User Guide', link: '/guide/user-guide' },
+          { text: 'CLI Workflows', link: '/guide/cli' },
+          { text: 'Storage from the CLI', link: '/guide/cli-storage' },
           { text: 'Instance Metadata', link: '/guide/instance-metadata' },
           { text: 'Graphics Console', link: '/guide/graphics-console' },
           { text: 'CPU Types', link: '/guide/cpu-types' },

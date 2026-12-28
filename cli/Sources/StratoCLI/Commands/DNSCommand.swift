@@ -20,7 +20,7 @@ struct DNSCommand: AsyncParsableCommand {
             commandName: "zone",
             abstract: "Manage DNS zones.",
             subcommands: [
-                List.self, Get.self, Create.self, Delete.self, Attach.self, Detach.self, Records.self,
+                List.self, Get.self, Create.self, Update.self, Delete.self, Attach.self, Detach.self, Records.self,
                 Inbound.self,
             ],
             defaultSubcommand: List.self
@@ -30,6 +30,7 @@ struct DNSCommand: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "List DNS zones.")
 
             @OptionGroup var global: GlobalOptions
+            @OptionGroup var paging: ListOptions
 
             @Option(name: .long, help: "Scope to one project id.")
             var project: String?
@@ -37,10 +38,14 @@ struct DNSCommand: AsyncParsableCommand {
             func run() async throws {
                 try await runHandlingCLIErrors {
                     let environment = try CLIEnvironment.resolve(global)
-                    let zones = try await environment.makeClient().listDNSZones(
-                        query: .init(
-                            projectId: project ?? environment.context.project, limit: listPageLimit)
-                    ).ok.body.json.items
+                    let client = environment.makeClient()
+                    let projectID = try (project ?? environment.context.project).map(listFilterID)
+                    let zones = try await paging.collect(id: { $0.id }) { limit, offset in
+                        let page = try await client.listDNSZones(
+                            query: .init(projectId: projectID, limit: limit, offset: offset)
+                        ).ok.body.json
+                        return (page.items, page.total, page.offset)
+                    }
                     try printResult(zones, format: global.output) {
                         var table = TextTable(headers: ["id", "name", "networks", "primary for", "records"])
                         for zone in zones {
@@ -126,6 +131,28 @@ struct DNSCommand: AsyncParsableCommand {
             }
         }
 
+        struct Update: APIResultCommand {
+            static let configuration = CommandConfiguration(
+                abstract: "Edit a DNS zone. A rename moves every record in the zone.")
+
+            @OptionGroup var global: GlobalOptions
+            @Argument(help: "Zone id.") var id: String
+            @Option(name: .long, help: "New fully-qualified zone name.") var name: String?
+            @Option(name: .long, help: "New description.") var description: String?
+
+            func validate() throws {
+                if name == nil && description == nil {
+                    throw ValidationError("Specify --name or --description.")
+                }
+            }
+
+            func request(_ client: any APIProtocol) async throws -> Components.Schemas.DNSZone {
+                try await client.updateDNSZone(
+                    path: .init(zoneId: id), body: .json(.init(name: name, description: description))
+                ).ok.body.json
+            }
+        }
+
         struct Delete: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "Delete a DNS zone.")
 
@@ -138,7 +165,7 @@ struct DNSCommand: AsyncParsableCommand {
                 try await runHandlingCLIErrors {
                     let environment = try CLIEnvironment.resolve(global)
                     _ = try await environment.makeClient().deleteDNSZone(path: .init(zoneId: id)).noContent
-                    print("DNS zone \(id) deleted.")
+                    try printAcknowledgment("DNS zone \(id) deleted.", ids: ["id": id], format: global.output)
                 }
             }
         }
@@ -192,7 +219,9 @@ struct DNSCommand: AsyncParsableCommand {
                     let environment = try CLIEnvironment.resolve(global)
                     _ = try await environment.makeClient()
                         .detachDNSZoneFromNetwork(path: .init(zoneId: id, networkId: network)).noContent
-                    print("Zone \(id) detached from network \(network).")
+                    try printAcknowledgment(
+                        "Zone \(id) detached from network \(network).",
+                        ids: ["zoneId": id, "networkId": network], format: global.output)
                 }
             }
         }
@@ -286,7 +315,7 @@ struct DNSCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "record",
             abstract: "Manage authored records in a DNS zone.",
-            subcommands: [List.self, Create.self, Delete.self],
+            subcommands: [List.self, Get.self, Create.self, Update.self, Delete.self],
             defaultSubcommand: List.self
         )
 
@@ -294,6 +323,7 @@ struct DNSCommand: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "List a zone's authored records.")
 
             @OptionGroup var global: GlobalOptions
+            @OptionGroup var paging: ListOptions
 
             @Argument(help: "Zone id.")
             var zone: String
@@ -301,9 +331,13 @@ struct DNSCommand: AsyncParsableCommand {
             func run() async throws {
                 try await runHandlingCLIErrors {
                     let environment = try CLIEnvironment.resolve(global)
-                    let records = try await environment.makeClient()
-                        .listDNSRecords(path: .init(zoneId: zone), query: .init(limit: listPageLimit))
-                        .ok.body.json.items
+                    let client = environment.makeClient()
+                    let records = try await paging.collect(id: { $0.id }) { limit, offset in
+                        let page = try await client.listDNSRecords(
+                            path: .init(zoneId: zone), query: .init(limit: limit, offset: offset)
+                        ).ok.body.json
+                        return (page.items, page.total, page.offset)
+                    }
                     try printResult(records, format: global.output) {
                         var table = TextTable(headers: ["id", "name", "type", "ttl", "view", "value"])
                         for record in records {
@@ -315,6 +349,18 @@ struct DNSCommand: AsyncParsableCommand {
                         return table
                     }
                 }
+            }
+        }
+
+        struct Get: APIResultCommand {
+            static let configuration = CommandConfiguration(abstract: "Show one authored DNS record.")
+
+            @OptionGroup var global: GlobalOptions
+            @Argument(help: "Zone id.") var zone: String
+            @Argument(help: "Record id.") var id: String
+
+            func request(_ client: any APIProtocol) async throws -> Components.Schemas.DNSRecord {
+                try await client.getDNSRecord(path: .init(zoneId: zone, recordId: id)).ok.body.json
             }
         }
 
@@ -370,6 +416,35 @@ struct DNSCommand: AsyncParsableCommand {
             }
         }
 
+        struct Update: APIResultCommand {
+            static let configuration = CommandConfiguration(
+                abstract: "Edit an authored DNS record.",
+                discussion: "TTL and view changes apply to all records with the same name and type.")
+
+            @OptionGroup var global: GlobalOptions
+            @Argument(help: "Zone id.") var zone: String
+            @Argument(help: "Record id.") var id: String
+            @Option(name: .long, help: "Replacement value in zone-file form.") var value: String?
+            @Option(name: .long, help: "TTL in seconds.") var ttl: Int?
+            @Option(name: .long, help: "Split-horizon view: internal, external, or both.") var view: String?
+
+            func validate() throws {
+                if value == nil && ttl == nil && view == nil {
+                    throw ValidationError("Specify --value, --ttl or --view.")
+                }
+            }
+
+            func request(_ client: any APIProtocol) async throws -> Components.Schemas.DNSRecord {
+                let recordView = try view.map {
+                    try specEnum(Components.Schemas.DNSRecordView.self, from: $0.lowercased(), flag: "--view")
+                }
+                return try await client.updateDNSRecord(
+                    path: .init(zoneId: zone, recordId: id),
+                    body: .json(.init(value: value, ttl: ttl, view: recordView))
+                ).ok.body.json
+            }
+        }
+
         struct Delete: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "Delete an authored record.")
 
@@ -386,7 +461,8 @@ struct DNSCommand: AsyncParsableCommand {
                     let environment = try CLIEnvironment.resolve(global)
                     _ = try await environment.makeClient()
                         .deleteDNSRecord(path: .init(zoneId: zone, recordId: id)).noContent
-                    print("Record \(id) deleted.")
+                    try printAcknowledgment(
+                        "Record \(id) deleted.", ids: ["id": id, "zoneId": zone], format: global.output)
                 }
             }
         }

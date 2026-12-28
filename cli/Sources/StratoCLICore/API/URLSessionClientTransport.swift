@@ -30,7 +30,8 @@ public struct URLSessionClientTransport: ClientTransport {
             urlRequest.httpBody = try await Data(collecting: body, upTo: Self.maxBodyBytes)
         }
 
-        let (data, response) = try await data(for: urlRequest)
+        // Native async loading cancels the underlying transfer when a polling deadline expires.
+        let (data, response) = try await URLSession.shared.data(for: urlRequest)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw CLIError.network("Non-HTTP response from \(urlRequest.url?.absoluteString ?? "the server")")
         }
@@ -80,23 +81,4 @@ public struct URLSessionClientTransport: ClientTransport {
         return fields
     }
 
-    private func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        #if canImport(FoundationNetworking)
-        // swift-corelibs-foundation's async URLSession bridge; wrapped so a
-        // cancelled Task can't leak the continuation.
-        return try await withCheckedThrowingContinuation { continuation in
-            URLSession.shared.dataTask(with: request) { data, response, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let data, let response {
-                    continuation.resume(returning: (data, response))
-                } else {
-                    continuation.resume(throwing: CLIError.network("Empty response"))
-                }
-            }.resume()
-        }
-        #else
-        return try await URLSession.shared.data(for: request)
-        #endif
-    }
 }

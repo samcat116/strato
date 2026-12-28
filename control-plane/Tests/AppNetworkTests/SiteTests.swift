@@ -1587,3 +1587,41 @@ extension SiteTests {
         }
     }
 }
+
+extension SiteTests {
+    @Test("A conditional class edit preserves site metadata and rejects a stale revision")
+    func conditionalBurstablePolicy() async throws {
+        try await withSiteTestApp { app, _, _, token in
+            let site = try await self.makeSite(app: app, name: "Conditional Class")
+            let id = try site.requireID()
+            let path = "/api/sites/\(id)/burstable-policy"
+            site.labels = ["operator": "other"]
+            try await site.save(on: app.db)
+            let changed = try WorkloadResourceClassPolicy(
+                kind: .burstable, cpuAllocationRatio: 8,
+                memoryAllocationRatio: 2, cpuWeight: 200, memoryHighPercent: 70)
+            try await app.testing().test(
+                .PUT, path,
+                beforeRequest: { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(SiteController.UpdateBurstablePolicy(expectedRevision: 1, policy: changed))
+                },
+                afterResponse: { response async throws in
+                    #expect(response.status == .ok)
+                    let value = try response.content.decode(SiteResponse.self)
+                    #expect(value.labels == ["operator": "other"])
+                    #expect(value.resourceClasses[1].revision == 2)
+                })
+            try await app.testing().test(
+                .PUT, path,
+                beforeRequest: { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(
+                        SiteController.UpdateBurstablePolicy(expectedRevision: 1, policy: .burstable))
+                }, afterResponse: { response in #expect(response.status == .conflict) })
+            let saved = try #require(try await Site.find(id, on: app.db))
+            #expect(try saved.resourceClasses()[1].policy == changed)
+            #expect(saved.labels == ["operator": "other"])
+        }
+    }
+}

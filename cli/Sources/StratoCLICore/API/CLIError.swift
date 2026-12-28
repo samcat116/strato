@@ -70,6 +70,8 @@ extension CLIError {
         switch error {
         case let cliError as CLIError:
             return cliError
+        case let urlError as URLError:
+            return .network(urlError.localizedDescription)
         case let clientError as ClientError:
             if let underlying = from(clientError.underlyingError) { return underlying }
             return .unexpectedResponse(

@@ -7,7 +7,11 @@ struct AgentCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "agent",
         abstract: "Manage hypervisor node agents.",
-        subcommands: [List.self, Get.self, Enroll.self, RenewCredentials.self],
+        subcommands: [
+            List.self, Get.self, Enroll.self, RenewCredentials.self, Enrollments.self, RevokeEnrollment.self,
+            Update.self, Deregister.self, ForceOffline.self, Resume.self, UpdateBinary.self, CancelUpdate.self,
+            AdoptWorkloads.self,
+        ],
         defaultSubcommand: List.self
     )
 
@@ -15,12 +19,19 @@ struct AgentCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List agents.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var paging: ListOptions
+        @Option(name: .long, help: "Filter by organization id.", transform: listFilterID) var org: String?
 
         func run() async throws {
             try await runHandlingCLIErrors {
                 let environment = try CLIEnvironment.resolve(global)
-                let agents = try await environment.makeClient()
-                    .listAgents(query: .init(limit: listPageLimit)).ok.body.json.items
+                let client = environment.makeClient()
+                let agents = try await paging.collect(id: { $0.id }) { limit, offset in
+                    let page = try await client.listAgents(
+                        query: .init(organizationId: org, limit: limit, offset: offset)
+                    ).ok.body.json
+                    return (page.items, page.total, page.offset)
+                }
                 try printResult(agents, format: global.output) {
                     var table = TextTable(
                         headers: ["id", "name", "hostname", "version", "arch", "online", "last heartbeat"])

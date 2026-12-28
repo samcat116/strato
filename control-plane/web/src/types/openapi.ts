@@ -4728,6 +4728,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sites/{siteId}/burstable-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a site's burstable policy at a known revision
+         * @description Requires site management permission. Preserves all unrelated site settings. If the revision has changed, reload the policy before retrying.
+         */
+        put: operations["updateSiteBurstablePolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sites/{siteId}/uplink": {
         parameters: {
             query?: never;
@@ -5698,7 +5721,7 @@ export interface paths {
         };
         /**
          * List authorization decision-log entries
-         * @description Every authorization check records a decision row; this endpoint reads those rows, newest first. Cursor-paginated: pass the `createdAt` of the oldest row of the previous page back as `before`, verbatim. System administrators only — rows span organizations and this is an operator tool, not a customer surface.
+         * @description Every authorization check records a decision row; this endpoint reads those rows, newest first. Use the oldest row's id as `beforeId` to continue across equal timestamps. System administrators only — rows span organizations and this is an operator tool, not a customer surface.
          */
         get: operations["listIAMDecisionLogs"];
         put?: never;
@@ -9803,6 +9826,8 @@ export interface components {
             maxVolumes?: number | null;
             /** @description Project-wide network count limit. It is not applied when this quota has an environment. */
             maxNetworks: number;
+            /** @description Project-wide load balancer limit. */
+            maxLoadBalancers?: number;
         };
         /** @description Reservations the control plane holds against the quota. */
         ResourceQuotaUsage: {
@@ -9816,6 +9841,7 @@ export interface components {
             volumeCount?: number;
             /** @description Project-wide logical networks in scope. Always zero for an environment-scoped quota. */
             networkCount: number;
+            loadBalancerCount?: number;
         };
         /** @description Reserved amounts as a percentage of each limit. */
         ResourceQuotaUtilization: {
@@ -9834,6 +9860,8 @@ export interface components {
              * @description Null when no volume count limit is set.
              */
             volumePercent?: number | null;
+            /** Format: double */
+            loadBalancerPercent?: number;
         };
         CreateResourceQuotaRequest: {
             name: string;
@@ -9853,6 +9881,8 @@ export interface components {
             environment?: string;
             /** @description Defaults to true. */
             isEnabled?: boolean;
+            /** @description Defaults to maxVMs. Omit for an environment quota. */
+            maxLoadBalancers?: number;
         };
         /** @description Every field is optional. A limit below the current reservation or count is rejected. */
         UpdateResourceQuotaRequest: {
@@ -9869,6 +9899,8 @@ export interface components {
             /** @description Project-wide network count limit. Environment-scoped quotas reject this field. */
             maxNetworks?: number;
             isEnabled?: boolean;
+            /** @description Project-wide limit. Omit for an environment quota. */
+            maxLoadBalancers?: number;
         };
         /** @description A quota's limits alongside both its bookkeeping reservations and usage recomputed from the VMs currently in scope. */
         QuotaUsage: {
@@ -9898,6 +9930,7 @@ export interface components {
             sandboxes: number;
             volumes: number;
             networks: number;
+            loadBalancers?: number;
         };
         NodeDependencyFailureReason: {
             /** @enum {string} */
@@ -11003,6 +11036,11 @@ export interface components {
             /** @description Set when the site has no range and more than one project with external access, or when the agent of its network controller is too old to use the range. */
             warning?: string;
         };
+        UpdateSiteBurstablePolicyRequest: {
+            /** Format: int64 */
+            expectedRevision: number;
+            policy: components["schemas"]["WorkloadResourceClassPolicy"];
+        };
         /** @description Full-replace (PUT) semantics for descriptive fields: omitting one clears it (labels omitted → empty map). `status` is the exception — an omitted status leaves the current lifecycle unchanged. */
         UpdateSiteRequest: {
             burstableResourcePolicy?: components["schemas"]["WorkloadResourceClassPolicy"];
@@ -11237,12 +11275,12 @@ export interface components {
          * @description The kinds of principal a role binding can name.
          * @enum {string}
          */
-        IAMPrincipalType: "user" | "group";
+        IAMPrincipalType: "user" | "group" | "service_account" | "workload";
         /**
-         * @description The tree nodes a role binding or guardrail can attach to: the org hierarchy plus any individual resource.
+         * @description Nodes callers can name in IAM requests. User records are lookup targets and do not inherit grants from the organization tree.
          * @enum {string}
          */
-        IAMNodeType: "organization" | "organizational_unit" | "project" | "virtual_machine" | "sandbox" | "image" | "network" | "floating_ip" | "load_balancer" | "security_group" | "dns_zone" | "dns_record" | "volume" | "volume_snapshot" | "sandbox_snapshot" | "site" | "agent" | "service_account";
+        IAMNodeType: "organization" | "organizational_unit" | "project" | "virtual_machine" | "sandbox" | "image" | "network" | "floating_ip" | "load_balancer" | "security_group" | "dns_zone" | "dns_record" | "volume" | "volume_snapshot" | "sandbox_snapshot" | "vm_snapshot" | "site" | "agent" | "service_account" | "user";
         /** @description A node in the org/resource tree — the `(type, id)` pair policy attaches to. */
         IAMNode: {
             type: components["schemas"]["IAMNodeType"];
@@ -11589,7 +11627,7 @@ export interface components {
         };
         IAMShadowedBinding: {
             /** @enum {string} */
-            principalType: "user" | "group";
+            principalType: "user" | "group" | "service_account" | "workload";
             /** Format: uuid */
             principalID: string;
             /** @enum {string} */
@@ -12770,7 +12808,7 @@ export interface components {
         RoleBindableNodeIdQuery: string;
         /** @description Maximum number of decision-log entries to return (1–500). */
         DecisionLogLimitQuery: number;
-        /** @description Cursor: return only entries created strictly before this ISO8601 timestamp. Pass back the `createdAt` of the oldest row of the previous page. */
+        /** @description Return entries created strictly before this ISO8601 timestamp. Preserve fractional seconds. For exact pagination use beforeId instead. */
         DecisionLogBeforeQuery: string;
         /** @description How many hours back to aggregate over (1–2160, i.e. up to 90 days). */
         DecisionLogSinceHoursQuery: number;
@@ -21102,6 +21140,38 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    updateSiteBurstablePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSiteBurstablePolicyRequest"];
+            };
+        };
+        responses: {
+            /** @description The site after the policy change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     getSiteUplink: {
         parameters: {
             query?: never;
@@ -22900,8 +22970,10 @@ export interface operations {
             query?: {
                 /** @description Maximum number of decision-log entries to return (1–500). */
                 limit?: components["parameters"]["DecisionLogLimitQuery"];
-                /** @description Cursor: return only entries created strictly before this ISO8601 timestamp. Pass back the `createdAt` of the oldest row of the previous page. */
+                /** @description Return entries created strictly before this ISO8601 timestamp. Preserve fractional seconds. For exact pagination use beforeId instead. */
                 before?: components["parameters"]["DecisionLogBeforeQuery"];
+                /** @description Continue after this decision id. Cannot be combined with before. */
+                beforeId?: string;
             };
             header?: never;
             path?: never;
