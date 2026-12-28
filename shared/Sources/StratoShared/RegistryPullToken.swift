@@ -15,16 +15,51 @@ public struct RegistryPullToken: Sendable {
         expiresAt.timeIntervalSince(now) > 30
     }
 
-    /// Tags and digests in the same repository use the same pull scope.
+    /// Tags and digests share a pull scope, but different credentials never do.
+    /// Keep the exact username bytes and a SHA-256 digest instead of the password.
     public struct CacheKey: Hashable, Sendable {
         private let registry: String
         private let repository: String
-        private let username: String
+        private let username: Data?
+        private let passwordDigest: Data?
 
-        public init(reference: OCIImageReference, username: String?) {
+        public init(reference: OCIImageReference, credential: (username: String, passwordDigest: Data)?) {
             registry = reference.registry
             repository = reference.repository
-            self.username = username ?? ""
+            username = credential.map { Data($0.username.utf8) }
+            passwordDigest = credential?.passwordDigest
+        }
+    }
+
+    /// Bound retention even when each pull uses a different repository or secret.
+    public actor Cache {
+        private var tokens: [CacheKey: RegistryPullToken] = [:]
+        private let capacity: Int
+
+        public init(capacity: Int = 256) {
+            self.capacity = capacity
+        }
+
+        public func validToken(for key: CacheKey) -> RegistryPullToken? {
+            guard let token = tokens[key] else { return nil }
+            guard token.isReusable() else {
+                tokens[key] = nil
+                return nil
+            }
+            return token
+        }
+
+        public func store(_ token: RegistryPullToken?, for key: CacheKey) {
+            guard capacity > 0, let token, token.isReusable() else {
+                tokens[key] = nil
+                return
+            }
+            if tokens.count >= capacity, tokens[key] == nil,
+                let earliest = tokens.min(by: { $0.value.expiresAt < $1.value.expiresAt })
+            {
+                tokens[earliest.key] = nil
+            }
+            tokens[key] = token
         }
     }
 

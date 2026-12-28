@@ -318,6 +318,48 @@ final class HierarchyPathVisibilityTests {
         }
     }
 
+    @Test("Scoped quota lists require quota:read even when the container is readable")
+    func scopedQuotaListsRespectQuotaRead() async throws {
+        try await withApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let fixture = try await makeFixture(builder)
+            let (user, token) = try await bareMember(
+                app, builder: builder, organization: fixture.organization, username: "scoped-quotas")
+            let org = "/api/organizations/\(try fixture.organization.requireID())"
+            let folder = "\(org)/ous/\(try fixture.folder.requireID())"
+            let projectID = try fixture.directProject.requireID()
+            let project = "/api/projects/\(projectID)"
+
+            func names(_ path: String) async throws -> [String] {
+                var result: [String] = []
+                try await app.test(.GET, "\(path)/quotas") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .ok, "\(path): \(res.body.string)")
+                    result = try res.content.decode([ResourceQuotaResponse].self).map(\.name)
+                }
+                return result
+            }
+
+            #expect(try await names(org).isEmpty)
+            #expect(try await names(folder).isEmpty)
+            try await grantViewer(app, to: user, on: IAMNode(type: .organization, id: fixture.organization.id!))
+            #expect(try await names(org) == ["org-quota"])
+            #expect(try await names(folder) == ["folder-quota"])
+            #expect(try await names(project) == ["project-quota"])
+
+            // Keep project:read while withdrawing only the right to see usage.
+            _ = try await GuardrailStore.create(
+                name: "no-quota-read", description: nil, effect: nil,
+                node: IAMNode(type: .project, id: projectID),
+                actions: ["quota:read"], principalMatch: .any, resourceMatch: .any,
+                createdBy: nil, on: app.db)
+            let version = try await PolicySetVersionService.current(on: app.db)
+            await app.cedarPolicySet.rebuild(version: version, on: app.db)
+            #expect(try await names(project).isEmpty)
+        }
+    }
+
     @Test("An org admin still reaches a quota's measured usage")
     func measuredUsageStaysAvailableToAnAdmin() async throws {
         try await withApp { app in
