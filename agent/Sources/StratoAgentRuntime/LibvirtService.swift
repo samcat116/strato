@@ -1432,12 +1432,20 @@ actor LibvirtService: HypervisorService {
                 return status
             }
             if memoryControllerAvailable, (status == .running || status == .paused) {
-                let layout = try DomainMemoryInventory.memoryLayout(
-                    inDomainXML: try await domainXML(dom, vmId: vmId))
-                let granted = layout.bootBytes + (layout.virtioMem?.requestedBytes ?? 0)
-                try await setMemoryCeiling(
-                    dom, vmId: vmId, guestMemoryBytes: granted,
-                    flags: LibvirtDomain.affectLiveAndConfig)
+                // The two definitions can hold different sizes: a resize of a
+                // VM with no memory device is written to the definition alone.
+                // Each gets the ceiling for its own size, or the next boot
+                // starts a larger guest under the running one's limit.
+                for (xml, flags) in [
+                    (try await domainXML(dom, vmId: vmId), LibvirtDomain.affectLive),
+                    (try await inactiveDomainXML(dom, vmId: vmId), LibvirtDomain.affectConfig),
+                ] {
+                    let layout = try DomainMemoryInventory.memoryLayout(inDomainXML: xml)
+                    try await setMemoryCeiling(
+                        dom, vmId: vmId,
+                        guestMemoryBytes: layout.bootBytes + (layout.virtioMem?.requestedBytes ?? 0),
+                        flags: flags)
+                }
             }
             logger.info(
                 "Adopted libvirt domain",
@@ -2118,6 +2126,14 @@ actor LibvirtService: HypervisorService {
             // decides the flags: `AFFECT_LIVE` against an inactive domain is
             // `VIR_ERR_OPERATION_INVALID`.
             let live = LibvirtDomain.holdsResources(rawState: try await state(of: dom, vmId: vmId))
+            // `layout` describes the running guest when there is one. What the
+            // next boot reads is the persistent definition, and the two differ
+            // after any change written to the definition alone (STR-499).
+            let defined =
+                live
+                ? try DomainMemoryInventory.memoryLayout(
+                    inDomainXML: try await inactiveDomainXML(dom, vmId: vmId))
+                : layout
             let currentGuestMemory = layout.bootBytes + (layout.virtioMem?.requestedBytes ?? 0)
             let targetGuestMemory =
                 layout.virtioMem.flatMap { _ in
@@ -2128,6 +2144,12 @@ actor LibvirtService: HypervisorService {
             let ceilingFlags =
                 live && layout.virtioMem != nil
                 ? LibvirtDomain.affectLiveAndConfig : LibvirtDomain.affectConfig
+            // A definition-only ceiling is compared with the definition's own
+            // size. Against the running guest's, a resize up and back down
+            // would leave the larger ceiling behind.
+            let ceilingBaseline =
+                live && layout.virtioMem == nil && defined.virtioMem == nil
+                ? defined.bootBytes : currentGuestMemory
 
             if let target = try burstableLimits(spec, guestBytes: targetGuestMemory) {
                 if live && layout.virtioMem == nil && targetGuestMemory != currentGuestMemory {
@@ -2165,7 +2187,8 @@ actor LibvirtService: HypervisorService {
                         resizeGuest: {
                             try await self.resizeCPUs(
                                 dom, vmId: vmId, spec: spec, currentCPUs: Int(info.nrVirtCpu), live: live)
-                            try await self.resizeMemory(dom, vmId: vmId, spec: spec, layout: layout, live: live)
+                            try await self.resizeMemory(
+                                dom, vmId: vmId, spec: spec, layout: layout, defined: defined, live: live)
                         },
                         verify: { try await self.verifyBurstableControls(vmId: vmId, limits: $0) },
                         verifyExisting: {
@@ -2173,7 +2196,8 @@ actor LibvirtService: HypervisorService {
                         })
                 } else {
                     try await resizeCPUs(dom, vmId: vmId, spec: spec, currentCPUs: Int(info.nrVirtCpu), live: false)
-                    try await resizeMemory(dom, vmId: vmId, spec: spec, layout: layout, live: false)
+                    try await resizeMemory(
+                        dom, vmId: vmId, spec: spec, layout: layout, defined: defined, live: false)
                 }
                 try await defineBurstableControls(
                     dom, vmId: vmId, limits: target, resourceClass: spec.optionalResourceClass,
@@ -2181,15 +2205,15 @@ actor LibvirtService: HypervisorService {
                 if live { await applyBalloonTarget(dom, vmId: vmId, spec: spec, layout: layout) }
                 return
             }
-            if memoryControllerAvailable, spec.memoryBytes > currentGuestMemory {
+            if memoryControllerAvailable, spec.memoryBytes > ceilingBaseline {
                 try await setMemoryCeiling(
                     dom, vmId: vmId, guestMemoryBytes: targetGuestMemory, flags: ceilingFlags)
             }
 
             try await resizeCPUs(
                 dom, vmId: vmId, spec: spec, currentCPUs: Int(info.nrVirtCpu), live: live)
-            try await resizeMemory(dom, vmId: vmId, spec: spec, layout: layout, live: live)
-            if memoryControllerAvailable, spec.memoryBytes < currentGuestMemory {
+            try await resizeMemory(dom, vmId: vmId, spec: spec, layout: layout, defined: defined, live: live)
+            if memoryControllerAvailable, spec.memoryBytes < ceilingBaseline {
                 try await setMemoryCeiling(
                     dom, vmId: vmId, guestMemoryBytes: targetGuestMemory, flags: ceilingFlags)
             }
@@ -2384,14 +2408,23 @@ actor LibvirtService: HypervisorService {
     }
 
     private func resizeMemory(
-        _ dom: Domain, vmId: String, spec: VMSpec, layout: DomainMemoryLayout, live: Bool
+        _ dom: Domain, vmId: String, spec: VMSpec, layout: DomainMemoryLayout, defined: DomainMemoryLayout,
+        live: Bool
     ) async throws {
         guard let requested = layout.requestedBytes(forTotal: spec.memoryBytes),
             let virtioMem = layout.virtioMem
         else {
             // No memory device: nothing can move on the live guest, so the new
-            // size is written to the definition for the next boot to read.
-            try await setDefinedMemory(dom, vmId: vmId, bytes: spec.memoryBytes, layout: layout)
+            // size is written to the definition for the next boot to read. The
+            // definition is also what it is compared with: an earlier resize
+            // may have left it at a size the running guest does not have.
+            guard defined.virtioMem == nil else {
+                logger.warning(
+                    "The persistent definition has a memory device its running guest lacks; left as it is",
+                    metadata: ["strato.vm.id": .string(vmId)])
+                return
+            }
+            try await setDefinedMemory(dom, vmId: vmId, bytes: spec.memoryBytes, layout: defined)
             return
         }
 
@@ -2417,15 +2450,17 @@ actor LibvirtService: HypervisorService {
         // `layout` describes the running guest when there is one, so the
         // definition's own size is read separately. A definition with no device
         // has nothing to update: the next boot redefines it.
-        var persistent = virtioMem.requestedBytes
-        if live {
-            let definition = try await inactiveDomainXML(dom, vmId: vmId)
-            persistent =
-                try DomainMemoryInventory.memoryLayout(inDomainXML: definition).virtioMem?.requestedBytes
-                ?? requested
-        }
+        let persistent = live ? defined.virtioMem?.requestedBytes ?? requested : virtioMem.requestedBytes
         let updates = LibvirtDomain.memoryUpdateFlags(
             target: requested, live: live ? virtioMem.requestedBytes : nil, persistent: persistent)
+        // `<currentMemory>` sets the balloon for boot memory only, and libvirt
+        // refuses more. It stays at the boot size unless the grant is below
+        // it, which no `<requested>` can express: then it is the one record
+        // the next boot has of the smaller size. Written before the no-op
+        // return below, because that shrink changes no device.
+        if let allocation = defined.definedAllocationUpdate(forGrant: spec.memoryBytes) {
+            try await setDefinedAllocation(dom, vmId: vmId, bytes: allocation)
+        }
         guard !updates.isEmpty else { return }
 
         func update(requestedBytes: Int64, flags: UInt32) async throws {
@@ -2449,9 +2484,6 @@ actor LibvirtService: HypervisorService {
             }
         }
 
-        // `<currentMemory>` stays at the boot size: with a virtio-mem device it
-        // sets the balloon for boot memory only, so the next boot does not
-        // squeeze what `<requested>` plugs in, and libvirt refuses more.
         logger.info(
             "Requested virtio-mem resize",
             metadata: [
@@ -2471,6 +2503,10 @@ actor LibvirtService: HypervisorService {
     }
 
     /// Writes a new memory size into the domain definition only.
+    ///
+    /// `layout` is the **persistent** definition's: this writes `CONFIG` alone,
+    /// so comparing with the running guest would skip the write that puts a
+    /// definition back to the size the guest still has.
     ///
     /// Reached exactly for a VM defined with no hot-plug headroom, where the
     /// ceiling and the allocation are the same number — `bootBytes` derives

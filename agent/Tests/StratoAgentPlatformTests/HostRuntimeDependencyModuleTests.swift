@@ -215,7 +215,14 @@ struct HostRuntimeDependencyModuleTests {
                 return true
             }
         }
-        started.wait()
+        // Off the cooperative pool: a semaphore wait is unavailable in an async
+        // context on Darwin.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                started.wait()
+                continuation.resume()
+            }
+        }
 
         let module = QemuImgDependencyModule(
             path: "/usr/bin/qemu-img", fileSystem: ScriptedHostFileSystem(), gate: gate)

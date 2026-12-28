@@ -115,8 +115,16 @@ public struct ResolverRenderRequest: Sendable {
         ResolverRenderKey(
             zoneHashes: networks.flatMap { network in
                 // The network id is folded in beside each hash so two networks
-                // swapping zones is not the same key as neither changing.
-                network.zones.map { "\(network.networkId.uuidString):\($0.recordsHash)" }
+                // swapping zones is not the same key as neither changing. The
+                // zone's own id and name are there because `recordsHash` covers
+                // records alone: every empty zone has the same one, so a rename
+                // or a swap of one empty zone for another would otherwise leave
+                // the resolver answering for the old origin (STR-501). The name
+                // is length-prefixed as the only free text among them.
+                network.zones.map {
+                    "\(network.networkId.uuidString):\($0.zoneID):\($0.zoneName.utf8.count):\($0.zoneName):"
+                        + $0.recordsHash
+                }
             },
             upstreams: networks.flatMap { ["\($0.networkId.uuidString)"] + $0.upstreams },
             searchDomain: networks.map { $0.searchDomain ?? "" }.joined(separator: ","),
