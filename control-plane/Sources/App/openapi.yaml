@@ -5226,11 +5226,11 @@ paths:
       operationId: moveFolder
       summary: Move a folder
       description: >-
-        Requires `folder:update` on the folder and on the place it leaves (its
-        parent folder, or the organization at the top level), and
-        `folder:create` on the destination. Reparents the folder (a null
-        `newParentOuId`
-        moves it to the top level) and rewrites the materialized paths and
+        Requires `folder:update` on the folder and on every place it leaves, and
+        `folder:create` on the destination. The places it leaves are its parent
+        folder (or the organization at the top level) and each folder further up
+        that isn't above the destination too. Reparents the folder (a null
+        `newParentOuId` moves it to the top level) and rewrites the materialized paths and
         depths of every descendant. Moving a folder under itself or into its
         own descendant is rejected with 400, as is a move that would leave any
         folder in the subtree more than 32 levels deep. Moves within an
