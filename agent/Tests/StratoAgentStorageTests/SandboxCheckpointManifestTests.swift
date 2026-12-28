@@ -125,14 +125,21 @@ struct SandboxCheckpointManifestTests {
         }
     }
 
-    @Test(arguments: [
-        SandboxCheckpointManifest.CheckpointError.invalidManifest, .invalidArtifact, .identityMismatch,
-        .integrityMismatch, .ioFailure(EIO), .ioFailure(EIO, file: "memory.snap"), .ioFailure(ENOENT),
-    ])
-    func everyCheckpointErrorSaysWhatIsWrong(_ error: SandboxCheckpointManifest.CheckpointError) {
-        #expect(
-            error.localizedDescription.contains("saved state") || error.localizedDescription.contains("memory.snap"))
-        #expect(!error.localizedDescription.contains("CheckpointError"))
+    @Test func everyCheckpointErrorSaysWhatIsWrong() {
+        let ioError = String(cString: strerror(EIO))
+        let noFile = String(cString: strerror(ENOENT))
+        let descriptions: [(SandboxCheckpointManifest.CheckpointError, String)] = [
+            (.invalidManifest, "The sandbox's saved state has an unreadable or missing integrity record"),
+            (.invalidArtifact, "The sandbox's saved state has a file that is empty or not a plain file"),
+            (.identityMismatch, "The saved state belongs to a different sandbox or checkpoint"),
+            (.integrityMismatch, "The sandbox's saved state is damaged: its files changed after they were saved"),
+            (.ioFailure(EIO), "Could not access the sandbox's saved state: \(ioError)"),
+            (.ioFailure(EIO, file: "memory.snap"), "Could not access memory.snap: \(ioError)"),
+            (.ioFailure(ENOENT), "Could not access the sandbox's saved state: \(noFile)"),
+        ]
+        for (error, description) in descriptions {
+            #expect(error.localizedDescription == description)
+        }
     }
 
     @Test func identityIsBoundToArchive() throws {
