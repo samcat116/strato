@@ -167,8 +167,8 @@ export function VMMovesCard({ vm }: { vm: VM }) {
           <div>
             <CardTitle className="text-lg font-semibold text-foreground">Host moves</CardTitle>
             <p className="mt-1 text-sm text-muted-foreground">
-              Move this VM to another host of its site while it runs. Its disks must be in a Ceph
-              pool.
+              Move this VM to another host of its site while it runs. Its disks
+              must be in a Ceph pool.
             </p>
           </div>
           {permissions.migrate && (

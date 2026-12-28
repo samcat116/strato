@@ -17,7 +17,6 @@ import { toast } from "sonner";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import { useAuth } from "@/providers";
 import { useUpdateAgent, usePermissions } from "@/lib/hooks";
 import { ApiError } from "@/lib/api/client";
 import type { Agent } from "@/types/api";
@@ -25,6 +24,7 @@ import type { Agent } from "@/types/api";
 interface AgentUpdateActionProps {
   agent: Agent;
   compact?: boolean;
+  allowCustom?: boolean;
 }
 
 /**
@@ -45,18 +45,21 @@ interface AgentUpdateActionProps {
  * on the endpoint would be the real fix.
  */
 export function AgentUpdateAction({ agent }: { agent: Agent }) {
+  const node = { type: "agent", id: agent.id } as const;
   const { permissions } = usePermissions([
-    { key: "manage", action: "agent:manage", node: { type: "agent", id: agent.id } },
+    { key: "manage", action: "agent:manage", node },
+    { key: "artifact", action: "agent:updateArtifact", node },
   ]);
-  return permissions.manage ? <AgentUpdateButton key={agent.id} agent={agent} /> : null;
+  return permissions.manage ? (
+    <AgentUpdateButton key={agent.id} agent={agent} allowCustom={permissions.artifact} />
+  ) : null;
 }
 
 // The table batches permission checks for all its rows before rendering this.
-export function AgentUpdateButton({ agent, compact }: AgentUpdateActionProps) {
+export function AgentUpdateButton({ agent, compact, allowCustom = false }: AgentUpdateActionProps) {
   const [open, setOpen] = useState(false);
   const [conflict, setConflict] = useState<string | null>(null);
   const updateAgent = useUpdateAgent();
-  const { user } = useAuth();
   const [custom, setCustom] = useState(false);
   const [url, setUrl] = useState("");
   const [checksum, setChecksum] = useState("");
@@ -64,7 +67,6 @@ export function AgentUpdateButton({ agent, compact }: AgentUpdateActionProps) {
   const [member, setMember] = useState("");
   const [version, setVersion] = useState("");
   const [verified, setVerified] = useState(false);
-  const allowCustom = !compact && user?.isSystemAdmin;
   const explicit = allowCustom && custom;
   const invalid =
     explicit &&
@@ -145,22 +147,25 @@ export function AgentUpdateButton({ agent, compact }: AgentUpdateActionProps) {
             <DialogDescription className="text-muted-foreground" asChild>
               <div className="space-y-2">
                 <p>
-                  The agent is told which build to run; it downloads the new binary, verifies its
-                  checksum, and restarts into it on its next sync. During the restart:
+                  The agent is told which build to run; it downloads the new binary,
+                  verifies its checksum, and restarts into it on its next sync. During
+                  the restart:
                 </p>
                 <ul className="list-disc pl-5 space-y-1">
                   <li>The agent briefly disconnects; it re-registers automatically.</li>
                   <li>
-                    Running VMs (QEMU and Firecracker) keep running and are re-adopted afterwards.
+                    Running VMs (QEMU and Firecracker) keep running and are re-adopted
+                    afterwards.
                   </li>
                   <li>
-                    Running sandboxes are <span className="font-medium">not</span> yet re-adopted —
-                    they keep running but can only be deleted afterwards.
+                    Running sandboxes are <span className="font-medium">not</span> yet
+                    re-adopted — they keep running but can only be deleted afterwards.
                   </li>
                 </ul>
                 <p>
-                  If the update fails verification, the current binary stays in place. The replaced
-                  binary is kept next to it as <code>.prev</code> for manual rollback.
+                  If the update fails verification, the current binary stays in place. The
+                  replaced binary is kept next to it as <code>.prev</code> for manual
+                  rollback.
                 </p>
               </div>
             </DialogDescription>
@@ -243,7 +248,11 @@ export function AgentUpdateButton({ agent, compact }: AgentUpdateActionProps) {
               )}
             </fieldset>
           )}
-          {conflict && <p className="text-sm text-warning">{conflict}</p>}
+          {conflict && (
+            <p className="text-sm text-warning">
+              {conflict}
+            </p>
+          )}
           {updateAgent.isPending && (
             <p className="text-sm text-muted-foreground">Assigning the update…</p>
           )}

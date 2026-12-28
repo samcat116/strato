@@ -46,7 +46,12 @@ export function ManageGroupMembersDialog({
             whenever a different group is opened, rather than leaking across
             groups while this component stays mounted. */}
         {group && (
-          <MembersManager key={group.id} orgId={orgId} group={group} canManage={canManage} />
+          <MembersManager
+            key={group.id}
+            orgId={orgId}
+            group={group}
+            canManage={canManage}
+          />
         )}
       </DialogContent>
     </Dialog>
@@ -86,12 +91,14 @@ function MembersManager({
     return orgMembers.filter((m) => !memberIds.has(m.id));
   }, [orgMembers, members]);
 
+  const selectedAdds = candidates.filter((c) => adding.includes(c.id)).map((c) => c.id);
+  const selectedRemovals = members.filter((m) => removing.includes(m.id));
+
   const handleAdd = async () => {
-    const ids = candidates.filter((c) => adding.includes(c.id)).map((c) => c.id);
-    if (!ids.length) return;
+    if (!selectedAdds.length) return;
     try {
-      await addMembers.mutateAsync(ids);
-      toast.success(`Added ${ids.length} to ${group.name}`);
+      await addMembers.mutateAsync(selectedAdds);
+      toast.success(`Added ${selectedAdds.length} to ${group.name}`);
       setAdding([]);
     } catch (error) {
       toast.error(groupErrorMessage(error, "Failed to add members"));
@@ -99,7 +106,7 @@ function MembersManager({
   };
 
   const removeSelected = async () => {
-    const selected = members.filter((m) => removing.includes(m.id));
+    const selected = selectedRemovals;
     if (
       !selected.length ||
       !(await confirmAction({
@@ -173,9 +180,9 @@ function MembersManager({
             <Button
               size="sm"
               onClick={handleAdd}
-              disabled={!adding.length || busy || isMembersLoading}
+              disabled={!selectedAdds.length || busy || isMembersLoading}
             >
-              <Plus /> Add selected ({adding.length})
+              <Plus /> Add selected ({selectedAdds.length})
             </Button>
           </div>
         )}
@@ -200,7 +207,10 @@ function MembersManager({
                 const label = member.displayName || member.username;
                 const isPending = pendingId === member.id;
                 return (
-                  <li key={member.id} className="flex items-center justify-between px-3 py-2">
+                  <li
+                    key={member.id}
+                    className="flex items-center justify-between px-3 py-2"
+                  >
                     {canManage && (
                       <input
                         type="checkbox"
@@ -218,8 +228,12 @@ function MembersManager({
                       />
                     )}
                     <div className="flex flex-1 flex-col">
-                      <span className="text-sm font-medium text-foreground">{label}</span>
-                      <span className="text-xs text-muted-foreground">{member.email}</span>
+                      <span className="text-sm font-medium text-foreground">
+                        {label}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {member.email}
+                      </span>
                     </div>
                     {canManage && (
                       <Button
@@ -242,9 +256,9 @@ function MembersManager({
               })}
             </ul>
           )}
-          {canManage && removing.length > 0 && (
+          {canManage && selectedRemovals.length > 0 && (
             <Button size="sm" variant="destructive" disabled={busy} onClick={removeSelected}>
-              Remove selected ({removing.length})
+              Remove selected ({selectedRemovals.length})
             </Button>
           )}
         </div>

@@ -64,7 +64,11 @@ function parseArgv(value: string): string[] | undefined {
   return parts.length > 0 ? parts : undefined;
 }
 
-export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSandboxDialogProps) {
+export function CreateSandboxDialog({
+  open,
+  onOpenChange,
+  onCreated,
+}: CreateSandboxDialogProps) {
   const { isLoading, run } = useAcceptedMutation();
   const [quotaError, setQuotaError] = useState<string | null>(null);
   const [formData, setFormData] = useState(EMPTY_FORM);
@@ -81,7 +85,8 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
   );
   const start = !!projectId && permissions.start && formData.startProject === projectId;
   const { data: networks = [] } = useNetworks(projectId);
-  const { data: securityGroups = [], isError: securityGroupsFailed } = useSecurityGroups(projectId);
+  const { data: securityGroups = [], isError: securityGroupsFailed } =
+    useSecurityGroups(projectId);
 
   const toggleSecurityGroup = (id: string) => {
     setSecurityGroupIds((prev) =>
@@ -254,7 +259,9 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
                     min="1"
                     placeholder="1"
                     value={formData.cpus}
-                    onChange={(e) => setFormData({ ...formData, cpus: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({ ...formData, cpus: e.target.value })
+                    }
                   />
                 </Field>
                 <Field id="memory" label="Memory (GiB)">
@@ -264,7 +271,9 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
                     min="1"
                     placeholder="1"
                     value={formData.memory}
-                    onChange={(e) => setFormData({ ...formData, memory: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({ ...formData, memory: e.target.value })
+                    }
                   />
                 </Field>
                 <Field id="disk" label="Disk (GiB)">
@@ -275,7 +284,9 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
                     max="1024"
                     placeholder="10"
                     value={formData.disk}
-                    onChange={(e) => setFormData({ ...formData, disk: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({ ...formData, disk: e.target.value })
+                    }
                   />
                 </Field>
                 <Field id="ttlSeconds" label="Idle TTL (sec)">
@@ -285,7 +296,9 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
                     min="1"
                     placeholder="None"
                     value={formData.ttlSeconds}
-                    onChange={(e) => setFormData({ ...formData, ttlSeconds: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({ ...formData, ttlSeconds: e.target.value })
+                    }
                   />
                 </Field>
               </div>
@@ -301,7 +314,9 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
                 <NativeSelect
                   id="network"
                   value={formData.networkId}
-                  onChange={(e) => setFormData({ ...formData, networkId: e.target.value })}
+                  onChange={(e) =>
+                    setFormData({ ...formData, networkId: e.target.value })
+                  }
                   disabled={networks.length === 0}
                 >
                   {/* Not `disabled`, unlike VM create: a sandbox with no
@@ -318,13 +333,16 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
               </Field>
               {formData.networkId && securityGroups.length > 0 && (
                 <fieldset className="space-y-2">
-                  <legend className="text-sm font-medium">Security Groups</legend>
+                  <legend className="text-sm font-medium">
+                    Security Groups
+                  </legend>
                   <div className="grid max-h-24 gap-x-3 gap-y-1.5 overflow-y-auto sm:grid-cols-2">
                     {securityGroups.map((group) => {
                       const checked = securityGroupIds.includes(group.id);
                       // Block checking one past the server-enforced per-NIC cap.
                       const atLimit =
-                        !checked && securityGroupIds.length >= MAX_SECURITY_GROUPS_PER_NIC;
+                        !checked &&
+                        securityGroupIds.length >= MAX_SECURITY_GROUPS_PER_NIC;
                       return (
                         <label
                           key={group.id}
@@ -344,8 +362,8 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
                     })}
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Default group is used when none selected. Up to {MAX_SECURITY_GROUPS_PER_NIC}{" "}
-                    groups.
+                    Default group is used when none selected. Up to{" "}
+                    {MAX_SECURITY_GROUPS_PER_NIC} groups.
                   </p>
                 </fieldset>
               )}
@@ -353,8 +371,9 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
                 // A failed fetch must not read as "this project has no groups":
                 // the sandbox would silently land on the default group only.
                 <p className="text-xs text-destructive">
-                  Failed to load security groups — the sandbox will use the project&apos;s default
-                  group. Retry from the Security Groups page.
+                  Failed to load security groups — the sandbox will use the
+                  project&apos;s default group. Retry from the Security Groups
+                  page.
                 </p>
               )}
               <WorkloadResourceClassField
@@ -368,16 +387,14 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
             </div>
 
             <div className="space-y-4">
-              <Field
-                id="image"
-                label="OCI Image"
-                hint="Private registries use the pull credentials configured for the project."
-              >
+              <Field id="image" label="OCI Image" hint="Private registries use the pull credentials configured for the project.">
                 <Input
                   id="image"
                   placeholder="ghcr.io/acme/worker:v3"
                   value={formData.image}
-                  onChange={(e) => setFormData({ ...formData, image: e.target.value })}
+                  onChange={(e) =>
+                    setFormData({ ...formData, image: e.target.value })
+                  }
                   className="font-mono text-xs md:text-xs"
                 />
               </Field>
@@ -387,7 +404,9 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
                     id="entrypoint"
                     placeholder="Image default"
                     value={formData.entrypoint}
-                    onChange={(e) => setFormData({ ...formData, entrypoint: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({ ...formData, entrypoint: e.target.value })
+                    }
                     className="font-mono text-xs md:text-xs"
                   />
                 </Field>
@@ -396,21 +415,21 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
                     id="workingDir"
                     placeholder="/app"
                     value={formData.workingDir}
-                    onChange={(e) => setFormData({ ...formData, workingDir: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({ ...formData, workingDir: e.target.value })
+                    }
                     className="font-mono text-xs md:text-xs"
                   />
                 </Field>
               </div>
-              <Field
-                id="cmd"
-                label="Command (optional)"
-                hint="Arguments passed to the entrypoint, split on spaces."
-              >
+              <Field id="cmd" label="Command (optional)" hint="Arguments passed to the entrypoint, split on spaces.">
                 <Input
                   id="cmd"
                   placeholder="--flag value"
                   value={formData.cmd}
-                  onChange={(e) => setFormData({ ...formData, cmd: e.target.value })}
+                  onChange={(e) =>
+                    setFormData({ ...formData, cmd: e.target.value })
+                  }
                   className="font-mono text-xs md:text-xs"
                 />
               </Field>
@@ -419,7 +438,8 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
                 label="Environment variables (optional)"
                 hint={
                   <>
-                    One <code>KEY=value</code> per line. Merged over the image&apos;s environment.
+                    One <code>KEY=value</code> per line. Merged over the
+                    image&apos;s environment.
                   </>
                 }
               >
@@ -427,7 +447,9 @@ export function CreateSandboxDialog({ open, onOpenChange, onCreated }: CreateSan
                   id="env"
                   placeholder={"KEY=value\nOTHER=value"}
                   value={formData.env}
-                  onChange={(e) => setFormData({ ...formData, env: e.target.value })}
+                  onChange={(e) =>
+                    setFormData({ ...formData, env: e.target.value })
+                  }
                   rows={4}
                   className="resize-none font-mono text-xs md:text-xs"
                 />

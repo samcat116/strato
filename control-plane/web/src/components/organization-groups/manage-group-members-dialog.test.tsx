@@ -5,7 +5,11 @@ import { api, apiClient } from "@/lib/api/client";
 import { ManageGroupMembersDialog } from "./manage-group-members-dialog";
 import type { Group } from "@/types/api";
 
-vi.mock("@/lib/api/client", () => ({ api: { get: vi.fn(), post: vi.fn() }, apiClient: vi.fn() }));
+vi.mock("@/lib/api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/client")>()),
+  api: { get: vi.fn(), post: vi.fn() },
+  apiClient: vi.fn(),
+}));
 vi.mock("@/providers/confirmation-provider", () => ({
   confirmAction: () => Promise.resolve(true),
 }));
@@ -55,4 +59,36 @@ it("adds and removes selected users in a single request each", async () => {
       body: JSON.stringify({ userIds: ["Kai", "Mel"] }),
     })
   );
+});
+
+it("refreshes partial additions and only retries members still missing", async () => {
+  const people = ["Kai", "Mel"].map((id) => ({ id, username: id, email: id + "@example.org" }));
+  const url = "/api/organizations/org/groups/group/members";
+  let added = 0;
+  vi.mocked(api.get).mockImplementation(async (path) =>
+    path === url ? people.slice(0, added) : people
+  );
+  vi.mocked(api.post).mockImplementationOnce(async () => {
+    added = 1;
+    throw new Error("Second member failed");
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ManageGroupMembersDialog
+        open
+        orgId="org"
+        group={{ id: "group", name: "Ops" } as Group}
+        canManage
+        onOpenChange={vi.fn()}
+      />
+    </QueryClientProvider>
+  );
+  fireEvent.click(await screen.findByLabelText(/Kai/));
+  fireEvent.click(screen.getByLabelText(/Mel/));
+  fireEvent.click(screen.getByText("Add selected (2)"));
+  expect(await screen.findByLabelText("Select Kai for removal")).toBeVisible();
+  const retry = screen.getByText("Add selected (1)");
+  await waitFor(() => expect(retry).toBeEnabled());
+  fireEvent.click(retry);
+  await waitFor(() => expect(api.post).toHaveBeenLastCalledWith(url, { userIds: ["Mel"] }));
 });

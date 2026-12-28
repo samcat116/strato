@@ -31,7 +31,9 @@ const searchHierarchy = vi.mocked(hierarchyApi.search);
 let queryClient: QueryClient;
 
 function wrapper({ children }: { children: ReactNode }) {
-  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
 }
 
 describe("command palette", () => {
@@ -70,6 +72,23 @@ describe("command palette", () => {
     expect(switchOrg.mock.invocationCallOrder[0]).toBeLessThan(push.mock.invocationCallOrder[0]);
   });
 
+  it("caps description matches across organizations at twelve options", async () => {
+    searchHierarchy.mockImplementation(async (organizationId, query) => ({
+      query,
+      organizationId,
+      totalResults: 8,
+      results: Array.from({ length: 8 }, (_, i) => ({
+        type: "vm" as const, id: String(i), name: "Host " + i, description: query, path: "",
+      })),
+    }));
+    render(<CommandPalette />, { wrapper });
+    fireEvent.click(screen.getByRole("button", { name: "Open search" }));
+    fireEvent.click(screen.getByLabelText("Search all organizations"));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "fleetmatch" } });
+    expect(await screen.findAllByRole("option")).toHaveLength(12);
+    expect(screen.getAllByRole("option", { name: /Second/ })).toHaveLength(4);
+  });
+
   it("reports a resource-search failure without hiding page results", async () => {
     searchHierarchy.mockRejectedValue(new Error("Control plane unavailable"));
     render(<CommandPalette />, { wrapper });
@@ -80,7 +99,9 @@ describe("command palette", () => {
     });
     fireEvent.change(input, { target: { value: "zz" } });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Resource search failed");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Resource search failed"
+    );
     expect(screen.getByRole("listbox", { name: "Search results" })).toBeVisible();
     await waitFor(() => expect(searchHierarchy).toHaveBeenCalledOnce());
   });

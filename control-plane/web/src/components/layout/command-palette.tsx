@@ -3,14 +3,26 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { FolderKanban, Rows3, Search, type LucideIcon } from "lucide-react";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  FolderKanban,
+  Rows3,
+  Search,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { hierarchyApi } from "@/lib/api/hierarchy";
 import { useAuth, useOrganization } from "@/providers";
 import { flattenNav } from "./nav";
+
+const RESULT_LIMIT = 12;
 
 interface PaletteEntry {
   key: string;
@@ -28,7 +40,9 @@ export function movePaletteSelection(
 ): number {
   if (itemCount <= 0) return 0;
   const bounded = Math.min(Math.max(current, 0), itemCount - 1);
-  return direction === "next" ? Math.min(bounded + 1, itemCount - 1) : Math.max(bounded - 1, 0);
+  return direction === "next"
+    ? Math.min(bounded + 1, itemCount - 1)
+    : Math.max(bounded - 1, 0);
 }
 
 export function CommandPalette() {
@@ -79,10 +93,12 @@ export function CommandPalette() {
         );
         signal.throwIfAborted();
         for (const [index, result] of batch.entries()) {
-          if (result.status === "fulfilled") matches.push(...result.value);
-          else if (scope.length === 1) throw result.reason;
+          if (result.status === "fulfilled") {
+            matches.push(...result.value.slice(0, RESULT_LIMIT - matches.length));
+          } else if (scope.length === 1) throw result.reason;
           else failures.push(chunk[index].name);
         }
+        if (matches.length === RESULT_LIMIT) break;
       }
       return { matches, failures };
     },
@@ -122,12 +138,15 @@ export function CommandPalette() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return entries.slice(0, 12);
     // The server also matches descriptions.
-    return entries.filter((e) => e.orgId || e.label.toLowerCase().includes(q));
+    return entries
+      .filter((e) => e.orgId || e.label.toLowerCase().includes(q))
+      .slice(0, RESULT_LIMIT);
   }, [entries, query]);
-  const activeIndex = filtered.length === 0 ? -1 : Math.min(selected, filtered.length - 1);
-  const searchesResources = !!organizationId && normalizedQuery.length >= 2;
+  const activeIndex =
+    filtered.length === 0 ? -1 : Math.min(selected, filtered.length - 1);
+  const searchesResources =
+    !!organizationId && normalizedQuery.length >= 2;
 
   const openEntry = async (entry: PaletteEntry | undefined) => {
     if (!entry || switching) return;
@@ -185,10 +204,14 @@ export function CommandPalette() {
               onKeyDown={(e) => {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
-                  setSelected((value) => movePaletteSelection(value, "next", filtered.length));
+                  setSelected((value) =>
+                    movePaletteSelection(value, "next", filtered.length)
+                  );
                 } else if (e.key === "ArrowUp") {
                   e.preventDefault();
-                  setSelected((value) => movePaletteSelection(value, "previous", filtered.length));
+                  setSelected((value) =>
+                    movePaletteSelection(value, "previous", filtered.length)
+                  );
                 } else if (e.key === "Enter") {
                   e.preventDefault();
                   openEntry(filtered[activeIndex]);
@@ -200,7 +223,9 @@ export function CommandPalette() {
               aria-expanded="true"
               aria-controls="command-palette-results"
               aria-activedescendant={
-                activeIndex >= 0 ? `command-palette-option-${activeIndex}` : undefined
+                activeIndex >= 0
+                  ? `command-palette-option-${activeIndex}`
+                  : undefined
               }
               placeholder="Search pages, VMs, projects…"
               className="h-11 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
@@ -229,30 +254,30 @@ export function CommandPalette() {
               className="p-1.5"
             >
               {filtered.length > 0 &&
-                filtered.map((entry, i) => {
-                  const Icon = entry.icon;
-                  return (
-                    <button
-                      key={entry.key}
-                      disabled={switching}
-                      id={`command-palette-option-${i}`}
-                      role="option"
-                      aria-selected={i === activeIndex}
-                      onClick={() => openEntry(entry)}
-                      onMouseEnter={() => setSelected(i)}
-                      className={cn(
-                        "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px]",
-                        i === activeIndex && "bg-accent"
-                      )}
-                    >
-                      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.6} />
-                      <span className="flex-1 truncate">{entry.label}</span>
-                      <span className="text-[10.5px] uppercase tracking-wide text-muted-foreground">
-                        {entry.hint}
-                      </span>
-                    </button>
-                  );
-                })}
+              filtered.map((entry, i) => {
+                const Icon = entry.icon;
+                return (
+                  <button
+                    key={entry.key}
+                    disabled={switching}
+                    id={`command-palette-option-${i}`}
+                    role="option"
+                    aria-selected={i === activeIndex}
+                    onClick={() => openEntry(entry)}
+                    onMouseEnter={() => setSelected(i)}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px]",
+                      i === activeIndex && "bg-accent"
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.6} />
+                    <span className="flex-1 truncate">{entry.label}</span>
+                    <span className="text-[10.5px] uppercase tracking-wide text-muted-foreground">
+                      {entry.hint}
+                    </span>
+                  </button>
+                );
+              })}
               {filtered.length === 0 && !hierarchySearchFetching && !hierarchySearchError && (
                 <div className="px-3 py-6 text-center text-sm text-muted-foreground">
                   {normalizedQuery.length > 0 && normalizedQuery.length < 2

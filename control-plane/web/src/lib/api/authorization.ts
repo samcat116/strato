@@ -2,7 +2,10 @@
 
 import type { components } from "@/types/openapi";
 import { api } from "./client";
-import type { ActionCheckItem, ActionCheckResponse } from "@/types/api";
+import type {
+  ActionCheckItem,
+  ActionCheckResponse,
+} from "@/types/api";
 
 // The Swift IAM registry also supports service accounts and workloads.
 export type CheckPrincipal = {
@@ -31,7 +34,10 @@ export const authorizationApi = {
   },
 
   /** The API caps one decision batch at 50; split larger tables transparently. */
-  async checkMany(checks: ActionCheckItem[], signal?: AbortSignal): Promise<ActionCheckResponse> {
+  async checkMany(
+    checks: ActionCheckItem[],
+    signal?: AbortSignal
+  ): Promise<ActionCheckResponse> {
     const batches: ActionCheckItem[][] = [];
     for (let offset = 0; offset < checks.length; offset += 50) {
       batches.push(checks.slice(offset, offset + 50));
