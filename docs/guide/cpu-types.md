@@ -26,7 +26,7 @@ dialog. With the CLI:
 
 ```bash
 strato vm cpu-types                                    # what your hosts offer
-strato vm create web --image <image> --cpu-type x86-64-v2
+strato vm create web --image <image> --network <network-id> --cpu-type x86-64-v2
 ```
 
 In the API, `POST /api/vms` takes `cpuType`, and `GET /api/vm-cpu-types?project_id=<id>`

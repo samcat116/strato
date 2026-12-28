@@ -37,11 +37,53 @@ struct LogFollowerTests {
         #expect(!follower.hasMore)
     }
 
-    @Test("An empty log keeps its starting point")
+    @Test("A fractional --since survives an empty tail and filters entries within the server's tolerance")
     func emptyPages() {
-        var follower = LogFollower(start: Date(timeIntervalSince1970: 50.7))
+        let since = Date(timeIntervalSince1970: 50.7)
+        var follower = LogFollower(after: [], orFrom: since)
         #expect(follower.take([]).isEmpty)
-        #expect(follower.start == 50)
+        #expect(follower.start == since.timeIntervalSince1970)
+        var old = Self.entry(50, "before")
+        old.unixTime = follower.start - 0.0000005
+        var current = Self.entry(50, "at")
+        current.unixTime = follower.start
+        #expect(follower.take([old, current]) == [current])
+        #expect(follower.start == since.timeIntervalSince1970)
+    }
+
+    @Test("The server's fractional overlap never replays a line just outside the cache boundary")
+    func fractionalOverlap() {
+        var early = Self.entry(100, "early")
+        early.unixTime = 100.4999995
+        var last = Self.entry(105, "last")
+        last.unixTime = 105.5
+        let page = [early, last]
+        var follower = LogFollower(after: page, orFrom: Date(timeIntervalSince1970: 90))
+        for _ in 0..<3 {
+            #expect(follower.start == 100.5)
+            let response = page.filter { ($0.unixTime ?? 0) >= follower.start - 0.000001 }
+            #expect(follower.take(response).isEmpty)
+        }
+    }
+
+    @Test("A full backward page excludes older messages sharing its first fractional timestamp")
+    func tiedTailBoundary() {
+        let first = 100.25
+        let times = [first] + (0..<1000).map { first + Double($0) / 1000 }
+        let server = times.enumerated().map { index, time -> LogEntry in
+            var entry = Self.entry(time.rounded(.down), "line \(index)")
+            entry.unixTime = time
+            return entry
+        }
+        var follower = LogFollower(
+            after: Array(server.suffix(LogFollower.pageLimit)), orFrom: Date(timeIntervalSince1970: 90))
+        for _ in 0..<2 {
+            let response = server.filter { ($0.unixTime ?? 0) >= follower.start - 0.000001 }
+            #expect(follower.take(Array(response.prefix(LogFollower.pageLimit))).isEmpty)
+        }
+        var late = Self.entry(100, "late")
+        late.unixTime = first.nextUp
+        #expect(follower.take([late]) == [late])
     }
 
     @Test("A burst longer than a page is read to its end")
@@ -71,6 +113,47 @@ struct LogFollowerTests {
         let server = (0..<1500).map { Self.entry(Double(98 + $0 / 500), "line \($0)") }
         var follower = LogFollower(after: Array(server.suffix(1000)), orFrom: Date(timeIntervalSince1970: 0))
         for _ in 0..<6 { #expect(follower.take(Self.query(server, from: follower.start)).isEmpty) }
+    }
+
+    @Test("A busy second can span multiple pages with repeated messages at fractional times")
+    func fractionalBurst() {
+        var follower = LogFollower(start: Date(timeIntervalSince1970: 100))
+        let server = (1...2500).map { index -> LogEntry in
+            var line = Self.entry(100, "same")
+            line.unixTime = 100 + Double(index) / 3000
+            return line
+        }
+        var received: [LogEntry] = []
+        for _ in 0..<6 {
+            let page = server.filter { ($0.unixTime ?? 0) >= follower.start - 0.000001 }
+            received += follower.take(Array(page.prefix(LogFollower.pageLimit)))
+            #expect(!follower.skippedTimestamp)
+            if !follower.hasMore { break }
+        }
+        #expect(received == server)
+
+        // A backward tail seeds the deduplicator without reprinting older lines.
+        follower = LogFollower(after: Array(server.suffix(1000)), orFrom: Date(timeIntervalSince1970: 100))
+        for _ in 0..<5 {
+            let page = server.filter { ($0.unixTime ?? 0) >= follower.start - 0.000001 }
+            #expect(follower.take(Array(page.prefix(LogFollower.pageLimit))).isEmpty)
+        }
+    }
+
+    @Test("An unpageable fractional timestamp warns and still reaches later lines in that second")
+    func sameInstant() {
+        var follower = LogFollower(start: Date(timeIntervalSince1970: 100))
+        var line = Self.entry(100, "same")
+        line.unixTime = 100.01
+        let page = Array(repeating: line, count: LogFollower.pageLimit)
+        #expect(follower.take(page).count == page.count)
+        #expect(!follower.skippedTimestamp)
+        #expect(follower.take(page).isEmpty)
+        #expect(follower.skippedTimestamp)
+        #expect(follower.start > 100.010001 && follower.start < 100.1)
+        line.unixTime = 100.1
+        #expect(follower.take([line]) == [line])
+        #expect(!follower.skippedTimestamp)
     }
 
     @Test("A second with more lines than a page does not stall the stream")

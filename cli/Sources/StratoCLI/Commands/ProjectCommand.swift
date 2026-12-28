@@ -7,7 +7,11 @@ struct ProjectCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "project",
         abstract: "Manage projects.",
-        subcommands: [List.self, Get.self, Create.self, Delete.self],
+        subcommands: [
+            List.self, Get.self, Create.self, Delete.self, Update.self, Stats.self, Path.self, Transfer.self,
+            EnvironmentAdd.self, EnvironmentRemove.self, Members.self, MemberGrant.self, MemberUpdate.self,
+            MemberRevoke.self, GroupGrant.self, GroupRevoke.self, VmPrincipals.self,
+        ],
         defaultSubcommand: List.self
     )
 
@@ -120,7 +124,7 @@ struct ProjectCommand: AsyncParsableCommand {
             try await runHandlingCLIErrors {
                 let environment = try CLIEnvironment.resolve(global)
                 _ = try await environment.makeClient().deleteProject(path: .init(projectID: id)).noContent
-                print("Project \(id) deleted.")
+                try printAcknowledgment("Project \(id) deleted.", ids: ["id": id], format: global.output)
             }
         }
     }
@@ -129,8 +133,12 @@ struct ProjectCommand: AsyncParsableCommand {
 struct OrgCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "org",
-        abstract: "Inspect organizations.",
-        subcommands: [List.self, Get.self],
+        abstract: "Manage organizations and membership.",
+        subcommands: [
+            List.self, Get.self, Create.self, Switch.self, ListAll.self, Update.self, Delete.self, Members.self,
+            MemberAdd.self,
+            MemberRemove.self, MemberUpdate.self, Hierarchy.self, Resources.self, Summary.self, Projects.self,
+        ],
         defaultSubcommand: List.self
     )
 
@@ -187,8 +195,11 @@ struct OrgCommand: AsyncParsableCommand {
 struct QuotaCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "quota",
-        abstract: "Inspect resource quotas.",
-        subcommands: [List.self, Get.self],
+        abstract: "Manage resource quotas and inspect usage.",
+        subcommands: [
+            List.self, Get.self, Update.self, Delete.self, Usage.self, OrgList.self, OrgCreate.self, FolderList.self,
+            FolderCreate.self, ProjectList.self, ProjectCreate.self,
+        ],
         defaultSubcommand: List.self
     )
 
@@ -196,12 +207,24 @@ struct QuotaCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List quotas.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var paging: ListOptions
+        @Option(
+            name: .long, help: "Quota level (organization, folder, project).",
+            transform: {
+                try listFilterValue($0 == "folder" ? "organizational_unit" : $0)
+            })
+        var level: Components.Parameters.QuotaLevelQuery?
 
         func run() async throws {
             try await runHandlingCLIErrors {
                 let environment = try CLIEnvironment.resolve(global)
-                let quotas = try await environment.makeClient()
-                    .listResourceQuotas(query: .init(limit: listPageLimit)).ok.body.json.items
+                let client = environment.makeClient()
+                let quotas = try await paging.collect(id: { $0.id }) { limit, offset in
+                    let page = try await client.listResourceQuotas(
+                        query: .init(level: level, limit: limit, offset: offset)
+                    ).ok.body.json
+                    return (page.items, page.total, page.offset)
+                }
                 try printResult(quotas, format: global.output) {
                     var table = TextTable(
                         headers: ["id", "name", "scope", "environment", "enabled", "vcpus", "memory gb", "vms"])
@@ -246,6 +269,16 @@ struct QuotaCommand: AsyncParsableCommand {
                     table.addRow(["max storage gb", String(format: "%g", quota.limits.maxStorageGB)])
                     table.addRow(["max vms", String(quota.limits.maxVMs)])
                     table.addRow(["max sandboxes", String(quota.limits.maxSandboxes)])
+                    table.addRow(["max volumes", quota.limits.maxVolumes.map(String.init) ?? "unlimited"])
+                    if quota.environment == nil {
+                        table.addRow(["max networks", String(quota.limits.maxNetworks)])
+                        if let limit = quota.limits.maxLoadBalancers {
+                            table.addRow(["max load balancers", String(limit)])
+                        }
+                        if let count = quota.usage.loadBalancerCount {
+                            table.addRow(["load balancers", String(count)])
+                        }
+                    }
                     return table
                 }
             }

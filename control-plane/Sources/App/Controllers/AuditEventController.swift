@@ -101,9 +101,8 @@ struct AuditEventController: RouteCollection {
 
     /// Accept ISO8601 (with or without fractional seconds) or epoch seconds.
     private func parseTimestamp(_ value: String, parameter: String) -> Date {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: value) {
+        // ISO8601DateFormatter truncates a microsecond query bound to milliseconds.
+        if let date = try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) {
             return date
         }
         if let date = ISO8601DateFormatter().date(from: value) {

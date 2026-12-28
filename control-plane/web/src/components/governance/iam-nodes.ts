@@ -16,14 +16,8 @@ import { vmsApi } from "@/lib/api/vms";
 import { volumesApi } from "@/lib/api/volumes";
 import type { IAMNodeType, OrganizationNode } from "@/types/api";
 
-/**
- * Every type the control plane can look access up on. It accepts two more than
- * its API schema lists.
- */
-type LookupNodeType = IAMNodeType | "vm_snapshot" | "user";
-
 /** What the UI calls each kind of resource an IAM policy can refer to. */
-export const NODE_TYPE_LABELS: Record<LookupNodeType, string> = {
+export const NODE_TYPE_LABELS: Record<IAMNodeType, string> = {
   organization: "Organization",
   organizational_unit: "Folder",
   project: "Project",
@@ -47,7 +41,7 @@ export const NODE_TYPE_LABELS: Record<LookupNodeType, string> = {
 };
 
 export function nodeTypeLabel(type: string): string {
-  return NODE_TYPE_LABELS[type as LookupNodeType] ?? type;
+  return NODE_TYPE_LABELS[type as IAMNodeType] ?? type;
 }
 
 export interface NodeOption {
@@ -104,7 +98,7 @@ export function hierarchyOptions(
   };
 }
 
-const organizationListers: Partial<Record<LookupNodeType, NodeLister>> = {
+const organizationListers: Partial<Record<IAMNodeType, NodeLister>> = {
   virtual_machine: ({ organizationId }, signal) =>
     vmsApi.list(organizationId, signal),
   sandbox: ({ organizationId }, signal) =>
