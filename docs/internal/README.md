@@ -11,6 +11,7 @@ point-in-time records live here.
 | [`proposals/`](./proposals/) | Designs that are not fully built; the published architecture pages are authoritative for current behavior |
 | [`audits/`](./audits/) | Point-in-time assessments; not maintained after the date in the file name |
 | [`validation/`](./validation/) | Acceptance and benchmark runbooks for changes that still need evidence |
+| [`str-issue-numbers.csv`](./str-issue-numbers.csv) | The GitHub issue behind each old `STR-` number |
 | [`../agents/`](../agents/) | Guidance for coding agents, entered from the root `AGENTS.md` |
 
 Published pages do not reference ADRs; they state the current behavior themselves.
