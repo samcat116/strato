@@ -362,7 +362,7 @@ public struct DesiredDNATRule: Hashable, Sendable {
     ///
     /// A live migration has such a moment: the guest runs on the target, and the
     /// port still belongs to the source. OVN applies a distributed rule on the
-    /// port's own host only, so if the target is the gateway host, the packets
+    /// port's own host only, so unless the source is the gateway host, the packets
     /// would leave from the project's shared address. A connection that has
     /// sent one is broken for good. One that has not only sends it again.
     public func strayTrafficMatch(router: String) -> String? {

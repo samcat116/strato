@@ -202,6 +202,17 @@ final class OVNUplinkSwitchTests {
             try await move(to: "vm-other")
             try await agent.removeDNAT(router: "lr-a", externalIP: "203.0.113.101")
             try await expectDrops(drop(b))
+
+            // An older agent removes only the NAT rule. The next pass removes the drop.
+            var network = a.network(17)
+            try await reconcile([network, b.network(18)], on: uplink)
+            for rule in try await manager.getNATRules() where rule.external_ip == "203.0.113.101" {
+                try await manager.deleteNATRule(uuid: try #require(rule.uuid))
+            }
+            try await expectDrops(drop(a), drop(b))
+            network.floatingIPs.values = []
+            try await reconcile([network, b.network(18)], on: uplink)
+            try await expectDrops(drop(b))
         }
     }
 

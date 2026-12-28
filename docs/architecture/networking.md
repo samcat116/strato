@@ -481,11 +481,12 @@ Releasing the VM on the source removes its TAP device and OVS port, never the
 logical port.
 
 For a moment the guest runs on the target while the port still belongs to the
-source. OVN applies a floating IP's distributed NAT only on the port's own host. If
-the target is the gateway host, it would send the VM's packets from the project's
-shared address, and the connections they are from would break. A router policy per
-floating IP drops these packets instead (`strato-floating-ip` in its
-`external_ids`), and TCP sends them again.
+source. OVN applies a floating IP's distributed NAT only on the port's own host.
+Unless that is also the gateway host, the gateway would send the VM's packets from
+the project's shared address, and the connections they are from would break. A
+router policy per floating IP drops these packets instead (`strato-floating-ip` in
+its `external_ids`), and TCP sends them again. The target's agent ends this moment
+by itself, without the control plane.
 
 On a switch with a localnet port, OVN tunnels all traffic of a port that requests
 several chassis. The tunnel network's MTU has to be large enough for the

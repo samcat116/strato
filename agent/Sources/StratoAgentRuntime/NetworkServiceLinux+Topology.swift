@@ -19,6 +19,7 @@ extension NetworkServiceLinux: NetworkActuator {
         let switches = try await ovnManager.getLogicalSwitches()
         let nats = try await ovnManager.getNATRules()
         let dhcpRows = try await ovnManager.getDHCPOptions()
+        let policies = routers.allSatisfy { ($0.policies ?? []).isEmpty } ? [] : try await ovnManager.getPolicies()
 
         // Only consider objects this reconciler owns, keyed off the
         // `strato-managed` external-id it stamps on everything it creates — never
@@ -29,6 +30,7 @@ extension NetworkServiceLinux: NetworkActuator {
             Self.isManaged($0.external_ids) && !Self.hasOwnReconciler($0.external_ids)
         }
         let natByUUID = Dictionary(uniqueKeysWithValues: nats.compactMap { nat in nat.uuid.map { ($0, nat) } })
+        let policyByUUID = Dictionary(uniqueKeysWithValues: policies.compactMap { row in row.uuid.map { ($0, row) } })
         var snatRules = Set<SNATRuleKey>()
         var dnatRules = Set<DNATRuleKey>()
         for router in managedRouters {
@@ -39,6 +41,14 @@ extension NetworkServiceLinux: NetworkActuator {
                 } else if nat.natType == "dnat_and_snat" {
                     dnatRules.insert(DNATRuleKey(router: router.name, externalIP: nat.external_ip))
                 }
+            }
+            // An older agent removes a floating IP's NAT rule and leaves its
+            // policy, which would cut off the next VM with that private address.
+            for uuid in router.policies ?? [] {
+                guard let policy = policyByUUID[uuid], Self.isManaged(policy.external_ids),
+                    let externalIP = policy.external_ids?[Self.floatingIPKey]
+                else { continue }
+                dnatRules.insert(DNATRuleKey(router: router.name, externalIP: externalIP))
             }
         }
 
@@ -565,8 +575,6 @@ extension NetworkServiceLinux: NetworkActuator {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
-        // First, because only the NAT rule brings a failed removal back here. A
-        // policy left behind would cut off the address's next VM.
         try await ensureStrayTrafficDrop(router: routerName, externalIP: externalIP, rule: nil)
         for rule in try await snatRules(onRouter: routerName)
         where rule.natType == "dnat_and_snat" && rule.external_ip == externalIP {
