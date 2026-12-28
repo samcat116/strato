@@ -76,7 +76,7 @@ final class VolumeSizeValidationTests {
         )
     }
 
-    /// Inserts an `.available` volume owned by `user` (with the creator's admin
+    /// Inserts an `.available` volume created by `user` (with an admin
     /// binding, so `resize` authorizes) directly, bypassing the async
     /// provisioning path so the resize test has a stable, resizable target.
     private func makeAvailableVolume(

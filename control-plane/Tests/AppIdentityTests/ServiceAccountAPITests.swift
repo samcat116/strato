@@ -75,7 +75,7 @@ final class ServiceAccountAPITests {
 
     // MARK: - CRUD
 
-    @Test("Service account CRUD round-trips, with the creator binding written")
+    @Test("Service account CRUD round-trips, and creating one grants nothing on it")
     func crud() async throws {
         try await withApp { app in
             let env = try await makeEnv(app, prefix: "crud")
@@ -96,11 +96,8 @@ final class ServiceAccountAPITests {
                 accountID = account.id
             }
 
-            // The creator's explicit admin binding on the account.
-            let creatorBindings = try await RoleBindingService.activeBindings(
-                nodeType: .serviceAccount, nodeID: accountID, on: app.db)
-            #expect(creatorBindings.count == 1)
-            #expect(creatorBindings.first?.principalType == IAMPrincipalType.user.rawValue)
+            // Creating it gives its creator no role on it (STR-582).
+            #expect(try await grantsOnSingleResources(on: app.db) == [])
 
             // A duplicate name in the same project conflicts.
             try await app.test(.POST, "/api/projects/\(projectID)/service-accounts") { req in
@@ -135,7 +132,7 @@ final class ServiceAccountAPITests {
                 #expect(res.status == .noContent)
             }
             #expect(try await ServiceAccount.find(accountID, on: app.db) == nil)
-            // Both binding directions were cleaned up.
+            // Its bindings were cleaned up.
             let leftover = try await RoleBindingService.activeBindings(
                 nodeType: .serviceAccount, nodeID: accountID, on: app.db)
             #expect(leftover.isEmpty)
@@ -332,8 +329,8 @@ final class ServiceAccountAPITests {
             let projectID = try env.project.requireID()
             var accountID: UUID!
 
-            // Created via the API so the creator binding exists, then granted
-            // a project role so a held binding exists too.
+            // One binding on the account's node, and a project role so a held
+            // binding exists too.
             try await app.test(.POST, "/api/projects/\(projectID)/service-accounts") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: env.adminToken)
                 try req.content.encode(CreateBody(name: "doomed"))
@@ -343,6 +340,9 @@ final class ServiceAccountAPITests {
                     ServiceAccountController.ServiceAccountResponse.self
                 ).id
             }
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: UUID(), role: .admin,
+                nodeType: .serviceAccount, nodeID: accountID, createdBy: nil, on: app.db)
             try await app.test(.PUT, "/api/service-accounts/\(accountID!)/project-role") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: env.adminToken)
                 try req.content.encode(RoleBody(role: "viewer"))
@@ -357,7 +357,7 @@ final class ServiceAccountAPITests {
             }
 
             // The account cascaded away with the project — and neither the
-            // creator binding on its node nor the binding it held survived.
+            // binding on its node nor the binding it held survived.
             #expect(try await ServiceAccount.find(accountID, on: app.db) == nil)
             let onNode = try await RoleBinding.query(on: app.db)
                 .filter(\.$nodeType == IAMNodeType.serviceAccount.rawValue)

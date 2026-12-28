@@ -209,9 +209,6 @@ struct NetworkController: RouteCollection {
             siteID: siteId
         )
         do {
-            // The creator's explicit, revocable binding on the network, in the
-            // same transaction as the row (issue #477).
-            let creatorID = user.id!
             try await DatabaseTransactionRetry.run(on: req.db) { db in
                 DatabaseTransactionRetry.resetNewModel(network)
                 network.resolverIndex = nil
@@ -232,15 +229,6 @@ struct NetworkController: RouteCollection {
                 let acceptedAt = try await ClusterClock.read(on: db)
                 network.convergenceDeadline = acceptedAt.date.addingTimeInterval(180)
                 try await network.save(on: db)
-                try await RoleBindingService.grant(
-                    principalType: .user,
-                    principalID: creatorID,
-                    role: .admin,
-                    nodeType: .network,
-                    nodeID: network.id!,
-                    createdBy: creatorID,
-                    on: db
-                )
                 if network.externalAccess {
                     try await SiteUplinkAddressService.refresh(siteID: siteId, on: db)
                 }

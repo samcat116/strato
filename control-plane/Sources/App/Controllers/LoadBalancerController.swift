@@ -95,14 +95,6 @@ struct LoadBalancerController: RouteCollection {
                     healthCheck: healthCheck,
                     createdByID: creatorID)
                 try await row.save(on: db)
-                try await RoleBindingService.grant(
-                    principalType: .user,
-                    principalID: creatorID,
-                    role: .admin,
-                    nodeType: .loadBalancer,
-                    nodeID: try row.requireID(),
-                    createdBy: creatorID,
-                    on: db)
                 return row
             }
         } catch let error as IPAMService.IPAMError {

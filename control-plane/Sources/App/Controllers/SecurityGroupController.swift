@@ -110,27 +110,14 @@ struct SecurityGroupController: RouteCollection {
                 reason: "Security group limit reached: \(SecurityGroup.maxGroupsPerProject) groups per project")
         }
 
-        let creatorID = user.id!
         let group = SecurityGroup(
             projectID: projectId,
             name: name,
             description: request.description,
-            createdByID: creatorID
+            createdByID: try user.requireID()
         )
         do {
-            try await req.db.transaction { db in
-                try await group.save(on: db)
-                // Creator binding (issue #477), mirroring network create.
-                try await RoleBindingService.grant(
-                    principalType: .user,
-                    principalID: creatorID,
-                    role: .admin,
-                    nodeType: .securityGroup,
-                    nodeID: group.id!,
-                    createdBy: creatorID,
-                    on: db
-                )
-            }
+            try await group.save(on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A security group named '\(name)' already exists in this project")
         }

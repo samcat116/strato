@@ -67,6 +67,10 @@ extension Application {
         // leave. Read-only: who owns an organization is the operator's call.
         asyncCommands.use(FindOwnerlessOrganizationsCommand(), as: "find-ownerless-organizations")
 
+        // `App creator-grants`: lists who can use a resource only because they
+        // created it, and removes those grants when asked (STR-582).
+        asyncCommands.use(CreatorGrantsCommand(), as: "creator-grants")
+
         // `App reparent-folder`: moves a folder whose stored chain loops,
         // which the authorized move route refuses for everyone (STR-372).
         asyncCommands.use(ReparentFolderCommand(), as: "reparent-folder")

@@ -4195,7 +4195,7 @@ export interface paths {
         };
         /**
          * List active grants on resources in a project
-         * @description Includes automatic creator grants. Excludes project membership and inherited grants. Requires `iam:readPolicy` on the project and returns only grants on resources where the caller also has `iam:readPolicy`. Results are ordered by binding ID and paged after authorization.
+         * @description Includes the grants older releases gave a resource's creator. Excludes project membership and inherited grants. Requires `iam:readPolicy` on the project and returns only grants on resources where the caller also has `iam:readPolicy`. Results are ordered by binding ID and paged after authorization.
          */
         get: operations["listProjectResourceBindings"];
         put?: never;
@@ -5288,7 +5288,7 @@ export interface paths {
         put?: never;
         /**
          * Create a service account
-         * @description Requires `serviceaccount:create` on the project. The creator receives an explicit, revocable `admin` binding on the account.
+         * @description Requires `serviceaccount:create` on the project. Creating an account gives no role on it: the caller's role on the project decides.
          */
         post: operations["createServiceAccount"];
         delete?: never;

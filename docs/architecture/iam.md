@@ -186,8 +186,9 @@ Limits:
   report. It is checked between solver invocations, so the worst case is the
   budget plus one analyzer timeout. Exceeding it is reported as
   `analysisUnavailable`.
-- **Two call sites skip the analysis**: creator bindings on resource create
-  (the create was already authorized, guardrails included), and provisioning
+- **Two call sites skip the analysis**: the admin grant for whoever creates a
+  project or an organization (the create was already authorized, guardrails
+  included), and provisioning
   (OIDC claim sync, SCIM, invite redemption, bootstrap), which has no response
   body to carry an explanation.
 
@@ -217,8 +218,8 @@ Limits:
 - **Write surfaces.** Org grants go through the org members API, project
   grants through the project members and groups APIs, and folder grants
   through `/api/organizations/{orgID}/ous/{ouID}/members` and `…/groups`.
-  Resource-level bindings are written only by the creator-binding path; there
-  is no endpoint to author or revoke one individually.
+  Nothing writes a binding on a single resource today: there is no endpoint to
+  author or revoke one, though the evaluator honors one.
 - **`expires_at` is enforced at read time** by
   `QueryBuilder<RoleBinding>.active()`, on every path that decides from
   bindings. Write and sweep paths do not filter: `grant` must find an expired
@@ -430,9 +431,17 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
   organization or the target folder, so a guardrail or a credential
   restriction can stop a member. Membership does not carry `group:read`:
   listing groups and their members needs `viewer` or above.
-- **Creating a resource writes an ordinary binding for the creator** in the
-  same transaction — visible, listable, revocable. There is no implicit
-  `owner` relation on the resource.
+- **Creating a resource inside a project grants nothing.** The creator reaches
+  what they made through their role on the project, like everyone else, and
+  loses it with that role. `created_by` columns are attribution, never an
+  authorization input.
+- **Creating a project or an organization makes the creator its admin**, with an
+  ordinary binding written in the same transaction: visible, listable,
+  revocable. Without it nobody could manage the new container.
+- **Older releases did grant the creator `admin` on each resource** (before
+  STR-582). Those bindings stay until an operator removes them with
+  [`creator-grants`](../deployment/iam.md#access-left-over-from-creating-a-resource),
+  which first lists who would lose access.
 - **Reaching a container is not reaching its contents.** An organization-level
   gate admits the caller to the container; each row inside it is still its own
   decision.
@@ -442,7 +451,8 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
 Both the transfer endpoint and project edits return `409` for a move to
 another organization while any of the following remain:
 
-- Active role bindings on the project or its resources, including creator grants.
+- Active role bindings on the project or its resources, including `admin` grants
+  that older releases gave the creators of resources.
 - Policies, custom roles or guardrails attached directly to the project.
 - Source organization policies, custom roles or authored guardrails that
   reference the project or its resources, including guardrails on folders.
@@ -485,9 +495,8 @@ controls are these (`CrossOrgBindingGate`):
   everything held inside that org's subtree and leaves the user's bindings in
   other orgs alone. Deleting a user or group sweeps its bindings across all
   orgs.
-- **Creator bindings skip the gate.** A resource created by an external
-  principal gets its creator binding without a second `iam:grantExternal`
-  check; the grant that let them in was the gated one.
+- **The creator's grant on a new project or organization skips the gate.** The
+  grant that let an external principal create it was the gated one.
 
 ## Identity
 

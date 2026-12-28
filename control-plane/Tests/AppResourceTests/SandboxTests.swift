@@ -413,16 +413,8 @@ final class SandboxTests {
             #expect(sandbox.observedGeneration == 0)
             #expect(sandbox.$project.id == project.id)
 
-            // Ownership: the creator gets an admin binding on the sandbox node
-            // in the create transaction.
-            let ownerBindings = try await RoleBinding.query(on: app.db)
-                .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-                .filter(\.$principalID == user.id!)
-                .filter(\.$roleID == IAMRole.admin.seededID)
-                .filter(\.$nodeType == IAMNodeType.sandbox.rawValue)
-                .filter(\.$nodeID == body.resource.id!)
-                .count()
-            #expect(ownerBindings == 1)
+            // Creating it gives its creator no role on it (STR-582).
+            #expect(try await grantsOnSingleResources(on: app.db) == [])
 
             // No schedulable agent exists, so background placement must degrade
             // the sandbox and surface it as error.
@@ -860,6 +852,8 @@ final class SandboxTests {
                 .filter(\.$principalID == sourcePrincipalID)
                 .count()
             #expect(sourceGrants == 1)
+            // Nor did the person who forked it get a role on it.
+            #expect(try await grantsOnSingleResources(on: app.db) == [])
         }
     }
 
@@ -1292,7 +1286,7 @@ final class SandboxTests {
         try await withSandboxTestApp { app, user, _, sandbox, token in
             let sandboxID = try sandbox.requireID()
 
-            // The creator binding sandbox creation writes, plus a snapshot
+            // A binding on the sandbox, plus one on a snapshot
             // whose row cascades away with the sandbox and so orphans its own
             // binding (STR-112).
             try await RoleBindingService.grant(
@@ -2145,7 +2139,7 @@ final class SandboxTests {
                 .delete, resourceKind: .sandbox, resourceID: sandbox.id!,
                 actor: .user(user.id!), on: app.db)
 
-            // The creator binding sandbox creation writes, plus a snapshot
+            // A binding on the sandbox, plus one on a snapshot
             // whose row cascades away with the sandbox: bindings have no FK to
             // either, so the confirmed deletion has to drop both (STR-112) —
             // and the snapshot's only if the revoke reads it before the delete.

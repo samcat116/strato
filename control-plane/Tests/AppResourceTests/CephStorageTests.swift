@@ -1408,6 +1408,7 @@ final class CephStorageTests {
                 await VolumeSnapshot.query(on: fixture.app.db)
                     .filter(\.$volume.$id == id).first())
             #expect(snapshot.agentId == original)
+            #expect(try await grantsOnSingleResources(on: fixture.app.db) == [])
             let expired = VolumeSnapshot(
                 name: "expired-native-rbd", description: "retention reassignment",
                 volumeID: id, projectID: try fixture.project.requireID(),
