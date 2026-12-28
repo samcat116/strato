@@ -177,7 +177,7 @@ binary while connected stops advertising placement it cannot serve.
 | `host_storage` | `vm_storage_dir`, `volume_storage_dir`, and `image_cache_dir` exist, are directories, are still on the filesystem they were on when the agent first saw them, are not on a read-only filesystem, and accept a probe file | QEMU, Firecracker, and sandbox placement |
 | `qemu_img` | `qemu-img` is executable | QEMU placement |
 | `firecracker` | the Firecracker binary is executable, `/dev/kvm` is readable and writable, the socket directory exists and is writable, and the [version](#versions) isn't too old | Firecracker and sandbox placement |
-| `sandbox_guest_image` | the sandbox guest base image exists | sandbox placement |
+| `sandbox_guest_image` | the sandbox guest base image has a current manifest with a build for this host's CPU, and that build's kernel and initramfs exist | sandbox placement |
 
 - `firecracker` is registered only where the agent built a Firecracker VM or
   sandbox runtime, and `sandbox_guest_image` only where it built the sandbox
