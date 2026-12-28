@@ -102,10 +102,16 @@ extension OrganizationController {
             guard let invite = try await OrganizationInvitation.find(invitationID, on: db),
                 invite.$organization.id == orgID
             else { throw Abort(.notFound, reason: "Invitation not found") }
-            if invite.$user.id == userID {
-                try await req.authorize("user:update", on: IAMNode(type: .user, id: userID))
-            } else {
-                try await OrganizationAccessService.requireAdmin(organizationID: orgID, on: req)
+            // Keep authorization on the connection holding the organization
+            // lock. Other cancellations may already be waiting on that lock.
+            let declining = invite.$user.id == userID
+            let decision = try await IAMAuthorizer.authorize(
+                userID: userID, action: declining ? "user:update" : "org:update",
+                node: declining ? IAMNode(type: .user, id: userID) : node,
+                context: IAMCheckContext(path: req.url.path, method: req.method.rawValue, requestID: req.id),
+                state: req.iamAuthState, app: req.application, db: db)
+            guard decision.allowed else {
+                throw Abort(.forbidden, reason: "Insufficient permissions to cancel this invitation")
             }
             try await invite.delete(on: db)
         }

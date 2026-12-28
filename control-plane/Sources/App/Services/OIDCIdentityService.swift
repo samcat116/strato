@@ -230,7 +230,6 @@ struct OIDCIdentityService {
             guard let user = try await User.find(id, on: transaction),
                 user.isProvisionedBySCIM(in: organizationID), !user.isSystemAdmin,
                 user.disabledAt == nil, user.scimActive,
-                user.$oidcProvider.id == nil, user.oidcSubject == nil,
                 matchingEmail == nil || user.email == matchingEmail,
                 try await UserOrganization.query(on: transaction)
                     .filter(\.$user.$id == id)
@@ -240,6 +239,14 @@ struct OIDCIdentityService {
                 throw Abort(.conflict, reason: "This account cannot be automatically linked. Contact an administrator.")
             }
 
+            // Another callback may have linked this exact identity while we
+            // waited for the lock. Only that pair is safe to reuse.
+            if user.$oidcProvider.id == providerID, user.oidcSubject == subject {
+                return user
+            }
+            guard user.$oidcProvider.id == nil, user.oidcSubject == nil else {
+                throw Abort(.conflict, reason: "This account cannot be automatically linked. Contact an administrator.")
+            }
             user.linkToOIDCProvider(providerID, subject: subject)
             if user.currentOrganizationId == nil {
                 user.currentOrganizationId = organizationID

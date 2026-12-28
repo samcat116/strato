@@ -153,6 +153,57 @@ final class OrganizationMemberRoleTests {
         }
     }
 
+    @Test("Concurrent declines and withdrawals serialize without a second pool connection")
+    func concurrentCancellation() async throws {
+        try await withApp { app, org, admin, token, target in
+            let orgID = try org.requireID()
+            let invite = OrganizationInvitation(
+                userID: target.id!, organizationID: orgID, invitedBy: admin.id!, roleID: nil)
+            try await invite.save(on: app.db)
+            let path = "/api/organizations/\(orgID)/invitations/\(try invite.requireID())"
+            let outsider = try await TestDataBuilder(db: app.db).createUser()
+            let outsiderToken = try await outsider.generateAPIKey(on: app.db)
+            try await app.test(.DELETE, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: outsiderToken)
+            } afterResponse: { res in
+                #expect(res.status == .forbidden)
+            }
+
+            let targetToken = try await target.generateAPIKey(on: app.db)
+            let statuses = try await withThrowingTaskGroup(of: HTTPStatus.self) { group in
+                for caller in [token, targetToken, token, targetToken] {
+                    group.addTask {
+                        try await app.sendRequest(.DELETE, path) { req in
+                            req.headers.bearerAuthorization = BearerAuthorization(token: caller)
+                        }.status
+                    }
+                }
+                return try await group.reduce(into: [HTTPStatus]()) { $0.append($1) }
+            }
+            #expect(statuses.filter { $0 == .noContent }.count == 1)
+            #expect(statuses.filter { $0 == .notFound }.count == 3)
+            #expect(try await OrganizationInvitation.find(invite.id, on: app.db) == nil)
+        }
+    }
+
+    @Test("Periodic maintenance removes expired invitations and preserves pending ones")
+    func invitationRetention() async throws {
+        try await withApp { app, org, admin, _, target in
+            let other = try await TestDataBuilder(db: app.db).createOrganization(name: "Other")
+            let expired = OrganizationInvitation(
+                userID: target.id!, organizationID: org.id!, invitedBy: admin.id!, roleID: nil)
+            expired.expiresAt = Date().addingTimeInterval(-60)
+            try await expired.save(on: app.db)
+            let pending = OrganizationInvitation(
+                userID: target.id!, organizationID: other.id!, invitedBy: admin.id!, roleID: nil)
+            try await pending.save(on: app.db)
+
+            try await app.agentMaintenance.runTick(number: 120)
+            #expect(try await OrganizationInvitation.find(expired.id, on: app.db) == nil)
+            #expect(try await OrganizationInvitation.find(pending.id, on: app.db) != nil)
+        }
+    }
+
     @Test("Expired invitations and invitations from former admins cannot create membership")
     func staleInvitation() async throws {
         try await withApp { app, org, admin, _, target in

@@ -65,10 +65,12 @@ sessions on non-OIDC-origin accounts with a stored OIDC subject. Local users
 must use their passkeys. Accounts created by OIDC continue to sign in with
 their existing provider and subject.
 
-Older SCIM records have no reliable provisioning organization. OIDC sign-in
-for these accounts is blocked until an operator verifies the original
-organization and any stored provider and subject against provisioning records,
-then records that organization’s UUID in `users.scim_organization_id`. Do not
+Older SCIM records have no reliable provisioning organization. Until ownership
+is verified, OIDC sign-in is blocked and SCIM cannot update, deactivate or
+delete these accounts. Plan the ownership review before rollout to avoid
+interrupting offboarding. Verify the original organization and any stored
+provider and subject against provisioning records, then record that
+organization’s UUID in `users.scim_organization_id`. Do not
 infer ownership from memberships, current organization, or external IDs.
 Review historical provider changes, API keys, passkeys and role grants for
 affected accounts. Revoking browser sessions does not revoke those credentials.
@@ -78,7 +80,8 @@ affected accounts. Revoking browser sessions does not revoke those credentials.
 From the organization’s Members page, invite an existing account by email.
 The invitee can accept or decline in **Profile** or during onboarding. Admins
 can withdraw pending invitations on the Members page. Invitations expire after
-seven days. Acceptance checks the inviter’s current authority and grants the
+seven days. Periodic maintenance removes expired invitations.
+Acceptance checks the inviter’s current authority and grants the
 membership and optional role together.
 
 ![A pending organization invitation in Profile with Accept and Decline actions](./organization-invitation.png)

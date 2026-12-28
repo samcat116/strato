@@ -400,8 +400,8 @@ final class OIDCIdentityMappingTests {
         }
     }
 
-    @Test("Concurrent first logins cannot overwrite each other's SCIM link")
-    func concurrentLink() async throws {
+    @Test("Concurrent first logins can only reuse an identical SCIM link", arguments: [false, true])
+    func concurrentLink(sameSubject: Bool) async throws {
         try await withIdentityTestApp { app, org, provider, service in
             let user = User(
                 username: "concurrent", email: "concurrent@example.com", displayName: "Concurrent",
@@ -411,7 +411,7 @@ final class OIDCIdentityMappingTests {
             let providerID = try provider.requireID()
             let orgID = try org.requireID()
             let winners = try await withThrowingTaskGroup(of: String?.self) { group in
-                for subject in ["first", "second"] {
+                for subject in ["first", sameSubject ? "first" : "second"] {
                     let info = userInfo(subject: subject, email: user.email)
                     group.addTask {
                         let idp = try #require(try await OIDCProvider.find(providerID, on: app.db))
@@ -429,8 +429,11 @@ final class OIDCIdentityMappingTests {
                     if let subject { result.append(subject) }
                 }
             }
-            #expect(winners.count == 1)
-            #expect(try await User.find(user.id!, on: app.db)?.oidcSubject == winners.first)
+            #expect(winners.count == (sameSubject ? 2 : 1))
+            let stored = try #require(try await User.find(user.id!, on: app.db))
+            #expect(stored.$oidcProvider.id == providerID)
+            #expect(stored.oidcSubject == winners.first)
+            #expect(try await User.query(on: app.db).count() == 1)
         }
     }
 
