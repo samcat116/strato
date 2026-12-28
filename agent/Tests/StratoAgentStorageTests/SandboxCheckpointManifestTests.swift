@@ -110,6 +110,31 @@ struct SandboxCheckpointManifestTests {
         }
     }
 
+    @Test(arguments: SandboxSnapshotArtifactKind.knownCases)
+    func missingArtifactIsNamedToTheUser(_ kind: SandboxSnapshotArtifactKind) throws {
+        try withArchive { directory in
+            try publish(directory)
+            try FileManager.default.removeItem(atPath: directory + "/" + kind.filename)
+            let error = try #require(throws: SandboxCheckpointManifest.CheckpointError.self) {
+                try verify(directory)
+            }
+            #expect(error == .ioFailure(ENOENT, file: kind.filename))
+            #expect(
+                error.localizedDescription
+                    == "The sandbox's saved state is incomplete: \(kind.filename) is missing")
+        }
+    }
+
+    @Test(arguments: [
+        SandboxCheckpointManifest.CheckpointError.invalidManifest, .invalidArtifact, .identityMismatch,
+        .integrityMismatch, .ioFailure(EIO), .ioFailure(EIO, file: "memory.snap"), .ioFailure(ENOENT),
+    ])
+    func everyCheckpointErrorSaysWhatIsWrong(_ error: SandboxCheckpointManifest.CheckpointError) {
+        #expect(
+            error.localizedDescription.contains("saved state") || error.localizedDescription.contains("memory.snap"))
+        #expect(!error.localizedDescription.contains("CheckpointError"))
+    }
+
     @Test func identityIsBoundToArchive() throws {
         try withArchive { directory in
             try publish(directory)
