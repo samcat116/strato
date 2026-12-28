@@ -241,7 +241,7 @@ struct AnnouncedNetworkTests {
         let host = HostUplinkConfig(
             loopback: IPv4Address("10.255.0.1"), links: [try #require(UplinkLink("eth0"))])
         let config = try #require(try FRRConfig(site: Self.site(.bgp, networks), host: host, refused: refused))
-        return FRRConfigRenderer.render(config, version: FRRVersion(major: 10, minor: 5))
+        return FRRConfigRenderer.render(config, version: "10.5")
             .split(separator: "\n").map(String.init)
     }
 

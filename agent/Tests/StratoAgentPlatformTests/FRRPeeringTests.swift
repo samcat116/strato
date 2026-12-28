@@ -38,7 +38,7 @@ struct FRRPeeringTests {
     @Test("A host's config has its sessions, the shared address and only single addresses to announce")
     func rendering() throws {
         let text = FRRConfigRenderer.render(
-            try config(site(hosts: 3), on: 1), version: FRRVersion(major: 10, minor: 5))
+            try config(site(hosts: 3), on: 1), version: "10.5")
         let expected = """
             interface eth0
              vrrp 10 version 3
