@@ -646,7 +646,9 @@ extension Agent {
     /// that don't exist on a hypervisor yet. Full-list semantics — a VM absent
     /// from the report does not exist here, which is how the control plane
     /// confirms deletions.
-    func sendObservedStateReport() async {
+    ///
+    /// `lateVolumes` is a volume read that an earlier report did not wait for.
+    func sendObservedStateReport(lateVolumes: VolumeReportReads.Finished? = nil) async {
         guard assignedAgentID != nil, let agreement = protocolAgreement, let reconciler else { return }
 
         observedReportEpoch += 1
@@ -788,7 +790,13 @@ extension Agent {
         let sandboxes = await observedSandboxStates(reconciler: reconciler)
         let unrecognized = await reconciler.unrecognizedWorkloads()
         let teardownRefusal = await reconciler.lastTeardownRefusal()
-        let volumes = await observedVolumeStates(reconciler: reconciler)
+        let volumeRead: VolumeReportReads.Finished?
+        if let lateVolumes { volumeRead = lateVolumes } else { volumeRead = await readVolumesForReport(reconciler) }
+        var volumes = await observedVolumeStates(present: volumeRead?.presence, reconciler: reconciler)
+        // The list pairs what was read with the generations as they are now. If
+        // something converged in between, those don't belong together, and the
+        // report that follows every convergence reads the volumes again.
+        if let volumeRead, await reconciler.appliedRevision != volumeRead.appliedRevision { volumes = nil }
         let snapshots = await observedSnapshotStates(reconciler: reconciler)
         let manifestStatus = await self.manifestStatus()
         // Read after the lists above, then stripped of anything they contain.
@@ -827,8 +835,8 @@ extension Agent {
             // A list when this agent can account for its volume store — an
             // empty one is the honest "I hold no volumes" the control plane
             // needs to confirm deletions — and nil when it cannot enumerate the
-            // store at all, which the control plane reads as "no opinion"
-            // rather than as an inventory (STR-148).
+            // store at all or not in time for this report, which the control
+            // plane reads as "no opinion" rather than as an inventory (STR-148).
             volumes: volumes,
             // Same list-or-nil contract as `volumes`, one step more expensive
             // to get wrong: an empty list the control plane believed would reap
@@ -871,6 +879,7 @@ extension Agent {
         guard protocolAgreement?.inventorySessionID == agreement.inventorySessionID else { return }
         do {
             try await websocketClient?.sendMessage(report)
+            if let volumeRead, volumes != nil { volumeReportReads.markReported(volumeRead) }
         } catch let error as WebSocketClientError where error.isNotConnected {
             // Not an error: the socket dropped, the reconnect loop owns that,
             // and registration re-sends a baseline report. Logging it at
@@ -879,6 +888,41 @@ extension Agent {
             logger.debug("Skipped observed-state report: control-plane socket is down")
         } catch {
             logger.error("Failed to send observed-state report: \(error)")
+        }
+    }
+
+    /// Reads this host's volumes for a report, but waits only a few seconds.
+    ///
+    /// The report also carries the status of every VM, sandbox and network, and
+    /// a Ceph cluster that does not answer can hold a read for 30 seconds, which
+    /// is longer than a heartbeat gives the whole report. So a slow read makes
+    /// this report say nothing about volumes. The read goes on, and if it
+    /// succeeds and nothing converged meanwhile, its result gets a report of its
+    /// own. Until it ends, further reports don't ask again.
+    private func readVolumesForReport(_ reconciler: Reconciler) async -> VolumeReportReads.Finished? {
+        guard let number = volumeReportReads.begin() else { return nil }
+        let appliedRevision = await reconciler.appliedRevision
+        let read = Task { await observedVolumePresence() }
+        do {
+            let presence = try await StageBudget.run(
+                seconds: StageBudget.volumeReportSeconds, stage: "volume-report", onTimeout: .abandon
+            ) { await read.value }
+            return presence.map { .init(number: number, appliedRevision: appliedRevision, presence: $0) }
+        } catch {
+            volumeReportReads.overdue += 1
+            logger.warning(
+                "Reading this host's volumes takes too long; reporting everything else without them",
+                metadata: ["error": .string(error.localizedDescription)])
+            Task {
+                let presence = await read.value
+                volumeReportReads.overdue -= 1
+                guard !shutdownRequested, let presence, volumeReportReads.isNews(number),
+                    await reconciler.appliedRevision == appliedRevision
+                else { return }
+                await sendObservedStateReport(
+                    lateVolumes: .init(number: number, appliedRevision: appliedRevision, presence: presence))
+            }
+            return nil
         }
     }
 
@@ -1154,14 +1198,16 @@ extension Agent {
     /// list *omitting* the volume, so the in-flight and failed entries below
     /// matter — they are what keeps a slow create from reading as "already
     /// gone" and reaping a row whose data is about to appear.
-    func observedVolumeStates(reconciler: Reconciler) async -> [ObservedVolumeState]? {
+    func observedVolumeStates(
+        present: [String: VolumePresence]?, reconciler: Reconciler
+    ) async -> [ObservedVolumeState]? {
         // Nil propagates all the way to the wire, where the control plane
         // already reads it as "this agent has no opinion about volumes" and
         // skips its whole volume half. That is the same treatment a pre-v31
         // agent gets, and for the same reason: the alternative is an empty list
         // the control plane would believe, reaping terminating volume rows
         // whose bytes are still on disk and erroring every live one.
-        guard let present = await observedVolumePresence() else { return nil }
+        guard let present else { return nil }
 
         var observed: [ObservedVolumeState] = []
         var reported = Set<String>()
