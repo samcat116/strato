@@ -61,6 +61,10 @@ public enum OVNNaming {
     public static func routerKey(fromExternalRouterPortName name: String) -> String? {
         name.hasPrefix(externalRouterPortPrefix) ? String(name.dropFirst(externalRouterPortPrefix.count)) : nil
     }
+    /// The external port of the router with this name.
+    static func externalRouterPortName(routerName: String) -> String {
+        externalRouterPortName(routerKey: String(routerName.dropFirst(routerName.hasPrefix("lr-") ? 3 : 0)))
+    }
     private static let externalRouterPortPrefix = "lrp-ext-"
     /// The `type=router` switch port peering the uplink switch, or the router's
     /// own external switch, to the router's gateway port (the external-side
@@ -351,6 +355,21 @@ public struct DesiredDNATRule: Hashable, Sendable {
         self.logicalIP = logicalIP
         self.logicalPort = logicalPort
         self.externalMAC = externalMAC
+    }
+
+    /// Matches what the VM sends out through `router` on a host that OVN doesn't
+    /// count as the port's own, or nil for a centralized rule.
+    ///
+    /// A live migration has such a moment: the guest runs on the target, and the
+    /// port still belongs to the source. OVN applies a distributed rule on the
+    /// port's own host only, so unless the source is the gateway host, the packets
+    /// would leave from the project's shared address. A connection that has
+    /// sent one is broken for good. One that has not only sends it again.
+    public func strayTrafficMatch(router: String) -> String? {
+        guard let logicalPort, externalMAC != nil else { return nil }
+        let family = externalIP.contains(":") ? "ip6" : "ip4"
+        return "\(family).src == \(logicalIP) && outport == \"\(OVNNaming.externalRouterPortName(routerName: router))\""
+            + " && !is_chassis_resident(\"\(logicalPort)\")"
     }
 }
 
