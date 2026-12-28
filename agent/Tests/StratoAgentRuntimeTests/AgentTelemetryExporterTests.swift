@@ -4,6 +4,7 @@ import NIOCore
 import NIOHTTP1
 import NIOPosix
 import OTel
+import ServiceLifecycle
 import StratoAgentCore
 import Synchronization
 import Testing
@@ -52,19 +53,31 @@ struct AgentTelemetryExporterTests {
         return (collector, listener)
     }
 
-    private func start(port: Int) throws -> (factory: any MetricsFactory, exporter: AgentTelemetryExporter) {
+    /// Runs the exporter in a group, as the agent does.
+    ///
+    /// - Returns: What shuts that group down and waits for it.
+    private func run(_ exporter: AgentTelemetryExporter) -> @Sendable () async -> Void {
+        let group = ServiceGroup(services: [exporter], logger: Logger(label: "test") { _ in SwiftLogNoOpLogHandler() })
+        let running = Task { try? await group.run() }
+        return {
+            await group.triggerGracefulShutdown()
+            await running.value
+        }
+    }
+
+    private func start(port: Int) throws -> (factory: any MetricsFactory, stop: @Sendable () async -> Void) {
         let logger = Logger(label: "test") { _ in SwiftLogNoOpLogHandler() }
         let telemetry = try AgentTelemetryConfig(otlpEndpoint: "http://127.0.0.1:\(port)")
         var configuration = AgentTelemetryExporter.configuration(telemetry, agentID: "hv-1", logger: logger)
         configuration.metrics.exportInterval = .seconds(1)
         let backend = try OTel.makeMetricsBackend(configuration: configuration)
-        return (backend.factory, AgentTelemetryExporter(services: [backend.service], logger: logger))
+        return (backend.factory, run(AgentTelemetryExporter(services: [backend.service], logger: logger)))
     }
 
     @Test("Stopping sends what was measured, named after the agent, to the collector's metrics path")
     func stopDeliversMeasurements() async throws {
         let (collector, listener) = try await listen()
-        let (factory, exporter) = try start(port: try #require(listener.localAddress?.port))
+        let (factory, stop) = try start(port: try #require(listener.localAddress?.port))
 
         // A first export shows that the exporter runs. What is recorded right
         // after it is still waiting for the next one when the agent stops.
@@ -76,7 +89,7 @@ struct AgentTelemetryExporterTests {
             AgentTelemetry.recordBackendCall(
                 .libvirt, operation: "create", outcome: .ok, elapsed: .milliseconds(40))
         }
-        await exporter.stop()
+        await stop()
         try await listener.close()
 
         let request = try #require(collector.requests.withLock { $0.last })
@@ -96,7 +109,7 @@ struct AgentTelemetryExporterTests {
         var configuration = AgentTelemetryExporter.configuration(telemetry, agentID: "hv-1", logger: logger)
         configuration.traces.batchSpanProcessor.scheduleDelay = .milliseconds(100)
         let backend = try OTel.makeTracingBackend(configuration: configuration)
-        let exporter = AgentTelemetryExporter(services: [backend.service], logger: logger)
+        let stop = run(AgentTelemetryExporter(services: [backend.service], logger: logger))
 
         struct Header: Extractor {
             func extract(key: String, from carrier: [String: String]) -> String? { carrier[key] }
@@ -114,7 +127,7 @@ struct AgentTelemetryExporterTests {
         #expect(logged["strato.agent.name"] == "hv-1")
 
         while collector.requests.withLock({ $0.isEmpty }) { try await Task.sleep(for: .milliseconds(10)) }
-        await exporter.stop()
+        await stop()
         try await listener.close()
 
         let request = try #require(collector.requests.withLock { $0.first })
@@ -127,14 +140,14 @@ struct AgentTelemetryExporterTests {
         // Accepts connections and says nothing on them.
         let listener = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .bind(host: "127.0.0.1", port: 0).get()
-        let (factory, exporter) = try start(port: try #require(listener.localAddress?.port))
+        let (factory, stop) = try start(port: try #require(listener.localAddress?.port))
         withMetricsFactory(factory) {
             AgentTelemetry.recordBackendCall(.network, operation: "attach", outcome: .ok, elapsed: .zero)
         }
         // Past the first export, which is now waiting for its answer.
         try await Task.sleep(for: .milliseconds(1_200))
 
-        let elapsed = await ContinuousClock().measure { await exporter.stop() }
+        let elapsed = await ContinuousClock().measure { await stop() }
         #expect(elapsed < .seconds(AgentTelemetryExporter.flushSeconds + 3))
         try await listener.close()
     }

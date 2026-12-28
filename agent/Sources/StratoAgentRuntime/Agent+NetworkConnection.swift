@@ -56,8 +56,8 @@ extension Agent {
     /// Starts the background loop that keeps retrying a failed network
     /// service connection with backoff. Guarded against duplicates.
     func startNetworkReconnectLoop() {
-        guard networkConnectTask == nil else { return }
-        networkConnectTask = Task { [weak self] in
+        guard !networkReconnectLoopActive else { return }
+        networkReconnectLoopActive = loops.networkReconnect.start { [weak self] in
             await self?.runNetworkReconnectLoop()
         }
     }
@@ -67,7 +67,7 @@ extension Agent {
     /// idempotent upsert) so the recovered networking capability is
     /// advertised immediately instead of after the next reconnect or restart.
     func runNetworkReconnectLoop() async {
-        defer { networkConnectTask = nil }
+        defer { networkReconnectLoopActive = false }
 
         var delaySeconds = 5.0
         let maxDelaySeconds = 60.0

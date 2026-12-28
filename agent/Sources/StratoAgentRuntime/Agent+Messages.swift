@@ -22,9 +22,10 @@ extension Agent {
     /// Start the single consumer that drains the ordered inbound stream. Idempotent, so
     /// repeated calls (e.g. across reconnects) reuse the existing consumer.
     func startMessageConsumer() {
-        guard messageConsumerTask == nil else { return }
+        guard !messageConsumerStarted else { return }
+        messageConsumerStarted = true
         let stream = inboundMessages
-        messageConsumerTask = Task { [weak self] in
+        loops.inboundMessages.start { [weak self] in
             for await frame in stream {
                 await self?.routeInboundMessage(frame)
             }
@@ -755,10 +756,10 @@ extension Agent {
 
         updateRestartPending = true
         autoUpdateStatus = nil
-        // stop() from a separate task (this handler runs on the inbound
-        // pipeline stop() tears down), then launchAgent exits with the restart
-        // code for the supervisor. The new binary proves the update by
-        // re-registering with its version.
+        // Shut down from a separate task (this handler runs on the inbound
+        // pipeline that the shutdown tears down), then launchAgent exits with
+        // the restart code for the supervisor. The new binary proves the update
+        // by re-registering with its version.
         logger.notice(
             "Desired agent update applied; shutting down for supervisor restart",
             metadata: [
@@ -768,7 +769,7 @@ extension Agent {
             ])
         Task {
             try? await Task.sleep(for: .seconds(1))
-            await self.stop()
+            await self.requestShutdown()
         }
     }
 
@@ -1086,25 +1087,23 @@ extension Agent {
     /// Start the pumps that drain the runtime's exec events and workload log
     /// lines into outbound WebSocket messages. Idempotent.
     func startSandboxPumps() {
-        if sandboxExecPumpTask == nil {
-            let events = sandboxExecEvents
-            sandboxExecPumpTask = Task { [weak self] in
-                for await (sessionId, kind, event) in events {
-                    await self?.sendGuestExecEvent(
-                        sessionId: sessionId, resourceKind: kind, event: event)
-                }
+        guard !sandboxPumpsStarted else { return }
+        sandboxPumpsStarted = true
+        let events = sandboxExecEvents
+        loops.sandboxPumps.start { [weak self] in
+            for await (sessionId, kind, event) in events {
+                await self?.sendGuestExecEvent(
+                    sessionId: sessionId, resourceKind: kind, event: event)
             }
         }
-        if sandboxLogPumpTask == nil {
-            let lines = sandboxLogLines
-            sandboxLogPumpTask = Task { [weak self] in
-                for await _ in lines.notifications {
-                    // One active line outside the byte-bounded queue, even if
-                    // the WebSocket send stalls. Pressure sheds telemetry only.
-                    for (sandboxId, stream, line) in lines.drain(maxCount: 1) {
-                        guard !Task.isCancelled, let self else { return }
-                        await self.sendSandboxLogLine(sandboxId: sandboxId, stream: stream, line: line)
-                    }
+        let lines = sandboxLogLines
+        loops.sandboxPumps.start { [weak self] in
+            for await _ in lines.notifications {
+                // One active line outside the byte-bounded queue, even if
+                // the WebSocket send stalls. Pressure sheds telemetry only.
+                for (sandboxId, stream, line) in lines.drain(maxCount: 1) {
+                    guard !Task.isCancelled, let self else { return }
+                    await self.sendSandboxLogLine(sandboxId: sandboxId, stream: stream, line: line)
                 }
             }
         }
@@ -1130,7 +1129,7 @@ extension Agent {
             }
         }
         for (type, service) in hypervisorServices {
-            guard lifecyclePumpTasks[type] == nil, let changes = service.lifecycleChanges else { continue }
+            guard !lifecyclePumpedTypes.contains(type), let changes = service.lifecycleChanges else { continue }
 
             // The slot is claimed *before* the first suspension, which is what
             // makes the idempotence above real rather than incidental: the
@@ -1143,7 +1142,8 @@ extension Agent {
             // Pumping before the subscription starts loses nothing: the stream
             // is created in the driver's `init` and buffered, so anything
             // yielded in the gap either way is held for whoever attaches.
-            lifecyclePumpTasks[type] = Task { [weak self] in
+            lifecyclePumpedTypes.insert(type)
+            loops.lifecyclePumps.start { [weak self] in
                 for await change in changes {
                     await self?.handleLifecycleChange(change, from: type)
                 }

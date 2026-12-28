@@ -162,7 +162,7 @@ extension Agent {
         // placement window before the first heartbeat.
         await manager.refresh()
         await refreshUplinkFacts()
-        dependencyObservationTask = Task { [weak self] in
+        loops.dependencyObservation.start { [weak self] in
             await self?.runDependencyObservationLoop()
         }
     }

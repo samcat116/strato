@@ -312,7 +312,7 @@ private func launchAgent(options: AgentOptions) async throws {
     )
 
     // Before the agent, so that everything it builds records into the backend.
-    let telemetryExporter = AgentTelemetryExporter.start(
+    let telemetryExporter = AgentTelemetryExporter.bootstrap(
         config.telemetry, agentID: finalAgentID, logger: Logger(label: "strato-agent.telemetry"))
 
     let agent = Agent(
@@ -322,63 +322,19 @@ private func launchAgent(options: AgentOptions) async throws {
     // process exit below, even after the last actor call has returned.
     defer { withExtendedLifetime(agent) {} }
 
-    // Install signal handlers so `systemctl stop`/Ctrl-C triggers a graceful
-    // shutdown: unregistering from the control plane, disconnecting consoles,
-    // and tearing down networking. Without this the process is simply killed
-    // and every restart looks like an unclean crash. The handler is retained
-    // for the lifetime of this call (which blocks in agent.start()).
-    let signalLogger = logger
-    let signalHandler = SignalHandler { sig in
-        signalLogger.info("Received signal \(sig); shutting down gracefully")
-        // Watchdog: leave regardless of what shutdown does. Whatever we would
-        // still be waiting on, waiting longer does not help — a stop that has
-        // not finished in this long is wedged, and the workloads that matter
-        // (QEMU/Firecracker) are separate processes that outlive us by design.
-        //
-        // Deliberately a Dispatch timer, not `Task.sleep`: the failure this
-        // guards against includes the concurrency runtime itself failing to
-        // wind the process down, and a watchdog that runs on the pool it is
-        // watching is no watchdog at all.
-        DispatchQueue.global().asyncAfter(deadline: .now() + shutdownWatchdogSeconds) {
-            signalLogger.error(
-                "Shutdown did not reach process exit within \(Int(shutdownWatchdogSeconds))s; exiting now")
-            exitImmediately(0)
-        }
-        Task {
-            await agent.stop()
-        }
-    }
-    signalHandler.install()
-
-    do {
-        try await agent.start()
-    } catch let error as AgentError {
-        logger.error("Agent failed to start: \(error)")
-        if case .registrationRejected = error {
-            logger.error(
-                "The control plane rejected this agent's identity. Verify the SPIRE registration entry for this agent's SPIFFE ID and that the control plane trusts the same trust domain."
-            )
-        }
-        // Same reason as the success path below: subsystems have already spun
-        // up threads by the time start() can fail, so leave explicitly.
-        exitImmediately(1)
-    } catch {
-        logger.error("Agent failed to start: \(error)")
-        exitImmediately(1)
-    }
-
-    await telemetryExporter?.stop()
-
-    // A successful self-update ends with a deliberate non-zero exit so a
-    // supervisor with Restart=on-failure (what install.sh writes) starts the
-    // new binary; a plain `systemctl stop`/Ctrl-C shutdown still exits 0.
-    if await agent.updateRestartPending {
+    // One group runs the agent, its background loops and the telemetry export.
+    // It traps SIGTERM and SIGINT, so `systemctl stop`/Ctrl-C triggers a
+    // graceful shutdown: unregistering from the control plane, disconnecting
+    // consoles, and tearing down networking. Without this the process is
+    // simply killed and every restart looks like an unclean crash.
+    let exitCode = await AgentLifecycle(agent: agent, telemetry: telemetryExporter, logger: logger).run()
+    if exitCode == AgentUpdater.restartExitCode {
         logger.notice(
-            "Exiting with code \(AgentUpdater.restartExitCode) so the supervisor restarts the updated binary")
-        exitImmediately(AgentUpdater.restartExitCode)
+            "Exiting with code \(exitCode) so the supervisor restarts the updated binary")
     }
-
-    exitImmediately(0)
+    // Explicitly, on failure too: subsystems have already spun up threads by
+    // the time start() can fail.
+    exitImmediately(exitCode)
 }
 
 private func startupErrorDescription(_ error: any Error) -> String {
@@ -389,12 +345,6 @@ private func startupErrorDescription(_ error: any Error) -> String {
     }
     return String(describing: error)
 }
-
-/// How long after a termination signal the agent gives graceful shutdown before
-/// leaving anyway. Comfortably above a healthy shutdown (a second or two) and
-/// well under the unit's `TimeoutStopSec`, so a wedged stop still produces a
-/// clean exit rather than a SIGKILL.
-private let shutdownWatchdogSeconds: Double = 20
 
 /// Ends the process now, without unwinding.
 ///
@@ -412,8 +362,9 @@ private let shutdownWatchdogSeconds: Double = 20
 /// needs no hop. `_exit` rather than `exit` so it cannot deadlock in an atexit
 /// handler or a static destructor; there is nothing to lose — the log handler
 /// writes to stderr with unbuffered `write(2)` — beyond stdio, flushed below.
-/// Not `private`: `SPIFFEDelegatedProbeCommand` builds a gRPC transport, and so
-/// hits the same hang for the same reason.
+/// Not `private`: `AgentLifecycle`'s watchdog ends a stuck shutdown with it, and
+/// `SPIFFEDelegatedProbeCommand` builds a gRPC transport, and so hits the same
+/// hang for the same reason.
 func exitImmediately(_ code: Int32) -> Never {
     // `fflush(nil)` flushes every open stream. Naming `stdout`/`stderr`
     // individually does not compile under strict concurrency on Glibc, where

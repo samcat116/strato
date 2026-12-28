@@ -148,14 +148,26 @@ into `launchAgent`. Bootstrap resolves `AgentRuntimeConfiguration` once; the
 Before permission migration or manifest access, startup takes a nonblocking
 exclusive lock on `.agent.lock` in `vm_storage_path`. A second local process
 using that directory fails before touching workload state. Ownership is held
-through startup errors and shutdown until the agent process exits; some teardown
-tasks are cancelled without being joined, so `stop()` alone does not release it.
+through startup errors and shutdown until the agent process exits; a stopping
+background loop is waited for only briefly, so `stop()` alone does not release it.
 The kernel releases the lock on exit, including crashes, allowing the next
 process to recover the manifest normally. The descriptor is close-on-exec so
 guest and helper processes do not retain ownership. Never remove `.agent.lock`
 to force takeover: replacing its inode defeats exclusion. This is local process
 exclusion, separate from registration and inventory-session fencing; it does
 not arbitrate cloned identities on different hosts.
+
+**One `ServiceGroup` runs the process.** `AgentLifecycle` puts the telemetry
+export, the agent (`AgentService`), the background loops
+(`AgentBackgroundLoops`) and a shutdown watchdog into one
+[Swift Service Lifecycle](https://github.com/swift-server/swift-service-lifecycle)
+group, in that order. The group traps SIGINT and SIGTERM and stops its services
+in reverse, each after the one before it has returned: the watchdog is armed,
+the loops end with incoming work first, `Agent.stop()` tears the subsystems
+down with the hypervisor backends late (5s each), and telemetry sends what is
+left within 3s. A shutdown the agent asks for itself after a self-update takes
+the same path. A new background loop is a member of `AgentBackgroundLoops`
+and gets its place in that order there, not in `stop()`.
 
 **VMs outlive the agent.** A SIGINT/SIGTERM runs `Agent.stop()` —
 unregistering from the control plane, closing the socket and its event loop,
@@ -168,9 +180,12 @@ its cgroup, so systemd's default would kill every VM on the host on any
 restart.
 
 Shutdown is bounded on both ends. `launchAgent` exits the process explicitly
-once `stop()` returns rather than letting the runtime unwind, and a watchdog
-armed by the signal handler exits anyway if the process has not gone away
-within 20s of the signal.
+once the group has shut down rather than letting the runtime unwind, and the
+watchdog, the first service the group stops, exits anyway if the process has
+not gone away within 20s. It is a Dispatch timer and not one of the group's
+own time limits, so that it still fires when Swift concurrency is what is
+stuck. It exits with the code a finished shutdown would have had: 0, 75 after
+a self-update, or 1 after a failure.
 Before that, a completed shutdown could leave the process alive on some
 straggling thread until systemd's `TimeoutStopSec` SIGKILLed it — taking every
 VM in the cgroup with it (issue #522).
