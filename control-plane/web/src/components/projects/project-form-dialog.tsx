@@ -261,7 +261,7 @@ export function ProjectFormDialog({
             <Field
               id="newEnvironment"
               label="Environments"
-              info={
+              hint={
                 isEdit
                   ? "Environments in use by existing VMs cannot be removed."
                   : undefined

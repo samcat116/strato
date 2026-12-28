@@ -92,7 +92,8 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
         discardEdits();
       }}
       title="Uplink"
-      info={`How the hosts at ${site.name} reach the outside network. Every host gets these settings, and they replace the subnet and gateway in each agent's own configuration.`}
+      description="Replaces the subnet and gateway in every agent's own configuration."
+      info={`How the hosts at ${site.name} reach the outside network. Every host gets these settings.`}
       submitLabel="Save"
       disabled={!data || !isEdited || (isRemoving ? !!gateway6.trim() : !isComplete)}
       onSubmit={async () => {

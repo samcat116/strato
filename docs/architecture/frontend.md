@@ -163,7 +163,8 @@ Conventions that keep pages looking like one application:
   characters, may stay on the page as a `hint` or `description`. Text that people
   must not miss stays on the page whatever its length: errors and warnings, what
   state something is in, why a control is disabled, what a destructive action
-  does, and instructions for the next step.
+  does, instructions for the next step, and a limit or side effect that would
+  surprise someone who didn't open the icon.
 - **Form controls.** Use `Input`, `Textarea`, and `NativeSelect`. Reach for the
   Radix `Select` only when an option needs more than text.
 - **Buttons.** `Button` already spaces its icon, so icons take no margin.

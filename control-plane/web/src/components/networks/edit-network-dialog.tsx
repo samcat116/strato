@@ -151,7 +151,7 @@ function EditNetworkForm({
           <Field
             id="editGateway"
             label="Gateway"
-            info="Changing the gateway only affects VMs created afterward."
+            hint="A change only affects VMs created afterward."
           >
             <Input
               id="editGateway"

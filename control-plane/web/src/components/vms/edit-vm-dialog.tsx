@@ -235,7 +235,8 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
         <Field
           id="edit-vm-memory-limit"
           label="Memory limit (GiB, optional)"
-          info="Takes memory back from the running VM, down to this size. Quota still counts all of its memory. Leave it blank to give the memory back."
+          hint="Takes memory back from the running VM."
+          info="The VM keeps at most this much. Quota still counts all of its memory. Leave it blank to give the memory back."
         >
           <Input
             id="edit-vm-memory-limit"

@@ -747,10 +747,15 @@ function CephStorageDialogEditor({
                   <div className="grid gap-4 sm:grid-cols-2">
                     <WithInfo
                       label="Project isolation"
-                      info="Each project gets a fixed RBD namespace and a cephx user scoped to that namespace. Changing namespaces after images exist is not supported."
+                      info="Each project gets a fixed RBD namespace and a cephx user scoped to that namespace."
                       className="self-start"
                     >
-                      <div className="text-sm font-semibold">Project isolation</div>
+                      <div>
+                        <div className="text-sm font-semibold">Project isolation</div>
+                        <p className="text-xs text-muted-foreground">
+                          A namespace can&apos;t be changed once it has images.
+                        </p>
+                      </div>
                     </WithInfo>
                     {projectPicker}
                   </div>

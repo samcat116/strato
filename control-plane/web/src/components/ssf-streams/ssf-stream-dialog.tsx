@@ -193,10 +193,14 @@ function StreamForm({
           <Field
             id="ssfTransmitterURL"
             label="Transmitter URL"
-            hint={isEdit ? "Can't be changed after creation." : undefined}
+            hint={
+              isEdit
+                ? "Can't be changed. Delete the stream and create a new one instead."
+                : undefined
+            }
             info={
               isEdit
-                ? "Delete the stream and create a new one instead."
+                ? undefined
                 : "Its configuration is discovered at <URL>/.well-known/ssf-configuration."
             }
           >

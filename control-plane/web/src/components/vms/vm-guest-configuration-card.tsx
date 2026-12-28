@@ -115,12 +115,16 @@ export function VMGuestConfigurationCard({ vm }: { vm: VM }) {
         onOpenChange={setOpen}
         size="lg"
         title="Edit desired guest configuration"
-        info="Use packages, files, services and sysctls arrays. Services control boot enablement. Null, empty arrays and removed entries withdraw management without reversing guest changes."
+        info="Use packages, files, services and sysctls arrays. Services control boot enablement. Null and empty arrays count as removed entries."
         submitLabel="Save Desired Configuration"
         isPending={mutation.isLoading}
         onSubmit={() => void submit()}
       >
-        <Field id="guest-config-json" label="Configuration JSON">
+        <Field
+          id="guest-config-json"
+          label="Configuration JSON"
+          hint="Removing an entry ends its management but doesn't undo its changes in the guest."
+        >
           <Textarea
             id="guest-config-json"
             value={text}

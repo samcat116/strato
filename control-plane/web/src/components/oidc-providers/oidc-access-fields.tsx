@@ -123,7 +123,7 @@ export function OIDCAccessFields({
         <Field
           id="oidcAdminClaimValues"
           label="Administrator Claim Values"
-          info="One per line. Anyone with one of these becomes an organization admin."
+          hint="One per line. Anyone with one of these becomes an organization admin."
         >
           <Textarea
             id="oidcAdminClaimValues"
@@ -170,7 +170,8 @@ export function OIDCAccessFields({
         />
         <MappingRows
           kind="group"
-          info="Every match applies. At each sign-in, people are added to and removed from the groups named here."
+          info="Every match applies."
+          hint="At each sign-in, people are added to and removed from the groups named here."
           query={groups}
           mappings={value.groupMappings}
           onChange={(groupMappings) => set({ groupMappings })}
@@ -190,12 +191,14 @@ interface TargetQuery {
 function MappingRows({
   kind,
   info,
+  hint,
   query,
   mappings,
   onChange,
 }: {
   kind: MappingKind;
   info: string;
+  hint?: string;
   query: TargetQuery;
   mappings: ClaimMapping[];
   onChange: (mappings: ClaimMapping[]) => void;
@@ -212,6 +215,7 @@ function MappingRows({
         {title} Mappings
         <InfoTip label={`${title} Mappings`}>{info}</InfoTip>
       </legend>
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       {query.isError && (
         <p className="text-xs text-destructive">
           The {kind}s could not be loaded.

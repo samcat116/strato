@@ -117,18 +117,14 @@ export function CreateEnrollmentDialog({
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="bg-card border-border text-foreground sm:max-w-2xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle
-            info={
-              !enrollment && currentOrg
-                ? `The agent becomes dedicated capacity for ${currentOrg.name}: only its VMs will be scheduled onto it.`
-                : undefined
-            }
-          >
+          <DialogTitle>
             {enrollment ? "Agent Enrollment Created" : "Add Compute Agent"}
           </DialogTitle>
-          {enrollment && (
+          {(enrollment || currentOrg) && (
             <DialogDescription>
-              Run this command on the hypervisor host to enroll the agent
+              {enrollment
+                ? "Run this command on the hypervisor host to enroll the agent"
+                : `The agent becomes dedicated capacity for ${currentOrg?.name}: only its VMs will be scheduled onto it.`}
             </DialogDescription>
           )}
         </DialogHeader>

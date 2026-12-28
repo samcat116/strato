@@ -22,12 +22,13 @@ export function VMGuestAgentCard({ vm }: { vm: VM }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle info="Recreation is required to change this setting. Enabled requests first-boot installation of an exec-capable root daemon; it does not prove installation succeeded. Reachability comes from a separate Strato vsock probe and expires after 90 seconds. Missing cloud-init, failed downloads or checksum verification can leave an enabled VM unreachable. This is separate from QEMU guest agent.">
+        <CardTitle info="Enabled requests first-boot installation of an exec-capable root daemon; it does not prove installation succeeded. Reachability comes from a separate Strato vsock probe and expires after 90 seconds. Missing cloud-init, failed downloads or checksum verification can leave an enabled VM unreachable. This is separate from QEMU guest agent.">
           Strato guest agent
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">
         <p>Opt-in: <strong>{vm.guestAgentEnabled ? "Enabled" : "Disabled"}</strong></p>
+        <p className="text-xs text-muted-foreground">Recreate the VM to change this.</p>
         <p>Reachability: <strong>{guestAgentReachability(vm, now)}</strong></p>
         {vm.guestAgentObservation && (
           <p className="text-xs text-muted-foreground">Last probe: {vm.guestAgentObservation.checkedAt}</p>

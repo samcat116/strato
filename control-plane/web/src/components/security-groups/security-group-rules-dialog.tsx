@@ -434,7 +434,8 @@ function SecurityGroupRules({
             <CheckboxField
               id="ruleLog"
               label="Log matching packets"
-              info="Records every flow this rule admits in the hypervisor's firewall log, which is expensive to leave on for busy traffic. If nothing appears, the host's agent may be too old to log."
+              hint="Expensive to leave on for busy traffic."
+              info="Records every flow this rule admits in the hypervisor's firewall log. If nothing appears, the host's agent may be too old to log."
               checked={form.log}
               onCheckedChange={(log) => setForm({ ...form, log })}
             />

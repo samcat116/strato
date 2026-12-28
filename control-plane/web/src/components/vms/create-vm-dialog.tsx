@@ -684,10 +684,15 @@ export function CreateVMDialog({
                 <Field
                   id="vmStoragePool"
                   label="Boot storage pool"
+                  hint={
+                    selectedPool?.mode === "ceph"
+                      ? undefined
+                      : "The boot disk stays on the agent that creates it."
+                  }
                   info={
                     selectedPool?.mode === "ceph"
                       ? "An RBD image that any Ceph client in this site can start."
-                      : "The boot disk stays pinned to the local agent that creates it."
+                      : undefined
                   }
                 >
                   <NativeSelect

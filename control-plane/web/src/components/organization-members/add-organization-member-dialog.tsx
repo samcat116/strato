@@ -51,7 +51,7 @@ export function AddOrganizationMemberDialog({
       <Field
         id="org-member-email"
         label="Email"
-        info="The user must already have a Strato account."
+        hint="The user must already have a Strato account."
       >
         <Input
           id="org-member-email"

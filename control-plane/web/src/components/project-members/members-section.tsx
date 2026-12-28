@@ -9,7 +9,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { WithInfo } from "@/components/ui/info-tip";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   useProjectMembers,
@@ -131,13 +130,12 @@ export function ProjectMembersSection({
           </TabsContent>
 
           <TabsContent value="vms">
-            <WithInfo
-              label="VM access"
-              info="A role granted here is usable by anything running inside that VM."
-              className="mb-3"
-            >
+            <div className="mb-3">
               <p className="text-sm font-medium">VM access</p>
-            </WithInfo>
+              <p className="text-xs text-muted-foreground">
+                A role granted here is usable by anything running inside that VM.
+              </p>
+            </div>
             <VMGrantsTable
               projectId={projectId}
               vms={vms}

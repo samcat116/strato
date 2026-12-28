@@ -74,7 +74,8 @@ function AttachNetworkDialog({
       <CheckboxField
         id="zone-network-primary"
         label="Make this the network's primary zone"
-        info="VMs on the network get a name in this zone automatically, in place of any primary zone it has now."
+        hint="Replaces any primary zone the network has now."
+        info="VMs on the network get a name in this zone automatically."
         checked={primary}
         onCheckedChange={setPrimary}
       />

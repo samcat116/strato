@@ -474,7 +474,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         <Field
           id="sandbox-snapshot-after"
           label="After the snapshot"
-          info={
+          hint={
             {
               resume:
                 sandbox.status === "Running"
@@ -557,10 +557,10 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
           info={
             <>
               One <code>KEY=value</code> per line, added to the source&apos;s.
-              Commands you run in the fork see them. The workload that was
-              already running in the snapshot does not.
+              Commands you run in the fork see them.
             </>
           }
+          hint="Doesn't reach the workload that was already running in the snapshot."
         >
           <Textarea
             id="fork-sandbox-env"

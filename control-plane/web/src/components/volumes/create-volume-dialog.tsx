@@ -343,12 +343,14 @@ export function CreateVolumeDialog({
               hint={
                 poolsQuery.error
                   ? "Storage pools could not be loaded; volume creation is disabled."
-                  : undefined
+                  : selectedPool?.mode === "ceph"
+                    ? undefined
+                    : "Local volumes stay on the agent that creates them."
               }
               info={
                 selectedPool?.mode === "ceph"
                   ? "RBD volumes use raw format and can attach from any configured agent in the site."
-                  : "Local volumes remain pinned to the agent that creates them."
+                  : undefined
               }
             >
               <NativeSelect
