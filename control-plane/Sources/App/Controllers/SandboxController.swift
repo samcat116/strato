@@ -321,7 +321,7 @@ struct SandboxController: RouteCollection {
 
             try await SandboxIdleFenceService.cancelForUserActivity(sandbox, on: db)
             SandboxActivityService.touch(sandbox, at: try await ClusterClock.read(on: db))
-            try await sandbox.save(on: db)
+            try await sandbox.save(labelsBy: req.requireMutationActor(), on: db)
         }
         return try await Self.detailResponse(for: sandbox, on: req)
     }

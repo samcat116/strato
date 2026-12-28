@@ -804,7 +804,7 @@ struct VMController: RouteCollection {
                             reason: "Failed to advance the locked VM generation")
                     }
                 }
-                try await existingVM.save(on: db)
+                try await existingVM.save(labelsBy: actor, on: db)
                 try await IdempotencyService.completeSynchronousResponse(
                     req.idempotencyContext,
                     actor: actor,
@@ -909,7 +909,7 @@ struct VMController: RouteCollection {
                             .internalServerError,
                             reason: "Failed to advance the locked VM generation")
                     }
-                    try await existingVM.save(on: db)
+                    try await existingVM.save(labelsBy: actor, on: db)
                     try await IdempotencyService.completeSynchronousResponse(
                         req.idempotencyContext,
                         actor: actor,
@@ -942,6 +942,8 @@ struct VMController: RouteCollection {
                 guard existingVM.status == .running, existingVM.desiredStatus != .absent else {
                     throw Abort(.conflict, reason: "VM is no longer running. Retry the resize.")
                 }
+                // `accept` saves the VM, with the labels this request changes.
+                try await LabelChange.attribute(to: actor, on: db)
                 // `accept` took and refreshed the row lock before entering this
                 // closure, so a placement that won the race is visible to the
                 // capability gate and a placement still waiting must schedule

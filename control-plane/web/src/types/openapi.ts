@@ -5981,6 +5981,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/label-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List label changes across all organizations
+         * @description Every label that was added, changed or removed, newest first, with who did it. Changes stay after the resource is deleted. The labels a resource had at a past time are its changes up to then, applied in order. Takes `platform:readAuditEvents`.
+         */
+        get: operations["listLabelChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{organizationID}/label-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List label changes in one organization
+         * @description The label changes of resources that were in the organization at the time, newest first. Requires organization admin, like its audit events.
+         */
+        get: operations["listOrganizationLabelChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{organizationID}/oidc-providers": {
         parameters: {
             query?: never;
@@ -12135,6 +12178,46 @@ export interface components {
             limit: number;
             offset: number;
         };
+        /** @description One label that was added, changed or removed. */
+        LabelChange: {
+            /** Format: uuid */
+            id: string;
+            /** @description The type of the labeled resource, such as `virtual_machine` or `project`. */
+            resourceType: string;
+            /** Format: uuid */
+            resourceID: string;
+            /** @description The resource's name at the time. A floating IP goes by its address. */
+            resourceName?: string;
+            /**
+             * Format: uuid
+             * @description The organization the resource was in at the time.
+             */
+            organizationID?: string;
+            /** Format: uuid */
+            projectID?: string;
+            key: string;
+            /** @description Absent when the label was added. */
+            oldValue?: string;
+            /** @description Absent when the label was removed. */
+            newValue?: string;
+            /**
+             * @description `system` stands for a label that was there when the history began, and for a change that no caller asked for.
+             * @enum {string}
+             */
+            actorType: "user" | "service_account" | "workload" | "system";
+            /** Format: uuid */
+            actorID?: string;
+            /** @description The caller's current name. Absent once the caller is deleted. */
+            actorName?: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        LabelChangeListPage: {
+            items: components["schemas"]["LabelChange"][];
+            total: number;
+            limit: number;
+            offset: number;
+        };
         VMListPage: {
             items: components["schemas"]["VMDetail"][];
             /** @description Offset mode only: total visible items, ignoring `limit`/`offset`. */
@@ -13176,6 +13259,18 @@ export interface components {
         AuditFromQuery: string;
         /** @description Upper bound on `createdAt`. ISO8601 (with or without fractional seconds) or epoch seconds; an unparseable value is treated as unbounded rather than matching nothing. */
         AuditToQuery: string;
+        /** @description Return only changes in this organization. */
+        LabelChangeOrganizationIdQuery: string;
+        /** @description Return only changes on this type of resource (for example, `virtual_machine`). */
+        LabelChangeResourceTypeQuery: string;
+        /** @description Return only changes on this resource. */
+        LabelChangeResourceIdQuery: string;
+        /** @description Return only changes of the label with this key. */
+        LabelChangeKeyQuery: string;
+        /** @description Return only changes at or after this time (ISO 8601 or Unix seconds). */
+        LabelChangeFromQuery: string;
+        /** @description Return only changes at or before this time (ISO 8601 or Unix seconds). */
+        LabelChangeToQuery: string;
         /** @description Maximum number of items to return per page (1–500). */
         ListLimitQuery: number;
         /** @description Number of items to skip before the page starts. */
@@ -23825,6 +23920,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditEventListResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listLabelChanges: {
+        parameters: {
+            query?: {
+                /** @description Return only changes in this organization. */
+                organizationID?: components["parameters"]["LabelChangeOrganizationIdQuery"];
+                /** @description Return only changes on this type of resource (for example, `virtual_machine`). */
+                resourceType?: components["parameters"]["LabelChangeResourceTypeQuery"];
+                /** @description Return only changes on this resource. */
+                resourceID?: components["parameters"]["LabelChangeResourceIdQuery"];
+                /** @description Return only changes of the label with this key. */
+                key?: components["parameters"]["LabelChangeKeyQuery"];
+                /** @description Return only changes at or after this time (ISO 8601 or Unix seconds). */
+                from?: components["parameters"]["LabelChangeFromQuery"];
+                /** @description Return only changes at or before this time (ISO 8601 or Unix seconds). */
+                to?: components["parameters"]["LabelChangeToQuery"];
+                /** @description Maximum number of items to return per page (1–500). */
+                limit?: components["parameters"]["ListLimitQuery"];
+                /** @description Number of items to skip before the page starts. */
+                offset?: components["parameters"]["ListOffsetQuery"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of label changes, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelChangeListPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listOrganizationLabelChanges: {
+        parameters: {
+            query?: {
+                /** @description Return only changes on this type of resource (for example, `virtual_machine`). */
+                resourceType?: components["parameters"]["LabelChangeResourceTypeQuery"];
+                /** @description Return only changes on this resource. */
+                resourceID?: components["parameters"]["LabelChangeResourceIdQuery"];
+                /** @description Return only changes of the label with this key. */
+                key?: components["parameters"]["LabelChangeKeyQuery"];
+                /** @description Return only changes at or after this time (ISO 8601 or Unix seconds). */
+                from?: components["parameters"]["LabelChangeFromQuery"];
+                /** @description Return only changes at or before this time (ISO 8601 or Unix seconds). */
+                to?: components["parameters"]["LabelChangeToQuery"];
+                /** @description Maximum number of items to return per page (1–500). */
+                limit?: components["parameters"]["ListLimitQuery"];
+                /** @description Number of items to skip before the page starts. */
+                offset?: components["parameters"]["ListOffsetQuery"];
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of label changes, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelChangeListPage"];
                 };
             };
             400: components["responses"]["BadRequest"];

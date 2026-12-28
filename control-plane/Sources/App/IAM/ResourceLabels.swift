@@ -130,7 +130,7 @@ extension Request {
             try snapshot.requireNotTerminating()
             if let labels { snapshot.labels = labels }
             if let annotations = update.annotations { snapshot.annotations = annotations }
-            try await snapshot.save(on: db)
+            try await snapshot.save(labelsBy: self.requireMutationActor(), on: db)
         }
     }
 

@@ -86,7 +86,7 @@ enum FolderTreeService {
     /// push the parent deeper between the check and the insert (STR-373).
     static func create(
         name: String, description: String, labels: [String: String] = [:], annotations: [String: String] = [:],
-        organizationID: UUID, parentID: UUID?, on db: Database
+        organizationID: UUID, parentID: UUID?, actor: MutationActor, on db: Database
     ) async throws -> OrganizationalUnit {
         try await db.transaction { db in
             try await lockFolderTree(organizationID: organizationID, on: db)
@@ -118,6 +118,7 @@ enum FolderTreeService {
                 labels: labels,
                 annotations: annotations
             )
+            try await LabelChange.attribute(to: actor, on: db)
             try await ou.create(on: db)
             return ou
         }

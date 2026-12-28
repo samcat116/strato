@@ -189,7 +189,7 @@ struct ImageController: RouteCollection {
         image.labels = labels
         image.annotations = createRequest.annotations ?? [:]
         let artifact = try await req.db.transaction { db -> ImageArtifact in
-            try await image.save(on: db)
+            try await image.save(labelsBy: req.requireMutationActor(), on: db)
 
             let imageID = try image.requireID()
             let artifactID = UUID()
@@ -284,7 +284,7 @@ struct ImageController: RouteCollection {
         image.labels = try await req.authorizedInitialLabels(
             createRequest.labels, in: IAMNode(type: .project, id: projectID))
         image.annotations = createRequest.annotations ?? [:]
-        try await image.save(on: req.db)
+        try await image.save(labelsBy: req.requireMutationActor(), on: req.db)
 
         req.logger.info(
             "Empty image shell created",
@@ -441,7 +441,7 @@ struct ImageController: RouteCollection {
             format: format, storedSize: size, headerBytes: upload.headerBytes)
 
         do {
-            try await tempImage.save(on: req.db)
+            try await tempImage.save(labelsBy: req.requireMutationActor(), on: req.db)
 
             // Register the uploaded file as this image's disk-image artifact so the
             // typed artifact set is the source of truth for what an agent fetches.
@@ -884,7 +884,7 @@ struct ImageController: RouteCollection {
         }
         if let annotations = updateRequest.annotations { image.annotations = annotations }
 
-        try await image.save(on: req.db)
+        try await image.save(labelsBy: req.requireMutationActor(), on: req.db)
         try await image.recomputeStatus(on: req.db)
 
         req.logger.info("Image updated", metadata: ["image_id": .string(imageID.uuidString)])

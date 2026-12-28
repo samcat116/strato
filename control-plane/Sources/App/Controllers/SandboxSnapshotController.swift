@@ -157,7 +157,7 @@ extension SandboxController {
             snapshot.extendConvergenceDeadline(
                 by: OperationResourceKind.sandboxSnapshot.completionBudgetSeconds(for: .create),
                 from: acceptedAt)
-            try await snapshot.save(on: db)
+            try await snapshot.save(labelsBy: actor, on: db)
             return try await SnapshotArtifactMutation.recordCapture(
                 snapshot, actor: actor, idempotencyContext: req.idempotencyContext, on: db)
         }

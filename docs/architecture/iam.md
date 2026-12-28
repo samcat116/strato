@@ -313,6 +313,16 @@ the copy request replace the source's, and take `label:manage` on the project if
 they differ. Restoring a snapshot in place leaves the resource's labels alone. A
 volume or VM made from an image doesn't take the image's.
 
+Every label that is added, changed, or removed is kept in `label_changes`, with
+the old and new value, the time, and the caller. The labels a resource had at a
+past time are its changes up to then, applied in order. Database triggers write
+the rows in the statement that stores the labels, so no path can skip them. The
+database can't see the caller, so a transaction names it first:
+`save(labelsBy:on:)`, or `LabelChange.attribute(to:on:)` where something else
+does the saving. A change without a name is recorded as `system`. Rows can't be
+updated or deleted, and outlive the resource. See
+[audit logging](../deployment/audit-logging.md#label-history) for reading them.
+
 `Request.authorizedLabelChange`, `authorizedInitialLabels`, and
 `authorizedCopyLabels` (`ResourceLabels.swift`) make these checks for every type.
 
@@ -1159,7 +1169,7 @@ behind it. Handlers ask through `req.requirePlatformAction(_:)`.
 
 | Action | Surface |
 | -- | -- |
-| `platform:readAuditEvents` | `GET /api/audit-events` |
+| `platform:readAuditEvents` | `GET /api/audit-events`, `GET /api/label-changes` |
 | `platform:readDecisions` | `GET /api/iam/decision-logs`, its `/summary`, and `GET /api/iam/policy-set/version` |
 | `platform:readHierarchy`, `platform:repairHierarchy` | `/api/hierarchy/validate`, `/api/hierarchy/repair` |
 | `platform:readOrganizations` | `GET /api/organizations/all` |

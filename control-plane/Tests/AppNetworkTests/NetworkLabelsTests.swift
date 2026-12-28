@@ -167,12 +167,12 @@ struct NetworkLabelsTests {
             let serviceAccount = ServiceAccount(name: "ci", projectID: projectID)
             try await serviceAccount.save(on: app.db)
 
-            try await test(
-                Fixture(
-                    app: app, organization: organization, project: project, pool: pool, network: network,
-                    floatingIP: floatingIP, loadBalancer: loadBalancer, securityGroup: securityGroup, zone: zone,
-                    record: record, serviceAccount: serviceAccount, site: site, agentID: agentID,
-                    admin: tokens[0], editor: tokens[1], infrastructure: tokens[2]))
+            let fixture = Fixture(
+                app: app, organization: organization, project: project, pool: pool, network: network,
+                floatingIP: floatingIP, loadBalancer: loadBalancer, securityGroup: securityGroup, zone: zone,
+                record: record, serviceAccount: serviceAccount, site: site, agentID: agentID,
+                admin: tokens[0], editor: tokens[1], infrastructure: tokens[2])
+            try await withLabelHistoryChecked(app) { try await test(fixture) }
         }
     }
 

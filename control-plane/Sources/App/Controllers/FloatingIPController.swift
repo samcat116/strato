@@ -424,7 +424,7 @@ struct FloatingIPController: RouteCollection {
                     createdByID: creatorID)
                 row.labels = labels
                 row.annotations = request.annotations ?? [:]
-                try await row.save(on: db)
+                try await row.save(labelsBy: req.requireMutationActor(), on: db)
                 return row
             }
         } catch let error as IPAMService.IPAMError {
@@ -460,7 +460,7 @@ struct FloatingIPController: RouteCollection {
         try await req.applyLabels(
             request.labels, annotations: request.annotations, to: floatingIP,
             at: IAMNode(type: .floatingIP, id: floatingIP.requireID()))
-        try await floatingIP.save(on: req.db)
+        try await floatingIP.save(labelsBy: req.requireMutationActor(), on: req.db)
         return try FloatingIPResponse(
             from: floatingIP, interface: try await loadedInterface(of: floatingIP, on: req.db),
             loadBalancer: try await loadedLoadBalancer(of: floatingIP, on: req.db))

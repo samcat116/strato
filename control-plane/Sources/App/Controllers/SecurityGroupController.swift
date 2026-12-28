@@ -120,7 +120,7 @@ struct SecurityGroupController: RouteCollection {
             request.labels, in: IAMNode(type: .project, id: projectId))
         group.annotations = request.annotations ?? [:]
         do {
-            try await group.save(on: req.db)
+            try await group.save(labelsBy: req.requireMutationActor(), on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A security group named '\(name)' already exists in this project")
         }
@@ -171,7 +171,7 @@ struct SecurityGroupController: RouteCollection {
             at: IAMNode(type: .securityGroup, id: group.requireID()))
 
         do {
-            try await group.save(on: req.db)
+            try await group.save(labelsBy: req.requireMutationActor(), on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A security group named '\(group.name)' already exists in this project")
         }

@@ -9325,6 +9325,69 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/label-changes:
+    get:
+      operationId: listLabelChanges
+      summary: List label changes across all organizations
+      description: >-
+        Every label that was added, changed or removed, newest first, with who
+        did it. Changes stay after the resource is deleted. The labels a
+        resource had at a past time are its changes up to then, applied in
+        order. Takes `platform:readAuditEvents`.
+      tags: [Audit]
+      parameters:
+        - $ref: "#/components/parameters/LabelChangeOrganizationIdQuery"
+        - $ref: "#/components/parameters/LabelChangeResourceTypeQuery"
+        - $ref: "#/components/parameters/LabelChangeResourceIdQuery"
+        - $ref: "#/components/parameters/LabelChangeKeyQuery"
+        - $ref: "#/components/parameters/LabelChangeFromQuery"
+        - $ref: "#/components/parameters/LabelChangeToQuery"
+        - $ref: "#/components/parameters/ListLimitQuery"
+        - $ref: "#/components/parameters/ListOffsetQuery"
+      responses:
+        "200":
+          description: A page of label changes, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelChangeListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/organizations/{organizationID}/label-changes:
+    parameters:
+      - name: organizationID
+        in: path
+        required: true
+        description: The organization's id.
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listOrganizationLabelChanges
+      summary: List label changes in one organization
+      description: >-
+        The label changes of resources that were in the organization at the
+        time, newest first. Requires organization admin, like its audit events.
+      tags: [Audit]
+      parameters:
+        - $ref: "#/components/parameters/LabelChangeResourceTypeQuery"
+        - $ref: "#/components/parameters/LabelChangeResourceIdQuery"
+        - $ref: "#/components/parameters/LabelChangeKeyQuery"
+        - $ref: "#/components/parameters/LabelChangeFromQuery"
+        - $ref: "#/components/parameters/LabelChangeToQuery"
+        - $ref: "#/components/parameters/ListLimitQuery"
+        - $ref: "#/components/parameters/ListOffsetQuery"
+      responses:
+        "200":
+          description: A page of label changes, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelChangeListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/organizations/{organizationID}/oidc-providers:
     parameters:
       - name: organizationID
@@ -11501,6 +11564,50 @@ components:
         Upper bound on `createdAt`. ISO8601 (with or without fractional
         seconds) or epoch seconds; an unparseable value is treated as
         unbounded rather than matching nothing.
+      schema:
+        type: string
+    LabelChangeOrganizationIdQuery:
+      name: organizationID
+      in: query
+      required: false
+      description: Return only changes in this organization.
+      schema:
+        type: string
+        format: uuid
+    LabelChangeResourceTypeQuery:
+      name: resourceType
+      in: query
+      required: false
+      description: Return only changes on this type of resource (for example, `virtual_machine`).
+      schema:
+        type: string
+    LabelChangeResourceIdQuery:
+      name: resourceID
+      in: query
+      required: false
+      description: Return only changes on this resource.
+      schema:
+        type: string
+        format: uuid
+    LabelChangeKeyQuery:
+      name: key
+      in: query
+      required: false
+      description: Return only changes of the label with this key.
+      schema:
+        type: string
+    LabelChangeFromQuery:
+      name: from
+      in: query
+      required: false
+      description: Return only changes at or after this time (ISO 8601 or Unix seconds).
+      schema:
+        type: string
+    LabelChangeToQuery:
+      name: to
+      in: query
+      required: false
+      description: Return only changes at or before this time (ISO 8601 or Unix seconds).
       schema:
         type: string
     ListLimitQuery:
@@ -22232,6 +22339,67 @@ components:
         total:
           type: integer
           description: Total matching events, ignoring `limit`/`offset`.
+        limit:
+          type: integer
+        offset:
+          type: integer
+    LabelChange:
+      type: object
+      description: One label that was added, changed or removed.
+      required: [id, resourceType, resourceID, key, actorType, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        resourceType:
+          type: string
+          description: The type of the labeled resource, such as `virtual_machine` or `project`.
+        resourceID:
+          type: string
+          format: uuid
+        resourceName:
+          type: string
+          description: The resource's name at the time. A floating IP goes by its address.
+        organizationID:
+          type: string
+          format: uuid
+          description: The organization the resource was in at the time.
+        projectID:
+          type: string
+          format: uuid
+        key:
+          type: string
+        oldValue:
+          type: string
+          description: Absent when the label was added.
+        newValue:
+          type: string
+          description: Absent when the label was removed.
+        actorType:
+          type: string
+          enum: [user, service_account, workload, system]
+          description: >-
+            `system` stands for a label that was there when the history began,
+            and for a change that no caller asked for.
+        actorID:
+          type: string
+          format: uuid
+        actorName:
+          type: string
+          description: The caller's current name. Absent once the caller is deleted.
+        createdAt:
+          type: string
+          format: date-time
+    LabelChangeListPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LabelChange"
+        total:
+          type: integer
         limit:
           type: integer
         offset:

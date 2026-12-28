@@ -178,7 +178,7 @@ struct ProjectsAPIService: APIProtocol {
                     project, projectID: projectID, to: destination, on: db)
             } else {
                 project.path = try await project.buildPath(on: db)
-                try await project.save(on: db)
+                try await project.save(labelsBy: req.requireMutationActor(), on: db)
             }
         }
 
@@ -952,7 +952,7 @@ struct ProjectsAPIService: APIProtocol {
         // always has an administrator besides org admins.
         let creatorID = req.actingUserID
         try await req.db.transaction { transaction in
-            try await project.save(on: transaction)
+            try await project.save(labelsBy: req.requireMutationActor(), on: transaction)
             project.path = try await project.buildPath(on: transaction)
             try await project.save(on: transaction)
             if let creatorID {

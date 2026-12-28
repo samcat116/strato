@@ -211,7 +211,7 @@ struct SiteController: RouteCollection {
             annotations: create.annotations ?? [:],
             organizationScope: scope)
         do {
-            try await site.save(on: req.db)
+            try await site.save(labelsBy: req.requireMutationActor(), on: req.db)
         } catch {
             // Surface the unique-name violation as a client error, matching
             // the registration-token conflict behavior.
@@ -323,7 +323,7 @@ struct SiteController: RouteCollection {
                     site.burstableResourceClass = try Self.replacementPolicy(policy, for: old, siteID: siteID)
                 }
             }
-            try await site.save(on: db)
+            try await site.save(labelsBy: req.requireMutationActor(), on: db)
         }
         // Ceph gets new hosts and disks only while the site is active.
         _ = try await ManagedCephCluster.replan(siteID: site.requireID(), on: req.db)

@@ -355,5 +355,6 @@ extension Application {
         migrations.add(AddLabelsAndAnnotations())
         migrations.add(AddLabelsToStorageResources())
         migrations.add(AddLabelsToNetworkResources())
+        migrations.add(RecordLabelChanges())
     }
 }

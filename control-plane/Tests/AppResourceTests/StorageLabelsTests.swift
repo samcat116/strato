@@ -262,11 +262,11 @@ struct StorageLabelsTests {
             label(image)
             try await image.save(on: app.db)
 
-            try await test(
-                Fixture(
-                    app: app, project: project, image: image, volume: volume, sandbox: sandbox, vm: vm,
-                    volumeSnapshot: volumeSnapshot, sandboxSnapshot: sandboxSnapshot, vmSnapshot: vmSnapshot,
-                    admin: tokens[0], editor: tokens[1]))
+            let fixture = Fixture(
+                app: app, project: project, image: image, volume: volume, sandbox: sandbox, vm: vm,
+                volumeSnapshot: volumeSnapshot, sandboxSnapshot: sandboxSnapshot, vmSnapshot: vmSnapshot,
+                admin: tokens[0], editor: tokens[1])
+            try await withLabelHistoryChecked(app) { try await test(fixture) }
         }
     }
 

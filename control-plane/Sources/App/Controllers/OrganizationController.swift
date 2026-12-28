@@ -136,7 +136,7 @@ struct OrganizationController: RouteCollection {
                 labels: createRequest.labels ?? [:],
                 annotations: createRequest.annotations ?? [:]
             )
-            try await organization.save(on: db)
+            try await organization.save(labelsBy: .user(userID), on: db)
             let organizationID = try organization.requireID()
 
             // Add creator as admin: the retained membership relation and the
@@ -249,7 +249,7 @@ struct OrganizationController: RouteCollection {
         if let labels { organization.labels = labels }
         if let annotations = updateRequest.annotations { organization.annotations = annotations }
 
-        try await organization.save(on: req.db)
+        try await organization.save(labelsBy: req.requireMutationActor(), on: req.db)
 
         return OrganizationResponse(from: organization, userRole: IAMRole.admin.seededID)
     }
