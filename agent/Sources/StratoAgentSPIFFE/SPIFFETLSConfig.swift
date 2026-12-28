@@ -1,6 +1,8 @@
 import Foundation
+import NIOCore
 import NIOSSL
 import Logging
+import SPIFFEVerification
 
 // MARK: - SPIFFE TLS Configuration
 
@@ -16,8 +18,9 @@ public enum SPIFFETLSConfig {
     ///     #600) the control plane is a federated peer, and naming its domain
     ///     here is what picks up the federated roots. Unlike the WebSocket
     ///     path, this is load-bearing rather than defense in depth: the
-    ///     artifact downloader has no pinning callback, so these roots are the
-    ///     only thing standing between it and an unverified peer.
+    ///     artifact downloader's handshake has no pinning callback, so these
+    ///     roots are what verifies the chain there, and `requirePeer` then
+    ///     checks whose chain it is.
     ///   - verifyPeer: Whether to verify the server certificate (default: true)
     /// - Returns: TLSConfiguration for client connections
     public static func makeClientConfiguration(
@@ -59,12 +62,41 @@ public enum SPIFFETLSConfig {
         // SPIFFE peers present URI SANs (spiffe://...), not DNS SANs, so
         // hostname verification cannot apply. Server identity is enforced
         // instead by the pinned-SPIFFE-ID verification callback that
-        // SPIFFEWebSocketConnector installs on the connection (issue #552) —
+        // SPIFFEWebSocketConnector installs on the connection (issue #552),
+        // or by `requirePeer` below where a client builds its own pipeline —
         // this configuration alone only checks that the chain reaches the
         // trust bundle, which any workload in the trust domain satisfies.
         config.certificateVerification = verifyPeer ? .noHostnameVerification : .none
 
         return config
+    }
+
+    /// Requires the peer of a connection whose handshake is over to be exactly
+    /// `expectedSPIFFEID`, and closes the connection if it is anyone else.
+    ///
+    /// This is the pin for a client that builds its pipeline from a
+    /// `TLSConfiguration` and takes no verification callback, which is what
+    /// AsyncHTTPClient does (STR-485). The handshake made with
+    /// `makeClientConfiguration` has already checked that the chain reaches
+    /// the peer's trust bundle; this checks which workload the chain names.
+    /// It must run before anything is sent on the connection. A connection
+    /// without TLS has no peer to name and is refused.
+    public static func requirePeer(
+        _ expectedSPIFFEID: String, on channel: any Channel, peerDescription: String, logger: Logger
+    ) -> EventLoopFuture<Void> {
+        channel.nioSSL_peerCertificate().flatMapThrowing { certificate in
+            let presented = certificate.flatMap(SPIFFEPeerVerifier.spiffeID(of:))
+            guard presented == expectedSPIFFEID else {
+                throw SPIFFEError.connectionFailed(
+                    "the \(peerDescription) presented SPIFFE ID \(presented ?? "none"), not the pinned "
+                        + expectedSPIFFEID)
+            }
+        }.flatMapError { error in
+            logger.warning(
+                "Rejected \(peerDescription) connection", metadata: ["reason": .string("\(error)")])
+            channel.close(promise: nil)
+            return channel.eventLoop.makeFailedFuture(error)
+        }
     }
 
 }

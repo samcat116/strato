@@ -111,7 +111,7 @@ private actor CephCommandRecorder {
                 replacement = nil
             }
             if let path = arguments.last { probedBytes = try? Data(contentsOf: URL(fileURLWithPath: path)) }
-            return success("{\"format\":\"\(sourceFormat)\"}")
+            return success("{\"format\":\"\(sourceFormat)\",\"virtual-size\":512}")
         }
         if executable.lastPathComponent == "virsh" {
             if arguments.first == "secret-set-value", failNextSecretSet {
