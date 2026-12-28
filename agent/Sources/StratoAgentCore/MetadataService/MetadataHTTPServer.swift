@@ -292,6 +292,24 @@ private final class MetadataChannelHandler: ChannelInboundHandler {
         }
     }
 
+    /// Asks for the rest of a request that one socket read did not complete.
+    ///
+    /// With `autoRead` off nothing else does: the decoder holds a partial head
+    /// without passing anything on, so a request head split across two reads
+    /// (headers written separately, a small MSS) would otherwise sit unread on
+    /// the socket until the idle deadline closed it (STR-502). While a request
+    /// is queued or being answered the next read stays with `finish`, which is
+    /// what keeps responses ordered.
+    ///
+    /// The idle deadline is deliberately left alone here. It bounds a whole
+    /// request, so a guest cannot hold a connection slot by sending a byte at a
+    /// time.
+    func channelReadComplete(context: ChannelHandlerContext) {
+        context.fireChannelReadComplete()
+        guard !isAnswering, queuedRequests.isEmpty else { return }
+        context.read()
+    }
+
     func channelInactive(context: ChannelHandlerContext) {
         pauseIdleTimeout()
         context.fireChannelInactive()

@@ -283,6 +283,38 @@ struct DomainMemoryInventoryTests {
         #expect(layout.balloonBytes(forTotal: 8 * gib, granted: 2 * gib) == 2 * gib)
     }
 
+    /// STR-499: a grant below the boot size changes no memory device, so the
+    /// definition's `<currentMemory>` is the only place the next boot can read
+    /// it from, and the same field has to go back when the grant does.
+    @Test("a grant below boot memory is persisted in the definition's allocation")
+    func definedAllocationBelowBoot() throws {
+        let gib = Self.gib
+        // 2 GiB boot, `<currentMemory>` at the boot size.
+        let atBoot = try DomainMemoryInventory.memoryLayout(
+            inDomainXML: Self.domain(Self.virtioMemDevice))
+        #expect(atBoot.allocationBytes == 2 * gib)
+        #expect(atBoot.definedAllocationUpdate(forGrant: gib) == gib)
+        // At or above the boot size the device carries the difference.
+        #expect(atBoot.definedAllocationUpdate(forGrant: 2 * gib) == nil)
+        #expect(atBoot.definedAllocationUpdate(forGrant: 6 * gib) == nil)
+
+        let squeezed = try DomainMemoryInventory.memoryLayout(
+            inDomainXML: Self.domain(Self.virtioMemDevice, currentKiB: 1_048_576))
+        #expect(squeezed.definedAllocationUpdate(forGrant: gib) == nil)
+        #expect(squeezed.definedAllocationUpdate(forGrant: 2 * gib) == 2 * gib)
+        #expect(squeezed.definedAllocationUpdate(forGrant: 6 * gib) == 2 * gib)
+    }
+
+    /// With no device `<currentMemory>` moves with `<memory>`, which is
+    /// `setDefinedMemory`'s write.
+    @Test("a domain with no memory device has no separate allocation to persist")
+    func definedAllocationWithoutDevice() throws {
+        let layout = try DomainMemoryInventory.memoryLayout(
+            inDomainXML: Self.domain("", memoryKiB: 4_194_304))
+        #expect(layout.allocationBytes == 2 * Self.gib)
+        #expect(layout.definedAllocationUpdate(forGrant: Self.gib) == nil)
+    }
+
     @Test("without a memory device the balloon target is clamped to the domain")
     func balloonWithoutDevice() throws {
         let layout = try DomainMemoryInventory.memoryLayout(
