@@ -158,15 +158,8 @@ struct HierarchyController: RouteCollection {
         // Verify user has access to organization
         try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
 
-        let results = try await HierarchySearchService.readable(
-            try await HierarchySearchService.search(
-                organizationID: organizationID,
-                query: query,
-                entityType: entityType,
-                on: req.db
-            ),
-            on: req
-        )
+        let results = try await HierarchySearchService.search(
+            organizationIDs: [organizationID], includeVMs: true, query: query, entityType: entityType, on: req)
 
         return HierarchySearchResponse(
             query: query,
@@ -189,16 +182,8 @@ struct HierarchyController: RouteCollection {
         try await user.$organizations.load(on: req.db)
         let organizationIDs = user.organizations.compactMap { $0.id }
 
-        let matches =
-            organizationIDs.isEmpty
-            ? []
-            : try await HierarchySearchService.globalSearch(
-                organizationIDs: organizationIDs,
-                query: query,
-                entityType: entityType,
-                on: req.db
-            )
-        let results = try await HierarchySearchService.readable(matches, on: req)
+        let results = try await HierarchySearchService.search(
+            organizationIDs: organizationIDs, includeVMs: false, query: query, entityType: entityType, on: req)
 
         return HierarchySearchResponse(
             query: query,

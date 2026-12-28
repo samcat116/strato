@@ -151,11 +151,55 @@ final class HierarchyIntegrationTests {
         }
     }
 
-    /// The organization-scoped search matched projects and VMs through their
-    /// folder with a join declared *inside* an `.or` group. Fluent drops such a
-    /// join from the emitted SQL but keeps its filter, so the statement named a
-    /// table it never joined and every call answered 500. Nothing covered the
-    /// route — `/api/hierarchy/search` above takes a different code path.
+    @Test("Global search reserves ten projects per parent kind and excludes VMs")
+    func globalSearchLimits() async throws {
+        try await withHierarchyTestApp { app, builder, _, org, token in
+            let folder = try await builder.createOU(name: "Folder", description: "", organization: org)
+            for i in 1...11 {
+                _ = try await builder.createProject(name: "Match Root \(i)", description: "", organization: org)
+                _ = try await builder.createProject(name: "Match Nested \(i)", description: "", ou: folder)
+            }
+            let project = try await builder.createProject(name: "Other", description: "", ou: folder)
+            _ = try await builder.createVM(name: "match-vm", project: project)
+
+            for (path, count) in [("/api/hierarchy", 20), ("/api/organizations/\(org.id!)", 10)] {
+                try await app.test(.GET, "\(path)/search?q=match") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .ok)
+                    let response = try res.content.decode(HierarchySearchResponse.self)
+                    let projects = response.results.filter { $0.type == "project" }
+                    #expect(projects.count == count)
+                    if response.organizationId == nil {
+                        #expect(response.totalResults == 20)
+                        #expect(projects.filter { $0.parentId == folder.id }.count == 10)
+                        #expect(projects.filter { $0.parentId == org.id }.count == 10)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("Both searches report a project with two parent IDs once under its folder")
+    func projectWithBothParents() async throws {
+        try await withHierarchyTestApp { app, builder, _, org, token in
+            let folder = try await builder.createOU(name: "Folder", description: "", organization: org)
+            let project = try await builder.createProject(
+                name: "Ambiguous", description: "", organization: org, ou: folder)
+            for path in ["/api/hierarchy", "/api/organizations/\(org.id!)"] {
+                try await app.test(.GET, "\(path)/search?q=ambiguous&type=project") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .ok)
+                    let response = try res.content.decode(HierarchySearchResponse.self)
+                    #expect(response.results.map(\.id) == [project.id!])
+                    #expect(response.results.first?.parentId == folder.id)
+                    #expect(response.results.first?.parentType == "organizational_unit")
+                }
+            }
+        }
+    }
+
     @Test("Search within one organization reaches folder-scoped projects and VMs")
     func testOrganizationScopedHierarchySearch() async throws {
         try await withHierarchyTestApp { app, builder, _, testOrganization, authToken in

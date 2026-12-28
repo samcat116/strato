@@ -102,7 +102,7 @@ struct WireMessageLoggingTests {
             expectedMetadata["direction"] = "outbound"
             expectedMetadata["type"] = fixture.envelope.type.rawValue
             expectedMetadata["byteCount"] = String(fixture.encodedFrame.count)
-            expectedMetadata["requestId"] = fixture.requestId
+            expectedMetadata["strato.request.id"] = fixture.requestId
             #expect(entry.metadata.keys.sorted() == expectedMetadata.keys.sorted())
             for (key, value) in expectedMetadata {
                 #expect(stringMetadata(key, in: entry) == value)
@@ -148,10 +148,11 @@ struct WireMessageLoggingTests {
             #expect(entry.level == .debug)
             #expect(entry.message == "WebSocket message")
             #expect(stringMetadata("type", in: entry) == MessageType.guestExecStart.rawValue)
-            #expect(stringMetadata("requestId", in: entry) == "request-42")
+            #expect(stringMetadata("strato.request.id", in: entry) == "request-42")
             #expect(stringMetadata("sessionId", in: entry) == "session-42")
             #expect(stringMetadata("byteCount", in: entry) == String(encodedFrame.count))
-            #expect(entry.metadata.keys.sorted() == ["byteCount", "direction", "requestId", "sessionId", "type"])
+            #expect(
+                entry.metadata.keys.sorted() == ["byteCount", "direction", "sessionId", "strato.request.id", "type"])
         }
     }
 
@@ -169,7 +170,7 @@ struct WireMessageLoggingTests {
             logger: logger)
 
         let entry = try #require(handler.entries.first)
-        let loggedRequestId = try #require(stringMetadata("requestId", in: entry))
+        let loggedRequestId = try #require(stringMetadata("strato.request.id", in: entry))
         #expect(!loggedRequestId.contains("\n"))
         #expect(!loggedRequestId.contains("\r"))
         #expect(!loggedRequestId.contains("\t"))

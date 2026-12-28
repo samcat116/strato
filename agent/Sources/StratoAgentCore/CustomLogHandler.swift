@@ -78,12 +78,10 @@ public struct CustomLogHandler: LogHandler {
     }
 
     public func log(event: LogEvent) {
-        // Canonicalize before each merge. Otherwise an event-level `vmId` would
-        // coexist with, rather than override, a handler-level `strato.vm.id`.
-        var mergedMetadata = Self.canonicalized(metadataProvider?.get() ?? [:])
-        mergedMetadata.merge(Self.canonicalized(metadata)) { _, logger in logger }
+        var mergedMetadata = metadataProvider?.get() ?? [:]
+        mergedMetadata.merge(metadata) { _, logger in logger }
         if let eventMetadata = event.metadata {
-            mergedMetadata.merge(Self.canonicalized(eventMetadata)) { _, event in event }
+            mergedMetadata.merge(eventMetadata) { _, event in event }
         }
 
         // Typed errors win over manually supplied fields: these values describe
@@ -101,26 +99,6 @@ public struct CustomLogHandler: LogHandler {
             message: event.message.description,
             metadata: mergedMetadata)
         output.write(record)
-    }
-
-    private static func canonicalized(_ metadata: Logger.Metadata) -> Logger.Metadata {
-        var canonical: Logger.Metadata = [:]
-        let sortedKeys = metadata.keys.sorted()
-
-        // Pick aliases deterministically when a layer contains more than one old
-        // spelling for the same key.
-        for key in sortedKeys {
-            let canonicalKey = LogMetadata.canonicalKey(for: key)
-            if canonical[canonicalKey] == nil {
-                canonical[canonicalKey] = metadata[key]
-            }
-        }
-
-        // A canonical spelling in the same layer always wins over an alias.
-        for key in sortedKeys where LogMetadata.canonicalKey(for: key) == key {
-            canonical[key] = metadata[key]
-        }
-        return canonical
     }
 }
 

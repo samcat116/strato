@@ -262,7 +262,6 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
     case ssfCallbackBaseURL = "SSF_CALLBACK_BASE_URL"
     case stratoSecretEncryptionKey = "STRATO_SECRET_ENCRYPTION_KEY"
     case stratoSecretEncryptionKeysPrevious = "STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS"
-    case iamDecisionLogMaxConcurrency = "IAM_DECISION_LOG_MAX_CONCURRENCY"
     case iamSymCCSolverPath = "IAM_SYMCC_SOLVER_PATH"
     case dnsExportToken = "DNS_EXPORT_TOKEN"
     case keyServiceAddress = "KEY_SERVICE_ADDRESS"
@@ -302,7 +301,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
             .spiffeJWTAudience, .spireMetricsPrometheusURL, .guestIdentityAudiences,
             .ssfTransmitterAllowedHosts, .ssfTransmitterAllowedSuffixes, .ssfCallbackBaseURL,
             .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious,
-            .iamDecisionLogMaxConcurrency, .iamSymCCSolverPath, .dnsExportToken,
+            .iamSymCCSolverPath, .dnsExportToken,
             .keyServiceAddress, .keyServiceSecret, .keyServiceCACertPath, .sandboxPreviewOrigin:
             nil
         }

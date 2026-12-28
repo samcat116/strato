@@ -183,43 +183,24 @@ struct CustomLogHandlerTests {
         #expect(formatter.date(from: timestamp) != nil)
     }
 
-    @Test("Each metadata layer is canonicalized before later layers override it")
-    func aliasPrecedence() throws {
+    @Test("Logger and event metadata override matching keys without renaming other fields")
+    func metadataPrecedence() throws {
         let destination = RecordingLogDestination()
         let provider = Logger.MetadataProvider {
-            [
-                "vm_id": "provider-vm",
-                "request_id": "provider-request",
-                LogMetadata.Key.serviceName: "provider-service",
-            ]
+            [LogMetadata.Key.serviceName: "provider-service", LogMetadata.Key.vmID: "provider-vm"]
         }
         var handler = makeHandler(metadataProvider: provider, destination: destination)
-        handler.metadata = [
-            LogMetadata.Key.vmID: "base-vm",
-            LogMetadata.Key.requestID: "base-request",
-            LogMetadata.Key.serviceName: "logger-service",
-        ]
-
+        handler.metadata = [LogMetadata.Key.serviceName: "logger-service", LogMetadata.Key.vmID: "logger-vm"]
         handler.log(
             event: event(
-                message: "aliases",
-                metadata: [
-                    "vmId": "event-vm",
-                    "request-id": "event-request",
-                    "projectId": "alias-project",
-                    LogMetadata.Key.projectID: "canonical-project",
-                ]))
+                message: "metadata",
+                metadata: [LogMetadata.Key.vmID: "event-vm", "vmId": "other-value"]))
 
         let record = try parseRecord(try #require(destination.records.first))
-        let metadata = try #require(record["metadata"] as? [String: Any])
-        #expect(metadata[LogMetadata.Key.vmID] as? String == "event-vm")
-        #expect(metadata[LogMetadata.Key.requestID] as? String == "event-request")
-        #expect(metadata[LogMetadata.Key.projectID] as? String == "canonical-project")
-        #expect(metadata[LogMetadata.Key.serviceName] as? String == "logger-service")
-        #expect(metadata["vmId"] == nil)
-        #expect(metadata["vm_id"] == nil)
-        #expect(metadata["request-id"] == nil)
-        #expect(metadata["projectId"] == nil)
+        let metadata = try #require(record["metadata"] as? [String: String])
+        #expect(metadata[LogMetadata.Key.serviceName] == "logger-service")
+        #expect(metadata[LogMetadata.Key.vmID] == "event-vm")
+        #expect(metadata["vmId"] == "other-value")
     }
 
     @Test("Dynamic process metadata reaches existing and newly created handlers")
@@ -247,33 +228,6 @@ struct CustomLogHandlerTests {
             #expect(metadata[LogMetadata.Key.serviceName] as? String == "strato-agent")
             #expect(metadata[LogMetadata.Key.agentName] as? String == "agent-284")
         }
-    }
-
-    @Test("A canonical spelling wins over its alias regardless of insertion order")
-    func canonicalSpellingWinsWithinOneLayer() throws {
-        var aliasFirst: Logger.Metadata = [:]
-        aliasFirst["projectId"] = "legacy-value"
-        aliasFirst[LogMetadata.Key.projectID] = "canonical-value"
-
-        var canonicalFirst: Logger.Metadata = [:]
-        canonicalFirst[LogMetadata.Key.projectID] = "canonical-value"
-        canonicalFirst["projectId"] = "legacy-value"
-
-        let aliasFirstDestination = RecordingLogDestination()
-        let canonicalFirstDestination = RecordingLogDestination()
-        makeHandler(destination: aliasFirstDestination).log(
-            event: event(message: "same", metadata: aliasFirst))
-        makeHandler(destination: canonicalFirstDestination).log(
-            event: event(message: "same", metadata: canonicalFirst))
-
-        let aliasFirstRecord = try #require(aliasFirstDestination.records.first)
-        let canonicalFirstRecord = try #require(canonicalFirstDestination.records.first)
-        #expect(aliasFirstRecord == canonicalFirstRecord)
-
-        let record = try parseRecord(aliasFirstRecord)
-        let metadata = try #require(record["metadata"] as? [String: Any])
-        #expect(metadata[LogMetadata.Key.projectID] as? String == "canonical-value")
-        #expect(metadata["projectId"] == nil)
     }
 
     @Test("Message, metadata, and complete records are bounded with explicit signals")

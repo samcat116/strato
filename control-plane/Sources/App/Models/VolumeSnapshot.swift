@@ -201,8 +201,6 @@ extension VolumeSnapshot: SnapshotArtifactResource {
     var parentID: UUID { $volume.id }
     var isPresentOnAgent: Bool { status == .available }
 
-    var wantsExport: Bool { exportDesired }
-
     /// What the control plane has received, not what the agent says it sent.
     var exportSatisfied: Bool { !exportDesired || exportedAt != nil }
 

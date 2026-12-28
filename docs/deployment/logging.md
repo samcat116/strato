@@ -99,23 +99,6 @@ version, and build revision; its resolved registration name is attached as
 minimal relay format, and its parent republishes those lines through the agent
 handler with the parent's base metadata.
 
-### Key aliases
-
-Producers must emit canonical keys. The agent handler also translates these
-spellings:
-
-- `requestID`, `requestId`, `request_id`, `request-id` → `strato.request.id`
-- `vmID`, `vmId`, `vm_id` → `strato.vm.id`
-- `sandboxID`, `sandboxId`, `sandbox_id` → `strato.sandbox.id`
-- `projectID`, `projectId`, `project_id` → `strato.project.id`
-
-Translation emits only the canonical key. If a layer supplies both spellings,
-the canonical value wins deterministically; later SwiftLog metadata layers still
-override earlier layers. Agent and session keys have no aliases.
-
-Vapor attaches `request-id` to control-plane request loggers, and always-on
-middleware mirrors its value to `strato.request.id`.
-
 ## Capturing logs
 
 Every supported path keeps one record per line:
@@ -184,7 +167,8 @@ responses are logged at `error` level, everything else at `info` — always as t
 same `http_request` event, so it's one status-bearing line per request.
 Thrown errors include only their stable type in `error`; potentially
 request-derived descriptions are omitted and can be correlated through
-`request-id`.
+`strato.request.id`. The always-on request metadata middleware replaces Vapor's
+`request-id` with this key.
 
 **Toggle:** the `REQUEST_LOGGING` environment variable (`true`/`false`). When
 unset it defaults to **on outside `.production`** and off in production; set

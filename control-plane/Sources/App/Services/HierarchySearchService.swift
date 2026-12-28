@@ -9,17 +9,10 @@ struct HierarchySearchService {
 
     /// The results the caller may actually read.
     ///
-    /// Both searches below narrow on organization membership, which grants
-    /// `org:read` and nothing inside it — so a bare member matching on a name
-    /// would be told the folder, project or VM exists (issue #870). Each row is
-    /// decided on its own node, one batch per entity kind.
-    ///
-    /// The searches cap each entity kind at 10 rows *before* this runs, so a
-    /// filtered search can return fewer than the cap while matches remain
-    /// unseen. That is the cap's pre-existing shape — it bounds the query, it
-    /// has never been a page — and narrowing it correctly means paging the
-    /// search, not deciding more rows than were read.
-    static func readable(_ results: [HierarchySearchResult], on req: Request) async throws
+    /// Organization membership alone does not grant access to its contents
+    /// (issue #870). Check each node, one batch per entity kind. Query limits
+    /// apply before these checks, so a filtered result can be shorter.
+    private static func readable(_ results: [HierarchySearchResult], on req: Request) async throws
         -> [HierarchySearchResult]
     {
         let actions: [String: (action: String, nodeType: IAMNodeType)] = [
@@ -44,17 +37,19 @@ struct HierarchySearchService {
         }
     }
 
-    /// Searches OUs, projects, and VMs within a single organization.
-    /// - Parameter entityType: optional filter — `"ou"`, `"project"`, or `"vm"`.
-    static func search(organizationID: UUID, query: String, entityType: String?, on db: Database) async throws
-        -> [HierarchySearchResult]
-    {
+    /// Global search includes folders and projects. The organization route
+    /// also includes VMs and shares a single limit across all project matches.
+    static func search(
+        organizationIDs: [UUID], includeVMs: Bool, query: String, entityType: String?, on req: Request
+    ) async throws -> [HierarchySearchResult] {
+        guard !organizationIDs.isEmpty else { return [] }
+        let db = req.db
         var results: [HierarchySearchResult] = []
 
         // Search OUs if not filtered to specific type
         if entityType == nil || entityType == "ou" {
             let ous = try await OrganizationalUnit.query(on: db)
-                .filter(\.$organization.$id == organizationID)
+                .filter(\.$organization.$id ~~ organizationIDs)
                 .group(.or) { or in
                     or.filter(.caseInsensitiveContains(schema: OrganizationalUnit.schema, column: "name", value: query))
                     or.filter(
@@ -85,25 +80,39 @@ struct HierarchySearchService {
             // while its filter survives, and the statement then names a table
             // it never joined. It is a left join because a project at the
             // organization's root has no folder.
-            let projects = try await Project.query(on: db)
+            let matches = Project.query(on: db)
                 .join(
                     OrganizationalUnit.self,
                     on: \Project.$organizationalUnit.$id == \OrganizationalUnit.$id, method: .left
                 )
                 .group(.or) { or in
-                    or.filter(\.$organization.$id == organizationID)
-                    or.filter(OrganizationalUnit.self, \.$organization.$id == organizationID)
-                }
-                .group(.or) { or in
                     or.filter(.caseInsensitiveContains(schema: Project.schema, column: "name", value: query))
                     or.filter(.caseInsensitiveContains(schema: Project.schema, column: "description", value: query))
                 }
-                .limit(10)
-                .all()
+
+            // Global search reserves ten slots for each parent kind. Keep the
+            // limits in SQL so a large root cannot crowd out folder matches.
+            let projects: [Project]
+            if includeVMs {
+                projects = try await matches.group(.or) { or in
+                    or.filter(\.$organization.$id ~~ organizationIDs)
+                    or.filter(OrganizationalUnit.self, \.$organization.$id ~~ organizationIDs)
+                }.limit(10).all()
+            } else {
+                let roots = try await matches.copy()
+                    .filter(\.$organizationalUnit.$id == nil)
+                    .filter(\.$organization.$id ~~ organizationIDs)
+                    .limit(10).all()
+                let nested =
+                    try await matches
+                    .filter(OrganizationalUnit.self, \.$organization.$id ~~ organizationIDs)
+                    .limit(10).all()
+                projects = roots + nested
+            }
 
             for project in projects {
-                let parentId = project.$organization.id ?? project.$organizationalUnit.id
-                let parentType = project.$organization.id != nil ? "organization" : "organizational_unit"
+                // Match Project.buildPath and the IAM resource tree if both IDs are set.
+                let folderID = project.$organizationalUnit.id
 
                 results.append(
                     HierarchySearchResult(
@@ -112,14 +121,14 @@ struct HierarchySearchService {
                         type: "project",
                         path: project.path,
                         description: project.description,
-                        parentId: parentId,
-                        parentType: parentType
+                        parentId: folderID ?? project.$organization.id,
+                        parentType: folderID == nil ? "organization" : "organizational_unit"
                     ))
             }
         }
 
         // Search VMs
-        if entityType == nil || entityType == "vm" {
+        if includeVMs, entityType == nil || entityType == "vm" {
             let vms = try await VM.query(on: db)
                 .join(Project.self, on: \VM.$project.$id == \Project.$id)
                 .join(
@@ -127,8 +136,8 @@ struct HierarchySearchService {
                     on: \Project.$organizationalUnit.$id == \OrganizationalUnit.$id, method: .left
                 )
                 .group(.or) { or in
-                    or.filter(Project.self, \.$organization.$id == organizationID)
-                    or.filter(OrganizationalUnit.self, \.$organization.$id == organizationID)
+                    or.filter(Project.self, \.$organization.$id ~~ organizationIDs)
+                    or.filter(OrganizationalUnit.self, \.$organization.$id ~~ organizationIDs)
                 }
                 .group(.or) { or in
                     or.filter(.caseInsensitiveContains(schema: VM.schema, column: "name", value: query))
@@ -151,89 +160,6 @@ struct HierarchySearchService {
             }
         }
 
-        return results
-    }
-
-    /// Searches OUs and projects across all organizations the user belongs to.
-    static func globalSearch(organizationIDs: [UUID], query: String, entityType: String?, on db: Database) async throws
-        -> [HierarchySearchResult]
-    {
-        var results: [HierarchySearchResult] = []
-
-        // Search OUs if not filtered to specific type
-        if entityType == nil || entityType == "ou" {
-            let ous = try await OrganizationalUnit.query(on: db)
-                .filter(\.$organization.$id ~~ organizationIDs)
-                .group(.or) { or in
-                    or.filter(.caseInsensitiveContains(schema: OrganizationalUnit.schema, column: "name", value: query))
-                    or.filter(
-                        .caseInsensitiveContains(schema: OrganizationalUnit.schema, column: "description", value: query)
-                    )
-                }
-                .limit(10)
-                .all()
-
-            for ou in ous {
-                results.append(
-                    HierarchySearchResult(
-                        id: ou.id!,
-                        name: ou.name,
-                        type: "organizational_unit",
-                        path: ou.path,
-                        description: ou.description,
-                        parentId: ou.$parentOU.id,
-                        parentType: ou.$parentOU.id != nil ? "organizational_unit" : "organization"
-                    ))
-            }
-        }
-
-        // Search Projects
-        if entityType == nil || entityType == "project" {
-            // Get projects directly in organizations
-            let directProjects = try await Project.query(on: db)
-                .filter(\.$organization.$id ~~ organizationIDs)
-                .group(.or) { or in
-                    or.filter(.caseInsensitiveContains(schema: Project.schema, column: "name", value: query))
-                    or.filter(.caseInsensitiveContains(schema: Project.schema, column: "description", value: query))
-                }
-                .limit(10)
-                .all()
-
-            // Get projects in OUs within user organizations
-            let ouProjects = try await Project.query(on: db)
-                .join(OrganizationalUnit.self, on: \Project.$organizationalUnit.$id == \OrganizationalUnit.$id)
-                .filter(OrganizationalUnit.self, \.$organization.$id ~~ organizationIDs)
-                .group(.or) { or in
-                    or.filter(.caseInsensitiveContains(schema: Project.schema, column: "name", value: query))
-                    or.filter(.caseInsensitiveContains(schema: Project.schema, column: "description", value: query))
-                }
-                .limit(10)
-                .all()
-
-            for project in directProjects + ouProjects {
-                let (parentId, parentType): (UUID?, String) = {
-                    if let ouId = project.$organizationalUnit.id {
-                        return (ouId, "organizational_unit")
-                    } else if let orgId = project.$organization.id {
-                        return (orgId, "organization")
-                    } else {
-                        return (nil, "unknown")
-                    }
-                }()
-
-                results.append(
-                    HierarchySearchResult(
-                        id: project.id!,
-                        name: project.name,
-                        type: "project",
-                        path: project.path,
-                        description: project.description,
-                        parentId: parentId,
-                        parentType: parentType
-                    ))
-            }
-        }
-
-        return results
+        return try await readable(results, on: req)
     }
 }

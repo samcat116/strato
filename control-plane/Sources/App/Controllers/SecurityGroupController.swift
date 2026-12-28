@@ -455,7 +455,7 @@ struct SecurityGroupController: RouteCollection {
             req.logger.error(
                 "Could not refresh per-site security-group convergence scope",
                 metadata: [
-                    "projectId": .string(projectID.uuidString),
+                    LogMetadata.Key.projectID: .string(projectID.uuidString),
                     "error": .string(error.localizedDescription),
                 ])
         }

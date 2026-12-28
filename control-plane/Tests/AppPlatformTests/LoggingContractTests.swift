@@ -159,7 +159,7 @@ struct LoggingContractTests {
         let entry = try #require(taskLocalEntries.first)
         #expect(taskLocalEntries.count == 1)
         #expect(entry.message == "task_local_request")
-        #expect(entry.metadata["request-id"] == "request-str-285")
+        #expect(entry.metadata["request-id"] == nil)
         #expect(entry.metadata["strato.request.id"] == "request-str-285")
     }
 

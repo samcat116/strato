@@ -343,7 +343,6 @@ extension SandboxSnapshot: SnapshotArtifactResource {
     var projectID: UUID { $project.id }
     var parentID: UUID { $sandbox.id }
     var isPresentOnAgent: Bool { status == .ready }
-    var wantsExport: Bool { exportDesired }
 
     /// `isExported` rather than the agent's own `exported` flag, deliberately:
     /// the agent's says it finished uploading, while this says the control
