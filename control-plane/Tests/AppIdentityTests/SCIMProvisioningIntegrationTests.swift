@@ -244,7 +244,12 @@ struct SCIMProvisioningIntegrationTests {
                                 """)
                     }
                 } afterResponse: { res in
-                    #expect(res.status == .notFound)
+                    if provenance == "unknown" {
+                        #expect(res.status == .conflict)
+                        #expect(res.body.string.contains("no verified provisioning organization"))
+                    } else {
+                        #expect(res.status == .notFound)
+                    }
                 }
             }
             let stored = try #require(try await User.find(user.id!, on: app.db))
