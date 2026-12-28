@@ -22,8 +22,14 @@ enum ProjectTransferIAM {
         else { throw changedParent }
         guard source != organizationID else { return }
 
-        if try await hasBindings(in: id, on: db) {
-            throw conflict("active role bindings on the project or its resources")
+        if try await RoleBinding.query(on: db).active()
+            .filter(\.$nodeType == IAMNodeType.project.rawValue)
+            .filter(\.$nodeID == id).first() != nil
+        {
+            throw conflict("active role bindings on the project")
+        }
+        if try await RoleBindingService.activeResourceBindings(in: id, on: db).first() != nil {
+            throw conflict("active resource role bindings listed at /api/projects/\(id)/resource-bindings")
         }
         // Include disabled rows. A future enable must not revive a source grant.
         if try await IAMPolicy.query(on: db)
@@ -87,45 +93,6 @@ enum ProjectTransferIAM {
         }
         let lock: SQLQueryString = exclusive ? "FOR UPDATE" : "FOR SHARE"
         try await sql.raw("SELECT id FROM projects WHERE id = \(bind: id) \(lock)").run()
-    }
-
-    /// Keep the binding lookup local to this project, without materializing a
-    /// deployment's grants or passing a potentially unbounded list of ids.
-    private static func hasBindings(in projectID: UUID, on db: any Database) async throws -> Bool {
-        let targets = IAMNodeType.allCases.compactMap { type -> SQLQueryString? in
-            let table: String
-            switch type {
-            case .project:
-                return "(node_type = \(bind: type.rawValue) AND node_id = \(bind: projectID))"
-            case .virtualMachine: table = VM.schema
-            case .sandbox: table = Sandbox.schema
-            case .image: table = Image.schema
-            case .network: table = LogicalNetwork.schema
-            case .floatingIP: table = FloatingIP.schema
-            case .loadBalancer: table = LoadBalancer.schema
-            case .securityGroup: table = SecurityGroup.schema
-            case .dnsZone: table = DNSZone.schema
-            case .volume: table = Volume.schema
-            case .volumeSnapshot: table = VolumeSnapshot.schema
-            case .sandboxSnapshot: table = SandboxSnapshot.schema
-            case .vmSnapshot: table = VMSnapshot.schema
-            case .serviceAccount: table = ServiceAccount.schema
-            case .dnsRecord:
-                return """
-                    (node_type = \(bind: type.rawValue) AND node_id IN (
-                        SELECT r.id FROM dns_records r JOIN dns_zones z ON z.id = r.zone_id
-                        WHERE z.project_id = \(bind: projectID)))
-                    """
-            case .organization, .organizationalUnit, .site, .agent, .user, .platform:
-                return nil
-            }
-            return """
-                (node_type = \(bind: type.rawValue) AND node_id IN (
-                    SELECT id FROM \(ident: table) WHERE project_id = \(bind: projectID)))
-                """
-        }
-        let predicate = targets.joined(separator: " OR ")
-        return try await RoleBinding.query(on: db).active().filter(.sql(embed: "(\(predicate))")).first() != nil
     }
 
     private static func sourceReferences(organizationID: UUID, on db: any Database) async throws -> Set<IAMNode> {

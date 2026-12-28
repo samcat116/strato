@@ -6106,6 +6106,57 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /api/projects/{projectID}/resource-bindings:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+    get:
+      operationId: listProjectResourceBindings
+      summary: List active grants on resources in a project
+      description: >-
+        Includes automatic creator grants. Excludes project membership and
+        inherited grants. Requires `iam:readPolicy` on the project and returns
+        only grants on resources where the caller also has `iam:readPolicy`.
+        Results are ordered by binding ID and paged after authorization.
+      tags: [Projects]
+      parameters:
+        - $ref: "#/components/parameters/ListLimitQuery"
+        - $ref: "#/components/parameters/ListOffsetQuery"
+      responses:
+        "200":
+          description: The caller's visible resource grants.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectResourceBindingListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/projects/{projectID}/resource-bindings/{bindingID}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+      - name: bindingID
+        in: path
+        required: true
+        description: The grant ID returned by listProjectResourceBindings.
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: revokeProjectResourceBinding
+      summary: Revoke one direct resource grant without deleting the resource
+      description: >-
+        Requires `iam:setPolicy` on the project and the resource. Only active
+        grants on resources in this project can be revoked here. Revoking an
+        external grant records an `iam.cross_org_revoke` event.
+      tags: [Projects]
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/projects/{projectID}/vm-principals:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -17242,6 +17293,38 @@ components:
           type: string
           enum: [organization, organizational_unit, project]
 
+    ProjectResourceBinding:
+      type: object
+      required: [id, node, principal, roleId]
+      properties:
+        id:
+          type: string
+          format: uuid
+        node:
+          $ref: "#/components/schemas/IAMNode"
+        principal:
+          $ref: "#/components/schemas/IAMPrincipalRef"
+        roleId:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+    ProjectResourceBindingListPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectResourceBinding"
+        total:
+          type: integer
+          description: Number of visible grants before pagination.
+        limit:
+          type: integer
+        offset:
+          type: integer
     ProjectMembers:
       type: object
       description: A project's direct user, group, and workload role grants.

@@ -447,7 +447,16 @@ another organization while any of the following remain:
 - Source organization policies, custom roles or authored guardrails that
   reference the project or its resources, including guardrails on folders.
 
-Remove these dependencies before moving and grant access under the destination
+To review active grants on individual resources, call
+`GET /api/projects/{projectID}/resource-bindings`. The paged response identifies
+each binding, resource, principal and role. It requires `iam:readPolicy` on
+the project and filters out resources where you lack that permission.
+Use the binding's `id` with
+`DELETE /api/projects/{projectID}/resource-bindings/{bindingID}` to revoke that
+grant and keep the resource. This requires `iam:setPolicy` on both the project
+and the resource. Project membership is managed separately.
+
+Remove blocking grants before moving and grant access under the destination
 organization's rules afterward. Disabled rules still count. Expired bindings
 and rules inherited solely through the source hierarchy do not block the move.
 Moving between folders in the same organization preserves the existing grants.

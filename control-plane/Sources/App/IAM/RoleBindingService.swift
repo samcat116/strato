@@ -371,6 +371,33 @@ enum RoleBindingService {
         }
     }
 
+    /// Shared by transfer preflight and resource grant management. Match the
+    /// binding target (never its principal) and exclude the project's own
+    /// membership grants. DNS records belong to a project through their zone.
+    static func activeResourceBindings(in projectID: UUID, on db: any Database) -> QueryBuilder<RoleBinding> {
+        let targets = IAMNodeType.allCases.compactMap { type -> SQLQueryString? in
+            switch type {
+            case .dnsRecord:
+                return """
+                    (node_type = \(bind: type.rawValue) AND node_id IN (
+                        SELECT r.id FROM dns_records r JOIN dns_zones z ON z.id = r.zone_id
+                        WHERE z.project_id = \(bind: projectID)))
+                    """
+            case .virtualMachine, .sandbox, .image, .network, .floatingIP, .loadBalancer, .securityGroup, .dnsZone,
+                .volume, .volumeSnapshot, .sandboxSnapshot, .vmSnapshot, .serviceAccount:
+                guard let table = type.table else { return nil }
+                return """
+                    (node_type = \(bind: type.rawValue) AND node_id IN (
+                        SELECT id FROM \(ident: table) WHERE project_id = \(bind: projectID)))
+                    """
+            case .project, .organization, .organizationalUnit, .site, .agent, .user, .platform:
+                return nil
+            }
+        }
+        let predicate = targets.joined(separator: " OR ")
+        return RoleBinding.query(on: db).active().filter(.sql(embed: "(\(predicate))"))
+    }
+
     /// The unexpired bindings on a node.
     static func activeBindings(nodeType: IAMNodeType, nodeID: UUID, on db: Database) async throws -> [RoleBinding] {
         try await RoleBinding.query(on: db)

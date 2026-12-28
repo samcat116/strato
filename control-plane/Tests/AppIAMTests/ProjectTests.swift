@@ -661,6 +661,65 @@ final class ProjectTests {
         }
     }
 
+    @Test("An administrator can revoke a security group creator grant and transfer the intact project")
+    func transferAfterRevokingResourceGrant() async throws {
+        try await withProjectTestApp { app, user, source, _, token in
+            let builder = TestDataBuilder(db: app.db)
+            let destination = try await builder.createOrganization(name: "Destination")
+            try await builder.addUserToOrganization(user: user, organization: destination, role: "admin")
+            let project = try await builder.createProject(name: "Move", description: "d", organization: source)
+            let projectID = try project.requireID()
+            let path = "/api/projects/\(projectID)"
+            let auth = BearerAuthorization(token: token)
+            var created: SecurityGroupResponse?
+            try await app.test(.POST, "/api/security-groups") { req in
+                req.headers.bearerAuthorization = auth
+                try req.content.encode(CreateSecurityGroupRequest(name: "keep", projectId: projectID))
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+                created = try res.content.decode(SecurityGroupResponse.self)
+            }
+            let group = try #require(created)
+
+            func transfer(expecting status: HTTPResponseStatus) async throws {
+                try await app.test(.POST, "\(path)/transfer") { req in
+                    req.headers.bearerAuthorization = auth
+                    try req.content.encode(
+                        TransferProjectRequest(organizationId: destination.id, organizationalUnitId: nil))
+                } afterResponse: { res in
+                    #expect(res.status == status, "\(res.body.string)")
+                    if status == .conflict { #expect(res.body.string.contains("resource-bindings")) }
+                }
+            }
+
+            try await transfer(expecting: .conflict)
+            var bindingID: UUID?
+            try await app.test(.GET, "\(path)/resource-bindings") { req in
+                req.headers.bearerAuthorization = auth
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+                let page = try res.content.decode(PagedResponse<ProjectMemberController.ResourceBinding>.self)
+                #expect(page.total == 1)
+                let binding = try #require(page.items.first)
+                #expect(binding.node == IAMNode(type: .securityGroup, id: group.id))
+                #expect(binding.principal.type == .user)
+                #expect(binding.principal.id == user.id)
+                #expect(binding.roleId == IAMRole.admin.seededID)
+                bindingID = binding.id
+            }
+            let id = try #require(bindingID)
+            try await app.test(.DELETE, "\(path)/resource-bindings/\(id)") { req in
+                req.headers.bearerAuthorization = auth
+            } afterResponse: { res in
+                #expect(res.status == .noContent)
+            }
+            #expect(try await RoleBinding.find(id, on: app.db) == nil)
+            try await transfer(expecting: .ok)
+            #expect(try await Project.find(projectID, on: app.db)?.$organization.id == destination.id)
+            #expect(try await SecurityGroup.find(group.id, on: app.db)?.$project.id == projectID)
+        }
+    }
+
     @Test("A move through project update rolls back metadata while source IAM rules reference the subtree")
     func transferWithPolicies() async throws {
         try await withProjectTestApp { app, user, source, folder, token in

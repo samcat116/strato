@@ -4143,6 +4143,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{projectID}/resource-bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List active grants on resources in a project
+         * @description Includes automatic creator grants. Excludes project membership and inherited grants. Requires `iam:readPolicy` on the project and returns only grants on resources where the caller also has `iam:readPolicy`. Results are ordered by binding ID and paged after authorization.
+         */
+        get: operations["listProjectResourceBindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{projectID}/resource-bindings/{bindingID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The grant ID returned by listProjectResourceBindings. */
+                bindingID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke one direct resource grant without deleting the resource
+         * @description Requires `iam:setPolicy` on the project and the resource. Only active grants on resources in this project can be revoked here. Revoking an external grant records an `iam.cross_org_revoke` event.
+         */
+        delete: operations["revokeProjectResourceBinding"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{projectID}/vm-principals": {
         parameters: {
             query?: never;
@@ -9663,6 +9711,23 @@ export interface components {
             name: string;
             /** @enum {string} */
             type: "organization" | "organizational_unit" | "project";
+        };
+        ProjectResourceBinding: {
+            /** Format: uuid */
+            id: string;
+            node: components["schemas"]["IAMNode"];
+            principal: components["schemas"]["IAMPrincipalRef"];
+            /** Format: uuid */
+            roleId: string;
+            /** Format: date-time */
+            expiresAt?: string;
+        };
+        ProjectResourceBindingListPage: {
+            items: components["schemas"]["ProjectResourceBinding"][];
+            /** @description Number of visible grants before pagination. */
+            total: number;
+            limit: number;
+            offset: number;
         };
         /** @description A project's direct user, group, and workload role grants. */
         ProjectMembers: {
@@ -20037,6 +20102,60 @@ export interface operations {
                     "application/json": components["schemas"]["IAMGrantWriteResponse"];
                 };
             };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listProjectResourceBindings: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of items to return per page (1–500). */
+                limit?: components["parameters"]["ListLimitQuery"];
+                /** @description Number of items to skip before the page starts. */
+                offset?: components["parameters"]["ListOffsetQuery"];
+            };
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's visible resource grants. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResourceBindingListPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    revokeProjectResourceBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The grant ID returned by listProjectResourceBindings. */
+                bindingID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: components["responses"]["NoContent"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
