@@ -34,16 +34,16 @@ export function EnvironmentField({
   project,
   value,
   onChange,
-  hint,
+  info,
 }: {
   id: string;
   project: EnvironmentProject;
   value: EnvironmentChoice | null;
   onChange: (environment: EnvironmentChoice) => void;
-  hint?: string;
+  info?: string;
 }) {
   return (
-    <Field id={id} label="Environment" hint={hint}>
+    <Field id={id} label="Environment" info={info}>
       <NativeSelect
         id={id}
         value={selectedEnvironment(project, value) ?? ""}

@@ -35,7 +35,7 @@ export function EditAPIKeyDialog({
       open
       onOpenChange={onOpenChange}
       title="Edit API Key"
-      description="Clients keep using the same key. A change to its access applies to their next request."
+      info="Clients keep using the same key. A change to its access applies to their next request."
       submitLabel="Save Changes"
       successMessage={`API key "${name.trim()}" updated`}
       errorFallback="Failed to update API key"

@@ -95,7 +95,7 @@ export default function ProjectsPage() {
     <PageShell>
       <PageHeader
         title="Projects"
-        description={`All projects in ${currentOrg.name}, organized by their place in the hierarchy`}
+        info={`All projects in ${currentOrg.name}, organized by their place in the hierarchy`}
         actions={
           canCreate && (
             <Button onClick={() => setCreateOpen(true)}>

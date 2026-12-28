@@ -1224,7 +1224,12 @@ actor LibvirtService: HypervisorService {
                 return
             }
 
-            if await waitForInactive(dom, vmId: vmId, seconds: Self.gracefulShutdownSeconds) { return }
+            let poweredOff = try await GracefulShutdownWait.run(
+                budget: .seconds(Self.gracefulShutdownSeconds), interval: .seconds(1)
+            ) {
+                !LibvirtDomain.holdsResources(rawState: try await state(of: dom, vmId: vmId))
+            }
+            if poweredOff { return }
 
             logger.warning(
                 "Guest did not power off within its budget; destroying the domain",
@@ -1300,9 +1305,8 @@ actor LibvirtService: HypervisorService {
     ///
     /// A domain libvirtd has never heard of is a **success**, not a failure: a
     /// delete is replayable and level-triggered, and the files are still ours to
-    /// reclaim either way. That is the same conclusion `destroyWithoutSession`
-    /// reaches on the QEMU path from much weaker evidence (a socket file's
-    /// presence); here the daemon simply answers the question.
+    /// reclaim either way. The daemon is the authority on whether the domain
+    /// exists, so nothing has to be inferred from a socket file.
     func deleteVM(vmId: String) async throws {
         try await perform("delete", vmId: vmId) {
             logger.info("Deleting libvirt domain", metadata: ["strato.vm.id": .string(vmId)])
@@ -1705,8 +1709,21 @@ actor LibvirtService: HypervisorService {
     /// alternative — recording the attachment and waiting for a boot to realize
     /// it — converges the volume, shows it attached in the UI, and leaves the
     /// guest without it forever.
-    func hasLiveSession(vmId: String) async -> Bool {
-        (try? await domain(vmId)) != nil
+    ///
+    /// Only libvirt saying it has no such domain is a false (STR-489). A
+    /// timeout or a lost connection is thrown, because false here means "the
+    /// record is the realization" and nothing would ever plug the disk in.
+    func hasLiveSession(vmId: String) async throws -> Bool {
+        do {
+            _ = try await domain(vmId)
+            return true
+        } catch let error where LibvirtFailure.isDomainMissing(error) {
+            return false
+        } catch let error as HypervisorServiceError {
+            throw error
+        } catch {
+            throw LibvirtFailure.hypervisorError(error, vmId: vmId, operation: "lookup")
+        }
     }
 
     // MARK: - Disk hot-plug
@@ -1723,15 +1740,19 @@ actor LibvirtService: HypervisorService {
             }
             let macAddress = mac.description
             let dom = try await domain(vmId)
-            let present = try DomainNetworkInventory.macAddresses(
-                inDomainXML: try await domainXML(dom, vmId: vmId))
-            guard !present.contains(macAddress) else {
+            let definitions = try await definitions(dom, vmId: vmId)
+            let present = { (xml: String) in
+                try DomainNetworkInventory.macAddresses(inDomainXML: xml).contains(macAddress)
+            }
+            guard
+                let flags = LibvirtDomain.attachFlags(
+                    inLive: try definitions.live.map(present), inConfig: try present(definitions.persistent))
+            else {
                 logger.info(
                     "Network interface is already present; treating the attach as a no-op",
                     metadata: ["strato.vm.id": .string(vmId), "mac": .string(macAddress)])
                 return
             }
-            let flags = try await deviceFlags(dom, vmId: vmId)
             let xml = try DomainDeviceXML.hotplugNetwork(attachment)
             do {
                 try await call("libvirt-attach-network", vmId: vmId) { client, deadline in
@@ -1801,8 +1822,9 @@ actor LibvirtService: HypervisorService {
     /// time. Asking the domain which names it has taken is the only answer that
     /// cannot collide.
     ///
-    /// Idempotent: a volume whose serial the domain already carries is not
-    /// attached twice, but its persistent boot metadata is still reconciled.
+    /// Idempotent: a volume whose serial the running guest and the definition
+    /// both carry is not attached twice, one that only one of them carries is
+    /// added to the other, and its persistent boot metadata is still reconciled.
     /// That second half repairs a retry after the device landed but the
     /// definition rewrite failed.
     func attachDisk(
@@ -1812,20 +1834,31 @@ actor LibvirtService: HypervisorService {
     ) async throws {
         try await perform("attach-disk", vmId: vmId) {
             let dom = try await domain(vmId)
-            let disks = try await domainDisks(dom, vmId: vmId)
-            if let existing = DomainDiskInventory.disk(forVolume: volumeId, in: disks) {
+            let definitions = try await definitions(dom, vmId: vmId)
+            let liveDisks = try definitions.live.map(DomainDiskInventory.disks(inDomainXML:))
+            let persistentDisks = try DomainDiskInventory.disks(inDomainXML: definitions.persistent)
+            let inLive = liveDisks.map { DomainDiskInventory.disk(forVolume: volumeId, in: $0) }
+            let inConfig = DomainDiskInventory.disk(forVolume: volumeId, in: persistentDisks)
+            // A volume that landed in only one definition keeps its target in
+            // the other; both must agree for the throttle applied below.
+            let existingTarget = (inLive ?? nil)?.target ?? inConfig?.target
+            let flags = LibvirtDomain.attachFlags(
+                inLive: inLive.map { $0 != nil }, inConfig: inConfig != nil)
+            if flags == nil {
                 logger.info(
                     "Volume is already attached to this domain; reconciling its persistent boot order",
                     metadata: [
                         "strato.vm.id": .string(vmId), "volumeId": .string(volumeId),
-                        "target": .string(existing.target),
+                        "target": .string(existingTarget ?? "unknown"),
                     ])
-            } else {
-                let target = DomainDiskInventory.nextTargetDevice(after: disks)
+            }
+            if let flags {
+                let target =
+                    existingTarget
+                    ?? DomainDiskInventory.nextTargetDevice(after: (liveDisks ?? []) + persistentDisks)
                 let xml = try DomainDeviceXML.hotplugDisk(
                     attachment: attachment, target: target, readonly: readonly, volumeId: volumeId,
                     blockPolicy: blockPolicy, ioLimits: ioLimits)
-                let flags = try await deviceFlags(dom, vmId: vmId)
 
                 logger.info(
                     "Attaching disk to libvirt domain",
@@ -2027,6 +2060,8 @@ actor LibvirtService: HypervisorService {
     /// Detach from each definition independently, then prove the disk is gone.
     /// A successful hot-unplug request can precede the guest releasing it.
     func detachDisk(vmId: String, volumeId: String, deviceName: String) async throws {
+        let seedPath = VMDirectoryLayout.cloudInitISO(
+            vmDirectory: VMDirectoryLayout.directory(vmStoragePath: vmStoragePath, vmId: vmId))
         try await perform("detach-disk", vmId: vmId) {
             let dom = try await domain(vmId)
             let isLive = LibvirtDomain.holdsResources(rawState: try await state(of: dom, vmId: vmId))
@@ -2041,9 +2076,10 @@ actor LibvirtService: HypervisorService {
                     : try await inactiveDomainXML(dom, vmId: vmId)
                 let disks = try DomainDiskInventory.disks(inDomainXML: xml)
                 guard let disk = DomainDiskInventory.disk(forVolume: volumeId, in: disks) else {
-                    // Seed media is not a volume. Unidentified writable disks,
-                    // however, cannot prove that this volume is absent.
-                    let anonymous = disks.filter { $0.serial == nil && $0.device != "cdrom" }
+                    // Seed media is not a volume. Any other disk with no
+                    // identity, however, cannot prove that this volume is
+                    // absent.
+                    let anonymous = DomainDiskInventory.unidentifiedDisks(in: disks, seedPath: seedPath)
                     guard anonymous.isEmpty else {
                         throw HypervisorServiceError.diskError(
                             "Cannot prove volume \(volumeId) is detached: VM \(vmId) has disks without serial identities"
@@ -2845,6 +2881,18 @@ actor LibvirtService: HypervisorService {
             "waiting for volume \(volumeId) to disappear from VM \(vmId)'s domain definition")
     }
 
+    /// What the running guest has, nil when there is none, and what its next
+    /// boot will have. The two are separate documents and can disagree.
+    private func definitions(
+        _ dom: Domain, vmId: String
+    ) async throws -> (live: String?, persistent: String) {
+        let isLive = LibvirtDomain.holdsResources(rawState: try await state(of: dom, vmId: vmId))
+        return (
+            live: isLive ? try await domainXML(dom, vmId: vmId) : nil,
+            persistent: try await inactiveDomainXML(dom, vmId: vmId)
+        )
+    }
+
     private func domainDisks(_ dom: Domain, vmId: String) async throws -> [DomainDisk] {
         try DomainDiskInventory.disks(inDomainXML: try await domainXML(dom, vmId: vmId))
     }
@@ -2938,23 +2986,6 @@ actor LibvirtService: HypervisorService {
             guard try await satisfied(dom, vmId: vmId, by: { !LibvirtDomain.holdsResources(rawState: $0) })
             else { throw error }
         }
-    }
-
-    /// Polls until the domain is inactive, returning whether it got there
-    /// within `seconds`. A read that fails is not an answer, so it ends the
-    /// wait and lets the caller escalate.
-    private func waitForInactive(_ dom: Domain, vmId: String, seconds: Int) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(seconds)
-        while ContinuousClock.now < deadline {
-            guard let raw = try? await state(of: dom, vmId: vmId) else { return false }
-            if !LibvirtDomain.holdsResources(rawState: raw) { return true }
-            do {
-                try await Task.sleep(for: .seconds(1))
-            } catch {
-                return false
-            }
-        }
-        return false
     }
 
     private func existingPath(_ path: String) -> String? {

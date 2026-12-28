@@ -40,8 +40,7 @@ extension Agent: ReconcileActuator {
         var presence: [String: VMPresence] = [:]
         for (vmId, entry) in managedVMs {
             guard let service = hypervisorServices[entry.hypervisorType] else { continue }
-            let status = (try? await service.getVMStatus(vmId: vmId)) ?? .unknown
-            presence[vmId] = .managed(status)
+            presence[vmId] = .managed(await probedStatus(vmId: vmId, using: service))
         }
         for vmId in orphanedVMs.keys where presence[vmId] == nil {
             presence[vmId] = .orphaned
@@ -51,6 +50,32 @@ extension Agent: ReconcileActuator {
             presence[vmId] = .quarantined
         }
         return presence
+    }
+
+    /// A managed VM's status for planning (STR-486).
+    ///
+    /// A probe that fails is `.unknown`, which the planner leaves alone: the
+    /// VM is most likely running behind a slow daemon, and planning a boot for
+    /// it would run the whole boot path against a live guest. A hypervisor
+    /// that answers "no such VM" is not a failed probe, though. That is
+    /// `.error`, which still plans the step that reports the VM as missing.
+    private func probedStatus(vmId: String, using service: any HypervisorService) async -> VMStatus {
+        do {
+            let status = try await service.getVMStatus(vmId: vmId)
+            if status == .unknown {
+                logger.warning(
+                    "VM status is unreadable; planning nothing for it until it can be read",
+                    metadata: ["strato.vm.id": .string(vmId)])
+            }
+            return status
+        } catch HypervisorServiceError.vmNotFound {
+            return .error
+        } catch {
+            logger.warning(
+                "VM status check failed; planning nothing for it until it can be read",
+                metadata: ["strato.vm.id": .string(vmId), "error": .string(error.localizedDescription)])
+            return .unknown
+        }
     }
 
     /// The sizing each managed VM is running with, from the manifest entry —
@@ -318,7 +343,9 @@ extension Agent: ReconcileActuator {
         var presence: [String: SandboxPresence] = [:]
         for sandboxId in managedSandboxes.keys {
             guard let runtime = sandboxRuntime else {
-                presence[sandboxId] = .managed(.unknown)
+                // Not a failed probe: there is nothing here to ask. `.error`
+                // keeps the step planned that says so (STR-486).
+                presence[sandboxId] = .managed(.error)
                 continue
             }
             do {
@@ -332,7 +359,17 @@ extension Agent: ReconcileActuator {
                     let status = try await runtime.getSandboxStatus(sandboxId: sandboxId)
                     presence[sandboxId] = .managed(status)
                 }
+            } catch SandboxRuntimeError.sandboxNotFound {
+                // An answer, not a failed probe: the runtime has no such
+                // sandbox. Still planned, so the step that hits it reports it.
+                presence[sandboxId] = .managed(.error)
             } catch {
+                // The planner leaves an unread status alone (STR-486).
+                logger.warning(
+                    "Sandbox status check failed; planning nothing for it until it can be read",
+                    metadata: [
+                        "strato.sandbox.id": .string(sandboxId), "error": .string(error.localizedDescription),
+                    ])
                 presence[sandboxId] = .managed(.unknown)
             }
         }
@@ -690,7 +727,21 @@ extension Agent: ReconcileActuator {
     }
 
     func perform(_ step: ReconcileStep, item: ReconcileWorkItem) async throws {
-        guard !shutdownRequested else { throw CancellationError() }
+        guard !shutdownRequested else { throw ConvergenceInterrupted() }
+        do {
+            try await performStep(step, item: item)
+        } catch {
+            // A step that fails while the agent is stopping failed because of
+            // the stop, as far as anyone can tell: its connections and backends
+            // are being closed under it. Reporting that as the workload's
+            // outcome is how a SIGTERM during a guest-config exchange became a
+            // permanent guest-config failure (STR-488).
+            if shutdownRequested { throw ConvergenceInterrupted() }
+            throw error
+        }
+    }
+
+    private func performStep(_ step: ReconcileStep, item: ReconcileWorkItem) async throws {
         if item.kind.isSnapshotArtifact {
             try await performSnapshot(step, item: item)
             return
@@ -776,7 +827,7 @@ extension Agent: ReconcileActuator {
     func reconcileBoot(_ item: ReconcileWorkItem) async throws {
         let service = try reconcileService(for: item.id)
         guard let desired = item.desired,
-            let current = managedVMs[item.id] ?? orphanedVMs[item.id]
+            var current = managedVMs[item.id] ?? orphanedVMs[item.id]
         else {
             throw HypervisorServiceError.invalidConfiguration("boot work item without a managed VM spec")
         }
@@ -805,6 +856,15 @@ extension Agent: ReconcileActuator {
             observedVolumes: observedVolumes)
         {
             throw ConvergenceError.sourceNotReady(reason)
+        }
+
+        // Firecracker has no stopped domain to start again: its process exits
+        // with the guest. Build a new one from the same disks, then boot it.
+        if desired.hypervisorType == .firecracker, !item.steps.contains(.create),
+            try await service.getVMStatus(vmId: item.id) == .shutdown
+        {
+            try await reconcileCreate(item)
+            if let recreated = managedVMs[item.id] { current = recreated }
         }
 
         // A surviving stopped domain may have been defined under a kernel,

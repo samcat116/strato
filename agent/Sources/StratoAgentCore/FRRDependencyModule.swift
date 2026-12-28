@@ -3,8 +3,8 @@ import StratoShared
 
 /// Reports whether this host's FRR runs and has its BGP sessions (STR-437).
 ///
-/// Only BGP and peered sites need FRR. At other sites a missing or stopped FRR is
-/// mentioned, but the host stays healthy.
+/// Only BGP and peered sites need FRR. At other sites it is reported as disabled,
+/// and a missing or stopped FRR is only mentioned.
 public struct FRRDependencyModule: NodeDependencyModule {
     /// What the agent expects of FRR at the moment.
     public struct Expectation: Sendable, Equatable {
@@ -73,7 +73,8 @@ public struct FRRDependencyModule: NodeDependencyModule {
         return NodeDependencyInspection(
             supervisorState: isElsewhere ? .notApplicable : service.supervisorState,
             installedVersion: installed, compatibility: .compatible, functionalState: health.state,
-            reason: health.reason)
+            reason: health.reason, isNeeded: expected.isRequired
+        ).judged(by: .frr, version: installed, isRequired: expected.isRequired)
     }
 
     private static func serviceProblem(

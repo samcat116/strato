@@ -98,7 +98,7 @@ actor ConsoleSocketManager {
             relay: relay,
             onClose: { [weak self] in
                 guard let self = self else { return }
-                await self.handleConnectionClosed(sessionId: sessionId)
+                await self.handleConnectionClosed(sessionId: sessionId, relay: relay)
             }
         )
 
@@ -118,6 +118,13 @@ actor ConsoleSocketManager {
         do {
             let channel = try await bootstrap.connect(unixDomainSocketPath: socketPath).get()
 
+            // The socket can close before this session is registered. Its close
+            // handler then finds nothing to report, so a session registered now
+            // would stay open in the browser with no console behind it.
+            guard channel.isActive else {
+                throw ConsoleError.connectionFailed("the VM closed the console while it was being opened")
+            }
+
             let connection = ConsoleConnection(
                 vmId: vmId,
                 stream: stream,
@@ -126,7 +133,13 @@ actor ConsoleSocketManager {
                 relay: relay
             )
 
-            connections[sessionId] = connection
+            // A repeated connect replaces the session's channel. Close the old
+            // one, or it stays attached to the console with nobody reading it.
+            if let replaced = connections.updateValue(connection, forKey: sessionId) {
+                replaced.relay.cancel()
+                replaced.channel.close(promise: nil)
+                if replaced.vmId != vmId { forgetVMSession(sessionId, vmId: replaced.vmId) }
+            }
 
             // Track session for this VM
             if vmSessions[vmId] == nil {
@@ -154,7 +167,7 @@ actor ConsoleSocketManager {
                     "strato.session.kind": .string("console"), "strato.session.id": .string(sessionId),
                     "error": .string(error.localizedDescription),
                 ])
-            throw ConsoleError.connectionFailed(error.localizedDescription)
+            throw error as? ConsoleError ?? .connectionFailed(error.localizedDescription)
         }
     }
 
@@ -170,10 +183,7 @@ actor ConsoleSocketManager {
         }
 
         // Remove from VM sessions tracking
-        vmSessions[connection.vmId]?.remove(sessionId)
-        if vmSessions[connection.vmId]?.isEmpty == true {
-            vmSessions.removeValue(forKey: connection.vmId)
-        }
+        forgetVMSession(sessionId, vmId: connection.vmId)
 
         // Stop the relay and close the channel. Cancel rather than finish: the
         // browser side is already gone, so queued bytes have nowhere to go.
@@ -283,7 +293,16 @@ actor ConsoleSocketManager {
         connections[sessionId]?.channel.read()
     }
 
-    private func handleConnectionClosed(sessionId: String) async {
+    private func forgetVMSession(_ sessionId: String, vmId: String) {
+        vmSessions[vmId]?.remove(sessionId)
+        if vmSessions[vmId]?.isEmpty == true {
+            vmSessions.removeValue(forKey: vmId)
+        }
+    }
+
+    /// `relay` names the connection that closed: a session id can already
+    /// belong to a newer one, which must survive its predecessor's close.
+    private func handleConnectionClosed(sessionId: String, relay: OrderedByteRelay) async {
         logger.info(
             "Console connection closed by remote",
             metadata: [
@@ -299,15 +318,14 @@ actor ConsoleSocketManager {
         // this is the guest going away underneath a live session, and the
         // browser has to be told. Otherwise its WebSocket stays open onto a
         // console that no longer exists.
-        guard let connection = connections.removeValue(forKey: sessionId) else {
+        guard let connection = connections[sessionId] else {
             firstDataLogged.remove(sessionId)
             return
         }
+        guard connection.relay === relay else { return }
+        connections.removeValue(forKey: sessionId)
         connection.relay.finish()
-        vmSessions[connection.vmId]?.remove(sessionId)
-        if vmSessions[connection.vmId]?.isEmpty == true {
-            vmSessions.removeValue(forKey: connection.vmId)
-        }
+        forgetVMSession(sessionId, vmId: connection.vmId)
         firstDataLogged.remove(sessionId)
 
         await onConsoleClosed?(connection.vmId, sessionId, "The VM's console closed")

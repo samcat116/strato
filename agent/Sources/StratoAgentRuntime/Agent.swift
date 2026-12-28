@@ -86,22 +86,27 @@ actor Agent {
     var storageBackend: (any StorageBackend)?
     var storageBackends: StorageBackendRegistry?
     var consoleSocketManager: ConsoleSocketManager?
-    var reconnectTask: Task<Void, Never>?
+    /// The background loops, which the process's `ServiceGroup` runs and stops
+    /// (see `AgentLifecycle`).
+    nonisolated let loops: AgentBackgroundLoops
     var reconnectState = ControlPlaneReconnectState()
     var interactiveSessionFence = ControlPlaneInteractiveSessionFence()
     var isRunning = false
     // Retain through shutdown and startup failures, until the process exits (or
-    // this Agent is destroyed). stop() cancels some work without joining it, so
-    // releasing ownership there would let a successor race lingering work.
+    // this Agent is destroyed). A stopping loop is waited for only briefly, so
+    // releasing ownership in stop() would let a successor race lingering work.
     var stateDirectoryLock: AgentStateDirectoryLock?
-    // Set once a graceful shutdown has been requested (e.g. by a signal
-    // handler calling stop()). Guards start() against parking if stop() ran
-    // during startup, which would otherwise hang the process on exit.
+    // Set once a shutdown has been requested: by stop(), or by a terminal
+    // failure through signalShutdown().
     var shutdownRequested = false
     var stopStarted = false
+    var stopFinished = false
     // Resumed by stop() to unblock start(), which parks here for the agent's
     // lifetime instead of busy-sleeping.
     var shutdownContinuation: CheckedContinuation<Void, Never>?
+    /// Shuts down the group that runs this agent, which stops the loops before
+    /// it stops the agent. Nil when no group does, as in a test.
+    var shutdownTrigger: (@Sendable () async -> Void)?
     var registrationContinuation: CheckedContinuation<String, Error>?
     // Bound to `registrationContinuation`: cancelled the moment the continuation
     // is resolved so a resolved registration never leaves a 30s timer dangling.
@@ -112,13 +117,14 @@ actor Agent {
     let eventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 2)
 
     // Ordered inbound-message pipeline. The WebSocket client yields decoded frames into
-    // `inboundContinuation` in arrival order; `messageConsumerTask` drains the stream and
+    // `inboundContinuation` in arrival order; one consumer drains the stream and
     // routes each frame onto a per-resource serial lane in `messageQueue`, so operations on
     // the same VM/volume are applied in the order the control plane sent them (issue #179).
+    // The consumer runs on `loops.inboundMessages`.
     nonisolated let inboundMessages: AsyncStream<ControlPlaneInboundFrame>
     nonisolated let inboundContinuation: AsyncStream<ControlPlaneInboundFrame>.Continuation
     let messageQueue = SerialTaskQueue()
-    var messageConsumerTask: Task<Void, Never>?
+    var messageConsumerStarted = false
 
     // Reconciliation phase 2 (issue #260): converges hypervisor reality toward
     // the control plane's desired-state syncs. Work items run on per-VM serial
@@ -272,14 +278,13 @@ actor Agent {
     nonisolated let sandboxExecEventsContinuation:
         AsyncStream<(String, GuestResourceKind, SandboxExecEvent)>.Continuation
     nonisolated let sandboxLogLines: BoundedLogQueue<(String, String, String)>
-    var sandboxExecPumpTask: Task<Void, Never>?
-    var sandboxLogPumpTask: Task<Void, Never>?
+    var sandboxPumpsStarted = false
     // Hypervisor lifecycle transitions (STR-135): one pump per backend that
     // pushes them, all feeding a single trigger that turns bursts into
     // observed-state reports. The trigger is what keeps a host-wide power cycle
     // — stopped, started, resumed, per VM — from becoming one full report per
     // event, and what guarantees two reports are never assembling at once.
-    var lifecyclePumpTasks: [HypervisorType: Task<Void, Never>] = [:]
+    var lifecyclePumpedTypes: Set<HypervisorType> = []
     var observedStateTrigger: CoalescingTrigger?
     // Set when a manifest write failed (disk full, permissions); the write is
     // retried on every heartbeat until it succeeds, so a transient failure only
@@ -348,20 +353,18 @@ actor Agent {
     // agent whose OVN/OVS connection failed must report no overlay networking,
     // or the scheduler would place VM-to-VM workloads on a backend that will
     // throw notConnected. A failed connection is retried in the background
-    // (`networkConnectTask`) and again at each registration, so a fixed host
-    // recovers eligibility without a restart.
+    // (`loops.networkReconnect`) and again at each registration, so a fixed
+    // host recovers eligibility without a restart.
     var networkServiceConnected = false
-    // Background retry loop for a network service that failed to connect.
-    var networkConnectTask: Task<Void, Never>?
+    // Whether that retry loop is running.
+    var networkReconnectLoopActive = false
     // Periodic dependency inspection is deliberately independent of the
     // heartbeat task: a slow systemd/virsh/OVS probe may make its observation
     // late, but can never make a live agent miss liveness reports.
     var dependencyManager: NodeDependencyManager?
-    var dependencyObservationTask: Task<Void, Never>?
-    // Host and per-workload pressure samples are refreshed on their own
-    // detached utility loop. Heartbeats and reconciliation only read these
-    // caches, so procfs/cgroup latency is never on either liveness path.
-    var resourceTelemetryTask: Task<Void, Never>?
+    // Host and per-workload pressure samples are refreshed on their own loop.
+    // Heartbeats and reconciliation only read these caches, so procfs/cgroup
+    // latency is never on either liveness path.
     var hostResourceTelemetry: HostResourceTelemetry?
     var workloadResourceTelemetry: [String: WorkloadResourceTelemetry] = [:]
     // The QEMU driver, kept typed as well as in `hypervisorServices` so the
@@ -433,8 +436,13 @@ actor Agent {
     // Set after a successful self-update binary swap (issue #432): stop() is
     // about to run and the process must exit with
     // `AgentUpdater.restartExitCode` so the supervisor (Restart=on-failure)
-    // starts the new binary. Read by launchAgent once start() returns.
-    var updateRestartPending = false
+    // starts the new binary. `AgentLifecycle` reads it for the exit code, and
+    // so does its watchdog, which must not wait for this actor.
+    nonisolated let restartAfterUpdate = Mutex(false)
+    var updateRestartPending: Bool {
+        get { restartAfterUpdate.withLock { $0 } }
+        set { restartAfterUpdate.withLock { $0 = newValue } }
+    }
     // Declarative auto-update state (issue #434). `autoUpdateStatus` is the
     // blocked/failed reason carried on observed-state reports so the control
     // plane's rollout can tell "waiting on a precondition" from "the update
@@ -451,6 +459,7 @@ actor Agent {
         self.initialAgentID = agentID
         self.webSocketURL = webSocketURL
         self.logger = logger
+        self.loops = AgentBackgroundLoops(logger: logger)
         self.sandboxJailUIDs = SandboxJailUIDAllocator(uidBase: configuration.sandboxJailerUidBase)
         if configuration.simulation?.enabled == true {
             self.storageDeviceInventory = StorageDeviceInventoryCache(observer: { nil })

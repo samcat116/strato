@@ -460,7 +460,8 @@ public actor Reconciler {
             presentSizing: await actuator.observedSizing(), tombstones: tombstones,
             appliedEdges: appliedEdges,
             presentNetworks: await actuator.observedNetworkSpecs(),
-            presentFirecrackerMMDSInterfaces: await actuator.observedFirecrackerMMDSInterfaces())
+            presentFirecrackerMMDSInterfaces: await actuator.observedFirecrackerMMDSInterfaces(),
+            clearableFailures: clearableFailures { $0 == .vm })
         var plan = ReconcilePlan(items: [], unrecognized: vmPlan.unrecognized)
         var absent: [WorkloadRef: Int64] = [:]
         for entry in message.vms.values where entry.desiredStatus == .absent {
@@ -479,7 +480,8 @@ public actor Reconciler {
             presentVolumeCount = presentVolumes.count
             volumePlan = Self.planVolumes(
                 desired: message.volumes.values, present: presentVolumes,
-                lastApplied: appliedGenerations(kind: .volume), tombstones: tombstones)
+                lastApplied: appliedGenerations(kind: .volume), tombstones: tombstones,
+                clearableFailures: clearableFailures { $0 == .volume })
             plan.unrecognized += volumePlan.unrecognized
             for entry in message.volumes.values where entry.desiredStatus == .absent {
                 absent[WorkloadRef(kind: .volume, id: entry.volumeID)] = entry.generation
@@ -506,7 +508,8 @@ public actor Reconciler {
             }
             snapshotPlan = Self.planSnapshots(
                 desired: message.snapshots.values, present: presentSnapshots,
-                lastApplied: appliedSnapshotGenerations(), tombstones: tombstones)
+                lastApplied: appliedSnapshotGenerations(), tombstones: tombstones,
+                clearableFailures: clearableFailures { $0.isSnapshotArtifact })
             plan.unrecognized += snapshotPlan.unrecognized
             for entry in message.snapshots.values where entry.desiredStatus == .absent {
                 absent[WorkloadRef(kind: entry.kind.workloadKind, id: entry.snapshotID)] = entry.generation
@@ -524,7 +527,7 @@ public actor Reconciler {
         let sandboxPlan = Self.planSandboxes(
             desired: message.sandboxes.values, present: presentSandboxes,
             lastApplied: appliedGenerations(kind: .sandbox), tombstones: tombstones,
-            appliedEdges: appliedEdges)
+            appliedEdges: appliedEdges, clearableFailures: clearableFailures { $0 == .sandbox })
         plan.unrecognized += sandboxPlan.unrecognized
 
         // Enqueue order matters even though multi-lane items already give
@@ -847,6 +850,20 @@ public actor Reconciler {
         return result
     }
 
+    /// The generation of each failure that observing the workload converged
+    /// can clear (STR-487), for the kinds `matching` selects.
+    ///
+    /// Permanent failures are left out. One says the request cannot succeed on
+    /// this agent whatever the host looks like, and a guest that refused its
+    /// configuration must not have that verdict lifted by a status probe.
+    private func clearableFailures(_ matching: (WorkloadKind) -> Bool) -> [String: Int64] {
+        var result: [String: Int64] = [:]
+        for (ref, failure) in failures where matching(ref.kind) && failure.classification != .permanent {
+            result[ref.id] = failure.generation
+        }
+        return result
+    }
+
     private func shouldExecute(_ item: ReconcileWorkItem) -> Bool {
         let ref = WorkloadRef(item)
         // Below the accepted generation is stale even when that generation
@@ -893,7 +910,10 @@ public actor Reconciler {
                 }
                 return false
             case .transient:
-                if let retryNotBefore = failure.retryNotBefore, now() < retryNotBefore {
+                // Backoff spaces out retries. An item with no steps retries
+                // nothing: it exists to record that the workload was observed
+                // converged, which is what clears this failure (STR-487).
+                if !item.steps.isEmpty, let retryNotBefore = failure.retryNotBefore, now() < retryNotBefore {
                     var backoffMetadata = metadata
                     backoffMetadata["retryNotBefore"] = .stringConvertible(retryNotBefore)
                     logger.debug(
@@ -1100,6 +1120,24 @@ public actor Reconciler {
                     "generation": .stringConvertible(item.generation),
                 ])
             outcome = .ok
+        } catch is ConvergenceInterrupted {
+            // The agent is stopping, which says nothing about the workload
+            // (STR-488). No failure is recorded and no report is sent: a
+            // verdict here would outlive the process on the control plane, and
+            // for guest configuration it would be final. The next start plans
+            // the item again from what it observes.
+            logger.info(
+                "Workload convergence interrupted by agent shutdown; no outcome recorded",
+                metadata: [
+                    "kind": .string(item.kind.protocolValue),
+                    "workloadId": .string(item.id),
+                    "generation": .stringConvertible(item.generation),
+                ])
+            if inFlight[ref] == item.generation {
+                inFlight.removeValue(forKey: ref)
+                currentPhase.removeValue(forKey: ref)
+            }
+            return .interrupted
         } catch {
             let (classification, guestFailed) = Self.classify(error, at: executingStep)
 
@@ -1304,7 +1342,9 @@ public actor Reconciler {
         } catch {
             AgentTelemetry.recordReconcileStep(
                 kind: item.kind, step: step,
-                outcome: .init(Self.classify(error, at: step).classification), elapsed: .now - started)
+                outcome: error is ConvergenceInterrupted
+                    ? .interrupted : .init(Self.classify(error, at: step).classification),
+                elapsed: .now - started)
             throw error
         }
     }

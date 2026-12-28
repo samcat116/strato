@@ -103,7 +103,7 @@ function EditSecurityGroupForm({
         <DialogTitle>Edit {group.name}</DialogTitle>
         <DialogDescription className="text-muted-foreground">
           {group.isDefault
-            ? "The default group cannot be renamed, but its description and rules are editable."
+            ? "The default group can't be renamed. You can change its description and rules."
             : "Update the group's name and description."}
         </DialogDescription>
       </DialogHeader>

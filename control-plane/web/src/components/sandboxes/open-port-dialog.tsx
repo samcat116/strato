@@ -35,7 +35,7 @@ export function OpenPortDialog({
       open
       onOpenChange={(open) => !open && onClose()}
       title="Open Port"
-      description={`Reach a server that runs inside ${sandboxName}. Only people who may run commands in this sandbox can open it.`}
+      info={`Reach a server that runs inside ${sandboxName}. Only people who may run commands in this sandbox can open it.`}
       submitLabel="Open in Browser"
       isPending={false}
       disabled={!isValid || !settings.data?.enabled}
@@ -53,7 +53,7 @@ export function OpenPortDialog({
       <Field
         id="open-port"
         label="Port"
-        hint="The port the server listens on inside the sandbox."
+        info="The port the server listens on inside the sandbox."
       >
         <Input
           id="open-port"

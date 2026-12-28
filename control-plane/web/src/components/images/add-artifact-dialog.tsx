@@ -73,7 +73,7 @@ export function AddArtifactDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Add Artifact"
-      description={`Add a file that VMs boot from to ${image.name} (${image.architecture}).`}
+      info={`Add a file that VMs boot from to ${image.name} (${image.architecture}).`}
       submitLabel={replaced ? "Replace Artifact" : "Add Artifact"}
       pendingLabel={fromFile ? "Uploading…" : "Starting…"}
       disabled={fromFile ? !file : !urlValid || !checksumValid}
@@ -89,14 +89,13 @@ export function AddArtifactDialog({
         id="artifact-kind"
         label="Kind"
         hint={
-          replaced ? (
+          replaced && (
             <span className="text-warning">
               This replaces {replaced.filename}, which the image has now.
             </span>
-          ) : (
-            selected.hint
           )
         }
+        info={selected.hint}
       >
         <NativeSelect
           id="artifact-kind"
@@ -131,7 +130,7 @@ export function AddArtifactDialog({
           <Field
             id="artifact-url"
             label="URL"
-            hint="The control plane downloads it in the background."
+            info="The control plane downloads it in the background."
           >
             <Input
               id="artifact-url"

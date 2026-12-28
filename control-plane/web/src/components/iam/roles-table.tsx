@@ -35,7 +35,7 @@ export function RolesTable({
   const handleDelete = async (role: IAMRole) => {
     if (
       !await confirmAction(
-        `Delete the role "${role.name}"? This can't be undone. If any principal is still bound to it, the delete will be refused until those bindings are revoked.`
+        `Delete the role "${role.name}"? This can't be undone. A role that someone still has can't be deleted.`
       )
     ) {
       return;
@@ -58,7 +58,7 @@ export function RolesTable({
       columns={["Name", "Description", "Actions granted"]}
       isLoading={isLoading}
       isEmpty={roles.length === 0}
-      emptyMessage="No custom roles defined yet. The seeded viewer, operator, editor, and admin roles are always available to bind."
+      emptyMessage="No custom roles yet. The built-in viewer, operator, editor and admin roles are always available."
     >
       {roles.map((role) => {
         const isPending = pendingId === role.id;
@@ -71,7 +71,7 @@ export function RolesTable({
                   <Badge
                     variant="secondary"
                     className="bg-muted text-muted-foreground gap-1"
-                    title="A seeded default role, immutable through the API"
+                    title="A built-in role that can't be changed"
                   >
                     <Lock className="h-3 w-3" />
                     Managed

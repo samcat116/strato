@@ -24,7 +24,11 @@ backend, which is for development only, see
 | libvirt | **11.5.0 or newer**, with `qemu:///system` reachable |
 | Packages | `qemu-utils`, `genisoimage`, `ceph-common`, `qemu-system-<arch>`, `ovmf`/`qemu-efi-aarch64`, `libvirt-daemon-system`, `libvirt-clients`, `swtpm`, `swtpm-tools`, plus `ovn-host`/`openvswitch-switch`/`nftables` and `frr`/`frr-pythontools` (10.0 or newer) for SDN networking |
 
-The [install script](#one-command-install) installs and configures all of it.
+The [install script](#one-command-install) installs and configures all of it,
+on Ubuntu 26.04 or newer. It gets the packages from apt, and stops before it uses
+the enrollment token if apt offers a libvirt that is too old. On another
+distribution, install and configure the packages above yourself and pass
+`--no-deps`.
 
 Firecracker hosts also need Linux kernel 5.3 or newer: process supervision uses
 `pidfd_open` and `pidfd_send_signal`, and a custom service sandbox must allow
@@ -106,6 +110,41 @@ need. The agent adds `capability net_raw,` to `/etc/apparmor.d/local/vrrpd` when
 host becomes part of a peered site. If you manage FRR yourself, add that line, run
 `apparmor_parser --replace /etc/apparmor.d/vrrpd` and restart FRR.
 
+### Updating host packages
+
+Ubuntu restarts services by itself in two ways, and the installer stops both for
+the ones that running VMs depend on:
+
+- **needrestart** runs after every package update and restarts each service that
+  still uses the old copy of a library. Ubuntu's own list spares libvirt and FRR.
+  `/etc/needrestart/conf.d/50-strato.conf` adds `strato-agent`, `spire-agent`, Open
+  vSwitch and OVN.
+- **unattended-upgrades** installs security updates every day, and the packages of
+  Open vSwitch and OVN restart their services when they are updated.
+  `/etc/apt/apt.conf.d/52strato-unattended-upgrades` takes them and FRR out of it.
+  The installer doesn't write this one with `--no-deps`.
+
+A restart of Open vSwitch interrupts the network of every VM on the host. A restart
+of the agent leaves VMs running, but their DNS stops until it is back.
+
+::: warning
+This also holds back the security updates of Open vSwitch, OVN and FRR. Install
+them yourself, one host at a time and at a moment when a short network
+interruption is fine:
+
+```bash
+sudo apt-get update
+sudo apt-get install --only-upgrade \
+  openvswitch-switch openvswitch-common ovn-host ovn-common frr frr-pythontools
+sudo systemctl restart frr   # its package leaves the old version running
+```
+
+Restarting FRR closes this host's BGP sessions for a moment. After other updates,
+`sudo needrestart -r l` lists what still runs with old libraries.
+:::
+
+To add both files to a host set up before this, run the installer again.
+
 ## Enrolling a node
 
 Enrollment is one API call — or **Agents → Add Agent** in the web UI:
@@ -156,7 +195,8 @@ curl -fsSL https://strato.example.com/api/agent-enrollments/install \
   | sudo bash -s -- 'enroll_v1_...'
 ```
 
-The command downloads the installer from the control plane, and exchanges the
+The command downloads the installer from the control plane, tells it to install
+the agent version that the control plane expects, and exchanges the
 token for the agent name, WebSocket endpoint, SPIRE address, trust domain,
 control-plane SPIFFE ID, and a one-time SPIRE join token. The host supplies
 none of those values.
@@ -183,7 +223,9 @@ token and needs a new enrollment.
 Useful flags (`--help` lists them all):
 
 - `--network-mode user` — skip OVN/OVS packages (dev/test, no SDN)
-- `--version vX.Y.Z` — pin a release instead of `latest`; `main-<12 hex>` pins a main prerelease
+- `--version vX.Y.Z` — another agent version than the one the control plane
+  expects; `main-<12 hex>` is a main prerelease. A control plane without a
+  published version, such as a local build, installs the latest release
 - `--no-systemd` — install the binary + deps but don't manage a service
 - `--no-deps` — you manage host packages yourself
 - `--no-libvirt-config` — install libvirt but leave `/etc/libvirt/qemu.conf`
@@ -200,6 +242,10 @@ Useful flags (`--help` lists them all):
   [Ceph cluster](./ceph.md): cephadm, Podman, LVM2, chrony and an SSH server
 - `--uplink-link`, `--uplink-loopback`, `--uplink-loopback6` and
   `--uplink-as-number` — set up a [host with only routed links](#hosts-with-only-routed-links)
+
+The installer checks what it can before it exchanges the token: that it runs as
+root, that apt offers a new enough libvirt, and that the agent version has a build
+for this host. A host it refuses can use the same command again once that is fixed.
 
 The installer is **Linux-only**, as are `spire-agent`, systemd, and KVM.
 
@@ -399,6 +445,7 @@ Wants=network-online.target virtqemud.socket
 Requires=spire-agent.service
 
 [Service]
+# The name this node was enrolled under. Without it the agent uses the hostname.
 ExecStart=/usr/local/bin/strato-agent run --config-file /etc/strato/config.toml --agent-id hv-01
 Restart=on-failure
 RestartSec=10
@@ -805,21 +852,30 @@ SPIRE entries itself can acknowledge that with `?skipSpireDeprovision=true`.
 
 The installer also sets up host telemetry (skip with `--no-telemetry`):
 
-- **Grafana Alloy** (`alloy.service`) collects node metrics
+- **Grafana Alloy** (`strato-alloy.service`) collects node metrics
   (node_exporter set) and the `strato-agent`/`spire-agent` journals, and
   pushes them to the control plane's Envoy mTLS listener —
   `/ingest/metrics` lands in Prometheus, `/ingest/logs` in Loki (see
   `deploy/compose`).
 - **spiffe-helper** (`spiffe-helper.service`) materializes the node's
-  SVID as PEM files under `/var/lib/alloy/certs/` for Alloy's
+  SVID as PEM files under `/var/lib/strato/alloy/certs/` for Alloy's
   `tls_config`; Alloy re-reads them on every TLS handshake, so SVID
   rotation needs no reloads.
 
 The client credential is the node's own SPIFFE identity
 (`spiffe://<trust-domain>/agent/<name>`) — Envoy only accepts telemetry
-writes from `agent/` identities. `/etc/alloy/config.alloy` is written once, and
+writes from `agent/` identities. `/etc/strato/alloy/config.alloy` is written once, and
 re-runs keep your edits; they only add the receiver for the agent's metrics,
 described next, when the file lacks it.
+
+An Alloy that you already run on the host isn't touched. Strato's has its own
+service, binary (`/usr/local/lib/strato/alloy`), config, data and port
+(`127.0.0.1:12346`). If yours also listens on `127.0.0.1:4318`, the agent's own
+metrics go to whichever started first, so change the port in one of the two.
+
+Earlier installers used `alloy.service` and `/etc/alloy`, the names of Grafana's
+package. Run the installer again to move such a host over: it takes its config and
+data along, and gives `alloy.service` back.
 
 #### Agent metrics
 

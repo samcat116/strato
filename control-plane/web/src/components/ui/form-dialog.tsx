@@ -18,7 +18,10 @@ interface FormDialogFrameProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  /** What happens on submit, when people should know before they do it. */
   description?: ReactNode;
+  /** A longer explanation, behind an info icon beside the title. */
+  info?: ReactNode;
   submitLabel: string;
   pendingLabel?: string;
   /** While true the fields are disabled and the dialog can't be closed. */
@@ -43,6 +46,7 @@ export function FormDialogFrame({
   onOpenChange,
   title,
   description,
+  info,
   submitLabel,
   pendingLabel = "Saving…",
   isPending,
@@ -65,9 +69,14 @@ export function FormDialogFrame({
     <Dialog open={open} onOpenChange={(next) => !isPending && onOpenChange(next)}>
       <DialogContent size={size} className={className}>
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          {description != null && (
+          <DialogTitle info={info}>{title}</DialogTitle>
+          {description != null ? (
             <DialogDescription>{description}</DialogDescription>
+          ) : (
+            // Read out when the dialog opens, as a visible description is.
+            info != null && (
+              <DialogDescription className="sr-only">{info}</DialogDescription>
+            )
           )}
         </DialogHeader>
         <DialogForm

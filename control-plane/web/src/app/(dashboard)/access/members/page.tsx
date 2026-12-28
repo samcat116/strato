@@ -7,7 +7,7 @@ export default function MembersPage() {
   return (
     <OrgAccessPage
       title="Members"
-      description="The people in the current organization and their role on it"
+      info="The people in the current organization and their role on it"
     >
       {({ orgId, canManage }) => (
         <OrganizationMembersSection

@@ -37,7 +37,7 @@ public struct AdvertiserRouter: Equatable, Sendable {
 
     /// The first OVN release with `dynamic-routing-vrf-id`. An older one ignores
     /// the option and writes the routes to some other table.
-    public static let minimumOVN = OVNVersion(major: 26, minor: 3)
+    public static let minimumOVN: SoftwareVersion = "26.03"
 
     public var options: [String: String] {
         [
@@ -71,27 +71,4 @@ public struct AdvertiserRouter: Equatable, Sendable {
     public static func fingerprint(ofPorts uuids: [String]) -> String {
         String(FNV1a.hash64(uuids.sorted().joined(separator: " ")), radix: 16)
     }
-}
-
-/// An OVN release, as far as Strato has to tell them apart.
-public struct OVNVersion: Sendable, Comparable, CustomStringConvertible {
-    public let major: Int
-    public let minor: Int
-
-    public init(major: Int, minor: Int) {
-        self.major = major
-        self.minor = minor
-    }
-
-    /// Reads the version at the start of `text`, like `26.03.0-21.9.0-88.0-81.10`.
-    public init?(_ text: String) {
-        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count >= 2, let major = Int(parts[0]), let minor = Int(parts[1].prefix(while: \.isNumber)) else {
-            return nil
-        }
-        self.init(major: major, minor: minor)
-    }
-
-    public static func < (lhs: Self, rhs: Self) -> Bool { (lhs.major, lhs.minor) < (rhs.major, rhs.minor) }
-    public var description: String { "\(major).\(minor < 10 ? "0" : "")\(minor)" }
 }

@@ -169,16 +169,13 @@ export function VMIdentityCard({ vm }: VMIdentityCardProps) {
     <Card className="bg-card border-border">
       <CardHeader>
         <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1">
-            <CardTitle className="text-lg font-semibold text-foreground flex items-center gap-2">
-              <Fingerprint className="h-5 w-5 text-info" />
-              Instance identity
-            </CardTitle>
-            <p className="text-sm text-muted-foreground">
-              Anything running inside this VM can request credentials as this
-              principal. Access remains denied until you assign it a role.
-            </p>
-          </div>
+          <CardTitle
+            className="text-lg font-semibold text-foreground flex items-center gap-2"
+            info="Anything running in this VM can act as this identity. It has no access until you give it a role."
+          >
+            <Fingerprint className="h-5 w-5 text-info" />
+            Instance identity
+          </CardTitle>
           <Badge
             variant="outline"
             className={
@@ -223,9 +220,8 @@ export function VMIdentityCard({ vm }: VMIdentityCardProps) {
 
             {vm.metadataEnabled === false && (
               <p className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
-                Instance metadata is disabled, so software in this VM cannot
-                currently request identity tokens from it. The principal and its
-                role assignment still exist.
+                Instance metadata is off, so software in this VM can&apos;t get
+                identity tokens. The identity and its role still exist.
               </p>
             )}
 
@@ -299,15 +295,13 @@ export function VMIdentityCard({ vm }: VMIdentityCardProps) {
           </>
         ) : identityState === "revoked" ? (
           <p className="text-sm text-muted-foreground">
-            An administrator revoked this VM&apos;s identity. Revocation is
-            permanent for this VM; create a replacement VM if it needs a new
-            instance identity.
+            An administrator revoked this VM&apos;s identity. This is permanent.
+            If you need a VM with an identity, create a new one.
           </p>
         ) : (
           <p className="text-sm text-muted-foreground">
-            This control plane did not report the VM&apos;s instance identity
-            status. The identity may still be active; verify it before making
-            replacement or access decisions.
+            The control plane didn&apos;t say whether this identity is active.
+            It may be, so check before you replace the VM or change its access.
           </p>
         )}
       </CardContent>

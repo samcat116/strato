@@ -1,6 +1,6 @@
 "use client";
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useProjectStats } from "@/lib/hooks/use-projects";
@@ -14,11 +14,9 @@ export function ProjectUsageCard({ projectId }: { projectId: string }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Usage</CardTitle>
-        <CardDescription>
-          What this project&apos;s VMs are sized for. Sandboxes and additional
-          volumes aren&apos;t counted.
-        </CardDescription>
+        <CardTitle info="What this project's VMs are sized for. Sandboxes and additional volumes aren't counted.">
+          Usage
+        </CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
         <QueryErrorNotice

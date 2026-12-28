@@ -33,7 +33,7 @@ extension Agent {
             ]
         } else {
             let systemd = SystemdHostAdapter()
-            let spireVersionCache = NodeDependencyProbeCache<String?>()
+            let spireVersionCache = NodeDependencyProbeCache<String>()
             guard let svidManager else {
                 throw AgentError.spiffeConfigurationError(
                     "dependency observation started before the SVID manager")
@@ -75,7 +75,7 @@ extension Agent {
                     warnings: { [weak self] in
                         await self?.hostResourceTelemetry?.memoryWarnings.values ?? []
                     }))
-            let libvirtVersionCache = NodeDependencyProbeCache<String?>()
+            let libvirtVersionCache = NodeDependencyProbeCache<String>()
             registry.append(
                 LibvirtNodeDependencyModule(
                     systemd: systemd,
@@ -87,7 +87,7 @@ extension Agent {
                     },
                     probe: { await LibvirtProbe.probe() }))
 
-            let cephVersionCache = NodeDependencyProbeCache<String?>()
+            let cephVersionCache = NodeDependencyProbeCache<String>()
             registry.append(
                 CephClientNodeDependencyModule(
                     version: {
@@ -110,11 +110,12 @@ extension Agent {
                     }))
             registry.append(contentsOf: hostRuntimeDependencyModules())
             registry.append(startCephCluster(systemd: systemd))
+            registry.append(alloyDependencyModule(systemd: systemd))
             #endif
 
             if effectiveNetworkMode == .ovn {
-                let ovsVersionCache = NodeDependencyProbeCache<String?>()
-                let ovnVersionCache = NodeDependencyProbeCache<String?>()
+                let ovsVersionCache = NodeDependencyProbeCache<String>()
+                let ovnVersionCache = NodeDependencyProbeCache<String>()
                 let service = networkService
                 registry.append(
                     OVNOVSNodeDependencyModule(
@@ -137,6 +138,7 @@ extension Agent {
                                     ])
                             }
                         },
+                        centralVersion: { try? await service?.centralOVNVersion() },
                         functional: {
                             guard let service else {
                                 return .unhealthy("OVN networking is configured but no network service exists")
@@ -145,6 +147,7 @@ extension Agent {
                         }))
                 #if os(Linux)
                 registry.append(frrDependencyModule(systemd: systemd))
+                registry.append(coreDNSDependencyModule())
                 #endif
                 if let service {
                     registry.append(SiteUplinkDependencyModule { await service.hostUplinkHealth() })
@@ -159,14 +162,14 @@ extension Agent {
         // placement window before the first heartbeat.
         await manager.refresh()
         await refreshUplinkFacts()
-        dependencyObservationTask = Task { [weak self] in
+        loops.dependencyObservation.start { [weak self] in
             await self?.runDependencyObservationLoop()
         }
     }
 
     #if os(Linux)
     func frrDependencyModule(systemd: any SystemdControlling) -> FRRDependencyModule {
-        let versionCache = NodeDependencyProbeCache<String?>()
+        let versionCache = NodeDependencyProbeCache<String>()
         let host = FRRHost()
         return FRRDependencyModule(
             systemd: systemd,
@@ -197,6 +200,51 @@ extension Agent {
             configurationFailure: failure)
     }
 
+    func coreDNSDependencyModule() -> CoreDNSDependencyModule {
+        let versionCache = NodeDependencyProbeCache<String>()
+        let configured = configuration.resolverConfig?.corednsBinaryPath
+        return CoreDNSDependencyModule(
+            version: {
+                await versionCache.value(maxAge: 300) {
+                    guard let path = NetworkResolverDefaults.resolveBinaryPath(configured: configured) else {
+                        return nil
+                    }
+                    return await DependencyVersionProbe.version(candidates: [path], arguments: ["-version"])
+                }
+            },
+            status: { [weak self] in await self?.resolverStatus() ?? .notNeeded })
+    }
+
+    func resolverStatus() async -> CoreDNSDependencyModule.Status {
+        guard configuration.resolverConfig?.enabled ?? true else { return .notNeeded }
+        guard
+            NetworkResolverDefaults.resolveBinaryPath(configured: configuration.resolverConfig?.corednsBinaryPath)
+                != nil
+        else { return .missing }
+        guard let resolverSupervisor else { return .unusable }
+        return await resolverSupervisor.dependencyStatus()
+    }
+
+    func alloyDependencyModule(systemd: any SystemdControlling) -> AlloyDependencyModule {
+        let versionCache = NodeDependencyProbeCache<String>()
+        return AlloyDependencyModule(
+            systemd: systemd,
+            isOldServiceOurs: {
+                let path = "/etc/systemd/system/\(AlloyDependencyModule.oldService)"
+                guard let unitFile = try? String(contentsOfFile: path, encoding: .utf8) else { return false }
+                return AlloyDependencyModule.isOurs(unitFile: unitFile)
+            },
+            version: { service in
+                await versionCache.value(maxAge: 300) {
+                    await DependencyVersionProbe.version(
+                        candidates: [
+                            service == AlloyDependencyModule.service
+                                ? "/usr/local/lib/strato/alloy" : "/usr/local/bin/alloy"
+                        ])
+                }
+            })
+    }
+
     /// Storage and runtime prerequisites the startup preflight checks once,
     /// re-checked on every observation pass (STR-343).
     ///
@@ -215,10 +263,17 @@ extension Agent {
             QemuImgDependencyModule(path: FileSystemStorageBackend.defaultQemuImgPath),
         ]
         if hypervisorServices[.firecracker] != nil || sandboxRuntime != nil {
+            let versionCache = NodeDependencyProbeCache<String>()
+            let binaryPath = configuration.firecrackerBinaryPath
             modules.append(
                 FirecrackerDependencyModule(
-                    binaryPath: configuration.firecrackerBinaryPath,
-                    socketDirectory: configuration.firecrackerSocketDir))
+                    binaryPath: binaryPath,
+                    socketDirectory: configuration.firecrackerSocketDir,
+                    version: {
+                        await versionCache.value(maxAge: 300) {
+                            await HypervisorProbe.firecrackerVersion(binaryPath: binaryPath)
+                        }
+                    }))
         }
         if sandboxRuntime != nil, let guestImagePath = configuration.sandboxGuestImagePath {
             modules.append(SandboxGuestImageDependencyModule(path: guestImagePath))

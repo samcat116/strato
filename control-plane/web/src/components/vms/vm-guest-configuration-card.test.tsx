@@ -51,7 +51,7 @@ describe("guest configuration editor", () => {
   it("shows desired state as unconfirmed and keeps file content out of status", async () => {
     mount();
     expect(await screen.findByText("Desired generation 4")).toBeInTheDocument();
-    expect(screen.getByText(/Awaiting current guest read-back/)).toBeInTheDocument();
+    expect(screen.getByText(/Waiting for the guest to report/)).toBeInTheDocument();
     expect(screen.getByText("enabled at boot")).toBeInTheDocument();
     expect(screen.queryByText("STR92_SECRET_SENTINEL")).not.toBeInTheDocument();
   });
@@ -145,12 +145,12 @@ describe("guest configuration editor", () => {
       guestConfig, status: "stale", items: [],
     }); });
     expect(await screen.findByText(/Previous failure belongs to generation 4/)).toBeInTheDocument();
-    expect(screen.getByText(/Retained observations are stale/)).toBeInTheDocument();
+    expect(screen.getByText(/The guest's last report is old/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry Failed Generation" })).not.toBeInTheDocument();
     await act(async () => { client.setQueryData(["vm-guest-config", vm.id], {
       vmId: vm.id, desiredGeneration: 5, guestConfig, status: "deferred", items: [],
     }); });
-    expect(await screen.findByText(/deferred until this VM is running/)).toBeInTheDocument();
+    expect(await screen.findByText(/Changes reach the guest once this VM runs/)).toBeInTheDocument();
   });
 
 });

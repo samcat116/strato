@@ -127,7 +127,7 @@ export function SitesTable({
         <div className="px-4 py-12 text-center">
           <div className="text-[13.5px] font-semibold">No sites yet</div>
           <p className="mx-auto mt-1 max-w-md text-[12.5px] text-muted-foreground">
-            Sites are availability zones whose agents share one network fabric.
+            A site is an availability zone whose agents share one network.
           </p>
           {canCreate && (
             <Button size="sm" className="mt-4" onClick={onCreate}>

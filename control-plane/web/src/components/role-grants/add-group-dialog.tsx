@@ -6,7 +6,6 @@ import { useState } from "react";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -92,11 +91,11 @@ export function AddGroupDialog({
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="bg-card border-border text-foreground">
         <DialogHeader>
-          <DialogTitle>Grant Group Access</DialogTitle>
-          <DialogDescription className="text-muted-foreground">
-            Give a group a role on this {scope.type}. Every member of the group
-            inherits it.
-          </DialogDescription>
+          <DialogTitle
+            info={`Give a group a role on this ${scope.type}. Every member of the group inherits it.`}
+          >
+            Grant Group Access
+          </DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit}>

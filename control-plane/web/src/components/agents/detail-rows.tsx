@@ -1,15 +1,19 @@
 import type { ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
+import { WithInfo } from "@/components/ui/info-tip";
 
 /** A titled part of a page, set apart by space instead of a box. */
 export function PageSection({
   title,
+  info,
   actions,
   className,
   children,
 }: {
   title: ReactNode;
+  /** What the section is for, behind an info icon beside the title. */
+  info?: ReactNode;
   actions?: ReactNode;
   className?: string;
   children: ReactNode;
@@ -17,9 +21,11 @@ export function PageSection({
   return (
     <section className={cn("min-w-0", className)}>
       <div className="mb-3 flex min-h-8 items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
-          {title}
-        </h2>
+        <WithInfo label={title} info={info}>
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
+            {title}
+          </h2>
+        </WithInfo>
         {actions}
       </div>
       {children}

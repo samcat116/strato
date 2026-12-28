@@ -68,7 +68,7 @@ export default function FoldersPage() {
     <PageShell>
       <PageHeader
         title="Folders"
-        description={`Group the projects in ${currentOrg.name}, and grant access to them together`}
+        info={`Group the projects in ${currentOrg.name}, and grant access to them together`}
         actions={
           permissions.create && (
             <Button onClick={() => setDialog({ kind: "create" })}>

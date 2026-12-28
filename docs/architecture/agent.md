@@ -145,14 +145,26 @@ into `launchAgent`. Bootstrap resolves `AgentRuntimeConfiguration` once; the
 Before permission migration or manifest access, startup takes a nonblocking
 exclusive lock on `.agent.lock` in `vm_storage_dir`. A second local process
 using that directory fails before touching workload state. Ownership is held
-through startup errors and shutdown until the agent process exits; some teardown
-tasks are cancelled without being joined, so `stop()` alone does not release it.
+through startup errors and shutdown until the agent process exits; a stopping
+background loop is waited for only briefly, so `stop()` alone does not release it.
 The kernel releases the lock on exit, including crashes, allowing the next
 process to recover the manifest normally. The descriptor is close-on-exec so
 guest and helper processes do not retain ownership. Never remove `.agent.lock`
 to force takeover: replacing its inode defeats exclusion. This is local process
 exclusion, separate from registration and inventory-session fencing; it does
 not arbitrate cloned identities on different hosts.
+
+**One `ServiceGroup` runs the process.** `AgentLifecycle` puts the telemetry
+export, the agent (`AgentService`), the background loops
+(`AgentBackgroundLoops`) and a shutdown watchdog into one
+[Swift Service Lifecycle](https://github.com/swift-server/swift-service-lifecycle)
+group, in that order. The group traps SIGINT and SIGTERM and stops its services
+in reverse, each after the one before it has returned: the watchdog is armed,
+the loops end with incoming work first, `Agent.stop()` tears the subsystems
+down with the hypervisor backends late (5s each), and telemetry sends what is
+left within 3s. A shutdown the agent asks for itself after a self-update takes
+the same path. A new background loop is a member of `AgentBackgroundLoops`
+and gets its place in that order there, not in `stop()`.
 
 **VMs outlive the agent.** A SIGINT/SIGTERM runs `Agent.stop()` —
 unregistering from the control plane, closing the socket and its event loop,
@@ -165,9 +177,12 @@ its cgroup, so systemd's default would kill every VM on the host on any
 restart.
 
 Shutdown is bounded on both ends. `launchAgent` exits the process explicitly
-once `stop()` returns rather than letting the runtime unwind, and a watchdog
-armed by the signal handler exits anyway if the process has not gone away
-within 20s of the signal.
+once the group has shut down rather than letting the runtime unwind, and the
+watchdog, the first service the group stops, exits anyway if the process has
+not gone away within 20s. It is a Dispatch timer and not one of the group's
+own time limits, so that it still fires when Swift concurrency is what is
+stuck. It exits with the code a finished shutdown would have had: 0, 75 after
+a self-update, or 1 after a failure.
 Otherwise a straggling thread could keep the process alive until systemd's
 `TimeoutStopSec` SIGKILLs it — taking every VM in the cgroup with it.
 
@@ -365,7 +380,8 @@ Three consequences follow:
   `<serial>vol-<uuid></serial>`, minted by `QEMUDiskIdentity`, so a detach
   resolves exactly that disk on a domain the agent keeps no model of.
   `hasLiveSession` returns true for *any* domain, because recording an
-  attachment does not realize it: the definition has to change.
+  attachment does not realize it: the definition has to change. A lookup that fails is thrown
+  instead of answered, for the same reason.
 - **Whole-document edits are narrow.** Capacity widening and disk boot-order
   reconciliation both edit libvirt's inactive XML rather than rebuilding a VM
   from a spec that does not describe all of its realized hardware. See below.
@@ -905,6 +921,10 @@ failed resize is re-planned by the next sync rather than looking applied.
   Entries older than the last applied generation are dropped (replays can't
   roll state back); equal generations still re-plan (drift correction);
   present-but-unlisted workloads are **held**, not deleted (below).
+  A managed VM or sandbox whose status probe did not answer (`.unknown`) gets
+  no item and its generation stays unapplied, so a slow hypervisor cannot plan
+  a boot for a guest that is already running; only a delete is still planned
+  for it.
   A stopped QEMU vCPU shrink is ordered before `.boot`; if changing the
   persistent definition fails, the item does not advance `lastApplied` and the
   VM does not start from the stale definition. More generally, a failing item
@@ -925,7 +945,11 @@ failed resize is re-planned by the next sync rather than looking applied.
   have satisfied it (below), while `blocked` records the reason and also
   retries every sync — the precondition it names clears without anyone
   minting a new generation. `.adopt` executes first and then
-  re-plans from the adopted workload's actual status.
+  re-plans from the adopted workload's actual status. A transient or blocked
+  failure at the applied generation is cleared by an empty-step item once the
+  workload is observed converged, so a report never says converged and failed
+  at one generation. A step cut short by the agent stopping
+  (`ConvergenceInterrupted`) records no failure and sends no report.
 
 ### Retrying dependency waits
 
@@ -1073,19 +1097,30 @@ deletes never reach that removal:
   left for manual cleanup.
 - **A VM the driver holds no session for.** For QEMU, libvirtd is the durable
   record, so `deleteVM` looks the domain up by name and a `SHUTOFF` or absent
-  one is simply undefined and reclaimed. In the Firecracker driver,
-  `FirecrackerClient.destroyVM` throws for a VM it does not track; it asks the
-  VM's deterministic API socket whether anything is still running from that
-  directory: a socket that answers is torn down for real (so the delete
-  converges), one that refuses outlived its process, and only a connect that
-  hangs is ambiguous enough to fail the delete and be retried by the next sync.
+  one is simply undefined and reclaimed.
+  The Firecracker driver has no such daemon, so it reads the process table:
+  `FirecrackerClient.destroyUntrackedVM` finds every process carrying the VM's
+  exact `--id`, kills it, and returns only once none is left. A process it cannot
+  inspect or kill fails the delete, which the next sync retries. This needs no
+  re-adopted session, so for Firecracker it also settles an ambiguous adoption
+  and the entry is never released over a VMM that is still running.
 
-For Firecracker the evidence is the socket, not the process, so an *absent*
-socket is the weak case — it is the ordinary trace of a VMM that exited and
-unlinked it, but also what a still-running VM without a deterministic socket
-looks like. The driver treats it as gone and logs it at
-`warning`, matching what `Agent.adoptVM` does with the same error (it
-re-creates from the manifest spec, over the very same disks).
+For Firecracker the evidence is the process, not the API socket. A VMM that is
+overloaded, stopped or has lost its socket file does not answer, but it still
+has the VM's disk open. `FirecrackerService.adoptVM` therefore raises
+`adoptionTargetGone` only when no process carries the VM's id, because
+`Agent.adoptVM` answers that error by starting a replacement on the same disks.
+Any other failure leaves the VM orphaned for the next sync. The reverse holds
+too: after a host reboot the krbd mapping is gone together with the process, and
+the missing mapping does not keep the VM from being re-created.
+
+### Starting a stopped Firecracker VM
+
+A Firecracker process exits when its guest powers off or restarts, so a stopped
+VM has no VMM at all. `getVMStatus` reports `shutdown` once the process is
+proven gone, and `reconcileBoot` then builds a new VMM from the same disks and
+network attachments before booting it. A restart request takes the same path: it
+stops the guest, and the next sync finds the VM stopped and boots it.
 
 A directory with no manifest entry is not reclaimed at startup: a sweep could
 not distinguish a leaked directory from one belonging to a running VM whose

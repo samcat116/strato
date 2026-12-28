@@ -112,7 +112,8 @@ describe("CreateManagedCephClusterForm", () => {
 
   it("keeps a single copy only when asked to, and says what that means", async () => {
     const create = open([agent("ready")]);
-    screen.getByText(/volumes need three hosts with a disk/);
+    fireEvent.click(screen.getByRole("button", { name: "About Copies of everything" }));
+    expect(screen.getByRole("tooltip").textContent).toMatch(/volumes need three hosts with a disk/);
     fireEvent.change(screen.getByLabelText("Copies of everything"), { target: { value: "1" } });
     screen.getByText(/A disk that breaks takes the volumes of all projects with it/);
     fireEvent.click(submit());

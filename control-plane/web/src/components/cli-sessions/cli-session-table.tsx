@@ -28,7 +28,7 @@ export function CLISessionTable({ sessions, isLoading }: CLISessionTableProps) {
   const handleRevoke = async (session: CLISession) => {
     if (
       !await confirmAction(
-        `Revoke CLI session "${session.clientName}"? The CLI will be signed out immediately and must log in again.`
+        `Revoke CLI session "${session.clientName}"? It is signed out at once and has to log in again.`
       )
     ) {
       return;

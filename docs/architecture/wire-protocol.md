@@ -56,6 +56,7 @@ ID, not an ordered version.
 |---|---|---|
 | `node-dependency/host-runtime-v1` | reports the `host_storage`, `qemu_img`, `firecracker`, and `sandbox_guest_image` dependency IDs and the `firecracker_placement` and `sandbox_placement` capabilities on heartbeats | must not report them: the enums are closed |
 | `node-dependency/site-uplink-v1` | reports the `site_uplink` dependency on heartbeats | must not report it |
+| `node-dependency/companion-software-v1` | reports the `coredns` and `alloy` dependencies and the `telemetry` role on heartbeats | must not report them |
 | `network/site-uplink-v1` | takes its uplink from `site_uplink`, including `announced_networks` | ignores the field; the control plane lists such hosts |
 | `network/uplink-addresses-v1` | applies a network's `uplink_address` fields | ignores them; the control plane reports the shared address instead of the assigned one |
 | `network/uplink-switch-move-v1` | moves routers when `uplink_move_attempt` goes up, and reports `uplink_switch` | a site starts the move only when all its agents have it |

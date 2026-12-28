@@ -195,6 +195,40 @@ struct WorkloadAPIClientTests {
         await manager.stop()
     }
 
+    @Test("SVIDManager keeps the working identity when a rotated one cannot serve TLS", .timeLimit(.minutes(1)))
+    func svidManagerRefusesUnusableRotation() async throws {
+        let pki = try SPIFFETestPKI()
+        func svid(expiresIn seconds: TimeInterval) throws -> X509SVID {
+            try WorkloadAPIConversion.makeSVID(
+                from: pki.makeSVIDResponse(
+                    spiffeURI: "spiffe://strato.local/agent/agent-1",
+                    notValidAfter: Date().addingTimeInterval(seconds)))
+        }
+        let initial = try svid(expiresIn: 600)
+        let source = try svid(expiresIn: 1800)
+        let unusable = X509SVID(
+            spiffeID: source.spiffeID, certificateChain: source.certificateChain,
+            privateKey: "not a key", trustBundle: source.trustBundle, expiresAt: source.expiresAt)
+        let usable = try svid(expiresIn: 3600)
+
+        let mock = MockSPIFFEClient(initial: initial)
+        let manager = SVIDManager(client: mock, logger: Self.testLogger)
+        try await manager.start()
+        let (events, eventsContinuation) = AsyncStream.makeStream(of: Date?.self)
+        await manager.onRotation { [weak manager] _ in
+            eventsContinuation.yield(try? await manager?.getSVID().expiresAt)
+        }
+
+        // Rotations are handled in order, so the first one reported being the
+        // second one pushed proves that the unusable one was passed over.
+        mock.pushRotation(unusable)
+        mock.pushRotation(usable)
+        var iterator = events.makeAsyncIterator()
+        #expect(try #require(await iterator.next()) == usable.expiresAt)
+
+        await manager.stop()
+    }
+
     // MARK: - Fake server plumbing
 
     /// Run `body` with a fake Workload API gRPC server listening on a fresh

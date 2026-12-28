@@ -61,6 +61,9 @@ The control plane persists the latest snapshot
 - Supervisor state is diagnostic metadata when an externally supervised process
   passes the module's functional probe.
 
+`coredns` and `alloy` gate nothing either (see
+[companion software](#companion-software)).
+
 A dependency transition never deletes, stops, or migrates a running workload.
 It only changes admission of new work that needs the affected feature.
 
@@ -110,6 +113,58 @@ checks what cephadm needs of a host. The cluster's own health is not a
 dependency of one host: the storage controller reports it in `ceph_cluster`,
 and reconciling the cluster stays with it and cephadm.
 
+## Versions
+
+`DependencyVersionPolicy` in the agent says which versions Strato works with:
+
+- **A minimum.** An older version lacks something Strato needs. The dependency is
+  then `incompatible`, and the host gets no new work that needs it.
+- **Known problems.** Such a version still works, so the dependency stays healthy
+  and its reason names the problem and the release that fixes it. It blocks
+  nothing, because hosts often can't get that release yet, and because an agent
+  update fails when a dependency the host relied on isn't healthy.
+
+| Software | Minimum | Known problems |
+|---|---|---|
+| OVN on the host | 26.03 | |
+| The site's `ovn-northd` | | before 26.03; 26.03.0 to 26.03.2 (open connections keep half working after a security group rule is removed) |
+| FRR | 10.0, where the site needs FRR | |
+| Firecracker | 1.12 | 1.16.0 and 1.16.1 (the host can't reach a sandbox after a stop and start) |
+| SPIRE agent | | before 1.15, which Strato's SPIRE server doesn't support |
+| libvirt | 11.5, and 11.6 for Ceph volumes | |
+
+The agent reads the version of `ovn-northd` from the northbound database, so it is
+the one that runs. The others are those of the installed programs. A service that
+hasn't been restarted since an upgrade can still run an older one. libvirt reports
+both. A version that the agent can't read is not judged.
+
+When Strato starts to need a newer release, or a release turns out to be bad,
+change the policy, `deploy/agent/install.sh` if it pins the version, and this
+table.
+
+The agent's page in the UI lists all dependencies with their versions and reasons.
+The list of agents names those that don't work.
+
+## Companion software
+
+The installer puts two programs on a host only for Strato, and the agent reports
+both:
+
+- `coredns` is the resolver that the agent runs for the host's networks. It is
+  unhealthy when it is missing, when the agent can't use it or write its
+  configuration, or when it doesn't keep running, and `disabled` when `[resolver] enabled` is false. It doesn't
+  affect `network_resolver`: the agent reports `resolverCapable` for that, and
+  without it the control plane withholds the resolver from the whole site.
+- `alloy` is the Grafana Alloy that the installer sets up, with its
+  `spiffe-helper`. The agent looks for `strato-alloy.service`, and for an
+  `alloy.service` only if Strato's installer wrote it. Without either it is
+  `disabled`, so `--no-telemetry` and a host's own Alloy are fine.
+
+Both IDs and the `telemetry` role go only to a control plane that agreed to the
+`node-dependency/companion-software-v1` protocol capability. A control plane
+rolled back to a release without them can't decode the stored rows, as described
+for the [host runtime](#host-storage-and-runtime-health).
+
 ## Host storage and runtime health
 
 The startup host preflight checks storage directories and runtime binaries once
@@ -121,7 +176,7 @@ binary while connected stops advertising placement it cannot serve.
 |---|---|---|
 | `host_storage` | `vm_storage_dir`, `volume_storage_dir`, and `image_cache_dir` exist, are directories, are still on the filesystem they were on when the agent first saw them, are not on a read-only filesystem, and accept a probe file | QEMU, Firecracker, and sandbox placement |
 | `qemu_img` | `qemu-img` is executable | QEMU placement |
-| `firecracker` | the Firecracker binary is executable, `/dev/kvm` is readable and writable, and the socket directory exists and is writable | Firecracker and sandbox placement |
+| `firecracker` | the Firecracker binary is executable, `/dev/kvm` is readable and writable, the socket directory exists and is writable, and the [version](#versions) isn't too old | Firecracker and sandbox placement |
 | `sandbox_guest_image` | the sandbox guest base image exists | sandbox placement |
 
 - `firecracker` is registered only where the agent built a Firecracker VM or

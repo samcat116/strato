@@ -242,6 +242,11 @@ struct DurableFileWriter: Sendable {
         try synchronizeParentDirectory(of: path)
     }
 
+    /// Flushes a complete file that another program wrote.
+    func synchronizeFile(at path: String) throws {
+        try systemCalls.synchronizeFile(at: path)
+    }
+
     private func synchronizeParentDirectory(of path: String) throws {
         try synchronizeDirectory(at: parentDirectory(of: path))
     }

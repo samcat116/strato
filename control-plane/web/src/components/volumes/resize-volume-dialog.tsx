@@ -87,9 +87,9 @@ export function ResizeVolumeDialog({
         <DialogHeader>
           <DialogTitle>Resize {volume.name}</DialogTitle>
           <DialogDescription className="text-muted-foreground">
-            {sizeSummary} Volumes can only grow. One attached to a running VM
-            cannot be grown yet — stop the VM or detach the volume, and the
-            resize completes on its own.
+            {sizeSummary} Volumes can only grow.
+            {volume.vmId &&
+              " This one can't grow while its VM is running. Stop the VM or detach the volume, and the resize completes on its own."}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit}>
