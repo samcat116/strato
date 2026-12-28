@@ -11,8 +11,9 @@ protocol SessionStore: Sendable {
     /// Returns `nil` for an unknown or expired session.
     func read(_ key: String, refreshingTTL ttl: Int?) async throws -> ByteBuffer?
 
-    /// Store a session payload, (re)setting its expiry.
-    func write(_ key: String, value: ByteBuffer, ttl: Int) async throws
+    /// Store a session payload, resetting its expiry. When a snapshot is supplied,
+    /// reject the write atomically if the session changed or disappeared.
+    func write(_ key: String, value: ByteBuffer, ttl: Int, replacing expected: ByteBuffer?) async throws
 
     /// Remove a session payload.
     func delete(_ key: String) async throws
@@ -58,7 +59,7 @@ struct ValkeySessionDriver: SessionDriver {
                 return nil
             }
             let data = try JSONDecoder().decode(SessionData.self, from: stored)
-            request.persistedSession = PersistedSession(id: sessionID, data: data)
+            request.persistedSession = PersistedSession(id: sessionID, data: data, bytes: stored)
             return data
         }
     }
@@ -96,8 +97,11 @@ struct ValkeySessionDriver: SessionDriver {
 
     private func persist(_ data: SessionData, as sessionID: SessionID, for request: Request) async throws {
         let json = try JSONEncoder().encode(data)
-        try await store.write(key(for: sessionID), value: ByteBuffer(data: json), ttl: ttl)
-        request.persistedSession = PersistedSession(id: sessionID, data: data)
+        let bytes = ByteBuffer(data: json)
+        let previous = request.persistedSession
+        let expected = previous?.id == sessionID ? previous?.bytes : nil
+        try await store.write(key(for: sessionID), value: bytes, ttl: ttl, replacing: expected)
+        request.persistedSession = PersistedSession(id: sessionID, data: data, bytes: bytes)
     }
 }
 
@@ -131,8 +135,26 @@ struct ValkeySessionStore: SessionStore {
         return try await client.getex(ValkeyKey(key), expiration: .seconds(ttl)).map { ByteBuffer($0) }
     }
 
-    func write(_ key: String, value: ByteBuffer, ttl: Int) async throws {
-        _ = try await client.set(ValkeyKey(key), value: value, expiration: .seconds(ttl))
+    func write(_ key: String, value: ByteBuffer, ttl: Int, replacing expected: ByteBuffer?) async throws {
+        guard let expected else {
+            _ = try await client.set(ValkeyKey(key), value: value, expiration: .seconds(ttl))
+            return
+        }
+
+        // Compare the original JSON bytes, not a re-encoding with potentially
+        // different key order. A late write must never undo logout, replace a
+        // device binding, or allow two replicas to redeem the same challenge.
+        let result = try await client.eval(
+            script: """
+                if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+                redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+                return 1
+                """,
+            keys: [ValkeyKey(key)],
+            args: [String(buffer: expected), String(buffer: value), String(ttl)])
+        guard try result.decode(as: Int.self) == 1 else {
+            throw Abort(.conflict, reason: "The browser session changed. Retry the request.")
+        }
     }
 
     func delete(_ key: String) async throws {
@@ -148,6 +170,7 @@ struct ValkeySessionStore: SessionStore {
 private struct PersistedSession: Sendable {
     let id: SessionID
     let data: SessionData
+    let bytes: ByteBuffer
 }
 
 extension Request {

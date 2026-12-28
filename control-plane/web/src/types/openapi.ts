@@ -2788,6 +2788,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/dbsc/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bind a signed-in HTTPS browser session to a public key
+         * @description The browser signs the one-time challenge from Secure-Session-Registration. Browsers that ignore the offer retain ordinary cookie authentication.
+         */
+        post: operations["registerDeviceSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/dbsc/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew a device-bound browser credential
+         * @description The browser requests a challenge and signs it with the enrolled key. The long-lived session cookie must still identify an active session.
+         */
+        post: operations["refreshDeviceSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/logout": {
         parameters: {
             query?: never;
@@ -17832,6 +17872,89 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    registerDeviceSession: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A dbsc+jwt registration proof with an ES256 or RS256 public JWK. */
+                "Secure-Session-Response": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The browser configuration and the first ten-minute companion cookie. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        session_identifier: string;
+                        refresh_url: string;
+                        scope: {
+                            include_site: boolean;
+                        };
+                        credentials: {
+                            type: string;
+                            name: string;
+                            attributes: string;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description The session changed concurrently. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    refreshDeviceSession: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session identifier returned at enrollment. */
+                "Sec-Secure-Session-Id": string;
+                /** @description A dbsc+jwt proof of the current challenge. */
+                "Secure-Session-Response"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The browser receives a new ten-minute companion cookie. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description A new proof is required or access is forbidden. */
+            403: {
+                headers: {
+                    /** @description A one-time challenge with the session ID when a new proof is required. */
+                    "Secure-Session-Challenge"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The session changed concurrently. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     logout: {

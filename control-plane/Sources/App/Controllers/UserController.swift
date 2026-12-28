@@ -22,6 +22,8 @@ struct UserController: RouteCollection {
         auth.post("register", "finish", use: finishRegistration)
         auth.post("login", "begin", use: beginAuthentication)
         auth.post("login", "finish", use: finishAuthentication)
+        auth.post("dbsc", "start", use: DeviceSessionMiddleware.start)
+        auth.post("dbsc", "refresh", use: DeviceSessionMiddleware.refresh)
         auth.post("logout", use: logout)
         auth.get("session", use: getSession)
 

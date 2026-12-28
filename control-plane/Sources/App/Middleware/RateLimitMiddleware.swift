@@ -270,6 +270,12 @@ struct RateLimitMiddleware: AsyncMiddleware {
             return .api
         }
 
+        // DBSC renewals for an existing session routinely return a 403
+        // challenge. They must not consume login attempts or lock out logout.
+        if request.method == .POST, path == "/auth/dbsc/refresh", request.auth.has(User.self) {
+            return .api
+        }
+
         if path.hasPrefix("/auth/") || path == "/api/users/register" {
             return .auth
         }
