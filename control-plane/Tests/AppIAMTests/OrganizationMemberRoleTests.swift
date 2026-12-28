@@ -153,6 +153,40 @@ final class OrganizationMemberRoleTests {
         }
     }
 
+    @Test("An inviter sees whose account an address leads to, and can insist on it")
+    func inviteeIsNamed() async throws {
+        try await withApp { app, org, _, token, target in
+            let path = "/api/organizations/\(try org.requireID())"
+            let targetToken = try await target.generateAPIKey(on: app.db)
+            func lookUp(_ email: String, as caller: String) async throws -> TestingHTTPResponse {
+                try await app.sendRequest(.GET, "\(path)/invitations/account?email=\(email)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: caller)
+                }
+            }
+            let account = try await lookUp(target.email, as: token)
+            #expect(account.status == .ok)
+            #expect(try account.content.decode(InvitableAccountResponse.self).username == target.username)
+            #expect(try await lookUp("nobody@example.com", as: token).status == .notFound)
+            // Looking up who uses an address is for people who may invite.
+            #expect(try await lookUp(target.email, as: targetToken).status == .forbidden)
+
+            for (username, status) in [("someone-else", HTTPStatus.conflict), (target.username, .created)] {
+                try await app.test(.POST, "\(path)/members") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(["userEmail": target.email, "username": username])
+                } afterResponse: { res in
+                    #expect(res.status == status)
+                }
+            }
+            try await app.test(.GET, "\(path)/invitations") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                let sent = try res.content.decode([OrganizationInvitationResponse].self)
+                #expect(sent.map(\.username) == [target.username])
+            }
+        }
+    }
+
     @Test("Concurrent declines and withdrawals serialize without a second pool connection")
     func concurrentCancellation() async throws {
         try await withApp { app, org, admin, token, target in

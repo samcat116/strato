@@ -18,6 +18,7 @@ struct OrganizationController: RouteCollection {
             org.get("members", use: getMembers)
             org.post("members", use: addMember)
             org.get("invitations", use: sentInvitations)
+            org.get("invitations", "account", use: invitableAccount)
             org.post("invitations", ":invitationID", "accept", use: acceptInvitation)
             org.delete("invitations", ":invitationID", use: cancelInvitation)
             org.delete("members", ":userID", use: removeMember)
@@ -481,17 +482,17 @@ struct OrganizationController: RouteCollection {
 
         struct AddMemberRequest: Content {
             let userEmail: String
+            /// The account the inviter means. The address alone may lead to
+            /// someone else's, because nobody checks who owns it.
+            let username: String?
             let role: UUID?
         }
 
         let addRequest = try req.content.decode(AddMemberRequest.self)
 
-        guard
-            let targetUser = try await User.query(on: req.db)
-                .filter(\.$email == addRequest.userEmail)
-                .first()
-        else {
-            throw Abort(.notFound, reason: "User not found")
+        let targetUser = try await Self.account(withEmail: addRequest.userEmail, on: req.db)
+        guard addRequest.username == nil || addRequest.username == targetUser.username else {
+            throw Abort(.conflict, reason: "This email address belongs to a different account")
         }
 
         let targetID = try targetUser.requireID()

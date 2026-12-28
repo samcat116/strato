@@ -91,6 +91,8 @@ grants; review those separately.
 
 From the organization's Members page, invite an existing account by email.
 
+- The dialog names the account that uses the address. Check that it is the person
+  you mean: people enter their own email address, and Strato doesn't verify it.
 - The invitee accepts or declines in **Profile** or during onboarding.
 - Admins can withdraw pending invitations on the Members page.
 - Invitations expire after seven days; periodic maintenance removes expired
@@ -101,7 +103,10 @@ From the organization's Members page, invite an existing account by email.
 ![A pending organization invitation in Profile with Accept and Decline actions](./organization-invitation.png)
 
 API clients should treat a `201` from
-`POST /api/organizations/{organizationID}/members` as a pending invitation. The
+`POST /api/organizations/{organizationID}/members` as a pending invitation. Send
+the `username` you expect along with `userEmail`, and the request fails if the
+address belongs to another account;
+`GET /api/organizations/{organizationID}/invitations/account?email=` looks it up. The
 invitee lists their invitations with `GET /api/organizations/invitations` and
 accepts one with
 `POST /api/organizations/{organizationID}/invitations/{invitationID}/accept`.
@@ -145,7 +150,8 @@ Creators of projects and organizations stay admins.
 restriction. A restriction limits the key to a set of actions (for example
 `vm:read`, `vm:*`, or `read` for every read action) and optionally to one
 project, folder, organization, or resource. See
-[Credential restrictions](../architecture/iam.md#credential-restrictions).
+[Credential restrictions](../architecture/iam.md#credential-restrictions). A key
+created with an expiring key expires no later than that key.
 
 **SCIM tokens.** Listing them needs `scim:read` and managing them
 `scim:manage`; the `admin` role carries both.

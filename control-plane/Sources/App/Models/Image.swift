@@ -354,7 +354,7 @@ struct ImageResponse: Content {
         self.architecture = image.architecture
         self.checksum = diskArtifact?.checksum
         self.status = image.status
-        self.sourceURL = diskArtifact?.sourceURL
+        self.sourceURL = diskArtifact?.sourceURL.map(ImageArtifact.publicSourceURL)
         self.downloadProgress = image.lifecycleArtifact?.downloadProgress
         self.errorMessage = image.lifecycleArtifact?.errorMessage
         self.defaultCpu = image.defaultCpu

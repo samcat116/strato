@@ -1927,6 +1927,53 @@ final class SandboxTests {
         }
     }
 
+    @Test("The values of environment variables are for callers who may run commands in the sandbox")
+    func environmentValues() async throws {
+        try await withSandboxTestApp { app, _, project, sandbox, token in
+            sandbox.env = ["API_TOKEN": "hunter2", "MODE": "fast"]
+            try await sandbox.save(on: app.db)
+            let builder = TestDataBuilder(db: app.db)
+            let viewer = try await builder.createUser(username: "viewer", email: "viewer@example.com")
+            try await RoleBinding(
+                principalType: .user, principalID: viewer.requireID(), role: .viewer,
+                nodeType: .project, nodeID: project.requireID()
+            ).save(on: app.db)
+            let viewerToken = try await viewer.generateAPIKey(on: app.db)
+
+            for (caller, env, hidden) in [
+                (token, sandbox.env, false), (viewerToken, ["API_TOKEN": "", "MODE": ""], true),
+            ] {
+                let auth: HTTPHeaders = ["Authorization": "Bearer \(caller)"]
+                let shown = try await app.sendRequest(
+                    .GET, "/api/sandboxes/\(sandbox.requireID())", headers: auth
+                ).content.decode(SandboxDetailResponse.self)
+                let listed = try await app.sendRequest(
+                    .GET, "/api/sandboxes", headers: auth
+                ).content.decode(PagedResponse<SandboxDetailResponse>.self).items
+                #expect(listed.count == 1)
+                for response in [shown] + listed {
+                    #expect(response.env == env)
+                    #expect(response.envValuesHidden == hidden)
+                }
+            }
+
+            // Its creator gets them back too, though the answer to a create is
+            // written before anyone else can see the sandbox.
+            let created = try await app.sendRequest(.POST, "/api/sandboxes") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                req.headers.replaceOrAdd(name: "Idempotency-Key", value: UUID().uuidString)
+                req.headers.contentType = .json
+                req.body = ByteBuffer(
+                    string: """
+                        {"name": "with-env", "projectId": "\(try project.requireID())",
+                         "image": "ghcr.io/acme/worker:v1", "env": {"A": "b"}}
+                        """)
+            }
+            #expect(created.status == .accepted)
+            #expect(try created.content.decode(AcceptedSandbox.self).resource.env == ["A": "b"])
+        }
+    }
+
     @Test("Deleting a sandbox cascades its NIC and address rows")
     func deleteCascadesNIC() async throws {
         try await withSandboxTestApp { app, _, project, _, token in

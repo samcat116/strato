@@ -1421,6 +1421,33 @@ final class DNSZoneTests {
 
     // MARK: - Authorization
 
+    @Test("Choosing a primary zone tells nobody about another tenant's zones")
+    func primaryZoneIsNotAnOracle() async throws {
+        try await withDNSTestApp { app, _, _, project, token in
+            let zone = try await createZone(app: app, token: token, project: project)
+            let builder = TestDataBuilder(db: app.db)
+            let outsider = try await builder.createUser(username: "outsider", email: "out@example.com")
+            let organization = try await builder.createOrganization(name: "Outsider Org")
+            try await builder.addUserToOrganization(user: outsider, organization: organization, role: "admin")
+            let ownProject = try await builder.createProject(
+                name: "Own", description: "", organization: organization)
+            let network = try await builder.createNetwork(name: "own-net", project: ownProject)
+            let outsiderToken = try await outsider.generateAPIKey(on: app.db)
+
+            var answers: [String] = []
+            for zoneID in [zone.id, UUID()] {
+                let response = try await app.sendRequest(.PUT, "/api/networks/\(try network.requireID())") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: outsiderToken)
+                    try req.content.encode(UpdateNetworkRequest(primaryDnsZoneId: zoneID))
+                }
+                #expect(response.status == .forbidden)
+                #expect(!response.body.string.contains(zone.name))
+                answers.append(response.body.string.replacingOccurrences(of: zoneID.uuidString, with: "ID"))
+            }
+            #expect(answers[0] == answers[1])
+        }
+    }
+
     @Test("Zones and records are default-deny for a caller with no access")
     func authorizationIsEnforced() async throws {
         try await withDNSTestApp { app, _, _, project, token in

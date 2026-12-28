@@ -889,6 +889,28 @@ final class ImageControllerTests {
         }
     }
 
+    @Test("What grants access to a source URL is kept, and left out of responses")
+    func sourceURLSecrets() async throws {
+        try await withImageTestApp { app, _, _, project, authToken, _ in
+            let secret = "https://user:pass@example.com:8443/a%20b/disk.qcow2?X-Amz-Signature=abc#part"
+            let visible = "https://example.com:8443/a%20b/disk.qcow2"
+            let path = "/api/projects/\(project.id!)/images"
+            let created = try await app.sendRequest(.POST, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
+                try req.content.encode(CreateImageRequest(name: "Presigned", sourceURL: secret))
+            }
+            #expect(created.status == .ok)
+            let image = try created.content.decode(ImageResponse.self)
+            #expect(image.sourceURL == visible)
+            let read = try await app.sendRequest(.GET, "\(path)/\(try #require(image.id))") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
+            }
+            #expect(try read.content.decode(ImageResponse.self).artifacts.map(\.sourceURL) == [visible])
+            // The import still needs the whole URL.
+            #expect(try await ImageArtifact.query(on: app.db).first()?.sourceURL == secret)
+        }
+    }
+
     @Test("Create image with no sourceURL creates an empty pending shell")
     func testCreateImageEmptyShell() async throws {
         try await withImageTestApp { app, _, _, project, authToken, _ in

@@ -52,7 +52,7 @@ export function OrganizationInvitations({ orgId }: { orgId?: string }) {
       {query.data?.map((invite) => (
         <div key={invite.id} className="flex flex-wrap items-center gap-2 text-sm">
           <div className="min-w-0 flex-1 break-words">
-            <p>{orgId ? invite.userEmail : invite.organizationName}</p>
+            <p>{orgId ? `${invite.username} (${invite.userEmail})` : invite.organizationName}</p>
             <p className="text-muted-foreground">
               {invite.roleDisplayName ?? "No organization role"} · Expires {formatDate(invite.expiresAt)}
             </p>
