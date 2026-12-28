@@ -141,9 +141,11 @@ final class OVNGatewayHostsTests {
 
     // MARK: - Two hosts
 
-    /// An agent on the host `ovn-nc`, at a site where `ovn-b` is the other one.
+    /// An agent on the host `ovn-nc`, at a site with two gateway hosts. It is one of
+    /// them itself, unless `first` says otherwise, and `ovn-b` is the other one.
     private func withTwoHosts(
-        type: SiteUplinkType = .lan, hasUpstreamSession: @escaping @Sendable () async -> Bool? = { nil },
+        first: String = "nc", type: SiteUplinkType = .lan,
+        hasUpstreamSession: @escaping @Sendable () async -> Bool? = { nil },
         _ body: (NetworkServiceLinux, OVNManager) async throws -> Void
     ) async throws {
         try await withNorthbound { northbound in
@@ -151,7 +153,7 @@ final class OVNGatewayHostsTests {
             try await agent.ensureRouter(router)
             try await agent.ensureExternalSwitch(for: router, physnet: "physnet-strato")
             try await agent.ensureGatewayPort(for: router, mac: "0a:00:00:00:00:01", cidrs: ["203.0.113.17/24"])
-            await agent.setSiteUplink(site("nc", "b", type: type))
+            await agent.setSiteUplink(site(first, "b", type: type))
             try await agent.ensureGatewayChassis(for: router, networkController: "ovn-nc")
             try await body(agent, try await northbound.manager())
         }
@@ -226,6 +228,26 @@ final class OVNGatewayHostsTests {
             // The session took longer to end than the tunnel.
             let late = try await check([], after: 8, upstream: false)
             #expect(late == ["ovn-b"])
+        }
+    }
+
+    @Test("A network controller that BGP cuts off leaves a gateway where it is if that is another host")
+    func cutOffNetworkControllerIsNoGatewayHost() async throws {
+        let upstream = Upstream()
+        try await withTwoHosts(first: "c", type: .bgp, hasUpstreamSession: { upstream.isUp }) { agent, manager in
+            let start = ContinuousClock.now
+            let first = try #require(try await order(manager).chassis.first)
+            let second = first == "ovn-b" ? "ovn-c" : "ovn-b"
+            func check(_ up: Set<String>, after seconds: Int) async throws -> [String] {
+                try await agent.checkGateways(
+                    networkController: "ovn-nc", up: up, at: start + .seconds(seconds), inUse: { _ in [] })
+                return try await order(manager).chassis
+            }
+            let before = try await check([first, second], after: 0)
+            let failedOver = try await check([second], after: 5)
+            upstream.isUp = false
+            let cutOff = try await check([], after: 10)
+            #expect([before, failedOver, cutOff] == [[first], [second], [second]])
         }
     }
 

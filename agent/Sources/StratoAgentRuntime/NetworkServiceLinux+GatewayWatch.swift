@@ -134,10 +134,9 @@ extension NetworkServiceLinux {
             guard let order = watchedGateways[port.name], let refs = port.gateway_chassis, refs.count == 1,
                 let current = rows[refs[0]]
             else { continue }
-            let next =
-                isCutOff
-                ? order.first { $0 != networkController } ?? current
-                : GatewayHostWatch.gateway(order: order, current: current) { hosts[$0] ?? .unknown }
+            var next = GatewayHostWatch.gateway(order: order, current: current) { hosts[$0] ?? .unknown }
+            // The other host can look gone only because this one is cut off.
+            if isCutOff, next == networkController { next = order.first { $0 != networkController } ?? next }
             if next != current { moves.append((port, current, next)) }
         }
         let lost = moves.filter { hosts[$0.from] == .unreachable }
