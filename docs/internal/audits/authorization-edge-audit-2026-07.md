@@ -2,7 +2,7 @@
 
 > **Status**: point-in-time record of the STR-116 enforcement-edge pass; its
 > fixes landed in July 2026. "Open findings" records what has been fixed since and
-> is not otherwise maintained — current invariants live in [iam](./iam.md).
+> is not otherwise maintained — current invariants live in [iam](../../architecture/iam.md).
 
 The Cedar evaluator answers correctly. Every authorization defect found during
 IAM E2E testing lived in the layer *around* it — the HTTP boundary asking the
@@ -10,7 +10,7 @@ policy engine the wrong question, or not asking it at all. This document is the
 systematic pass the point findings (STR-107, STR-113, STR-115) asked for: it
 maps every gate to the action it resolves to and every list endpoint to its
 per-row mechanism, so the edge is checkable against
-[`iam.md`](./iam.md)'s invariants rather than trusted to prose.
+[`iam.md`](../../architecture/iam.md)'s invariants rather than trusted to prose.
 
 It is a companion to `iam.md`, not a replacement: `iam.md` documents how the
 engine decides; this documents whether the edge asks it the right thing.
@@ -242,7 +242,7 @@ evaluated by a tier-1 Cedar forbid, so a restriction refusal is an ordinary
 decision-log row with a tier and a determining policy id, and guardrails ceiling
 credentials for free. STR-227 backfilled every historical credential and
 removed the persisted and public scope vocabulary. See
-[`iam.md`](./iam.md#credential-restrictions-str-115) for the model and the three
+[`iam.md`](../../architecture/iam.md#credential-restrictions) for the model and the three
 behaviour tightenings it carried;
 [#873](https://github.com/samcat116/strato/issues/873) tracked the work.
 
@@ -277,4 +277,4 @@ STR-115 left one residual, closed by STR-410: an action-list restriction with no
 node scope could still reach admin *reads*, because those surfaces had no action
 to check it against. They ask `platform:*` actions on the platform node now, and
 write a decision row like everything else. See
-[`iam.md`](./iam.md#the-deployment-is-a-resource-type).
+[`iam.md`](../../architecture/iam.md#the-deployment-is-a-resource-type).

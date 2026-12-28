@@ -1,9 +1,9 @@
 # Strato web frontend
 
-This directory contains Strato's Next.js dashboard. It is a separate API
-consumer: browser requests use same-origin `/api`, `/auth`, and WebSocket paths,
-which Next.js proxies to the control plane during development and the deployment
-proxy routes in production.
+This directory contains Strato's Next.js web UI. Browser requests use
+same-origin API, auth, and WebSocket paths. In development Next.js rewrites
+them to the control plane at `NEXT_PUBLIC_API_URL` (default
+`http://localhost:8080`); in production the deployment's proxy routes them.
 
 ## Local development
 
@@ -31,9 +31,8 @@ stubbed in development, so use an account from the control plane you started.
 
 The generated OpenAPI types are committed. After changing
 `../Sources/App/openapi.yaml`, run `bun run generate:api-types` and include the
-result in the same change. Endpoint modules import `src/types/api-contracts.ts`,
-which binds the API boundary to generated schemas while preserving the
-UI-oriented compatibility shapes in `src/types/api.ts`.
+result in the same change. `src/types/api.ts` builds the UI-facing types on
+the generated schemas.
 
 ## Architecture and deployment
 

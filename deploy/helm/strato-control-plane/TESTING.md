@@ -1,7 +1,8 @@
 # Helm Chart Testing Guide
 
-This guide distinguishes the checks that run in GitHub Actions from cluster
-tests that operators run manually.
+This guide covers the chart checks that run in GitHub Actions and the cluster
+tests that you run by hand. For installing and operating the chart, see the
+[Kubernetes deployment guide](../../../docs/deployment/kubernetes.md).
 
 ## Automated checks
 
@@ -12,8 +13,9 @@ jobs:
 1. **Helm Chart Linting** runs `helm lint` and validates chart dependencies.
 2. **Template Validation** renders the default chart, every `ci/*.yaml` values
    scenario, chart-owned and external Gateway API configurations, SPIRE
-   variants, and other focused configurations. It checks route parity, secrets,
-   session-store wiring, Gateway resources, and every rendered YAML document.
+   variants, and other focused configurations. It checks the `Recreate`
+   strategy, route parity, secrets, session-store wiring, Gateway resources,
+   and every rendered YAML document.
 3. **Security Scanning** renders the chart, runs Checkov, checks templates for
    hardcoded secrets, and reports RBAC resources. Checkov findings are
    informational because the workflow uses `--soft-fail`; failures to install or
@@ -96,9 +98,9 @@ kubectl logs -l app.kubernetes.io/component=control-plane -n strato-test \
   -c strato-control-plane
 ```
 
-To exercise the STR-275 replacement boundary with multiple replicas, first run
-the previous image with at least two replicas. Apply the current chart while
-keeping that exact image pinned, then verify the strategy before changing the
+To check that an upgrade never runs two versions together, first run the
+previous image with at least two replicas. Apply the current chart while
+keeping that exact image pinned, then verify the strategy before you change the
 image:
 
 ```bash
@@ -128,8 +130,8 @@ kubectl logs -l app.kubernetes.io/component=control-plane -n strato-test \
 The strategy command must print `Recreate`. The pod watch must show every old
 pod terminate before Kubernetes creates a new pod; no old and new image may be
 running together. Once replacement begins, the logs should show one new replica
-applying any pending migration under the new advisory lock and the other
-observing an up-to-date schema. Helm hook status is not part of this flow.
+applying any pending migration under the advisory lock and the other observing
+an up-to-date schema.
 
 For the failure path, deploy a test-only image containing an intentionally
 failing migration. The new pod must remain unready, rollout status must fail,

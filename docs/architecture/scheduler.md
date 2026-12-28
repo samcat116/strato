@@ -1,399 +1,187 @@
-# VM Scheduler Service
+# Scheduler
 
-The Scheduler Service is responsible for intelligently placing VMs on hypervisor nodes (agents) based on resource availability, load distribution, and configurable scheduling strategies.
+`SchedulerService` chooses the agent (hypervisor node) that hosts a new VM,
+sandbox or local volume. This page covers the placement flow, the hard
+constraints, the scoring strategies, reservations, and how failures surface.
 
-## Overview
+## Placement flow
 
-When a new VM is created, the Scheduler Service analyzes all available agents and selects the optimal hypervisor to host the VM. The scheduler considers:
-
-- **Resource Availability**: CPU, memory, and disk capacity
-- **Agent Health**: Only online agents are considered
-- **Hypervisor Support**: Only agents that reported the VM's hypervisor (QEMU or Firecracker) as available are considered. Agents probe each backend at registration (binary executable, and KVM/HVF accessibility for acceleration) and report the results; an agent that reports no usable backend stays registered but is never eligible for placement.
-- **Load Distribution**: Current VM count and resource utilization
-- **Scheduling Strategy**: Configurable algorithm for placement decisions
-
-## Architecture
-
-### Components
-
-1. **SchedulerService** (`control-plane/Sources/App/Services/SchedulerService.swift`)
-   - Core scheduling logic and strategy implementations
-   - Registered as an Application service
-   - Accessible via `req.scheduler` in request handlers
-
-2. **Placement Service** (`control-plane/Sources/App/Services/WorkloadPlacementService.swift`)
-   - Builds `SchedulableAgent` candidates from the database
-     (`schedulableAgentsFromDatabase()`)
-   - Calls scheduler during VM creation
-   - Persists hypervisor assignment to database
-
-3. **VMController Integration** (`control-plane/Sources/App/Controllers/VMController.swift`)
-   - Invokes `workloadPlacement.createVM()` with database context
-   - Properly persists `hypervisorId` field in VM model
-
-### Data Flow
+| Component | File | Role |
+|---|---|---|
+| `SchedulerService` | `control-plane/Sources/App/Services/SchedulerService.swift` | Filtering, strategies and reservation. Registered at boot with `app.useScheduler`; read as `app.scheduler` |
+| `WorkloadPlacementService` | `control-plane/Sources/App/Services/WorkloadPlacementService.swift` | Builds `SchedulableAgent` candidates from the database (`schedulableAgentsFromDatabase()`), calls the scheduler, and persists the placement |
+| `VMCreationWorkflow` | `control-plane/Sources/App/Workflows/VMCreationWorkflow.swift` | Calls `app.workloadPlacement.createVM()` in the background after the create request has been accepted |
 
 ```
-VM Creation Request
-    ↓
-VMController.create()
-    ↓
+POST /api/vms  →  202 Accepted
+    ↓ (background)
 WorkloadPlacementService.createVM()
     ↓
-WorkloadPlacementService.schedulableAgentsFromDatabase()
+schedulableAgentsFromDatabase()
     ↓
-SchedulerService.selectAgent()
+SchedulerService.selectAndReserveAgent()
     ↓
-[Scheduling Strategy Algorithm]
+VM.hypervisorId = agentId, saved
     ↓
-Selected Agent ID
+syncDesiredState(agentId) — rings the agent's desired-state doorbell
     ↓
-VM.hypervisorId = agentId
-    ↓
-Save to Database
-    ↓
-syncDesiredState(agentId) — ring the agent's desired-state doorbell
-    ↓
-Agent reconciler converges on the new VM
+The agent's reconciler converges on the new VM
 ```
 
-There is no imperative create message: once the placement is persisted, the
-VM is part of the chosen agent's desired state. The immediate doorbell wakes a
-parked poll for low latency; reconnect and unconditional full refetches keep
-carrying it until the agent's reconciler converges.
+Once the placement is persisted, the VM is part of the chosen agent's desired
+state. The doorbell wakes a parked poll for low latency; reconnects and
+unconditional refetches carry the VM until the agent converges.
 
-### Retrying a failed initial placement
+Placement state is database-backed: `vm.hypervisorId` records each placement
+and candidates are rebuilt for every decision. No replica holds placement
+state in memory.
 
-`POST /api/vms/{id}/retry-placement` requires `vm:start` and accepts only a
-failed VM with no active convergence deadline, no assigned host and one
-unplaced boot volume. Metadata edits can advance the generation after failure
-without losing retry eligibility; a pending retry's deadline prevents overlap.
-It reuses the existing VM, NICs, IP allocations, identity and boot volume.
-The acceptance transaction locks and refreshes the VM, advances its generation
-and records one create-attempt event. Concurrent unkeyed retries are refused
-after that advance; `Idempotency-Key` replays return the original acceptance.
-The caller follows the new generation's `conditions`, then starts the VM if
-its preserved desired power state is shutdown.
-The same acceptance transaction locks the existing boot volume, advances its
-generation and renews its create deadline. An expired original budget or
-terminal boot-volume failure cannot immediately fail the new attempt, and a
-sweep that selected the old generation cannot settle the renewed one.
+Each VM placement attempt holds a per-VM `vm_placement` advisory session lock
+across planning, reservation, and commit or rollback, so a losing or stale
+attempt cannot release another attempt's reservation. All placement SQL uses
+the pinned connection, and doorbells ring after the lock is released. Planning
+rereads current intent: metadata and sizing edits accepted while placement is
+queued are kept, and a delete prevents placement.
 
-VM placement attempts use a per-VM `vm_placement` advisory session lock across
-planning, reservation and commit or rollback. This keeps a losing or stale
-attempt from releasing another attempt's reservation across replicas. All
-placement SQL reuses the pinned connection, and doorbells run after its
-release. Planning rereads current intent: metadata and sizing edits accepted
-while placement is queued are retained, and deletion prevents placement.
+## Selection
 
-## Scheduling Strategies
+1. Load the candidate agents from the database.
+2. Filter by the [hard constraints](#hard-constraints), in order. Each stage
+   throws its own error when it eliminates every candidate.
+3. Keep the agents whose available CPU, memory and disk cover the request.
+4. Apply the [strategy](#strategies) to the remaining agents.
 
-The scheduler supports multiple strategies, each optimized for different use cases:
+### Hard constraints
 
-### 1. **Least Loaded** (Default)
-- **Strategy**: `least_loaded`
-- **Algorithm**: Selects the agent with the lowest overall resource utilization
-- **Calculation**: Weighted average of CPU (40%), memory (40%), and disk (20%) utilization
-- **Use Case**: Load balancing, performance isolation, evenly distributed workloads
-- **Benefits**: Prevents hotspots, maintains headroom on all agents
+Hard constraints are never relaxed. A workload that cannot be placed fails
+with a specific error instead of landing on an agent that would run it
+differently from what was requested. In filter order:
 
-### 2. **Best Fit** (Bin Packing)
-- **Strategy**: `best_fit`
-- **Algorithm**: Packs VMs onto agents with the least remaining capacity
-- **Calculation**: Selects agent with minimum remaining capacity score
-- **Use Case**: Resource consolidation, cost optimization, maximizing density
-- **Benefits**: Minimizes fragmentation, leaves some agents completely free for large VMs
+| Constraint | An agent is eligible when | Error |
+|---|---|---|
+| Resource class site | It is in the site of the workload's [resource class](./resource-classes-contract.md), which must not conflict with network site pinning | `resourceClassAdmissionRefused` |
+| Online | Its status is `online` | `noAvailableAgents` |
+| Site pinning | It is in the site that one of the VM's networks is pinned to. Linux workloads also need that site's OVN fabric; native Apple workloads use NAT and keep only the same-site constraint | `siteUnsatisfied` |
+| Hypervisor | It reported the workload's hypervisor backend as available at registration | `unsupportedHypervisor`, or `noUsableHypervisors` when no online agent reports any backend |
+| Sandbox runtime | Sandboxes only: it advertised the sandbox runtime (Firecracker and KVM usable, sandbox guest base image installed). Firecracker support alone does not qualify | `sandboxRuntimeUnsatisfied` |
+| Sandbox networking | Sandboxes with a NIC only: it advertised sandbox networking (OVN, the jailer the NIC's namespace belongs to, and a guest image that configures the interface) | `sandboxNetworkingUnsatisfied` |
+| Sandbox disk size | Sandboxes that request a root disk size only: it supports one | `sandboxDiskSizeUnsatisfied` |
+| vTPM | VMs that request a TPM only: it has a usable swtpm | `vtpmUnsatisfied` |
+| vsock | VMs that enable a Strato guest daemon only: its host exposes vhost-vsock | `vsockUnsatisfied` |
+| Guest identity | VMs that enable the identity daemon only: it supports guest identity | `vmGuestIdentityUnsatisfied` |
+| Architecture | When the guest architecture is known: its host architecture matches. Agents with unknown architecture are excluded | `architectureMismatch` |
+| CPU type | It offers the VM's [CPU type](../guide/cpu-types.md). `host` is met by every agent | `cpuTypeUnsatisfied` |
+| Inter-VM networking | VMs that need VM-to-VM networking only: it is OVN-backed, not user-mode (SLIRP) | `networkCapabilityUnsatisfied` |
+| Metadata service | VMs whose first boot fetches from the metadata service only: it advertises that service | `metadataServiceUnsatisfied` |
+| Burstable admission | Burstable workloads only: it proved it can enforce burstable limits and is not under pressure | `resourceClassAdmissionRefused` |
+| Resources | Available CPU, memory and disk cover the request | `insufficientResources` |
 
-### 3. **Round Robin**
-- **Strategy**: `round_robin`
-- **Algorithm**: Distributes VMs evenly across all agents in circular fashion
-- **Use Case**: Simple fair distribution, testing environments
-- **Benefits**: Predictable, equal distribution regardless of actual load
+Secure Boot and the graphics console need no host capability: firmware is
+resolved on the agent, and a QEMU built without VNC fails the create loudly.
 
-### 4. **Random**
-- **Strategy**: `random`
-- **Algorithm**: Randomly selects from available agents
-- **Use Case**: Development, testing, chaos engineering
-- **Benefits**: Simple, unpredictable for testing failure scenarios
+Sandbox networking is refused rather than degraded because an agent without it
+would boot the sandbox with no interface while the API kept reporting the
+address IPAM allocated. A vTPM is refused for the same reason: on a host
+without swtpm the guest silently boots without the device.
+
+An agent that reports no usable hypervisor backend stays registered but is
+never eligible.
+
+### Strategies
+
+| Strategy | Selects | Suits |
+|---|---|---|
+| `least_loaded` (default) | The agent with the lowest utilization, weighted CPU 40%, memory 40%, disk 20% | Even load and headroom on every agent |
+| `best_fit` | The agent with the least remaining capacity (bin packing) | Consolidation; keeps some agents free for large VMs |
+| `round_robin` | Agents in turn, regardless of load | Simple, predictable distribution |
+| `random` | A random eligible agent | Development and testing |
 
 ## Configuration
 
-### Default Strategy
+| Variable | Default | Meaning |
+|---|---|---|
+| `SCHEDULING_STRATEGY` | `least_loaded` | Default strategy: `least_loaded`, `best_fit`, `round_robin` or `random` |
+| `DEFAULT_VM_CPU_TYPE` | `x86-64-v3` | [CPU type](../guide/cpu-types.md) of new x86 QEMU VMs that name none: `x86-64-v2`, `x86-64-v3`, `x86-64-v4` or `host` |
 
-Set the default scheduling strategy via environment variable in your deployment configuration:
+`WorkloadPlacementService.createVM` also accepts a `strategy:` argument that
+overrides the default for one placement.
 
-```bash
-# In docker-compose.yml or Kubernetes ConfigMap
-SCHEDULING_STRATEGY=least_loaded  # Options: least_loaded, best_fit, round_robin, random
-```
+## Placement reservations
 
-If not specified, defaults to `least_loaded`.
+VM creation uses `selectAndReserveAgent` and local-volume creation uses
+`VolumeService.selectAndReserveVolumeAgent`. Both wrap selection in a
+reservation held in Valkey (`CoordinationService`), which closes the race
+where two concurrent creates both see the same free capacity:
 
-### Default CPU Type
+1. Before selection, each agent's reported availability is reduced by its
+   active reservations (`resv:agent:{agentId}:*`) — capacity claimed by
+   placements in flight that the agent's reports do not reflect yet.
+2. After selection, the workload's resources are reserved atomically. A Lua
+   script sums existing reservations, checks that the new one fits, and writes
+   it in one step, so exactly one of two concurrent creates wins.
+3. If the reservation loses the race, selection re-runs with fresh data. The
+   full agent drops out in the resource filter, and the create lands elsewhere
+   or fails with `insufficientResources`.
 
-`DEFAULT_VM_CPU_TYPE` is the [CPU type](../guide/cpu-types.md) of new x86 QEMU VMs
-that name none: `x86-64-v3` (default), `x86-64-v2`, `x86-64-v4` or `host`.
+A reservation is released when the create fails to dispatch, or when the
+owning agent first reports the VM or volume. A 120-second TTL is the backstop
+for a crash in between.
 
-### Runtime Strategy Override
+A live migration reserves its target the same way. That reservation lasts as
+long as the move may take, because the target reports nothing for the VM until
+it arrives. The candidates are first narrowed to agents that can take the VM:
+same site, a CPU that suits the VM's type, and live-migration and Ceph support.
 
-You can override the strategy programmatically when creating VMs:
+If Valkey is unavailable, reservation calls fail open and placement proceeds
+unreserved. The agent's own admission still prevents overcommit.
 
-```swift
-try await agentService.createVM(
-    vm: vm,
-    db: db,
-    strategy: .bestFit,  // Override default strategy
-    image: image         // Optional; its architecture constrains placement
-)
-```
+## How placement failures surface
 
-## Placement Requirements
+VM create is asynchronous. The controller answers **202 Accepted** with the VM
+and the generation it is converging on before placement runs. A
+`SchedulerError` in the background marks the VM `degraded` with the
+scheduler's reason; the client sees it in the VM's `conditions`, never as a
+synchronous error.
 
-The scheduler filters agents based on VM placement requirements — hard
-constraints plus resource needs:
+If session-lock cleanup fails after the placement commits, the placement
+stands: the failure is logged and counted, the database connection is
+discarded, and the doorbell still rings.
 
-```swift
-struct VMPlacementRequirements {
-    let cpu: Int                          // Number of CPU cores
-    let memory: Int64                     // Memory in bytes
-    let disk: Int64                       // Disk space in bytes
-    let hypervisorType: HypervisorType    // Required hypervisor backend
-    let architecture: CPUArchitecture?    // Guest CPU architecture, when known
-    let requiresInterVMNetworking: Bool   // Needs VM-to-VM networking (OVN)
-    let siteID: UUID?                     // Site pinning (issue #343)
-    let requiresSandboxRuntime: Bool      // Sandbox workload (issue #415)
-    let requiresSecureBoot: Bool          // UEFI Secure Boot (issue #565)
-    let requiresVTPM: Bool                // Emulated TPM 2.0 (issue #565)
-    let requiresGraphicsConsole: Bool     // VNC framebuffer (issue #566)
-}
-```
+### Retrying a failed placement
 
-Only agents with sufficient **available** resources that also satisfy every
-hard constraint are considered eligible.
+`POST /api/vms/{id}/retry-placement` requires `vm:start`. It accepts only a
+failed VM with no active convergence deadline, no assigned host and one
+unplaced boot volume. It reuses the VM, its NICs, IP allocations, identity and
+boot volume.
 
-### Hard Constraints
+- The acceptance transaction locks and refreshes the VM, advances its
+  generation and records one create-attempt event. It also locks the boot
+  volume, advances its generation and renews its create deadline, so an
+  expired original budget cannot immediately fail the new attempt.
+- Concurrent unkeyed retries are refused after that advance. An
+  `Idempotency-Key` replay returns the original acceptance.
+- Metadata edits after the failure do not lose retry eligibility. A pending
+  retry's deadline prevents overlap.
+- The caller follows the new generation's `conditions`, then starts the VM if
+  its desired power state is shutdown.
 
-Hard constraints are never relaxed — a VM that cannot be placed fails with a
-specific error rather than landing on an agent that would silently run it
-differently than requested:
+The accepted convergence deadline identifies the attempt. A later deadline, a
+delete or a committed placement fences an old worker out of recording a
+failure, and the placement transaction rechecks the deadline before commit, so
+a worker cannot provision after a terminal timeout or take over a newer retry.
+A stale reservation is released under the per-VM placement lock. The
+operations API attributes a newer failure to an older accepted target only
+while that target is unobserved.
 
-- **Site pinning**: When one of the VM's networks is pinned to a site, the VM
-  only places on that site's agents, regardless of capacity elsewhere. Linux
-  workloads additionally require the site's OVN fabric; user-mode/SLIRP hosts
-  never attach to it. Native Apple workloads retain the same-site constraint
-  but use NAT without overlay guarantees. An explicit inter-VM networking
-  requirement still excludes NAT-only Apple hosts. This is the first
-  categorical filter in `filterEligibleAgents`.
-- **Hypervisor support**: The agent must support the VM's hypervisor backend
-  (from the capabilities it advertised at registration). A Firecracker VM is
-  never placed on a QEMU-only agent (e.g. a macOS host).
-- **Architecture match**: KVM/HVF acceleration is same-architecture only. When
-  a guest architecture is specified, only agents with a matching host
-  architecture are eligible; agents with unknown architecture are excluded.
-  (Currently unconstrained for VM-driven placement until images carry
-  architecture metadata.)
-- **Network capability**: VMs requiring VM-to-VM networking are only placed on
-  OVN-backed agents, never on user-mode (SLIRP) agents.
-- **Sandbox runtime**: Sandboxes (OCI-image Firecracker microVMs, issue #415)
-  only place on agents that explicitly advertised the sandbox runtime at
-  registration (`AgentRegisterMessage.sandboxCapable` — a build carrying the
-  runtime driver, Firecracker + KVM usable, and the sandbox guest base image
-  on disk) **and** registered with a wire protocol that carries sandbox
-  desired state (v5+). Firecracker support alone never qualifies an agent,
-  and neither does the protocol version alone.
-- **Sandbox networking**: a sandbox that has a NIC needs strictly more than the
-  runtime (STR-103) — `AgentRegisterMessage.sandboxNetworkingCapable`, meaning
-  OVN networking, the jailer barrier the NIC's namespace belongs to, and an
-  installed guest image that configures the interface from its config drive.
-  All three are distributed separately from the agent binary, so no version and
-  no other capability implies them. Such a sandbox additionally requires
-  overlay networking and, when its network is site-pinned, that site — unlike a
-  VM's plain NIC, which user-mode/SLIRP satisfies with outbound NAT, a sandbox
-  NIC has no user-mode form at all. Refused rather than degraded: an agent
-  without the capability would boot the sandbox with no interface while the API
-  keeps reporting the address IPAM allocated for it.
-- **Machine profile**: A VM asking for Secure Boot or a TPM only places on an
-  agent that registered with a wire protocol carrying `VMSpec.machine` (v17+),
-  and a TPM additionally requires that the agent advertised
-  `AgentRegisterMessage.tpmCapable` — swtpm present and usable on that host.
-  The two-signal shape mirrors the sandbox runtime for the same reason: a
-  version number proves the agent *understands* the field, not that the host
-  can *realize* it. This constraint exists because both features fail
-  silently on an agent that cannot serve them — the guest simply boots without
-  Secure Boot or without a TPM, and Windows setup refuses to install with
-  nothing in the API to explain why. Refusing placement surfaces the missing
-  prerequisite at create time instead.
-- **Graphics console**: A VM asking for a display only places on an agent that
-  registered with a wire protocol carrying `ConsoleSpec.graphics` (v23+). Same
-  silent-failure reasoning as the machine profile — a pre-v23 agent boots the
-  guest headless while the API reports a display, and the Display tab shows
-  nothing. Unlike the vTPM this is a *one*-signal constraint: candidates are
-  already restricted to QEMU-capable agents, and a QEMU built `--disable-vnc`
-  fails the create loudly rather than degrading, so there is no host capability
-  left to advertise.
+## Observability
 
-## Agent Selection Process
-
-1. **Fetch Available Agents**: Get all online agents from AgentService
-2. **Filter Eligible Agents** (staged, each stage throws its own error when it
-   eliminates all candidates):
-   - Agent status must be `online`
-   - Agent must be in the VM's pinned site (site-pinned placements only)
-   - Agent must support the VM's hypervisor type
-   - Agent must advertise the sandbox runtime (sandbox placements only)
-   - Agent must speak v17+ (Secure Boot or TPM placements) and advertise
-     `tpmCapable` (TPM placements)
-   - Agent must speak v23+ (graphics console placements)
-   - Agent host architecture must match the guest architecture (when specified)
-   - Agent must offer the VM's CPU type, unless that is `host` (STR-413)
-   - Agent must satisfy the VM's network capability requirements
-   - Available CPU ≥ VM CPU requirement
-   - Available memory ≥ VM memory requirement
-   - Available disk ≥ VM disk requirement
-3. **Apply Strategy**: Run selected algorithm on eligible agents
-4. **Return Selection**: Return agent ID or throw `SchedulerError` if no suitable agent found
-
-### Placement Reservations
-
-VM creation uses `selectAndReserveAgent`, and local-volume creation uses
-`selectAndReserveVolumeAgent`. Both wrap selection in a
-reservation step backed by the Valkey coordination layer
-(`CoordinationService`, issue #258). This closes the read-decide-write race
-where two concurrent creates both observe the same free capacity on an agent
-and both place against it (oversubscription):
-
-1. Before selection, each agent's reported availability is reduced by the sum
-   of its **active reservations** (`resv:agent:{agentId}:*` keys) — capacity
-   claimed by placements in flight that the agent's own resource reports do
-   not reflect yet.
-2. After selection, the VM's resources are reserved **atomically** (a Lua
-   script in Valkey sums existing reservations, checks the new one fits the
-   agent's reported availability, and writes it in one step). Two concurrent
-   creates therefore serialize: exactly one wins the capacity.
-3. If the reservation loses the race, selection re-runs with fresh reservation
-   data; the now-full agent drops out in the resource filter and the create
-   either lands elsewhere or fails with a clean `insufficientResources` error.
-
-A live migration (STR-13) uses the same step for its target. Its reservation
-lasts as long as the move may take, because the target reports nothing for the
-VM until it arrives. The candidates are narrowed first to the agents that can
-take the VM: same site, a CPU that suits the VM's type, live migration and Ceph
-support.
-
-Reservations are released when the create fails to dispatch or when the owning
-agent first reports the VM or volume, at which point the agent's committed
-resource report accounts for it; a ~120s TTL
-is the backstop for crashes in between. If Valkey is unavailable,
-reservation calls fail open — placement proceeds unreserved (the
-pre-reservation behavior) rather than coupling VM creation to Valkey uptime.
-
-## Error Handling
-
-The scheduler throws specific errors for different failure scenarios:
-
-### SchedulerError Types
-
-- **`noAvailableAgents`**: No online agents in the cluster
-- **`unsupportedHypervisor`**: No online agent supports the VM's hypervisor backend
-- **`noUsableHypervisors`**: Online agents exist but none advertises any
-  hypervisor at all (their binary probes failed at registration)
-- **`architectureMismatch`**: No eligible agent has the required host architecture
-- **`networkCapabilityUnsatisfied`**: No eligible agent supports the required VM-to-VM networking
-- **`sandboxRuntimeUnsatisfied`**: No eligible agent advertises the sandbox runtime
-- **`machineProfileUnsatisfied`**: No eligible agent is new enough (wire v17+) to realize Secure Boot or a TPM
-- **`vtpmUnsatisfied`**: No eligible agent has swtpm installed to back the requested TPM 2.0
-- **`graphicsConsoleUnsatisfied`**: No eligible agent is new enough (wire v23+) to realize a graphics console
-- **`siteUnsatisfied`**: No eligible agent is in the site the VM's pinned network requires
-- **`insufficientResources`**: Agents exist but none have enough resources
-- **`invalidStrategy`**: Specified strategy name is not recognized
-- **`agentServiceUnavailable`**: AgentService not properly initialized
-
-### How placement failures surface
-
-Placement preserves a completed result if session-lock cleanup fails after the
-commit. Cleanup logs and counts the failure and discards the unhealthy database
-connection; the committed placement still rings its desired-state doorbell.
-
-Retry acceptance fences the original failed generation rather than a pre-lock
-metadata generation. A metadata-only change is preserved, while a newer failed
-attempt invalidates a stale request.
-
-A failed placement retry locks and refreshes the unplaced VM before recording
-its terminal result. The accepted convergence deadline identifies the attempt:
-metadata edits may advance generation, while a later deadline, deletion, or
-committed placement fences the old worker out of failure recording.
-The placement transaction also rechecks the accepted deadline and its expiry,
-including before commit, so a worker cannot provision after a terminal timeout
-or take over a newer retry. Any stale reservation is released under the same
-per-VM placement lock.
-The operations API and UI attribute a newer failure to an older accepted target
-only while that target remains unobserved; an already observed older target
-retains its successful verdict.
-
-
-VM create is asynchronous: the controller answers **202 Accepted** with the VM
-and the generation it is converging on before placement runs, and scheduling
-happens in the background dispatch. A `SchedulerError` there is wrapped so its
-reason survives, and it marks the VM `degraded` — the client sees it in the
-VM's `conditions`, never as a synchronous 503:
-
-```swift
-// AgentService.createVM — preserve the scheduler's reason (unsupported
-// hypervisor, arch mismatch, insufficient resources, ...) instead of
-// collapsing every placement failure into a generic "no agent available".
-} catch let error as SchedulerError {
-    app.logger.error("Scheduler failed to find suitable agent: \(error)")
-    throw AgentServiceError.schedulingFailed(error.description)
-}
-```
-
-## Placement State
-
-Scheduling state is database-backed: `vm.hypervisorId` records each VM's
-placement, and candidate agents are built per decision by
-`AgentService.schedulableAgentsFromDatabase()`. `AgentService` holds no
-cross-request in-memory placement state — consistent with the multi-replica
-control plane, where the placement race is closed by the Valkey reservations
-above rather than by any process-local cache.
-
-## Monitoring and Logging
-
-The scheduler logs detailed information about placement decisions:
-
-```
-[INFO] Scheduling VM 'web-server-1' using least_loaded strategy
-[INFO] Selected agent 'hypervisor-01' for VM 'web-server-1' - CPU: 12/16, Memory: 24GB/32GB, Disk: 100GB/500GB
-```
-
-Every placement decision also runs inside a `scheduler.select_agent` span
+The scheduler logs each decision with the strategy, the selected agent and its
+capacity. Every decision also runs inside a `scheduler.select_agent` span
 (strategy, candidate count, selected agent, outcome), and
-`Telemetry.recordPlacement` emits the same outcome and duration as metrics —
-so placement failures are alertable without traces enabled.
+`Telemetry.recordPlacement` emits the same outcome and duration as metrics, so
+placement failures are alertable without traces.
 
-## Future Enhancements
-
-Potential improvements for future versions:
-
-1. **Affinity Rules**: Place VMs together or apart based on labels/tags
-2. **Failure-Domain Spreading**: Site pinning exists (a VM follows its
-   site-pinned networks); spreading *across* failure domains (racks, hosts
-   within a site) does not
-3. **Resource Reservations**: Reserve capacity for specific projects/users
-4. **Custom Constraints**: User-defined placement rules
-5. **Metrics-Based Scheduling**: Use actual CPU/memory usage instead of allocations
-6. **Migration Recommendations**: Suggest VM migrations to rebalance load
-7. **Preemption**: Move lower-priority VMs to make room for high-priority ones
-8. **GPU/Hardware Affinity**: Schedule based on specific hardware requirements
-
-## References
-
-- **Implementation**: `control-plane/Sources/App/Services/SchedulerService.swift`
-- **Agent Integration**: `control-plane/Sources/App/Services/AgentService.swift`
-- **VM Controller**: `control-plane/Sources/App/Controllers/VMController.swift`
-- **Configuration**: `control-plane/Sources/App/configure.swift`
-- **VM Model**: `control-plane/Sources/App/Models/vm.swift`
-
-### Host memory accounting (STR-265, wire v66)
+## Host memory accounting
 
 The agent reports `HostMemoryAccounting`: `physicalBytes`, `hostReservedBytes`,
 `workloadEffectiveBytes`, and `remainingAllocatableBytes`. The last operand is
@@ -405,8 +193,8 @@ coordination claims from that available value, never the host reserve again.
 `WorkloadMemoryReservation` defines each workload commitment. QEMU reserves its
 architecture-aligned virtio-mem region plus the host's configured QEMU allowance
 (default 512 MiB). Firecracker VMs and sandboxes reserve current guest RAM plus
-128 MiB. Ordinary Firecracker VMs currently launch unjailed and share the agent
-cgroup; their 128 MiB is a budgeting allowance, not a newly enforced process
+128 MiB. Ordinary Firecracker VMs launch unjailed and share the agent
+cgroup; their 128 MiB is a budgeting allowance, not an enforced process
 ceiling. Sandboxes use the same allowance as their jailer's memory ceiling.
 Tenant quota continues to count guest memory.
 
@@ -414,7 +202,7 @@ Tenant quota continues to count guest memory.
 The agent applies configuration at startup. Reserve changes affect new placement,
 creates, boots, and positive growth; they do not restart, resize, or migrate
 running guests. Capacity blocked by other workloads or the configured reserve
-remains retryable at the same generation (STR-262). An individual footprint
+remains retryable at the same generation. An individual footprint
 larger than physical capacity remains permanent.
 
 Manifests retain QEMU's realized **guest** reservation. Overhead is added when
@@ -425,5 +213,3 @@ per-workload inventory absorbs any claim growth already observed by the backend,
 so publication before manifest commit does not charge the same workload twice. The
 control plane exports `strato_agent_memory_{physical,host_reserved,workload_effective,remaining_allocatable}_bytes`
 from the agent's report; all operands also appear in memory admission refusals.
-Agent and control plane must deploy matching wire-v66 builds together; v64 and v65 are
-allocated to GuestConfig and host density respectively.

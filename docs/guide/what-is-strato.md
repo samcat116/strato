@@ -3,50 +3,47 @@
 Strato is a private cloud platform: a control plane, a fleet of hypervisor
 agents, and a web UI that together give you VMs, microVM sandboxes,
 software-defined networking, and fine-grained access control on your own
-hardware. A fresh installation generates its own secrets. Operators still
-configure
-TLS, identity endpoints, networking, and durable storage for their deployment;
-see [Getting started](/guide/getting-started).
+hardware. To install it, see [Getting started](./getting-started.md).
 
-## How it's shaped
-
-Strato splits into a **control plane** and per-node **agents**:
+## Components
 
 - **Control plane** — the JSON API, PostgreSQL database, scheduler, IPAM,
-  and built-in IAM. Declarative: the database stores each workload's
+  and built-in IAM. It is declarative: the database stores each workload's
   *desired* state, and agents converge on it.
 - **Agents** — run on each hypervisor node and manage workloads through
   hypervisor drivers (QEMU for VMs, Firecracker for sandboxes and
   lightweight VMs). Agents dial out to the control plane over a WebSocket;
   hypervisor nodes need no inbound connectivity.
-- **Frontend** — a Next.js web app consuming the same JSON API, with
-  in-browser serial and graphics consoles.
+- **Web UI** — a Next.js app on the same JSON API, with in-browser serial and
+  graphics consoles.
+- **CLI** — `strato`, a single binary on the same API.
 
-The [architecture overview](/architecture/overview) is the full map.
+The [architecture overview](../architecture/overview.md) is the full map.
 
 ## What you get
 
 ### Virtual machines
 
 Full-lifecycle VM management on QEMU with KVM acceleration on Linux
-hypervisor nodes. Images carry typed
-artifacts per hypervisor and architecture; VMs get cloud-init provisioning,
-snapshots and checkpoints, online resize, virtio-balloon memory management,
-Secure Boot/vTPM for [Windows guests](/guide/windows-guests), and optional
-VNC [graphics consoles](/guide/graphics-console).
+hypervisor nodes. Images carry typed artifacts per hypervisor and
+architecture. VMs get cloud-init provisioning, snapshots and checkpoints,
+online resize, live migration, virtio-balloon memory management, portable
+[CPU types](./cpu-types.md), Secure Boot and vTPM for
+[Windows guests](./windows-guests.md), and optional
+[graphics consoles](./graphics-console.md).
 
 ### Sandboxes
 
-Disposable Firecracker microVMs booted directly from OCI container images —
-create, exec, fork, snapshot/restore — with TTL-based auto-expiry. Built for
-fast, isolated code execution alongside your longer-lived VMs.
+Disposable Firecracker microVMs booted directly from OCI container images:
+exec, file copy, port forwarding, snapshot, restore, and fork, with TTL-based
+expiry. They are built for fast, isolated code execution alongside
+longer-lived VMs. See [sandboxes](../architecture/sandboxes.md).
 
 ### Software-defined networking
 
-Production networking on Linux via OVN/OVS: multi-node overlay networks,
-security groups, floating IPs, IPv4/IPv6 dual-stack, DHCP, and routing —
-with the control plane doing IPAM and DNS zone modeling. Real hypervisor and
-OVN workloads require Linux; macOS is for control-plane and client development.
+OVN/OVS on Linux: multi-node overlay networks, security groups, network ACLs,
+floating IPs, IPv4/IPv6 dual-stack, DHCP, routing, and DNS zones, with the
+control plane doing IPAM. See [networking](../architecture/networking.md).
 
 ### Identity and access
 
@@ -55,9 +52,9 @@ OVN workloads require Linux; macOS is for control-plane and client development.
 - **Built-in Cedar-based IAM**: roles, guardrails, and decision logs over an
   organization → folder → project hierarchy — no external authorization
   service to run
-- **SPIFFE/SPIRE mTLS** as the agent authentication path. Enrollment uses
-  short-lived bootstrap and SPIRE join tokens; ongoing connections use
-  automatically rotating SVIDs rather than a shared agent password.
+- **SPIFFE/SPIRE mTLS** as the only agent authentication path. Enrollment
+  uses short-lived bootstrap and SPIRE join tokens; connections use
+  automatically rotating SVIDs.
 
 ### Scheduling
 
@@ -68,11 +65,14 @@ capability.
 
 ## The stack
 
-Swift end to end on the server — the control plane is
-[Vapor](https://vapor.codes) on PostgreSQL, and the agent is a Swift daemon
-driving QEMU, Firecracker, and OVN. The web frontend is Next.js/React. Both
-supported deployments — single-host Docker Compose and a Kubernetes Helm
-chart — ship the full stack including SPIRE.
+The server side is Swift: the control plane is [Vapor](https://vapor.codes)
+on PostgreSQL, and the agent is a Swift daemon driving QEMU through libvirt,
+Firecracker, and OVN. The web UI is Next.js/React. Both deployments —
+single-host Docker Compose and a Kubernetes Helm chart — ship the full stack,
+including SPIRE.
+
+Workloads need Linux hypervisors with KVM; macOS is for control-plane, CLI,
+and agent development.
 
 ## Use cases
 
@@ -90,5 +90,5 @@ source-available, converting to MIT after two years.
 
 ## Next steps
 
-- [Getting Started](/guide/getting-started) — install and boot your first VM
-- [Architecture Overview](/architecture/overview) — how it all fits together
+- [Getting started](./getting-started.md) — install and boot your first VM
+- [Architecture overview](../architecture/overview.md) — how it fits together

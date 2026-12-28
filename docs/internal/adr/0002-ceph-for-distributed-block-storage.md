@@ -6,7 +6,7 @@
 - **Scope**: agent-side storage backend, volume placement, per-site cluster
   deployment
 - **Supersedes**: the ZFS + DRBD design; that design previously occupied
-  [`docs/architecture/distributed-storage.md`](../architecture/distributed-storage.md),
+  [`docs/architecture/distributed-storage.md`](../proposals/distributed-storage.md),
   which now carries the Ceph design instead.
 - **Builds on**: [ADR 0001](./0001-declarative-agent-protocol.md) — storage
   daemon roles and volume lifecycle are expressed as desired state under the

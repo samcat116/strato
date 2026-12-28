@@ -1,24 +1,20 @@
 # Deploying Agents
 
-This guide covers the Linux bootstrap installer. For the native macOS backend,
-see [local development](../development/local-development.md#macos-native-agent).
+Agents run on Linux hypervisor hosts and run VMs as **libvirt domains** under
+QEMU/KVM, with Firecracker as a second backend for sandboxes and microVMs. This
+page covers host requirements, enrolling and installing a node, updating it,
+agent configuration, and the mTLS and telemetry setup. For the native macOS
+backend, which is for development only, see
+[local development](../development/local-development.md#macos-native-agent).
 
-Agents run on Linux hypervisor hosts and execute VMs as **libvirt domains**
-under QEMU/KVM, with Firecracker as an optional second backend. They connect out
-to the control plane over WebSocket — no inbound ports needed on the hypervisor.
-
-**libvirtd (`qemu:///system`) is a hard requirement**, and it must be **version
-11.5 or newer** — see [Host requirements](#host-requirements). A node that
-cannot reach it, or runs an older one, stops advertising QEMU and receives no VM
-placements. Ubuntu 24.04 ships libvirt 10.0.0 and is *not* a supported
-hypervisor host. Why libvirt rather than launching QEMU directly, and what that
-costs, is [ADR 0005](../adr/0005-agent-drives-libvirt-not-qemu.md).
-
-Agents authenticate **only** by SPIFFE/SPIRE-issued X.509 SVID over mTLS.
-Every node is enrolled through the control plane, which provisions its
-identity in SPIRE; there is no token or password join, and an unattested
-host cannot connect at all. Enrolling requires the control plane to be
-configured for SPIRE (see [Enrolling a node](#enrolling-a-node)).
+- Agents connect **out** to the control plane; a hypervisor needs no inbound
+  port from it.
+- Agents authenticate **only** with a SPIFFE/SPIRE-issued X.509 SVID over mTLS.
+  The control plane enrolls every node and provisions its identity in SPIRE.
+  There is no token or password login, and an unattested host cannot connect.
+- **libvirt 11.5 or newer** at `qemu:///system` is required for QEMU VMs. A
+  node that cannot reach it, or runs an older one, does not advertise QEMU and
+  receives no VM placements.
 
 ## Host requirements
 
@@ -30,39 +26,29 @@ configured for SPIRE (see [Enrolling a node](#enrolling-a-node)).
 
 The [install script](#one-command-install) installs and configures all of it.
 
-Firecracker hosts additionally require Linux kernel 5.3 or newer. Process
-supervision requires `pidfd_open` and
-`pidfd_send_signal`. A custom service sandbox must allow both system calls.
-The agent checks them on every registration and does not advertise Firecracker
-or sandbox capability when the kernel or service policy blocks them.
+Firecracker hosts also need Linux kernel 5.3 or newer: process supervision uses
+`pidfd_open` and `pidfd_send_signal`, and a custom service sandbox must allow
+both system calls. The agent checks them on every registration and does not
+advertise Firecracker or sandbox capability when they are blocked.
 
-**Why 11.5.** VM checkpoints are internal snapshots of a running domain, and
-libvirt could not take those of a UEFI guest at all before 10.9. 10.10 fixed
-revert and inactive-delete not accounting for the qcow2 NVRAM varstore, and
-11.2–11.3 carry a regression that breaks reverting to an internal snapshot;
-11.5 is the first release clear of all of it. An older libvirt would leave a
-node that looks healthy but fails every checkpoint, so both the installer's
-preflight and the agent's own check the version and say so up front. The agent's
-check is **gating**: a node below the floor reports `.qemu` as unavailable
-rather than accepting VMs it cannot fully serve.
+**Why 11.5.** VM checkpoints are internal snapshots of a running domain. libvirt
+could not take those of a UEFI guest before 10.9, 10.10 fixed revert and
+delete for the qcow2 NVRAM store, and 11.2–11.3 have a regression that breaks
+revert. 11.5 is the first release clear of all of it. The installer's preflight
+reports an older libvirt, and the agent's own check is **gating**: a node below
+the floor reports QEMU as unavailable.
 
-**Ceph QEMU requires 11.6.** The 11.5 floor remains sufficient for QEMU VMs
-backed by local disks. A project-scoped RBD namespace is encoded as
-`pool/namespace/image`, which libvirt supports from 11.6, so an agent with a
-reachable 11.5 daemon does not advertise Ceph-volume placement. A
-Firecracker/krbd-only agent may advertise Ceph without libvirt; krbd maps the
-same namespaced image directly and does not pass through libvirt.
+**Ceph volumes on QEMU need 11.6.** A project's RBD namespace is written as
+`pool/namespace/image`, which libvirt supports from 11.6. An agent on 11.5 runs
+QEMU VMs on local disks but does not advertise Ceph-volume placement. A
+Firecracker-only agent may advertise Ceph without libvirt, because krbd maps
+the image directly.
 
 **libvirt configuration.** The agent owns every path under `/var/lib/strato`,
 and libvirt's QEMU driver would otherwise run QEMU as `libvirt-qemu:kvm` and
-chown each domain's disks to it. The fix is *not* to switch labeling off —
-`security_driver = "none"`, `dynamic_ownership = 0` and `<seclabel
-type='none'/>` also stop libvirt preparing its **own** runtime artifacts (the
-swtpm control socket under `/run/libvirt`) for the QEMU uid, which fails the
-domain start outright. Instead the DAC driver keeps running and its target uid
-becomes the agent's, so relabeling is a no-op on files the agent already owns.
-The installer writes exactly three keys into `/etc/libvirt/qemu.conf`,
-idempotently, leaving the rest of the file alone:
+chown each domain's disks to it. The installer therefore makes the agent's
+account the QEMU account, by writing three keys into `/etc/libvirt/qemu.conf`
+and leaving the rest of the file alone:
 
 ```ini
 user = "root"
@@ -70,55 +56,50 @@ group = "root"
 dynamic_ownership = 1
 ```
 
-AppArmor stays **enabled**. If a denial ever appears, fix the profile rather
-than disabling the security driver. The installer adds one rule of its own to
+Do not switch labeling off instead (`security_driver = "none"`,
+`dynamic_ownership = 0`, or `<seclabel type='none'/>`): libvirt then also stops
+preparing its own runtime files, such as the swtpm socket, and the domain fails
+to start.
+
+AppArmor stays **enabled**. If a denial appears, fix the profile; do not disable
+the security driver. The installer adds one rule to
 `/etc/apparmor.d/local/abstractions/libvirt-qemu`, without which no VM can start
-from a Ceph volume. On a host set up before that, run the installer again or add
-the line yourself:
+from a Ceph volume. Re-running the installer adds it to a host that lacks it:
 
 ```
 /var/lib/strato/ceph/*/*/ceph.conf r,
 ```
 
-Pass `--no-libvirt-config` to leave both files to your configuration management
-— the flag governs the files only; the socket unit is still enabled and the
-agent's account still gets its access.
+Pass `--no-libvirt-config` to leave both files to your configuration
+management. The flag covers the files only: the installer still enables the
+socket unit and gives the agent's account its access.
 
-**libvirt's `default` network is turned off.** `libvirt-daemon-system` defines
-and autostarts a NAT network on Debian/Ubuntu: `virbr0`, a dnsmasq bound to
-`192.168.122.1:53`, and NAT rules. Strato never uses it — the agent does its own
-IPAM and TAP management — so on an OVN node it is an unrequested bridge, resolver
-and ruleset next to OVS. The installer disables its autostart and tears it down,
-skipping the teardown (with a warning) if the host has running domains that might
-be attached to it.
+**libvirt's `default` network is turned off.** On Debian and Ubuntu,
+`libvirt-daemon-system` defines and autostarts a NAT network: `virbr0`, a
+dnsmasq on `192.168.122.1:53`, and NAT rules. Strato never uses it, so the
+installer disables its autostart and tears it down. It skips the teardown, with
+a warning, if the host has running domains that might be attached to it.
 
-**Service account.** The agent runs as **root**, and the values above follow
-from that: the default storage, config, and SPIRE paths are root-owned, the
-workload selector the control plane provisions is `unix:uid:0`, and the agent
-manages TAP devices, netlink, and `ovs-vsctl`. Root reaches libvirt's socket
-with no extra grant. To run it unprivileged (see [Privileges](#privileges)),
-set `user`/`group` in `qemu.conf` to that account and add it to the `libvirt`
-and `kvm` groups; the installer does that for you if you change `AGENT_USER`
-at the top of the script.
+**Service account.** The agent runs as **root**: the default storage, config,
+and SPIRE paths are root-owned, the workload selector that the control plane
+provisions is `unix:uid:0`, and the agent manages TAP devices, netlink, and
+`ovs-vsctl`. To run it unprivileged, see [Privileges](#privileges).
 
-**Service ordering.** `strato-agent.service` is ordered `After=` and `Wants=`
-the libvirt socket unit — `virtqemud.socket` on a modular install,
-`libvirtd.socket` on a monolithic one, whichever the host has — so a reboot
-cannot race the agent ahead of the daemon it drives VMs through. `Wants`, not
-`Requires`: a libvirt that fails to start should leave the agent up and
-reporting the problem rather than dead alongside it. On an SDN host
-`frr.service` starts before both `spire-agent.service` and the agent, because the
-host's routes may come from FRR. Neither waits for its sessions: a host that FRR
-can't connect keeps retrying.
+**Service ordering.** `strato-agent.service` is ordered after, and wants, the
+libvirt socket unit (`virtqemud.socket` on a modular install, `libvirtd.socket`
+on a monolithic one), so a reboot cannot start the agent ahead of libvirt. It
+is `Wants`, not `Requires`: when libvirt fails to start, the agent stays up and
+reports the problem. On an SDN host `frr.service` starts before both
+`spire-agent.service` and the agent, because the host's routes may come from
+FRR. Neither waits for FRR's sessions.
 
-**FRR.** The installer turns on `bgpd`, `bfdd` and `vrrpd` in
-`/etc/frr/daemons` and starts FRR on every SDN host, so that a site can become a
-BGP or peered site without a restart of FRR. Until then FRR has nothing to do. Its BFD
-daemon does listen on UDP ports 3784, 4784 and 7784 on every address, so block
-those where a host faces a network you don't trust. If `/etc/frr/frr.conf` has a
-config that Strato didn't write, the installer says so and leaves both files
-alone; the same goes for `manage = false` under `[frr]` in the agent's config. To
-add FRR to a host set up before this, run the installer again.
+**FRR.** On every SDN host the installer turns on `bgpd`, `bfdd` and `vrrpd` in
+`/etc/frr/daemons` and starts FRR, so that a site can become a BGP or peered
+site without a restart of FRR. Until then FRR has nothing to do, but its BFD
+daemon listens on UDP ports 3784, 4784 and 7784 on every address; block those
+where a host faces a network you don't trust. If `/etc/frr/frr.conf` has a
+config that Strato didn't write, or the agent's config has `manage = false`
+under `[frr]`, the installer says so and leaves both files alone.
 
 On Ubuntu 26.04, AppArmor's profile for `vrrpd` lacks a permission that peered sites
 need. The agent adds `capability net_raw,` to `/etc/apparmor.d/local/vrrpd` when a
@@ -136,42 +117,32 @@ curl -X POST https://strato.example.com/api/agent-enrollments \
 ```
 
 The control plane prepares the node's **workload registration entry** in SPIRE
-and returns a `bootstrapCommand`: a single copy-paste line containing one
-short-lived enrollment token. The host exchanges that token for every
-server-selected value and a fresh one-time SPIRE join token.
+and returns a `bootstrapCommand`: one line to paste on the host, containing one
+short-lived enrollment token. The host exchanges that token for its
+configuration and a one-time SPIRE join token.
 
-- `GET /api/agent-enrollments` lists enrollments; `DELETE
-  /api/agent-enrollments/:id` revokes one, removing its SPIRE entries.
-- Every enrollment names the organization (or folder) whose
-  dedicated capacity the agent becomes, via
-  `organizationId`/`organizationalUnitId`; an enrollment with no
-  organization is rejected. `siteId` is also required — it places the node
-  in a [site](../architecture/networking.md) (availability zone) so its
-  networking has a single owning OVN deployment. Every organization is
-  created with a default site (`<org> Default Site`), so one always exists to
-  choose; create additional sites to split capacity across availability zones.
-- Each site has one **network controller**: the single agent that authors
-  the site's shared OVN topology (switches, routers, NAT). The first
-  OVN-capable node to join a site with no controller is designated
-  automatically, so a single-node site needs no extra step. If a site's
-  members are all user-mode (SLIRP) nodes, or an operator has cleared the
-  designation, the site reconciles **no** networks until one is set — the
-  Sites page flags it, and `PUT /api/sites/:id` with
-  `{"networkControllerAgentId": "<agentId>"}` designates one. VM placement,
-  VM start and site-pinned network creation refuse loudly in that state
-  rather than accepting work that would never converge.
-- The enrollment token is shown **once** and stored only as a hash. Its first
-  successful exchange atomically consumes it before minting one SPIRE join
-  token, so a replay cannot create a second node credential. The installer
-  caches that winning bundle in root-only state so the same host can resume a
-  partial install without asking the control plane for another credential.
-- Enrollment fails if the control plane has no SPIRE server configured.
-  There is no fallback: see [mTLS (SPIFFE/SPIRE)](#mtls-spiffe-spire) for
-  the required settings.
-- Enrollments created before the one-token flow are not silently converted:
-  the control plane never stored enough secret material to reconstruct a
-  bootstrap bearer. A previously copied long command remains usable until its
-  original expiry; otherwise revoke and recreate the enrollment.
+- `GET /api/agent-enrollments` lists enrollments. `DELETE
+  /api/agent-enrollments/:id` revokes one and removes its SPIRE entries.
+- **Organization and site are required.** `organizationId` (or
+  `organizationalUnitId` for a folder) names whose dedicated capacity the agent
+  becomes. `siteId` places the node in a
+  [site](../architecture/networking.md), so that its networking has one owning
+  OVN deployment. Every organization has a default site
+  (`<org> Default Site`); create more to split capacity across availability
+  zones.
+- **Each site has one network controller**: the agent that authors the site's
+  shared OVN topology (switches, routers, NAT). The first OVN-capable node to
+  join a site without one is designated automatically. If every member is a
+  user-mode (SLIRP) node, or an operator cleared the designation, the site
+  reconciles **no** networks until one is set. The Sites page flags it, and
+  `PUT /api/sites/:id` with `{"networkControllerAgentId": "<agentId>"}`
+  designates one. Until then VM placement, VM start, and network creation at
+  the site are refused.
+- **The enrollment token is shown once** and stored only as a hash. Its first
+  exchange consumes it before a SPIRE join token is minted, so a replay cannot
+  create a second node credential.
+- Enrollment fails if the control plane has no SPIRE server configured. See
+  [What enrollment provisions](#what-enrollment-provisions).
 
 The installer doesn't change the host's own network. If the host has only one
 network card, see [Hosts with one network card](single-nic-ovn.md) afterward.
@@ -185,27 +156,29 @@ curl -fsSL https://strato.example.com/api/agent-enrollments/install \
   | sudo bash -s -- 'enroll_v1_...'
 ```
 
-The first exchange stores the winning bootstrap bundle at
-`/var/lib/strato/enrollment-bootstrap-v1` with mode `0600`. Rerunning the same
-command on that host reuses the original SPIRE join token; another host cannot
-use the consumed bearer and needs a newly created enrollment.
+The command downloads the installer from the control plane, and exchanges the
+token for the agent name, WebSocket endpoint, SPIRE address, trust domain,
+control-plane SPIFFE ID, and a one-time SPIRE join token. The host supplies
+none of those values.
 
-The wrapper binds the command to the control-plane web origin, downloads the
-versioned installer, and exchanges the opaque token for the agent name,
-WebSocket endpoint, SPIRE address, trust domain, control-plane SPIFFE ID, and
-one-time SPIRE join token. The host no longer supplies or derives those values.
+On a fresh Linux host the installer:
 
-On a fresh Linux host with nothing installed, it downloads the `strato-agent`
-and `spire-agent` binaries, installs the host dependencies (QEMU and libvirtd,
-the client-only `ceph-common` RBD tools, swtpm for guest TPMs, and OVN/OVS for
-SDN networking), configures
-`/etc/libvirt/qemu.conf` for the agent's account and enables the libvirt socket,
-attests the node to SPIRE with the join token, writes `/etc/strato/config.toml`,
-brings up host telemetry, and enables `strato-agent.service` so the node
-survives reboots. It detects the host OS/arch, verifies download checksums, and
-runs a host preflight, which reports a libvirt older than 11.5 as a `[MISS]`
-rather than leaving checkpoints to fail later. The preflight is a summary, not a
-gate: the install completes either way, so read its output.
+1. detects the OS and architecture, downloads the `strato-agent` and
+   `spire-agent` binaries, and verifies their checksums,
+2. installs the host packages listed under
+   [Host requirements](#host-requirements),
+3. configures `/etc/libvirt/qemu.conf` and enables the libvirt socket,
+4. attests the node to SPIRE with the join token,
+5. writes `/etc/strato/config.toml` and sets up host telemetry,
+6. enables `strato-agent.service`, so the node survives reboots,
+7. runs a host preflight, which reports a libvirt older than 11.5 as `[MISS]`.
+   The preflight is a summary, not a gate: the install completes either way, so
+   read its output.
+
+The exchange result is stored at `/var/lib/strato/enrollment-bootstrap-v1` with
+mode `0600`. Running the same command again on that host resumes a partial
+install with the original join token. Another host cannot use the consumed
+token and needs a new enrollment.
 
 Useful flags (`--help` lists them all):
 
@@ -218,19 +191,17 @@ Useful flags (`--help` lists them all):
   [Host requirements](#host-requirements) for what it must contain)
 - `--trust-bundle PATH` — pin the SPIRE trust bundle instead of
   trust-on-first-use bootstrap
-- `--enable-guest-identity` — leave this off. It opts the node into an experiment
-  with SPIRE delegated identity, which only `strato-agent spiffe-delegated-probe`
-  uses, and grants strato-agent access to every SVID in the node's SPIRE cache.
-  [Certificates for VMs and sandboxes](/deployment/guest-identity) don't need it.
+- `--enable-guest-identity` — leave this off. It is an experiment with SPIRE
+  delegated identity that only `strato-agent spiffe-delegated-probe` uses, and
+  it grants strato-agent access to every SVID in the node's SPIRE cache.
+  [Certificates for VMs and sandboxes](./guest-identity.md) don't need it.
 - `--no-telemetry` — skip the host telemetry stack
 - `--ceph-cluster` — also install what the host needs to run a part of the site's
-  [Ceph cluster](/deployment/ceph): cephadm, Podman, LVM2, chrony and an SSH server
+  [Ceph cluster](./ceph.md): cephadm, Podman, LVM2, chrony and an SSH server
 - `--uplink-link`, `--uplink-loopback`, `--uplink-loopback6` and
   `--uplink-as-number` — set up a [host with only routed links](#hosts-with-only-routed-links)
 
-The installer is **Linux-only**: `spire-agent`, systemd, and KVM all are, so
-macOS is not a supported agent platform. No published binary for a given
-Linux arch? Use the Docker image below, or build from source.
+The installer is **Linux-only**, as are `spire-agent`, systemd, and KVM.
 
 ### Hosts with only routed links
 
@@ -285,78 +256,57 @@ package update cuts the host off.
 
 ### State and configuration
 
-The installer writes `/etc/strato/config.toml` (if absent) with the control
-plane URL, network mode, and the `[spiffe]` block pointing at the SPIRE
-Workload API socket, and pins the enrolled name on the service's command
-line with `--agent-id`. The agent keeps **no credential state on disk**: its
-identity is the short-lived SVID it fetches from SPIRE on every start.
+The installer writes `/etc/strato/config.toml`, if absent, with the control
+plane URL, the network mode, and a `[spiffe]` block that points at the SPIRE
+Workload API socket. It pins the enrolled name on the service's command line
+with `--agent-id`. The agent keeps **no credential on disk**: its identity is
+the short-lived SVID that it fetches from SPIRE on every start, so restarts and
+reboots need no bookkeeping.
 
-Restarts, reboots, and control-plane restarts therefore all just work with
-no bookkeeping. If the node's SPIRE identity is revoked (the enrollment was
-deleted, or the agent was deregistered), the connection is refused and the
-agent exits with instructions rather than retrying forever; enroll the node
-again to re-provision it.
+If the node's SPIRE identity is revoked (the enrollment was deleted, or the
+agent was deregistered), the connection is refused and the agent exits with
+instructions. Enroll the node again to provision it anew.
 
 ### Privileges
 
-The default storage, config, and SPIRE paths (`/var/lib/strato`,
-`/etc/strato`, `/etc/spire`) are root-owned, and the default workload
-selector is `unix:uid:0`, so run the agent as root. To run unprivileged,
-pass `--config-file` and `--vm-storage-dir` pointing at writable locations
-and set `SPIRE_AGENT_SELECTORS` on the control plane to match the uid you
-use.
+The default storage, config, and SPIRE paths (`/var/lib/strato`, `/etc/strato`,
+`/etc/spire`) are root-owned, and the default workload selector is
+`unix:uid:0`, so run the agent as root. To run it unprivileged:
+
+- pass `--config-file` and `--vm-storage-dir` pointing at writable locations,
+- set `SPIRE_AGENT_SELECTORS` on the control plane to match the uid,
+- set `user` and `group` in `qemu.conf` to that account, and add it to the
+  `libvirt` and `kvm` groups. The installer does this when you change
+  `AGENT_USER` at the top of the script.
 
 ## Release binaries and the agent manifest
 
-Every tagged release publishes one **combined** binary tarball per supported
-platform, each with a `.sha256` sidecar the installer (and the agent update
-flow) verifies before use:
+Every tagged release publishes one **combined** tarball per platform, each with
+a `.sha256` file that the installer and the agent update flow verify:
 
 | Asset | Platform |
 | --- | --- |
-| `strato-linux-x86_64.tar.gz` | Linux x86_64 (static Swift stdlib — no toolchain needed on the host) |
-| `strato-linux-arm64.tar.gz` | Linux arm64/aarch64 (static Swift stdlib) |
-| `strato-macos-arm64.tar.gz` | macOS Apple Silicon (dev/test) |
+| `strato-linux-x86_64.tar.gz` | Linux x86_64 (static Swift stdlib; no toolchain needed on the host) |
+| `strato-linux-arm64.tar.gz` | Linux arm64 (static Swift stdlib) |
+| `strato-macos-arm64.tar.gz` | macOS Apple Silicon (development) |
 
 Each tarball contains `strato-control-plane`, `strato-agent`, and the `strato`
-CLI. There is deliberately **no separate agent-only asset**: every consumer
-extracts just the `strato-agent` member (`install.sh` and the agent self-update
-flow both do a single-member `tar -xzf ... strato-agent`), and one asset per
-platform keeps the release matrix and checksum handling simple. If download
-size ever matters for large fleets, a lean per-arch agent asset can be added
-later without breaking consumers — the manifest below names assets explicitly
-rather than by convention.
+CLI. There is no agent-only asset: the installer and the update flow extract
+only the `strato-agent` member.
 
-The CLI is the one exception, because it installs onto laptops rather than
-nodes: alongside each bundle, a release also publishes
-`strato-cli-<os>-<arch>.tar.gz` (`strato-cli-linux-x86_64`,
-`strato-cli-linux-arm64`, `strato-cli-macos-arm64`) with its own `.sha256`
-sidecar. Each contains exactly one file — the same stripped `strato` binary as
-the bundle — so a Homebrew or `curl | sh` install does not also drop a Vapor
-server and a hypervisor node agent on a workstation. These assets are **not**
-in `agent-manifest.json` and are never served as an agent update: the manifest
-selects assets with `^strato-(linux|macos)-(x86_64|arm64)\.tar\.gz$`, whose
-os alternation is anchored right after `strato-`. The release workflow asserts
-that selection twice before publishing — against a fixture of asset names, and
-against the live release, where any `strato-*.tar.gz` the pattern did not pick
-up (other than the CLI and source archives) fails the job rather than going
-quietly missing from the manifest.
-
-Those three CLI assets are what the Homebrew tap
+A release also publishes the CLI alone, for workstations, as
+`strato-cli-<os>-<arch>.tar.gz` (`linux-x86_64`, `linux-arm64`, `macos-arm64`)
+with its own `.sha256`. These assets are not in `agent-manifest.json` and are
+never served as an agent update. The Homebrew tap
 ([`stratocloud/homebrew-strato`](https://github.com/stratocloud/homebrew-strato))
-installs. A stable tag rewrites its formula automatically — the release
-workflow renders `.github/homebrew/strato.rb.tmpl` with the tag's URLs and the
-checksums from the sidecars, and pushes it to the tap. Prereleases are skipped,
-so `brew install` never hands anyone an `-rc`.
+installs them; a stable tag updates its formula, and prereleases are skipped.
 
-All three binaries are **stripped** before packaging — debug symbols were most
-of the download. That means a crash on a node yields addresses rather than
-function names if you enable the Swift backtracer (`SWIFT_BACKTRACE=enable=yes`
-in the unit). Build from the release's `gitSHA` — which `strato-agent
---version` and `agent-manifest.json` both report — to read the code that
-crashed; mapping those addresses back onto a rebuild needs debug artifacts,
-which releases do not publish today. The published container images are not
-stripped, so the same crash under `docker compose` still symbolicates.
+All three binaries are **stripped**, so a crash on a node gives addresses, not
+function names, when you enable the Swift backtracer
+(`SWIFT_BACKTRACE=enable=yes` in the unit). `strato-agent --version` and
+`agent-manifest.json` report the release's `gitSHA`, which identifies the code
+that crashed; releases publish no debug symbols. The container images are not
+stripped.
 
 ### agent-manifest.json
 
@@ -387,23 +337,21 @@ https://github.com/samcat116/strato/releases/latest/download/agent-manifest.json
 }
 ```
 
-The control plane uses this to discover the newest agent version and the
-per-platform download URL + checksum to hand an agent when instructing it to
-update. `agentBinaryPath` is the tarball member to extract, so a future
-asset-shape change is just a manifest change.
+The control plane reads it to find the download URL and checksum for an agent's
+platform when it tells that agent to update. `agentBinaryPath` is the tarball
+member to extract.
 
-Air-gapped deployments are an open question: the control plane may need to
-proxy or mirror release assets rather than hand agents `github.com` URLs. The
-manifest's URLs are absolute, so a mirror can serve a rewritten
-`agent-manifest.json` pointing at itself without any agent-side changes.
+The URLs are absolute. For a mirror, serve a rewritten `agent-manifest.json`
+that points at itself and set `AGENT_UPDATE_ARTIFACT_BASE_URL` on the control
+plane; agents need no change.
 
 ## Running in Docker (Linux)
 
-The agent image is published from the `main` branch as
-`ghcr.io/samcat116/strato-agent:main` (moving) and `main-<sha>` (immutable),
-linux/amd64 only — the same convention as the control-plane and frontend
-images used by the compose deployment. On other architectures, build the
-image from source (`docker build -f agent/Dockerfile .` at the repo root).
+The agent image is published for linux/amd64 and linux/arm64 as
+`ghcr.io/samcat116/strato-agent`, with the same tags as the control-plane and
+frontend images: a release tag such as `v0.1.5`, `main` (moving), and
+`main-<sha>` (immutable). To build it from source, run
+`docker build -f agent/Dockerfile .` at the repository root.
 
 The container needs a SPIFFE identity, which it gets from a `spire-agent`
 running on the **host**: mount its Workload API socket in and point the
@@ -421,30 +369,26 @@ docker run -d --name strato-agent --restart unless-stopped \
   run --config-file /etc/strato/config.toml
 ```
 
-`--user root` is required: the image runs as the non-root `strato` user by
-default, but the root-owned `/var/lib/strato` and `/etc/strato` paths — and
-the default `unix:uid:0` workload selector — need root.
-
-The image has no libvirtd of its own, so a containerized agent drives the
-**host's**: install and configure libvirt on the host as
-[above](#host-requirements) (the install script's `--no-systemd` run does it)
-and mount its socket directory in with `-v /run/libvirt:/run/libvirt`. Without
-that the agent starts and registers, and its preflight reports libvirt as
-unreachable.
-
-The `/var/lib/strato` mount persists both VM disks and the agent's state, so
-`docker restart strato-agent` reconnects with no further setup. With
-`--restart unless-stopped`, a revoked identity exits the container and
-Docker's backoff keeps it from hammering the control plane.
+- `--user root` is required. The image runs as the non-root `strato` user by
+  default, but the root-owned paths and the default `unix:uid:0` workload
+  selector need root.
+- The image has no libvirtd, so a containerized agent drives the **host's**.
+  Install and configure libvirt on the host as under
+  [Host requirements](#host-requirements) (the installer's `--no-systemd` run
+  does it), and add `-v /run/libvirt:/run/libvirt`. Without that the agent
+  starts and registers, and its preflight reports libvirt as unreachable.
+- The `/var/lib/strato` mount holds VM disks and the agent's state, so
+  `docker restart strato-agent` reconnects with no further setup.
+- A containerized agent is updated by replacing its image; see
+  [Docker / Kubernetes](#docker-kubernetes-managed-externally).
 
 ## Running as a systemd service (Linux)
 
-The [install script](#one-command-install) writes and enables this unit for
-you. Write it by hand only if you installed the binary some other way. The
-agent must not start before `spire-agent`, since its mTLS credential comes
-from the Workload API, nor before libvirtd, which it manages VMs through
-(`virtqemud.socket` on a modular libvirt install, `libvirtd.socket` on a
-monolithic one — use whichever your host has):
+The [install script](#one-command-install) writes and enables this unit. Write
+it by hand only if you installed the binary some other way. The agent must not
+start before `spire-agent`, which provides its mTLS credential, nor before
+libvirt (`virtqemud.socket` on a modular install, `libvirtd.socket` on a
+monolithic one):
 
 ```ini
 # /etc/systemd/system/strato-agent.service
@@ -455,7 +399,7 @@ Wants=network-online.target virtqemud.socket
 Requires=spire-agent.service
 
 [Service]
-ExecStart=/usr/local/bin/strato-agent run --config-file /etc/strato/config.toml
+ExecStart=/usr/local/bin/strato-agent run --config-file /etc/strato/config.toml --agent-id hv-01
 Restart=on-failure
 RestartSec=10
 # Signal only the agent on stop, never the whole cgroup — see below.
@@ -466,18 +410,16 @@ TimeoutStopSec=30
 WantedBy=multi-user.target
 ```
 
-`KillMode=process` is required, not optional. QEMU and Firecracker run as
-children of the agent, so they share its cgroup; with systemd's default
-`KillMode=control-group` every `systemctl stop`, `systemctl restart`, or
-automatic `Restart=on-failure` would kill every VM on the host. VMs are
-designed to outlive the agent — the agent persists a VM manifest and re-adopts
-the hypervisor processes it left running when it starts back up — so the unit
-must leave them alone.
+::: danger `KillMode=process` is required
+Hypervisor processes share the agent's cgroup. With systemd's default
+`KillMode=control-group`, every stop, restart, or automatic
+`Restart=on-failure` of the agent would kill every VM on the host. VMs outlive
+the agent, which adopts them again when it starts.
 
-Agents installed before this directive existed have units without it. Re-run
-the install script, or add the two lines by hand and
-`systemctl daemon-reload`; the change takes effect on the next stop, so do it
-before the next restart rather than after losing a node's VMs to one.
+If a unit lacks the directive, re-run the install script, or add `KillMode` and
+`TimeoutStopSec` by hand and run `systemctl daemon-reload` **before** the next
+restart.
+:::
 
 ## A node that was offline too long
 
@@ -546,11 +488,11 @@ curl -X POST https://strato.example.com/api/agents/<agent-id>/actions/update \
 The call returns `202 Accepted` as soon as the target version is recorded on
 the agent: the update is desired state, not a command, so it rides the agent's
 next desired-state sync and survives a disconnected agent or a control-plane
-restart. The control plane resolves the artifact for the agent's OS/arch from
-the release's [`agent-manifest.json`](#agent-manifestjson) (falling back to the
-`strato-<os>-<arch>.tar.gz` naming convention plus `.sha256` sidecar for
-releases that predate the manifest; `AGENT_UPDATE_ARTIFACT_BASE_URL` points
-both at a mirror), afresh on every sync. The agent then:
+restart. On every sync the control plane resolves the artifact for the agent's OS and
+architecture from the release's [`agent-manifest.json`](#agent-manifest-json).
+For a release without a manifest it falls back to the
+`strato-<os>-<arch>.tar.gz` name and its `.sha256` file.
+`AGENT_UPDATE_ARTIFACT_BASE_URL` points both at a mirror. The agent then:
 
 1. downloads the artifact into a staging workspace next to its own binary,
 2. verifies the SHA-256 checksum and extracts the `strato-agent` member,
@@ -560,19 +502,22 @@ both at a mirror), afresh on every sync. The agent then:
 5. shuts down cleanly and exits with code 75 so systemd
    (`Restart=on-failure`) starts the new binary.
 
-The updated agent proves itself by re-registering with its new version; the
-control plane logs the old→new transition and the badge clears. Watch progress
-on the agent itself (`GET /api/agents/<agent-id>`, or the agent detail page):
-`updateDesiredVersion` clears when it converges, `updateBlockedReason` says
-why it is waiting (a containerized install, in-flight reconcile work), and
-`updateFailureReason` records a terminal failure. Any failure before the final
-rename (download error, checksum mismatch, failed probe) aborts with the
-running binary untouched. A crash-looping update can be rolled back by hand:
-`mv /usr/local/bin/strato-agent.prev /usr/local/bin/strato-agent`.
+The update has converged when the agent registers again at the new version.
+Watch progress on the agent's page or with `GET /api/agents/<agent-id>`:
 
-An agent updates one at a time across the fleet: a manual update and the
-[auto-update rollout](/architecture/agent-updates) share one assignment field,
-so neither starts while the other is in flight.
+| Field | Meaning |
+| --- | --- |
+| `updateDesiredVersion` | The assigned version; clears on convergence |
+| `updateBlockedReason` | Why the agent is waiting, such as a containerized install or reconcile work in flight |
+| `updateFailureReason` | A terminal failure |
+
+A failure before the final rename (download error, checksum mismatch, failed
+probe) leaves the running binary untouched. To roll back a crash-looping update
+by hand: `mv /usr/local/bin/strato-agent.prev /usr/local/bin/strato-agent`.
+
+A manual update and the
+[auto-update rollout](../architecture/agent-updates.md) share one assignment per
+agent, so neither starts while the other is in flight.
 
 If an update can never land — a bad artifact, or a host that died mid-swap —
 withdraw the assignment rather than waiting it out:
@@ -585,51 +530,45 @@ curl -X DELETE https://strato.example.com/api/agents/<agent-id>/actions/update \
 (or **Cancel** on the agent's auto-update card). This works while the agent is
 offline, which re-issuing the update does not.
 
-Caveats the UI confirms before assigning:
+What an update does to the host:
 
-- The agent disconnects briefly and re-registers on restart.
-- Running VMs keep running and are re-adopted: libvirtd owns QEMU domains and
-  survives the agent, so re-adoption is a domain lookup; Firecracker VMs are
-  re-adopted via their deterministic API sockets.
-- Running **sandboxes are not yet re-adopted** — they keep running as orphans
-  that can only be deleted afterwards. The endpoint refuses in this case
-  unless `{"force": true}` is passed. That is the only refusal `force` waives:
-  an agent already running the target version is refused regardless, because
-  an update converges on a version and there is nothing to converge on.
+- The agent disconnects briefly and registers again on restart.
+- Running VMs keep running and are adopted again: libvirtd owns QEMU domains and
+  survives the agent, and Firecracker VMs are found through their API sockets.
+- **Sandboxes are not guaranteed to survive.** While the agent hosts sandboxes,
+  the endpoint refuses unless you pass `{"force": true}`. That is the only
+  refusal `force` waives.
+- An agent that already reports the target version is always refused.
 
-Request-body overrides for air-gapped deployments or unreleased builds
-(**system admin only** — an explicit artifact is arbitrary code the host will
-run as the agent, so delegated org admins are limited to the release path):
-`{"artifactUrl": "...", "sha256": "<hex>"}` skips artifact resolution and
-hands the agent exactly that file (the URL must be reachable *from the agent
-host*; a `file:///path/on/the/host` URL works for artifacts already copied
-onto the node). The override defaults to the release tarball shape; add
-`"artifactKind": "binary"` when the URL points at a bare `strato-agent`
-executable, or `"tarballMember": "..."` for a tarball whose agent binary
-lives at a different member path. Pass `"targetVersion"` alongside it whenever
-the artifact's binary reports a version other than the deployment target (and
-always when the deployment has no target of its own): convergence is "the agent
-re-registered at this version", so a label that never shows up leaves the update
-recorded as failed after its health budget.
+::: details Explicit artifacts, for air-gapped deployments or unreleased builds
+`{"artifactUrl": "...", "sha256": "<hex>"}` skips artifact resolution and hands
+the agent exactly that file. An explicit artifact is arbitrary code that the
+host runs as the agent, so it needs the `agent:updateArtifact` permission.
+System admins have it; others only through a custom role that grants it.
 
-That is also the limit of remote updates on **main-branch builds**: every main
-image reports its version as `main`, so the control plane cannot tell an agent
-that took the update from one that did not, and it refuses to assign an update
-whose target the agent already reports. This has always been true of the
-auto-update rollout; since the manual path converges the same way, it holds
-there too. Update between main builds by replacing the binary on the host (or
-pulling a new image), or deploy tagged releases.
+- The URL must be reachable *from the agent host*. A `file:///path/on/the/host`
+  URL works for an artifact that is already on the node.
+- The default shape is the release tarball. Add `"artifactKind": "binary"` for
+  a bare `strato-agent` executable, or `"tarballMember": "..."` when the binary
+  is at another path in the tarball.
+- Pass `"targetVersion"` whenever the artifact's binary reports a version other
+  than the deployment target, and always when the deployment has no target.
+  Convergence means "the agent registered at this version", so a version that
+  never shows up leaves the update recorded as failed after its health budget.
+:::
 
-Remote updates need an agent new enough to act on the desired-state field
-(wire protocol v7+); older agents must be updated manually once — re-run
-install.sh or replace the binary — after which remote updates work.
+**Main-branch builds cannot be updated remotely.** Every main image reports its
+version as `main`, so the control plane cannot tell an updated agent from one
+that was not, and it refuses to assign a target that the agent already reports.
+Update between main builds by replacing the binary on the host or pulling a new
+image, or deploy tagged releases.
 
 ### Upgrading spire-agent
 
 Updating `strato-agent` does not touch the `spire-agent` that `install.sh` put
 next to it. When the control plane moves to a newer SPIRE, upgrade the server
-first ([Compose](/deployment/docker-compose#upgrading-spire),
-[Kubernetes](/deployment/kubernetes#upgrading-spire)), then run this on each node:
+first ([Compose](./docker-compose.md#upgrading-spire),
+[Kubernetes](./kubernetes.md#upgrading-spire)), then run this on each node:
 
 ```bash
 curl -fsSL https://strato.example.com/api/agent-enrollments/install \
@@ -659,24 +598,23 @@ or binary there instead.
 
 ### Docker / Kubernetes (managed externally)
 
-Agents running in a container refuse remote updates with a "managed
-externally" reason (reported on the agent as `updateBlockedReason`): the binary
-is part of an immutable image layer, so the image is the update mechanism. Pull the new image and recreate the container
-(or roll the Deployment). The refusal is automatic — the agent image carries
-`STRATO_INSTALL_MODE=container`, and agents also detect standard container
-fingerprints (`/.dockerenv`, container cgroups) when the marker is absent. This
-install mode also marks the host SPIRE agent as externally supervised, so its
-mounted Workload API result remains authoritative when systemd is unavailable
-inside the container.
+An agent in a container refuses remote updates and reports "managed externally"
+as its `updateBlockedReason`: the image is the update mechanism. Pull the new
+image and recreate the container, or roll the Deployment.
+
+The agent image sets `STRATO_INSTALL_MODE=container`, and an agent also detects
+a container (`/.dockerenv`, container cgroups) without it. In this mode the
+agent also treats the host's `spire-agent` as supervised elsewhere, and relies
+on the mounted Workload API socket.
 
 ### Moving a site to the shared uplink switch
 
-Since STR-436, projects with external access at a site share one OVN switch to the
-provider network. A project that had external access before keeps a switch of its
-own until you move it. Both layouts work on a LAN, so there is no hurry, but failover
-between gateway hosts needs the shared one. At a site that is routed over BGP or
-between hosts, projects move by themselves and are not checked. The site's Uplink
-dialog names a project that couldn't move, and why.
+Projects with external access at a site share one OVN switch to the provider
+network. A project that still has an uplink switch of its own
+(`ls-ext-<key>`) keeps it until you move it. Both layouts work on a LAN, but
+failover between gateway hosts needs the shared one. At a site that is routed
+over BGP or between hosts, projects move by themselves and are not checked. The
+site's Uplink dialog names a project that couldn't move, and why.
 
 1. Update all agents of the site.
 2. Give the site a range of uplink addresses if it has none: **Sites**, the site's
@@ -726,8 +664,8 @@ guest RAM. It defaults to 512 MiB and accepts 128–4096 MiB. On a host with the
 cgroup-v2 memory controller, the agent applies guest RAM plus this allowance as
 libvirt's persistent and live hard memory limit. The allowance protects the host
 from VMM overhead or runaway process memory; it is included once in scheduling
-and host admission, while tenant quota counts guest RAM only. A host without that controller logs one warning and runs QEMU
-without the ceiling, matching Firecracker's graceful-degradation policy.
+and host admission, while tenant quota counts guest RAM only. A host without
+that controller logs one warning and runs QEMU without the ceiling.
 A burstable VM keeps the allowance it was admitted with until it next grows, so
 changing this setting does not change its limits or its reservation.
 
@@ -753,8 +691,7 @@ VM's spec — being what libvirt starts when the VM boots:
   memory or vCPU count it was created with cannot take effect while it runs.
   **Stop and start the VM**: the agent rewrites the domain definition on the way
   up, giving it four fresh spare ports and the headroom its current size range
-  asks for. Attaching a volume while the VM is stopped works too, and always
-  did.
+  asks for. Attaching a volume while the VM is stopped works too.
 
   One case a restart cannot fix: a VM with so many disks and NICs of its own
   that the root complex is full at create time gets fewer than four spares —
@@ -774,7 +711,7 @@ the agent never launches it itself), and `ceph-common` (the `rbd` client and
 krbd map/unmap frontend for external Ceph pools). `ceph-common` runs no Ceph
 daemon on the agent. Without them the node stays registered and
 useful, it simply never receives a placement that requires those features —
-see [Windows Guests](/guide/windows-guests).
+see [Windows Guests](../guide/windows-guests.md).
 
 Note that **libvirtd caches host capabilities**: installing `swtpm` under a
 running daemon does not make the node TPM-capable until libvirtd restarts
@@ -804,7 +741,7 @@ are in a Ceph pool. The two agents talk to each other directly:
 - `live_migration = false` takes a host out of consideration. It is on by
   default.
 - Both hosts need a CPU from the same vendor, and the target has to offer the
-  VM's [CPU type](/guide/cpu-types). A VM of type `host` needs the same CPU model.
+  VM's [CPU type](../guide/cpu-types.md). A VM of type `host` needs the same CPU model.
 
 Move a VM from its page, or with `strato vm migrate <vm> [--to <agent>]`. The
 role `operator` allows it (`vm:migrate`); naming a target also takes
@@ -830,43 +767,39 @@ guest, two copies write to the same disks and corrupt them.
 
 ## mTLS (SPIFFE/SPIRE)
 
-Agents authenticate with X.509 SVIDs issued by SPIRE, presented as the mTLS
-client certificate to the Envoy listener in front of the control plane — see
-the `[spiffe]` section of `agent/config.toml.example` and the SPIRE options in the
-Helm chart. SVIDs are short-lived and rotate automatically, so there is no
-long-lived agent credential anywhere on the host.
+Agents present an X.509 SVID from SPIRE as the mTLS client certificate to the
+Envoy listener in front of the control plane. SVIDs are short-lived and rotate
+automatically, so no long-lived agent credential exists on the host. The agent
+side is the `[spiffe]` section of `agent/config.toml.example`.
 
-The verification is mutual: the agent pins the control plane's SPIFFE ID and
-refuses a server presenting any other identity, even one whose certificate
-validly chains to the trust bundle (every workload in the trust domain has
-one of those). The pinned ID defaults to
-`spiffe://<trust_domain>/control-plane`, which is what both `deploy/compose`
-and the Helm chart provision for the control plane's Envoy. Deployments that
-issue the control plane a different SVID must set
-`control_plane_spiffe_id` in the agent's `[spiffe]` config block (or pass
-`--control-plane-spiffe-id` to the install script) **before upgrading
-agents**, or the agents will refuse to connect.
+Verification is mutual. The agent pins the control plane's SPIFFE ID and
+refuses a server with any other identity, even one whose certificate chains to
+the trust bundle. The pinned ID defaults to
+`spiffe://<trust_domain>/control-plane`, which both `deploy/compose` and the
+Helm chart provision for the control plane's Envoy. A deployment that issues
+the control plane a different SVID must set `control_plane_spiffe_id` in the
+agent's `[spiffe]` block, or agents refuse to connect.
 
 ### What enrollment provisions
 
-Enrollment requires the control plane to have access to the SPIRE server
-registration API (`SPIRE_ENABLED=true` plus `SPIRE_SERVER_API_ADDRESS`,
-e.g. `unix:///run/spire/server/api.sock` on a shared socket volume);
-without it, `POST /api/agent-enrollments` fails. Creating an enrollment
-prepares the durable SPIRE workload grant:
+Enrollment needs the control plane to reach the SPIRE server's registration API
+(`SPIRE_ENABLED=true` and `SPIRE_SERVER_API_ADDRESS`); without it,
+`POST /api/agent-enrollments` fails. Compose and the Helm chart set this up.
 
-- a **workload registration entry** entitling the node's `strato-agent`
-  to `spiffe://<trust-domain>/agent/<name>` (selectors configurable via
-  `SPIRE_AGENT_SELECTORS`, default `unix:uid:0`).
+Creating an enrollment creates a **workload registration entry** that entitles
+the node's `strato-agent` to `spiffe://<trust-domain>/agent/<name>`. Its
+selectors come from `SPIRE_AGENT_SELECTORS` (default `unix:uid:0`).
 
-The API response (and the UI dialog) then includes a ready-to-paste
-bootstrap command carrying only a hashed-at-rest enrollment bearer. The public
-wrapper downloads
+The bootstrap command then runs
 [`deploy/agent/install.sh`](https://github.com/samcat116/strato/blob/main/deploy/agent/install.sh),
-which exchanges that bearer for the server-owned configuration and a one-time
-join token, writes the spire-agent config, waits for the Workload API socket,
-starts the agent, and brings up host telemetry — one command per new
-hypervisor node.
+which exchanges the enrollment token for the node's configuration and a
+one-time join token, writes the `spire-agent` config, waits for the Workload
+API socket, and starts the agent.
+
+Revoking an enrollment that was not yet used removes the SPIRE entries, as does
+deregistering an agent. Both fail closed when the SPIRE server is unreachable,
+so a removed node can never keep renewing SVIDs. A deployment that manages
+SPIRE entries itself can acknowledge that with `?skipSpireDeprovision=true`.
 
 ### Host telemetry (Alloy)
 
@@ -884,9 +817,9 @@ The installer also sets up host telemetry (skip with `--no-telemetry`):
 
 The client credential is the node's own SPIFFE identity
 (`spiffe://<trust-domain>/agent/<name>`) — Envoy only accepts telemetry
-writes from `agent/` identities. `/etc/alloy/config.alloy` is written
-once, and re-runs keep your edits. They only add the receiver for the agent's
-metrics, described next, to a file from an installer that didn't have it.
+writes from `agent/` identities. `/etc/alloy/config.alloy` is written once, and
+re-runs keep your edits; they only add the receiver for the agent's metrics,
+described next, when the file lacks it.
 
 #### Agent metrics
 
@@ -899,9 +832,9 @@ A new installation needs no setup: the installer adds an OTLP receiver on
 `127.0.0.1:4318` to `config.alloy`, and points the agent at it in
 `/etc/systemd/system/strato-agent.service.d/50-telemetry.conf`.
 
-On a host installed before this existed, re-run the installer. It adds the
-receiver to the `config.alloy` it wrote back then and keeps the previous version
-as `config.alloy.before-agent-metrics`. To keep the metrics off, leave the
+If a `config.alloy` that the installer wrote lacks the receiver, re-run the
+installer. It adds the receiver and keeps the previous version as
+`config.alloy.before-agent-metrics`. To keep the metrics off, leave the
 receiver in the file commented out: the installer doesn't touch a file that
 mentions an `otelcol` component.
 
@@ -935,11 +868,10 @@ otlp_endpoint = "http://collector.example.com:4318"
 # metrics = false
 ```
 
-An agent from before this setting refuses to start on a section it doesn't know,
-so remove the section before you go back to an older version. The installer uses
-the `TELEMETRY_OTLP_ENDPOINT` environment variable instead, which older agents
-ignore. When both are set, the variable wins. With neither, the agent sends
-nothing.
+The environment variable is `TELEMETRY_OTLP_ENDPOINT`, which the installer
+uses. When both are set, the variable wins. With neither, the agent sends
+nothing. An agent refuses to start on a config section it doesn't know, so
+remove `[telemetry]` before you install a version that lacks it.
 
 #### Agent traces
 
@@ -959,14 +891,7 @@ plane has no ingest route for traces. The receiver has to be reachable from the
 host. Spans name workloads by ID and carry no credentials, but the agent doesn't
 authenticate to the receiver, so use one on the same host or on a trusted network.
 
-Revoking an unredeemed enrollment also removes the SPIRE entries, as
-does deregistering an agent; both operations fail closed when the SPIRE
-server is unreachable — or when SPIRE authentication is enabled without
-`SPIRE_SERVER_API_ADDRESS` configured — so a removed node can never keep
-renewing SVIDs. Deployments that manage SPIRE entries out of band can
-acknowledge with `?skipSpireDeprovision=true`.
-
-Control-plane environment reference:
+### Control-plane settings
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
@@ -975,32 +900,29 @@ Control-plane environment reference:
 | `SPIRE_SERVER_PUBLIC_ADDRESS` | Address nodes dial for attestation | `EXTERNAL_HOSTNAME:8085` (compose); the Helm chart sets `spire.<host>:443` when `gateway.enabled` |
 | `SPIRE_AGENT_SELECTORS` | Comma-separated workload selectors | `unix:uid:0` |
 | `SPIRE_SVID_TTL` | X.509 SVID TTL for agent entries (seconds) | `3600` |
-| `SPIFFE_JWT_SVID_AUTH_ENABLED` | Accept **JWT-SVIDs** as bearer credentials on the HTTP API, for registered service accounts and workloads (issue #495). Needs `SPIRE_ENABLED` and `SPIRE_SERVER_API_ADDRESS` — the trust domain's JWT authorities come from the SPIRE server's bundle API. See [IAM](../architecture/iam.md). | `false` |
+| `SPIFFE_JWT_SVID_AUTH_ENABLED` | Accept **JWT-SVIDs** as bearer credentials on the HTTP API, for registered service accounts and workloads. Needs `SPIRE_ENABLED` and `SPIRE_SERVER_API_ADDRESS` — the trust domain's JWT authorities come from the SPIRE server's bundle API. See [IAM](../architecture/iam.md). | `false` |
 | `SPIFFE_JWT_AUDIENCE` | Audience a JWT-SVID must name to be accepted here. A token minted for any other relying party is rejected. | `spiffe://<trust-domain>/control-plane` |
 | `SPIFFE_JWT_BUNDLE_REFRESH_INTERVAL` | How long the JWT authorities are cached (seconds) before the next request re-fetches them — there is no background refresh. Rotation is also picked up on demand when a token names an unknown key. | `300` |
 | `GUEST_IDENTITY_AUDIENCES` | Comma-separated relying-party audiences (at most 255 characters each and small enough to fit the 2 KiB metadata endpoint after percent encoding) for which a hosting agent may mint a VM JWT-SVID through `POST /agent/vms/{vmID}/jwt-svid`. Invalid entries fail control-plane startup. Empty disables guest issuance. | empty (issuance off) |
 | `GUEST_IDENTITY_JWT_TTL` | Default guest JWT-SVID lifetime in seconds when the agent does not request one. | `300` |
 | `GUEST_IDENTITY_JWT_MAX_TTL` | Maximum guest JWT-SVID lifetime in seconds; larger requests are clamped to this value. The guest-facing `/strato/v1/identity` endpoint applies its own tighter 900-second ceiling and requests 300 seconds by default. | `3600` |
-| `KEY_SERVICE_ADDRESS`, `KEY_SERVICE_SECRET`, `KEY_SERVICE_CA_CERT_PATH` | The [key service](/deployment/key-service) that signs guest certificates. Compose and the Helm chart set these. | unset (certificates can't be turned on) |
+| `KEY_SERVICE_ADDRESS`, `KEY_SERVICE_SECRET`, `KEY_SERVICE_CA_CERT_PATH` | The [key service](./key-service.md) that signs guest certificates. Compose and the Helm chart set these. | unset (certificates can't be turned on) |
 | `GUEST_CERTIFICATE_TTL` | Lifetime of a VM's certificate in seconds, 300 to 86400. Hosts renew at half of it. | `3600` |
 | `GUEST_SANDBOX_CERTIFICATE_TTL` | The same for a sandbox. Shorter, because a checkpoint can't be forked until the certificates in its memory have expired. | `900` |
-| `SANDBOX_FILE_TRANSFER_MAX_BYTES` | Largest upload to or download from a sandbox in one [file transfer](/architecture/sandboxes#file-transfer), in bytes. A proxy in front of the control plane may have its own limit. | `2147483648` |
+| `SANDBOX_FILE_TRANSFER_MAX_BYTES` | Largest upload to or download from a sandbox in one [file transfer](../architecture/sandboxes.md#file-transfer), in bytes. A proxy in front of the control plane may have its own limit. | `2147483648` |
 
 ### Connectivity (remote nodes)
 
-Agents only ever dial **out** to the control plane, so a hypervisor behind a
-home/ISP network needs no inbound ports — but the control plane must be
-reachable. The one exception is between the hypervisors of a site: see
-[Live migration](#live-migration-between-hosts). How the control plane's
-reachability is exposed depends on the deployment:
+Agents only dial **out** to the control plane, so a hypervisor behind a home or
+ISP network needs no inbound port, but the control plane must be reachable from
+it. The one exception is between the hypervisors of a site: see
+[Live migration](#live-migration-between-hosts).
 
 - **Compose** (`deploy/compose`) publishes distinct ports on the host: the web
   UI/API, the Envoy mTLS listener (`:8443`), and the SPIRE node API (`:8085`).
   Each must be reachable from the hypervisor.
-- **Kubernetes (Helm chart, `gateway.enabled`)** collapses all three onto a
-  single LoadBalancer on **:443**, routed by SNI with Gateway API (Envoy
-  Gateway): an SVID node connects to `wss://agents.<host>/agent/ws` and
-  attests against `spire.<host>:443` — outbound-443-only, the friendliest
-  shape for nodes behind home networks. The SNI routing table and the
-  `gateway:` values live in
-  [Kubernetes Deployment](/deployment/kubernetes#production-configuration).
+- **Kubernetes (Helm chart, `gateway.enabled`)** puts all three on one
+  LoadBalancer on **:443**, routed by SNI: a node connects to
+  `wss://agents.<host>/agent/ws` and attests against `spire.<host>:443`, so it
+  needs outbound 443 only. See
+  [Kubernetes deployment](./kubernetes.md#production-configuration).

@@ -1,8 +1,18 @@
 # Developer guide
 
-Strato contains independent Swift packages and a Next.js frontend. Start with
-[Local development](./local-development.md) for prerequisites and commands;
-[Getting started](../guide/getting-started.md) is the installation path.
+Strato is a set of independent Swift packages and a Next.js frontend. This page
+points you to the right guide and checks for the component you are changing.
+To install and run Strato, see [Getting started](../guide/getting-started.md).
+
+## Guides in this section
+
+| Guide | Covers |
+| --- | --- |
+| [Local development](./local-development.md) | Prerequisites, building and testing each package, running the full stack |
+| [Dagger CI](./dagger-ci.md) | The automatic checks, and how to run them locally |
+| [End-to-end testing](./e2e-testing.md) | A real control plane, agent and VM on one Linux host |
+| [Code review](./code-review.md) | What to check in a change, and the author's checklist |
+| [Kubernetes troubleshooting](./troubleshooting-k8s.md) | Diagnosing a Helm deployment |
 
 ## Choose the component and checks
 
@@ -13,36 +23,40 @@ Strato contains independent Swift packages and a Next.js frontend. Start with
 | Protocol or shared DTOs | [Wire protocol](../architecture/wire-protocol.md) | Shared package and affected consumers |
 | Browser UI | [Frontend](../architecture/frontend.md) | Bun scripts in `control-plane/web/` |
 | CLI | [CLI onboarding](../guide/getting-started.md#install-the-cli) | CLI package checks |
-| Documentation | [Documentation map](../documentation.md) | npm toolchain in `docs/`, `npm run docs:build`, and link/fragment checks |
+| Documentation | [Documentation map](../documentation.md) | `npm run docs:build` and `npm run docs:check` in `docs/` |
 
-The generated Swift API client lives in `clients/swift/`; `vendor/SwiftFirecracker/`
-is a vendored package. Package checks are independent. Use the
-[validation scope](./local-development.md#validation-scope) to choose the
-checks for your change and report what actually ran. Automatic checks compile
-Swift production targets; it does not substitute for Swift test evidence.
+The generated Swift API client lives in `clients/swift/`, and
+`vendor/SwiftFirecracker/` is a vendored package. Each package builds and tests
+on its own. Use the [validation scope](./local-development.md#validation-scope)
+to choose checks for your change, and report what actually ran. The automatic
+checks compile the Swift production targets; they are not Swift test evidence.
 
 ## Read the contract before changing behavior
 
 The [architecture overview](../architecture/overview.md) maps subsystem
-boundaries. The [architecture decisions](../documentation.md#architecture-decisions)
-record why the contracts exist. Preserve generation guards, agent-pulled desired
+boundaries. Preserve generation guards, agent-pulled desired
 state, default-deny authorization, and the distinction between coordination and
 session storage failures.
 
-For integrated Linux VM lifecycle checks, follow
-[End-to-end testing](./e2e-testing.md). A documentation build, mock agent, or
-macOS package check cannot validate KVM, libvirt, Firecracker, or OVN behavior.
-Do not describe unrun acceptance cases as verified.
+A documentation build, a mock agent, or a macOS package check cannot validate
+KVM, libvirt, Firecracker, or OVN behavior. For that, follow
+[End-to-end testing](./e2e-testing.md), and do not describe acceptance cases
+you did not run as verified.
 
 ## Prepare a change for review
 
 Follow the repository's `AGENTS.md`, preserve unrelated work, and read the
-[code review guide](./code-review.md). Keep subsystem documentation with its
-implementation, update relevant API types when the spec changes, and describe
-validation coverage and remaining blockers in the PR.
+[code review guide](./code-review.md). Update the subsystem's documentation and
+the generated API types in the same change, and describe validation coverage
+and remaining blockers in the PR.
 
-Documentation contributors should keep existing page URLs and anchors where
-possible. Add new pages to the navigation and [documentation map](../documentation.md),
-link to canonical configuration guides rather than duplicating them, and label
-proposal, opt-in, and untested behavior explicitly. Internal `docs/agents/`
-guidance is repository-only and excluded from the public site.
+When you change documentation:
+
+- Keep existing page URLs and anchors where possible.
+- Add new pages to the sidebar in `docs/.vitepress/config.mts` and to the section overview page.
+- Put proposals, audits and other planning material in `docs/internal/`, which is not published.
+- Link to the canonical configuration guide instead of duplicating it.
+- Label proposed, opt-in, and untested behavior explicitly.
+
+`docs/agents/` and `docs/internal/` are repository-only and excluded from the
+public site.

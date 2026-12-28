@@ -29,9 +29,11 @@ strato vm cpu-types                                    # what your hosts offer
 strato vm create web --image <image> --cpu-type x86-64-v2
 ```
 
-In the API, `POST /api/vms` takes `cpuType`, and `GET /api/vm-cpu-types?project_id=<id>`
-lists the types that the project's hosts offer. If no host can run the type, the VM's placement fails and the error
-says so. An agent's page lists the levels that its host offers.
+In the API, `POST /api/vms` takes `cpuType`, and
+`GET /api/vm-cpu-types?project_id=<id>`
+lists the types that the project's hosts offer. If no host can run the type,
+the VM's placement fails and the error says so. An agent's page lists the
+levels that its host offers under **CPU types**.
 
 ## Change a CPU Type
 
@@ -45,9 +47,6 @@ The guest sees the new CPU when it starts. Some software, Windows activation for
 example, notices the change. The change is refused while the VM runs, while it has
 checkpoints, and when its host doesn't offer the type.
 
-VMs that existed before CPU types keep the type `host`. Nothing changes for them
-until you change it.
-
 ## Limits
 
 - A VM that can grow beyond 960 GiB of memory needs the type `host`. The other
@@ -59,8 +58,7 @@ until you change it.
 
 `DEFAULT_VM_CPU_TYPE` on the control plane sets the type of new VMs that name
 none: `x86-64-v3` (the default), `x86-64-v2`, `x86-64-v4` or `host`. While no host
-at the VM's site offers that type, for example before the agents are updated, new
-VMs get `host`.
+at the VM's site offers that type, new VMs get `host`.
 
 A site with hosts from before about 2013 (Intel) or 2017 (AMD) should use
 `x86-64-v2`, or those hosts stay empty.
@@ -73,4 +71,5 @@ vendor, Strato builds a level from one QEMU model and a fixed list of features,
 among them the mitigations for speculative execution attacks. An agent offers a
 level only after libvirt confirmed that the host has all of its features. A
 released level never changes, so a VM has the same CPU after every restart. The
-lists are in `PortableCPU.swift`.
+lists are in
+[`PortableCPU.swift`](https://github.com/samcat116/strato/blob/main/agent/Sources/StratoAgentDomainXML/PortableCPU.swift).

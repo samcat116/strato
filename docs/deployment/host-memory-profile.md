@@ -1,23 +1,47 @@
-# Opt-in host memory density profile
+# Host memory density profile
 
-STR-268 is an operator bootstrap policy, not desired state. The agent only
-reads configuration and effective kernel state. It never writes sysfs, activates
-swap, or starts KSM from a heartbeat or API request. No profile is installed by
-default. STR-266 / PR #1361 is the telemetry prerequisite.
+An operator can opt a Linux hypervisor host into compressed swap (zram or zswap) with an NVMe
+fallback, `madvise` transparent huge pages, and, on single-tenant hosts, KSM. This page covers
+installing, changing, and removing the profile, and what the agent reports about it.
 
-Drain the host before installing, disabling, or changing its tenant classification.
-A `single` classification is an explicit operator assertion that every workload
-on that host belongs to one trust boundary. Do not use it on a shared site.
-There is no API that enables KSM. Both the bootstrap validator and the agent
-observer reject `ksm: true` with `tenant_class: multi`.
+::: warning Opt-in
+No profile is installed by default, and the repository test suite does not tune a live host.
+Validate the profile on a drained, disposable host before production use
+(see [Verify under pressure](#verify-under-pressure)).
+:::
 
-Prepare an NVMe swap device or fully allocated swap file yourself. The helper
-checks its swap signature and its NVMe backing device. It does not create,
-format, resize, delete, or discard the fallback. Device-mapper, RAID, and other
-indirect backing devices are deliberately rejected because their NVMe provenance
-is not proven by this profile. Existing operator swaps remain enabled.
+## How it works
 
-Example JSON for a multi-tenant host:
+- The profile is host bootstrap policy, not desired state. A root helper,
+  `deploy/agent/host-memory-profile.py`, applies it and installs a systemd oneshot unit that
+  reapplies it at boot, before the agent starts.
+- The agent only observes. It reads the profile and the effective kernel state. It never writes
+  sysfs, activates swap, or starts KSM, and no API enables any of these.
+- While the profile is unhealthy or its observation is stale, the agent's dependency health fences
+  every hypervisor backend on the host, including Firecracker and sandboxes without networking.
+  A failed boot-time application is such a failure. It does not affect agent authentication.
+
+## Before you start
+
+1. **Drain the host.** Drain before installing, disabling, or changing the profile or its tenant
+   classification, and keep it drained until the next observation is healthy.
+2. **Choose the tenant class.** `single` asserts that every workload on the host belongs to one
+   trust boundary. Do not use it on a shared site. KSM is allowed only with `single`; the helper
+   and the agent both reject `ksm: true` with `multi`.
+3. **Prepare the NVMe fallback.** Create an NVMe swap partition or a fully allocated swap file on
+   NVMe and write its swap signature. The helper checks the signature and the backing device. It
+   never creates, formats, resizes, deletes, or discards the fallback. Device-mapper, RAID, and
+   other indirect backing devices are rejected.
+4. **Prepare the compressed tier.**
+   - zram: load the `zram` module and leave `zram0` unused. The helper refuses a device that is
+     already initialized, and installs a modules-load file so the module loads at boot.
+   - zswap: the zswap module and its controls must already exist.
+5. Systemd and Python 3 are required. THP must support `madvise`.
+
+Existing operator swaps stay enabled. A zram profile is rejected if another swap has priority 100
+or higher. A missing control fails with the exact sysfs path.
+
+## Profile
 
 ```json
 {
@@ -29,94 +53,108 @@ Example JSON for a multi-tenant host:
 }
 ```
 
-For zram, load the zram module before bootstrap and leave `zram0` unused; the
-helper refuses an operator-owned initialized device. Bootstrap installs a
-modules-load file to load zram again at boot. For zswap, select `"tier": "zswap"`
-and optionally `"zswap_pool_percent": 20` (1–50). The zswap module/control must
-already exist. Unsupported controls fail with their exact missing sysfs path.
-THP must support `madvise`; explicit hugepages are outside this policy and
-unknown profile keys, including hugepage settings, are rejected.
+| Key | Values | Default | Meaning |
+| --- | --- | --- | --- |
+| `tier` | `zram`, `zswap` | required | Compressed tier |
+| `tenant_class` | `single`, `multi` | required | Trust boundary of the host's workloads |
+| `nvme_swap` | absolute path | required | Prepared NVMe swap device or file |
+| `zram_bytes` | 1 MiB–1 TiB, a multiple of the host page size | 1 GiB | zram device size |
+| `zswap_pool_percent` | 1–50 | 20 | zswap pool limit |
+| `require_mglru` | boolean | `false` | Fail unless the MGLRU main enable bit (`0x1`) is set |
+| `ksm` | boolean | `false` | Enable KSM; `single` hosts only |
+| `ksm_pages_to_scan` | 1–1000 | 100 | KSM scan batch size |
+| `ksm_sleep_millisecs` | 50–60000 | 100 | KSM pause between batches |
 
-Run the reviewed helper from the same checkout/release as the installer:
+Unknown keys are rejected. Explicit hugepages are outside this profile.
 
-```sh
+The KSM settings bound scan work and frequency. They are not a CPU quota for the kernel thread, so
+watch CPU pressure and reduce scanning if workload latency regresses. The agent checks that the
+running scanner matches them.
+
+## Install
+
+Run the helper from the same checkout or release as the agent installer:
+
+::: code-group
+
+```sh [Helper]
 sudo python3 deploy/agent/host-memory-profile.py install --config /path/to/profile.json
 ```
 
-Alternatively supply `--host-memory-profile /path/to/profile.json` and
-`--host-memory-tool /path/to/host-memory-profile.py` to `deploy/agent/install.sh`.
-Systemd and Python 3 are required. This is an explicit privileged operator action.
-The helper installs a oneshot unit ordered before the agent. A failed boot-time
-application remains a profile health failure; it does not weaken authentication.
-The independent dependency observer fences every hypervisor backend, including
-Firecracker and sandboxes without networking, while the profile is unhealthy or
-its observation is stale.
+```sh [Agent installer]
+sudo deploy/agent/install.sh \
+  --host-memory-profile /path/to/profile.json \
+  --host-memory-tool /path/to/host-memory-profile.py
+```
 
-## Settings, persistence, and rollback
+:::
 
-The root-only configuration lives at `/etc/strato/host-memory-profile.json`.
-The root-only recovery journal at `/var/lib/strato/host-memory-profile.json` is
-written before host effects. A process lock serializes apply/install/disable.
-Applying the same profile twice preserves the original baseline and avoids
-reformatting or reactivating an active swap. Changing a profile requires disable
-first. Keep the host drained until rollback and the next observation are healthy.
+Installing copies the helper to `/usr/local/libexec/strato-host-memory-profile`, writes the
+configuration to `/etc/strato/host-memory-profile.json` (root-only), and enables
+`strato-host-memory-profile.service`.
 
-| Setting | Effective policy and reboot | Disable behavior |
+The helper writes a root-only recovery journal to `/var/lib/strato/host-memory-profile.json` before
+it changes the host, and a process lock serializes `install`, `apply`, and `disable`. Applying the
+same profile twice keeps the original baseline and does not reformat or reactivate an active swap.
+To change a profile, disable it first.
+
+## What the profile sets
+
+| Setting | Applied policy | On disable |
 | --- | --- | --- |
-| zram | Owned `zram0`, label `strato-density`, priority 100; initialized at boot | Swap off and reset only the profile device; refuse a replaced operator device |
-| zswap | Enabled with bounded pool percentage; reapplied at boot | Restore captured enabled/pool settings |
-| NVMe fallback | Prepared device/file, activated at priority 10 if initially inactive | Swap off only if activated by this profile; never delete or format it; initially active fallback remains active |
-| Other operator swaps | Preserve; reject zram profile if another priority is ≥100 | Preserve |
-| THP | `madvise`, reapplied at boot; no explicit hugepage changes | Restore captured selected THP policy |
-| MGLRU | Observe actual main enable bit (`0x1`); optionally require it | Never mutate it |
-| KSM | Off by default, including unmerging inherited pages | Always off; restore captured scanner controls, never re-enable inherited KSM |
+| zram | Owned `zram0`, label `strato-density`, swap priority 100, initialized at boot | Swap off and reset the profile's device only; refuse a device an operator has replaced |
+| zswap | Enabled with the configured pool limit, reapplied at boot | Restore the captured enabled and pool settings |
+| NVMe fallback | Activated at priority 10 if it was inactive | Swap off only if the profile activated it; never delete or format it |
+| Other swaps | Preserved | Preserved |
+| THP | `madvise`, reapplied at boot | Restore the captured THP policy |
+| MGLRU | Observed, optionally required; never changed | Never changed |
+| KSM | Off unless `ksm: true`; off includes unmerging inherited pages | Always off; restore captured scanner controls, never re-enable inherited KSM |
 
-Disable with:
+zram's priority 100 means the kernel fills compressed swap before the priority-10 NVMe fallback.
+zswap caches pages in front of its backing swap, so a full or incompressible pool spills to disk
+at once.
+
+## Disable
 
 ```sh
 sudo /usr/local/libexec/strato-host-memory-profile disable
 ```
 
-Disable first removes boot activation, then requests KSM unmerging (`run=2`).
-Nonzero `pages_shared` or `pages_sharing` yields
-`ksm_unmerge_pending_no_hostile_placement`. Retry disable until both are zero;
-only then is `run=0` applied and recovery/configuration removed. This fences new
-placements while pages age out/unmerge; it does not relocate existing workloads.
-Only after that boundary may an operator classify the host as multi-tenant and
-install the new profile. Swapoff can fail under pressure; the journal is retained
-for retry, and the host must stay drained. Rollback never uses `swapoff -a`.
+Disable removes boot activation, then asks KSM to unmerge (`run=2`).
 
-Single-tenant KSM additionally accepts `ksm: true`, `ksm_pages_to_scan` (1–1000,
-default 100), and `ksm_sleep_millisecs` (50–60000, default 100). These bound scan
-work and frequency; they are not a hard CPU quota for the kernel thread. Observe
-CPU pressure and reduce scanning if workload latency regresses. The agent checks
-that the running scanner matches those controls.
+- While `pages_shared` or `pages_sharing` is nonzero, disable fails with
+  `ksm_unmerge_pending_no_hostile_placement`. Retry until both are zero. Only then does the helper
+  set `run=0` and remove the journal and configuration. This blocks new placements while pages
+  unmerge; it does not move existing workloads.
+- Reclassify a host from `single` to `multi`, and install its new profile, only after disable has
+  completed.
+- `swapoff` can fail under memory pressure. The journal is kept for a retry, and the host must stay
+  drained. Rollback never runs `swapoff -a`.
 
-## Observation and pressure verification
+## What the agent reports
 
-The existing independent 15-second sampler reports bootstrap intent alongside
-active tier, selected THP, KSM, and a specific mismatch reason. Missing kernel
-signals remain unavailable, never measured zero. MGLRU's secondary feature bits
-do not imply the main enable bit is active. Dependency health is observe-only.
+The agent's 15-second resource sampler reports the configured profile next to the active tier, the
+selected THP mode, KSM state, and a specific reason for any mismatch. A kernel signal that is
+missing is reported as unavailable, never as zero. MGLRU's secondary feature bits do not count as
+the main enable bit.
 
-Telemetry exposes compressed original/used bytes and their ratio, swap-in/out
-pages per second, and bounded `swap_thrashing` / `oom_kill` warning series.
-The first sample and a reset/decreasing counter have no rate. Thrash means
-both swap-in and swap-out increased while memory PSI `full avg10` is at least
-0.5 percent; OOM means `oom_kill` increased between completed samples.
-Zram priority 100 ensures the compressed swap is selected before priority-10
-NVMe. Zswap caches pages before writing them to its backing swap; a full or
-incompressible pool may immediately spill to disk.
+Telemetry includes:
 
-The deterministic pressure fixture checks tier priority, compressed allocation,
-swap rates, counter resets, and the exact warning boundary. It does not prove
-physical-kernel pressure behavior. Before production rollout, use a drained,
-disposable Linux host: gradually allocate compressible anonymous memory, inspect
-`/proc/swaps`, zram `mm_stat` or `Zswap`/`Zswapped`, and observe compression grow
-before NVMe usage; then exceed the tier to exercise spill and thrash alerts.
-Repeat with incompressible memory and under constrained free RAM. No such live
-host tuning is performed by the repository test suite.
+- compressed original and used bytes, and their ratio;
+- swap-in and swap-out pages per second (the first sample, and a sample after a counter reset, have
+  no rate);
+- a `swap_thrashing` warning when swap-in and swap-out both rose while memory PSI `full avg10` is at
+  least 0.5 percent;
+- an `oom_kill` warning when the kernel's `oom_kill` counter rose between samples.
 
-Wire version 65 carries the observations. Version 64 is reserved for concurrent
-GuestConfig work; integrate that change and deploy matching agent/control-plane
-builds together before rollout.
+## Verify under pressure
+
+The automated tests use a fixture for tier priority, compressed allocation, swap rates, counter
+resets, and the warning boundary. They do not prove kernel behavior. On a drained, disposable Linux
+host:
+
+1. Gradually allocate compressible anonymous memory.
+2. Inspect `/proc/swaps` and zram `mm_stat`, or `Zswap`/`Zswapped` in `/proc/meminfo`. Compressed
+   use should grow before NVMe use.
+3. Exceed the compressed tier to exercise spill to NVMe and the thrash warning.
+4. Repeat with incompressible memory, and with little free RAM.

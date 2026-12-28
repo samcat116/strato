@@ -2,14 +2,15 @@
 
 Strato can answer DNS queries from clients on your own network, so that a laptop
 or a server outside Strato can open `web.acme.internal`. This page covers the
-client side. [ADR 0016](/adr/0016-outside-dns-served-from-exported-zones) has the
-design.
+client side: what to turn on, and how to point your DNS servers and clients at
+Strato. [DNS](../architecture/dns.md#resolving-a-zone-from-outside) describes how
+it works.
 
 ## Before you start
 
 1. **Run the DNS server.** It is off by default. Turn it on for
-   [Docker Compose](/deployment/docker-compose#resolving-names-from-outside) or
-   [Kubernetes](/deployment/kubernetes#resolving-names-from-outside), and allow
+   [Docker Compose](./docker-compose.md#resolving-names-from-outside) or
+   [Kubernetes](./kubernetes.md#resolving-names-from-outside), and allow
    the addresses that will ask it. If your clients go through a DNS server of
    your own, that server is the one to allow.
 2. **Turn on the zone.** A system administrator does this on the zone's page
@@ -29,7 +30,7 @@ design.
    other site, add a static route.
 
    Both ways are described in
-   [Reaching private subnets from outside](/architecture/networking#reaching-private-subnets-from-outside).
+   [Reaching private subnets from outside](../architecture/networking.md#reaching-private-subnets-from-outside).
 
 Then ask the server directly, before changing anything else:
 

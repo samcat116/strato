@@ -117,5 +117,5 @@ There are no public previews: everyone needs an account and the permission.
 | "Nothing is listening on port 3000 yet" | No server in the sandbox accepts connections on that port. The page tries again by itself |
 | "Not a preview address" | The proxy changed the `Host` header, or `SANDBOX_PREVIEW_ORIGIN` is not the address in the browser |
 | "Your browser came straight back from the preview" | The browser refuses the cookie. The address in the browser and `SANDBOX_PREVIEW_ORIGIN` differ in `http` and `https`, or the browser blocks all cookies |
-| "needs an update before it can connect to sandbox ports" | The agent is older than previews |
+| "needs an update before it can connect to sandbox ports" | The sandbox's agent does not support sandbox ports. Upgrade it |
 | The control plane doesn't start and names `SANDBOX_PREVIEW_ORIGIN` | The value does not look like `https://*.previews.example.com` |
