@@ -22,7 +22,8 @@ struct ResourceTelemetryProbeTests {
                     "SwapTotal: 4096 kB\nSwapFree: 1024 kB\nZswap: 128 kB\nZswapped: 512 kB\n",
                 "/proc/vmstat":
                     "pgmajfault 42\npgscan_kswapd 100\npgscan_direct 7\n"
-                    + "pgsteal_kswapd 80\npgsteal_direct 5\noom_kill 2\n",
+                    + "pgscan_direct_throttle 3\npgscan_anon 60\npgscan_file 47\n"
+                    + "pgsteal_kswapd 80\npgsteal_direct 5\npgsteal_anon 45\npgsteal_file 40\noom_kill 2\n",
                 "/sys/kernel/mm/lru_gen/enabled": "0x0007\n",
                 "/sys/block/zram0/mm_stat": "1000 500 750 0 0 0 0 0\n",
             ], directories: ["/sys/block": ["sda", "zram0"]])
@@ -113,6 +114,32 @@ struct ResourceTelemetryProbeTests {
         #expect(workload.cpuUsageMicroseconds == .available(55))
         #expect(workload.cpuThrottledPeriodsTotal == .available(0))
         #expect(workload.guestStealMicroseconds == .available(77))
+    }
+
+    @Test(
+        "a libvirt VM is measured as a whole, not by the leaf that holds its emulator threads",
+        arguments: [
+            (
+                #"/machine.slice/machine-qemu\x2d3\x2dweb.scope/libvirt/emulator"#,
+                #"/machine.slice/machine-qemu\x2d3\x2dweb.scope"#
+            ),
+            ("/machine/qemu-3-web.libvirt-qemu/emulator", "/machine/qemu-3-web.libvirt-qemu"),
+        ])
+    func emulatorLeafIsNotTheVM(membership: String, domain: String) throws {
+        let probe = fixtureProbe([
+            "/run/libvirt/qemu/vm-id.pid": "4321\n",
+            "/proc/4321/cgroup": "0::\(membership)\n",
+            // A threaded leaf has CPU accounting but no memory files.
+            "/sys/fs/cgroup\(membership)/cpu.stat": "usage_usec 5\n",
+            "/sys/fs/cgroup\(domain)/cpu.stat": "usage_usec 900\n",
+            "/sys/fs/cgroup\(domain)/memory.current": "2048\n",
+        ])
+        let target = WorkloadTelemetryProbeTarget(
+            workloadID: "vm-id", kind: .vm, pidFilePath: "/run/libvirt/qemu/vm-id.pid")
+
+        let workload = try #require(probe.sample(targets: [target]).workloads["vm-id"])
+        #expect(workload.cpuUsageMicroseconds == .available(900))
+        #expect(workload.memoryCurrentBytes == .available(2048))
     }
 
     @Test("backend without a workload boundary reports unavailable rather than host data")

@@ -134,9 +134,9 @@ export function CreateSnapshotDialog({
             )}
             {target?.vmId && (
               <p className="text-sm text-muted-foreground">
-                A VM is using this volume. The snapshot will hold what the disk
-                would after a power loss, without writes the VM hasn&apos;t
-                flushed yet.
+                A VM is using this volume. As after a power loss, the snapshot
+                won&apos;t have writes that the VM hasn&apos;t flushed to disk
+                yet.
               </p>
             )}
             <div className="space-y-2">

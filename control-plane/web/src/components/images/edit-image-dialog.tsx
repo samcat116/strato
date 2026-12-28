@@ -8,10 +8,10 @@ import { useState } from "react";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { WithInfo } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -124,9 +124,6 @@ export function EditImageDialog({
       <DialogContent className="bg-card border-border text-foreground sm:max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Edit Image</DialogTitle>
-          <DialogDescription className="text-muted-foreground">
-            Update the image name, description, and default VM settings.
-          </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -171,15 +168,14 @@ export function EditImageDialog({
             </NativeSelect>
           </div>
 
-          <div>
+          <WithInfo
+            label="Default VM Settings"
+            info="Pre-filled when creating a VM from this image. Leave a field blank to keep its current value."
+          >
             <p className="text-sm font-medium text-foreground">
               Default VM Settings
             </p>
-            <p className="text-xs text-muted-foreground mt-1">
-              Pre-filled when creating a VM from this image. Leave a field
-              blank to keep its current value.
-            </p>
-          </div>
+          </WithInfo>
 
           <div className="grid grid-cols-3 gap-3">
             <div className="space-y-2">

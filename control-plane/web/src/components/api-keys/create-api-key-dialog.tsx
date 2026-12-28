@@ -92,7 +92,7 @@ export function CreateAPIKeyDialog({
           <DialogDescription className="text-muted-foreground">
             {createdKey
               ? "Copy your API key now — it won't be shown again"
-              : "Create a new API key to access the Strato API"}
+              : "For using the Strato API from code"}
           </DialogDescription>
         </DialogHeader>
 
@@ -108,9 +108,8 @@ export function CreateAPIKeyDialog({
 
             <div className="p-4 bg-info/10 rounded-lg border border-info/30">
               <p className="text-sm text-info">
-                <strong>Important:</strong> Store this key somewhere safe. For
-                security reasons, it cannot be retrieved again after you close
-                this dialog.
+                <strong>Important:</strong> Store this key somewhere safe. You
+                can&apos;t see it again after you close this dialog.
               </p>
               {createdKey.expiresAt && (
                 <p className="text-sm text-muted-foreground mt-2">

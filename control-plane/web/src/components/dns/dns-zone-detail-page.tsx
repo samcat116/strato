@@ -186,13 +186,12 @@ function DerivedRecordsCard({ zone }: { zone: DNSZone }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg font-semibold">
+        <CardTitle
+          className="text-lg font-semibold"
+          info="One for each VM on a network that uses this as its primary zone."
+        >
           VM Records ({derived.length})
         </CardTitle>
-        <CardDescription>
-          Created from the hostnames of VMs on networks that use this as their
-          primary zone.
-        </CardDescription>
       </CardHeader>
       <CardContent>
         <QueryErrorNotice

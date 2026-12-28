@@ -57,7 +57,7 @@ export function VolumeAttachmentFields({
       <Field
         id="attach-boot-order"
         label="Boot order (optional)"
-        hint="Lower numbers boot first, and each VM can use a number once. The system disk has 0."
+        info="Lower numbers boot first, and each VM can use a number once. The system disk has 0."
         error={bootOrderError}
       >
         <Input
@@ -79,7 +79,7 @@ export function VolumeAttachmentFields({
       <CheckboxField
         id="attach-read-only"
         label="Read-only"
-        hint="The VM can read the volume but not write to it."
+        info="The VM can read the volume but not write to it."
         checked={value.readOnly}
         onCheckedChange={(readOnly) => onChange({ ...value, readOnly })}
       />

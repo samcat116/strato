@@ -5,7 +5,9 @@ import NIOCore
 import NIOHTTP1
 import NIOPosix
 import NIOSSL
+import StratoAgentCore
 import StratoShared
+import Synchronization
 import Testing
 
 @testable import StratoAgentSPIFFE
@@ -42,6 +44,52 @@ struct SPIFFEUpdateBridgeTests {
                 throw error
             }
         }
+    }
+
+    /// The client every other HTTP request to the control plane goes through,
+    /// pinned the way the agent pins it (STR-485).
+    func download(port: Int, pki: PinningTestPKI, expectedID: String = peerID) async throws -> String {
+        let downloader = MTLSArtifactDownloader(
+            tlsConfigurationProvider: { try SPIFFETLSConfig.makeClientConfiguration(svid: pki.agentSVID) },
+            verifyServer: { channel in
+                SPIFFETLSConfig.requirePeer(
+                    expectedID, on: channel, peerDescription: "control plane", logger: Self.logger)
+            },
+            logger: Self.logger,
+            timeouts: .init(connect: .seconds(5), read: .seconds(5), request: .seconds(10)))
+        let file = try await downloader.fetchToTemporaryFile(
+            url: URL(string: "https://127.0.0.1:\(port)/agent/artifact")!,
+            in: FileManager.default.temporaryDirectory.appendingPathComponent("pinned-downloader-tests"))
+        defer { try? FileManager.default.removeItem(at: file) }
+        return try String(contentsOf: file, encoding: .utf8)
+    }
+
+    @Test("The artifact downloader accepts the pinned control plane", .timeLimit(.minutes(1)))
+    func downloaderAcceptsLegitimate() async throws {
+        let pki = try PinningTestPKI()
+        try await withServer(svid: pki.controlPlaneSVID) { port in
+            let body = try await download(port: port, pki: pki)
+            #expect(body == Self.payload)
+        }
+    }
+
+    @Test(
+        "The artifact downloader sends nothing to a wrong workload identity or a foreign issuer",
+        .timeLimit(.minutes(1)))
+    func downloaderRejectsWrongPeers() async throws {
+        let pki = try PinningTestPKI()
+        let requests = Mutex(0)
+        for server in [pki.rogueSVID, pki.foreignControlPlaneSVID] {
+            try await withServer(svid: server, onRequest: { requests.withLock { $0 += 1 } }) { port in
+                await #expect(throws: (any Error).self) { try await download(port: port, pki: pki) }
+            }
+        }
+        try await withServer(svid: pki.controlPlaneSVID, onRequest: { requests.withLock { $0 += 1 } }) { port in
+            await #expect(throws: (any Error).self) {
+                try await download(port: port, pki: pki, expectedID: "spiffe://strato.local/other-control-plane")
+            }
+        }
+        #expect(requests.withLock { $0 } == 0)
     }
 
     @Test("Pinned bridge accepts legitimate control plane", .timeLimit(.minutes(1)))
@@ -157,7 +205,8 @@ struct SPIFFEUpdateBridgeTests {
 
     func withServer(
         svid: X509SVID, status: HTTPResponseStatus = .ok, body: String = payload,
-        action: String = "reply", clientRoots: [String]? = nil, _ test: (Int) async throws -> Void
+        action: String = "reply", clientRoots: [String]? = nil,
+        onRequest: @escaping @Sendable () -> Void = {}, _ test: (Int) async throws -> Void
     ) async throws {
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         var config = TLSConfiguration.makeServerConfiguration(
@@ -174,7 +223,7 @@ struct SPIFFEUpdateBridgeTests {
                     try channel.pipeline.syncOperations.addHandler(NIOSSLServerHandler(context: context))
                     try channel.pipeline.syncOperations.configureHTTPServerPipeline()
                     try channel.pipeline.syncOperations.addHandler(
-                        BridgeTestServer(status: status, body: body, action: action))
+                        BridgeTestServer(status: status, body: body, action: action, onRequest: onRequest))
                     return channel.eventLoop.makeSucceededVoidFuture()
                 } catch { return channel.eventLoop.makeFailedFuture(error) }
             }.bind(host: "127.0.0.1", port: 0).get()
@@ -196,11 +245,14 @@ private final class BridgeTestServer: ChannelInboundHandler {
     let status: HTTPResponseStatus
     let body: String
     let action: String
-    init(status: HTTPResponseStatus, body: String, action: String) {
-        self.status = status; self.body = body; self.action = action
+    let onRequest: @Sendable () -> Void
+    init(status: HTTPResponseStatus, body: String, action: String, onRequest: @escaping @Sendable () -> Void) {
+        self.status = status; self.body = body; self.action = action; self.onRequest = onRequest
     }
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-        guard case .end = unwrapInboundIn(data) else { return }
+        let part = unwrapInboundIn(data)
+        if case .head = part { onRequest() }
+        guard case .end = part else { return }
         if action == "close" { context.close(promise: nil); return }
         if action == "stall" { return }
         var headers = HTTPHeaders()

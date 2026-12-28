@@ -46,6 +46,8 @@ public enum AgentTelemetry {
         case blocked
         /// Waiting for another component. Not a failure, see ``FailureClassification``.
         case waiting
+        /// Cut short by the agent stopping. No verdict on the workload (STR-488).
+        case interrupted
 
         init(_ classification: FailureClassification) {
             self =
@@ -59,7 +61,7 @@ public enum AgentTelemetry {
 
         var isFailure: Bool {
             switch self {
-            case .ok, .waiting: false
+            case .ok, .waiting, .interrupted: false
             case .transient, .permanent, .blocked: true
             }
         }

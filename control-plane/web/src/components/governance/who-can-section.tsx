@@ -46,11 +46,12 @@ export function WhoCanSection() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg font-semibold">Who Can?</CardTitle>
-        <p className="text-sm text-muted-foreground">
-          Everyone who holds an action on a resource, and where that access
-          comes from.
-        </p>
+        <CardTitle
+          className="text-lg font-semibold"
+          info="Everyone who holds an action on a resource, and where that access comes from."
+        >
+          Who Can?
+        </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         <form onSubmit={handleSubmit}>

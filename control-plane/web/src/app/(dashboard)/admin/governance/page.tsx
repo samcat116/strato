@@ -24,7 +24,7 @@ export default function GovernancePage() {
     <PageShell>
       <PageHeader
         title="Governance"
-        description="Policy health, authorization decisions, guardrails, and hierarchy integrity"
+        info="Policy health, authorization decisions, guardrails, and hierarchy integrity"
       />
       <GovernanceSummary />
       <HierarchyIntegritySection />

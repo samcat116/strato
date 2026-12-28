@@ -42,8 +42,8 @@ export function AgentForceOfflineAction({ agent }: { agent: Agent }) {
           <DialogHeader>
             <DialogTitle>Force {agent.name} offline?</DialogTitle>
             <DialogDescription>
-              Use this only when the agent is no longer reachable. Placements
-              remain recorded and may need adoption before workloads can move.
+              Only for an agent you can&apos;t reach. Its workloads stay assigned to
+              it, and may need to be adopted before they can move.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

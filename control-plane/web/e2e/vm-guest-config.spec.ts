@@ -66,5 +66,5 @@ test("a lost acceptance retries with the same key and never claims observed conv
   expect(state.writes()).toBe(2);
   expect(state.keys[0]).toBeTruthy();
   expect(state.keys[1]).toBe(state.keys[0]);
-  await expect(page.getByText(/Awaiting current guest read-back/)).toBeVisible();
+  await expect(page.getByText(/Waiting for the guest to report/)).toBeVisible();
 });

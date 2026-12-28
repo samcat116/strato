@@ -189,7 +189,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         var retainSources = false
         defer { if !retainSources { imported.remove() } }
         let preparedSource: (path: String, temporaryDirectory: URL?)
-        do { preparedSource = try await rawImportSource(from: imported.path) } catch {
+        do { preparedSource = try await rawImportSource(from: imported) } catch {
             retainSources = SubprocessBudget.preserveStaging(after: error)
             throw error
         }
@@ -877,21 +877,22 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     }
 
     private func rawImportSource(
-        from source: String
+        from image: ImportedDiskImageValidation.PreparedImage
     ) async throws -> (path: String, temporaryDirectory: URL?) {
+        // Raw bytes go to `rbd import` as they are: nothing interprets them.
+        // Every other format is the one the image's own signature gives, never
+        // one `qemu-img` probed (STR-481).
+        let source = image.path
+        guard image.format != .raw else { return (source, nil) }
+        let format = image.format.rawValue
         let info = try await runCommand(
-            URL(fileURLWithPath: qemuImgPath), ["info", "--output=json", source])
+            URL(fileURLWithPath: qemuImgPath), ImportedImageInspection.arguments(for: image))
         try requireNotRevoked()
         guard info.terminationStatus == 0 else {
             throw StorageBackendError.createFailed(
                 "qemu-img info exited with status \(info.terminationStatus)")
         }
-        guard let object = try? JSONSerialization.jsonObject(with: info.standardOutput) as? [String: Any],
-            let format = object["format"] as? String
-        else {
-            throw StorageBackendError.createFailed("qemu-img info returned malformed JSON")
-        }
-        guard format != DiskFormat.raw.protocolValue else { return (source, nil) }
+        let virtualSize = try ImportedImageInspection.requireSelfContained(info.standardOutput, image: image)
 
         let directory =
             scratchDirectory
@@ -905,7 +906,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             let conversion = try await runCommand(
                 URL(fileURLWithPath: qemuImgPath),
                 ["convert", "-f", format, "-O", DiskFormat.raw.protocolValue, source, converted],
-                budget: .imageWork(bytes: (object["virtual-size"] as? NSNumber)?.int64Value))
+                budget: .imageWork(bytes: virtualSize))
             try requireNotRevoked()
             guard conversion.terminationStatus == 0 else {
                 throw StorageBackendError.createFailed(
@@ -1472,14 +1473,37 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         result.terminationStatus == 16
     }
 
+    /// Whether `rbd` said the image or snapshot it was asked about is absent.
+    ///
     /// `rbd` prints "error opening image" for a refused credential too, so only
-    /// the errno text says that something is absent.
-    private nonisolated static func isNotFound(_ result: ProcessResult) -> Bool {
+    /// the errno text says that something is absent. That text is not enough on
+    /// its own either (STR-490): a client that never reached the image prints
+    /// the same ENOENT about its keyring, its configuration or the pool, and a
+    /// failure can carry a second errno beside it. Either one is a probe that
+    /// failed. Reading it as absence drops a volume from the observed list and
+    /// confirms a delete whose data is still in the cluster.
+    nonisolated static func isNotFound(_ result: ProcessResult) -> Bool {
         let output = result.combinedOutput.lowercased()
-        return output.contains("no such file or directory")
-            || output.contains("no such file")
-            || output.contains("does not exist")
+        guard
+            output.contains("no such file or directory")
+                || output.contains("no such file")
+                || output.contains("does not exist")
+        else { return false }
+        guard !clientFailureMarkers.contains(where: { output.contains($0) }) else { return false }
+        return !output.matches(of: /\((\d+)\)/).contains { $0.output.1 != "2" }
     }
+
+    /// Text `rbd` and librados print when the client itself could not get as
+    /// far as the image: no cluster connection, no usable credential, no pool.
+    private nonisolated static let clientFailureMarkers = [
+        "couldn't connect to the cluster",
+        "error connecting to the cluster",
+        "keyring",
+        "error opening pool",
+        "error opening default pool",
+        "error reading config",
+        "error parsing config",
+    ]
 
     private nonisolated static func isAlreadyProtected(_ result: ProcessResult) -> Bool {
         result.combinedOutput.lowercased().contains("already protected")

@@ -17,7 +17,7 @@ export default function APIKeysPage() {
     <PageShell>
       <PageHeader
         title="API Keys"
-        description="Manage API keys for programmatic access to the Strato API"
+        info="Keys for using the Strato API from code"
         actions={
           <Button onClick={() => setCreateOpen(true)}>
               <Plus />

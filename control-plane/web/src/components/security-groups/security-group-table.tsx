@@ -38,7 +38,7 @@ export function SecurityGroupTable({
 
   const handleDelete = async (group: SecurityGroup) => {
     if (
-      !await confirmAction(`Delete security group "${group.name}"? This cannot be undone.`)
+      !await confirmAction(`Delete security group "${group.name}"? This can't be undone.`)
     ) {
       return;
     }

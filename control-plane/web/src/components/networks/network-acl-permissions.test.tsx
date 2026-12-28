@@ -109,7 +109,7 @@ describe("network ACL permissions", () => {
 
     expect(screen.getByText("#100")).toBeInTheDocument();
     expect(
-      screen.getByText("Read-only access: rule and ACL mutations are unavailable.")
+      screen.getByText("You can view this ACL but not change it.")
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add Rule" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete ACL" })).toBeNull();
@@ -130,6 +130,6 @@ describe("network ACL permissions", () => {
     );
 
     expect(screen.queryByRole("button", { name: "Create Empty ACL" })).toBeNull();
-    expect(screen.getByText(/Read-only access: you can inspect/)).toBeInTheDocument();
+    expect(screen.getByText(/You can view this network's ACL but not create/)).toBeInTheDocument();
   });
 });

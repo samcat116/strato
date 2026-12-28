@@ -154,8 +154,8 @@ export function ImageActions({
           <DialogHeader>
             <DialogTitle>Delete {image.name}?</DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              This will permanently delete the image. VMs already created from
-              it are not affected. This action cannot be undone.
+              This permanently deletes the image and can&apos;t be undone. VMs
+              created from it aren&apos;t affected.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

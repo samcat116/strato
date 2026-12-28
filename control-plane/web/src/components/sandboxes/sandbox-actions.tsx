@@ -246,8 +246,7 @@ export function SandboxActions({
           <DialogHeader>
             <DialogTitle>Delete {sandbox.name}?</DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              This will permanently delete the sandbox. This action cannot be
-              undone.
+              This permanently deletes the sandbox and can&apos;t be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { DetailQueryError } from "@/components/ui/detail-query-error";
 import { AgentUpdateAction } from "@/components/agents/agent-update-action";
 import { AgentAutoUpdate } from "@/components/agents/agent-auto-update";
+import { AgentDependencies } from "@/components/agents/agent-dependencies";
 import { AgentWorkloadSafety } from "@/components/agents/agent-workload-safety";
 import { AgentStatusBadge } from "./agent-status-badge";
 import { AgentForceOfflineAction } from "@/components/agents/agent-force-offline-action";
@@ -134,6 +135,7 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
       <div className="grid gap-x-12 gap-y-8 pt-4 lg:grid-cols-2">
         <div className="min-w-0 space-y-8">
           <HostNetworking agent={agent} />
+          <AgentDependencies agent={agent} />
           <AgentAutoUpdate agent={agent} />
         </div>
 

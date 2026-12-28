@@ -28,7 +28,7 @@ export default function AdminUsersPage() {
     <PageShell>
       <PageHeader
         title="Users"
-        description="Manage all user accounts on this Strato installation"
+        info="Manage all user accounts on this Strato installation"
         actions={
           <Button onClick={() => setCreateOpen(true)}>
             <UserPlus />

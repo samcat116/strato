@@ -171,6 +171,22 @@ struct FirecrackerAdoptionTests {
         #expect(!FirecrackerClient.PIDIdentity.socketPath(socketPath).matches(pid: vmm.processIdentifier))
     }
 
+    @Test("a process reaped between opening and reading its proc file counts as gone")
+    func processReapedBeforeRead() throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["60"]
+        try child.run()
+        let path = "/proc/\(child.processIdentifier)/stat"
+        let descriptor = Glibc.open(path, O_RDONLY | O_CLOEXEC)
+        try #require(descriptor >= 0)
+        defer { _ = Glibc.close(descriptor) }
+        FirecrackerClient.forceKill(pid: child.processIdentifier)
+        child.waitUntilExit()
+
+        #expect(try FirecrackerClient.readProcFile(descriptor: descriptor, path: path) == nil)
+    }
+
     private func waitForFile(_ path: String) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while !FileManager.default.fileExists(atPath: path) {

@@ -13,6 +13,8 @@ protocol NetworkServiceProtocol: Sendable {
     /// Read-only functional health for the dependency manager. This must not
     /// create bridges, rewrite chassis configuration, or reconnect sockets.
     func inspectDependencyHealth() async -> NetworkDependencyHealth
+    /// The version of the site's running `ovn-northd`.
+    func centralOVNVersion() async throws -> String?
     /// This host's connection to its site's outside network (STR-434).
     func hostUplinkHealth() async -> HostUplinkStatus
     /// Whether this host can carry the traffic of a project router to the outside.
@@ -140,6 +142,7 @@ protocol NetworkServiceProtocol: Sendable {
 
 extension NetworkServiceProtocol {
     func inspectDependencyHealth() async -> NetworkDependencyHealth { .healthy }
+    func centralOVNVersion() async throws -> String? { nil }
     func hostUplinkHealth() async -> HostUplinkStatus { .notNeeded }
     func uplinkReady() async -> Bool? { nil }
 

@@ -140,8 +140,7 @@ export function SiteFootprint({
             <div>
               <div className="text-[13.5px] font-semibold">No mapped sites yet</div>
               <div className="mt-1 max-w-sm font-mono text-[11.5px] text-muted-foreground">
-                Add latitude and longitude when editing a site to place it on the
-                footprint.
+                To show a site here, edit it and add its latitude and longitude.
               </div>
             </div>
           </div>

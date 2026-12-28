@@ -65,6 +65,14 @@ struct TarTestBuilder {
             sizeField: sizeField)
     }
 
+    /// A regular-file header whose owner field is written verbatim, for owners
+    /// the octal encoder cannot express, such as a negative one.
+    mutating func addFileWithRawOwnerField(_ name: String, uidField: String) {
+        appendHeader(
+            name: name, mode: 0o644, uid: 0, gid: 0, size: 0, typeFlag: UInt8(ascii: "0"),
+            uidField: uidField)
+    }
+
     /// GNU `L` long-name entry applying `name` to the next entry.
     mutating func addGNULongName(_ name: String) {
         let body = Data(name.utf8) + Data([0])
@@ -85,7 +93,7 @@ struct TarTestBuilder {
 
     private mutating func appendHeader(
         name: String, mode: UInt16, uid: Int, gid: Int, size: Int, typeFlag: UInt8,
-        linkName: String = "", sizeField: [UInt8]? = nil
+        linkName: String = "", sizeField: [UInt8]? = nil, uidField: String? = nil
     ) {
         var block = [UInt8](repeating: 0, count: 512)
 
@@ -97,7 +105,7 @@ struct TarTestBuilder {
 
         put(name, 0, 100)
         put(String(format: "%07o", mode), 100, 8)
-        put(String(format: "%07o", uid), 108, 8)
+        put(uidField ?? String(format: "%07o", uid), 108, 8)
         put(String(format: "%07o", gid), 116, 8)
         if let sizeField {
             for (index, byte) in sizeField.prefix(12).enumerated() { block[124 + index] = byte }

@@ -510,9 +510,10 @@ Alloy sends none. See [Agent metrics](agents.md#agent-metrics).
 `kind` is `vm`, `sandbox`, `volume`, `volume_snapshot`, `vm_checkpoint` or
 `sandbox_snapshot`. The `outcome` of an attempt or step is `ok`, `transient` (the
 agent retries), `permanent` (it doesn't until something changes), `blocked` (a
-condition on the host has to change first) or `waiting` (for another component).
-Neither `waiting` nor a backend's `refused` is a fault: a call that asks about a
-VM that isn't there gets `refused`.
+condition on the host has to change first), `waiting` (for another component) or
+`interrupted` (the agent was stopping, so nothing was recorded about the
+workload). Neither `waiting`, `interrupted` nor a backend's `refused` is a
+fault: a call that asks about a VM that isn't there gets `refused`.
 
 Three useful queries:
 

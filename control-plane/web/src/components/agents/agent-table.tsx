@@ -8,6 +8,7 @@ import Link from "next/link";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { AgentStatusBadge } from "./agent-status-badge";
+import { dependencyProblem } from "./dependencies";
 import { isPortInUse } from "./host-model";
 import { PortGlyph } from "./port-glyph";
 import { AgentUpdateAction } from "./agent-update-action";
@@ -39,6 +40,19 @@ function AgentPorts({ agent }: { agent: Agent }) {
         )}
       </p>
     </div>
+  );
+}
+
+/** Names a dependency that doesn't work; the agent's page says why. */
+function AgentProblem({ agent }: { agent: Agent }) {
+  const problem = dependencyProblem(agent);
+  if (!problem) return null;
+  return (
+    <p
+      className={`mt-1 text-xs ${problem.failed ? "text-destructive" : "text-warning"}`}
+    >
+      {problem.text}
+    </p>
   );
 }
 
@@ -76,7 +90,7 @@ export function AgentTable({ agents, isLoading }: AgentTableProps) {
       ]}
       isLoading={isLoading}
       isEmpty={agents.length === 0}
-      emptyMessage="No agents registered. Create a registration token to add an agent."
+      emptyMessage="No agents yet. Add one to get started."
     >
       {agents.map((agent) => (
         <TableRow key={agent.id}>
@@ -104,6 +118,7 @@ export function AgentTable({ agents, isLoading }: AgentTableProps) {
           </TableCell>
           <TableCell>
             <AgentStatusBadge status={agent.status} />
+            <AgentProblem agent={agent} />
           </TableCell>
           <TableCell className="text-foreground/80">{ownerLabel(agent)}</TableCell>
           <TableCell className="text-foreground/80">

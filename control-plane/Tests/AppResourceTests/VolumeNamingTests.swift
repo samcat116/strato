@@ -26,6 +26,32 @@ struct VolumeNamingTests {
         #expect(VolumeNaming.nextDeviceName(existingDeviceNames: ["disk5", "sda", "cdrom"]).rawValue == "disk6")
     }
 
+    @Test("nextDeviceName uses the lowest free slot when the highest number has no successor")
+    func testNextDeviceNameAtIntegerLimit() {
+        let highest = "disk\(Int.max)"
+        #expect(VolumeDeviceName.isValid(highest))
+        #expect(VolumeNaming.nextDeviceName(existingDeviceNames: [highest]).rawValue == "disk0")
+        #expect(
+            VolumeNaming.nextDeviceName(existingDeviceNames: ["disk0", highest, "disk1", "disk3"]).rawValue == "disk2")
+    }
+
+    @Test("nextDeviceName stays free while attaches cross the integer limit")
+    func testNextDeviceNameAcrossIntegerLimit() {
+        var names = ["disk0", "disk\(Int.max - 1)"]
+        for _ in 0..<4 {
+            let next = VolumeNaming.nextDeviceName(existingDeviceNames: names).rawValue
+            #expect(!names.contains(next))
+            names.append(next)
+        }
+        #expect(names.suffix(4) == ["disk\(Int.max)", "disk1", "disk2", "disk3"])
+    }
+
+    @Test("nextDeviceName ignores numbers too large to represent")
+    func testNextDeviceNameIgnoresUnrepresentableNumbers() {
+        let names = ["disk1", "disk9223372036854775808"]
+        #expect(VolumeNaming.nextDeviceName(existingDeviceNames: names).rawValue == "disk2")
+    }
+
     @Test("A generated name is always one a hypervisor accepts")
     func testGeneratedNamesAreValid() {
         // The generator is non-failable, so this is the check that keeps it
