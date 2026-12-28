@@ -5,14 +5,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hierarchyApi } from "@/lib/api/hierarchy";
 import { CommandPalette, movePaletteSelection } from "./command-palette";
 
+const { push, switchOrg } = vi.hoisted(() => ({ push: vi.fn(), switchOrg: vi.fn() }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push }),
 }));
 
 vi.mock("@/providers", () => ({
   useAuth: () => ({ user: { isSystemAdmin: false } }),
   useOrganization: () => ({
     currentOrg: { id: "org-1", name: "Example" },
+    organizations: [
+      { id: "org-1", name: "Example" },
+      { id: "org-2", name: "Second" },
+    ],
+    switchOrg,
     isLoading: false,
   }),
 }));
@@ -25,9 +31,7 @@ const searchHierarchy = vi.mocked(hierarchyApi.search);
 let queryClient: QueryClient;
 
 function wrapper({ children }: { children: ReactNode }) {
-  return (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-  );
+  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
 describe("command palette", () => {
@@ -46,6 +50,26 @@ describe("command palette", () => {
     expect(movePaletteSelection(1, "next", 2)).toBe(1);
   });
 
+  it("opens a VM matched by description in its own organization", async () => {
+    searchHierarchy.mockImplementation(async (organizationId, query) => ({
+      query,
+      organizationId,
+      totalResults: 1,
+      results:
+        organizationId === "org-2"
+          ? [{ type: "vm", id: "vm2", name: "Test host", description: "web server", path: "" }]
+          : [],
+    }));
+    render(<CommandPalette />, { wrapper });
+    fireEvent.click(screen.getByRole("button", { name: "Open search" }));
+    fireEvent.click(screen.getByLabelText("Search all organizations"));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "server" } });
+    fireEvent.click(await screen.findByRole("option", { name: /Test host.*Second/ }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/vms/vm2"));
+    expect(switchOrg).toHaveBeenCalledWith("org-2");
+    expect(switchOrg.mock.invocationCallOrder[0]).toBeLessThan(push.mock.invocationCallOrder[0]);
+  });
+
   it("reports a resource-search failure without hiding page results", async () => {
     searchHierarchy.mockRejectedValue(new Error("Control plane unavailable"));
     render(<CommandPalette />, { wrapper });
@@ -56,9 +80,7 @@ describe("command palette", () => {
     });
     fireEvent.change(input, { target: { value: "zz" } });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Resource search failed"
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Resource search failed");
     expect(screen.getByRole("listbox", { name: "Search results" })).toBeVisible();
     await waitFor(() => expect(searchHierarchy).toHaveBeenCalledOnce());
   });

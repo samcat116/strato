@@ -3,18 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import {
-  FolderKanban,
-  Rows3,
-  Search,
-  type LucideIcon,
-} from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { FolderKanban, Rows3, Search, type LucideIcon } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { toast } from "sonner";
+import { errorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { hierarchyApi } from "@/lib/api/hierarchy";
 import { useAuth, useOrganization } from "@/providers";
@@ -26,6 +18,7 @@ interface PaletteEntry {
   hint: string;
   href: string;
   icon: LucideIcon;
+  orgId?: string;
 }
 
 export function movePaletteSelection(
@@ -35,9 +28,7 @@ export function movePaletteSelection(
 ): number {
   if (itemCount <= 0) return 0;
   const bounded = Math.min(Math.max(current, 0), itemCount - 1);
-  return direction === "next"
-    ? Math.min(bounded + 1, itemCount - 1)
-    : Math.max(bounded - 1, 0);
+  return direction === "next" ? Math.min(bounded + 1, itemCount - 1) : Math.max(bounded - 1, 0);
 }
 
 export function CommandPalette() {
@@ -60,9 +51,12 @@ export function CommandPalette() {
 
   // Search through the bounded, permission-filtered server endpoint instead of
   // downloading every VM and agent whenever the palette opens.
-  const { currentOrg, isLoading: orgLoading } = useOrganization();
+  const [global, setGlobal] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const { currentOrg, organizations = [], switchOrg, isLoading: orgLoading } = useOrganization();
   const organizationId = currentOrg?.id;
 
+  const scope = global ? organizations : currentOrg ? [currentOrg] : [];
   const normalizedQuery = query.trim();
   const {
     data: hierarchySearch,
@@ -70,8 +64,28 @@ export function CommandPalette() {
     isFetching: hierarchySearchFetching,
     refetch: retryHierarchySearch,
   } = useQuery({
-    queryKey: ["hierarchy-search", organizationId, normalizedQuery],
-    queryFn: ({ signal }) => hierarchyApi.search(organizationId!, normalizedQuery, undefined, signal),
+    queryKey: ["hierarchy-search", scope.map((org) => org.id), normalizedQuery],
+    queryFn: async ({ signal }) => {
+      // Global search lacks VMs and the owning org. Keep fan-out bounded.
+      const matches = [];
+      const failures: string[] = [];
+      for (let i = 0; i < scope.length; i += 4) {
+        const chunk = scope.slice(i, i + 4);
+        const batch = await Promise.allSettled(
+          chunk.map(async (org) => {
+            const page = await hierarchyApi.search(org.id, normalizedQuery, undefined, signal);
+            return page.results.map((result) => ({ ...result, org }));
+          })
+        );
+        signal.throwIfAborted();
+        for (const [index, result] of batch.entries()) {
+          if (result.status === "fulfilled") matches.push(...result.value);
+          else if (scope.length === 1) throw result.reason;
+          else failures.push(chunk[index].name);
+        }
+      }
+      return { matches, failures };
+    },
     enabled: open && !orgLoading && !!organizationId && normalizedQuery.length >= 2,
     staleTime: 30_000,
   });
@@ -88,31 +102,47 @@ export function CommandPalette() {
         href: item.href!,
         icon: item.icon,
       }));
-    const results = (hierarchySearch?.results ?? []).map((result) => ({
-      key: `${result.type}:${result.id}`,
+    const results = (hierarchySearch?.matches ?? []).map((result) => ({
+      key: `${result.org.id}:${result.type}:${result.id}`,
+      orgId: result.org.id,
       label: result.name,
-      hint: result.type === "vm" ? "VM" : result.type === "project" ? "Project" : "Folder",
-      href: result.type === "vm" ? `/vms/${result.id}` : result.type === "project" ? `/projects/${result.id}` : "/hierarchy",
+      hint:
+        (global ? result.org.name + " · " : "") +
+        (result.type === "vm" ? "VM" : result.type === "project" ? "Project" : "Folder"),
+      href:
+        result.type === "vm"
+          ? `/vms/${result.id}`
+          : result.type === "project"
+            ? `/projects/${result.id}`
+            : `/folders/${result.id}`,
       icon: result.type === "vm" ? Rows3 : FolderKanban,
     }));
     return [...pages, ...results];
-  }, [hierarchySearch, isAdmin]);
+  }, [hierarchySearch, isAdmin, global]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return entries.slice(0, 12);
-    return entries
-      .filter((e) => e.label.toLowerCase().includes(q))
-      .slice(0, 12);
+    // The server also matches descriptions.
+    return entries.filter((e) => e.orgId || e.label.toLowerCase().includes(q));
   }, [entries, query]);
-  const activeIndex =
-    filtered.length === 0 ? -1 : Math.min(selected, filtered.length - 1);
-  const searchesResources =
-    !!organizationId && normalizedQuery.length >= 2;
+  const activeIndex = filtered.length === 0 ? -1 : Math.min(selected, filtered.length - 1);
+  const searchesResources = !!organizationId && normalizedQuery.length >= 2;
 
-  const openEntry = (entry: PaletteEntry | undefined) => {
-    if (!entry) return;
-    setOpen(false);
+  const openEntry = async (entry: PaletteEntry | undefined) => {
+    if (!entry || switching) return;
+    if (entry.orgId && entry.orgId !== organizationId) {
+      setSwitching(true);
+      try {
+        await switchOrg(entry.orgId);
+      } catch (error) {
+        toast.error(errorMessage(error, "Could not switch organization"));
+        return;
+      } finally {
+        setSwitching(false);
+      }
+    }
+    onOpenChange(false);
     router.push(entry.href);
   };
 
@@ -155,14 +185,10 @@ export function CommandPalette() {
               onKeyDown={(e) => {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
-                  setSelected((value) =>
-                    movePaletteSelection(value, "next", filtered.length)
-                  );
+                  setSelected((value) => movePaletteSelection(value, "next", filtered.length));
                 } else if (e.key === "ArrowUp") {
                   e.preventDefault();
-                  setSelected((value) =>
-                    movePaletteSelection(value, "previous", filtered.length)
-                  );
+                  setSelected((value) => movePaletteSelection(value, "previous", filtered.length));
                 } else if (e.key === "Enter") {
                   e.preventDefault();
                   openEntry(filtered[activeIndex]);
@@ -174,14 +200,26 @@ export function CommandPalette() {
               aria-expanded="true"
               aria-controls="command-palette-results"
               aria-activedescendant={
-                activeIndex >= 0
-                  ? `command-palette-option-${activeIndex}`
-                  : undefined
+                activeIndex >= 0 ? `command-palette-option-${activeIndex}` : undefined
               }
               placeholder="Search pages, VMs, projects…"
               className="h-11 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
           </div>
+          {organizations.length > 1 && (
+            <label className="flex items-center gap-2 border-b px-4 py-2 text-xs">
+              <input
+                type="checkbox"
+                checked={global}
+                disabled={switching}
+                onChange={(e) => {
+                  setGlobal(e.target.checked);
+                  setSelected(0);
+                }}
+              />
+              Search all organizations
+            </label>
+          )}
           <div className="max-h-72 overflow-y-auto">
             <div
               id="command-palette-results"
@@ -191,29 +229,30 @@ export function CommandPalette() {
               className="p-1.5"
             >
               {filtered.length > 0 &&
-              filtered.map((entry, i) => {
-                const Icon = entry.icon;
-                return (
-                  <button
-                    key={entry.key}
-                    id={`command-palette-option-${i}`}
-                    role="option"
-                    aria-selected={i === activeIndex}
-                    onClick={() => openEntry(entry)}
-                    onMouseEnter={() => setSelected(i)}
-                    className={cn(
-                      "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px]",
-                      i === activeIndex && "bg-accent"
-                    )}
-                  >
-                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.6} />
-                    <span className="flex-1 truncate">{entry.label}</span>
-                    <span className="text-[10.5px] uppercase tracking-wide text-muted-foreground">
-                      {entry.hint}
-                    </span>
-                  </button>
-                );
-              })}
+                filtered.map((entry, i) => {
+                  const Icon = entry.icon;
+                  return (
+                    <button
+                      key={entry.key}
+                      disabled={switching}
+                      id={`command-palette-option-${i}`}
+                      role="option"
+                      aria-selected={i === activeIndex}
+                      onClick={() => openEntry(entry)}
+                      onMouseEnter={() => setSelected(i)}
+                      className={cn(
+                        "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px]",
+                        i === activeIndex && "bg-accent"
+                      )}
+                    >
+                      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.6} />
+                      <span className="flex-1 truncate">{entry.label}</span>
+                      <span className="text-[10.5px] uppercase tracking-wide text-muted-foreground">
+                        {entry.hint}
+                      </span>
+                    </button>
+                  );
+                })}
               {filtered.length === 0 && !hierarchySearchFetching && !hierarchySearchError && (
                 <div className="px-3 py-6 text-center text-sm text-muted-foreground">
                   {normalizedQuery.length > 0 && normalizedQuery.length < 2
@@ -228,6 +267,14 @@ export function CommandPalette() {
                 className="border-t border-border px-4 py-2 text-xs text-muted-foreground"
               >
                 Searching resources…
+              </div>
+            )}
+            {searchesResources && !!hierarchySearch?.failures.length && (
+              <div role="alert" className="px-4 py-2 text-xs text-destructive">
+                Search failed for {hierarchySearch.failures.join(", ")}.{" "}
+                <button className="underline" onClick={() => void retryHierarchySearch()}>
+                  Try again
+                </button>
               </div>
             )}
             {searchesResources && hierarchySearchError && (

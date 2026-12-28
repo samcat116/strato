@@ -11,13 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { confirmAction } from "@/providers/confirmation-provider";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   useGroupMembers,
@@ -52,12 +46,7 @@ export function ManageGroupMembersDialog({
             whenever a different group is opened, rather than leaking across
             groups while this component stays mounted. */}
         {group && (
-          <MembersManager
-            key={group.id}
-            orgId={orgId}
-            group={group}
-            canManage={canManage}
-          />
+          <MembersManager key={group.id} orgId={orgId} group={group} canManage={canManage} />
         )}
       </DialogContent>
     </Dialog>
@@ -73,16 +62,22 @@ function MembersManager({
   group: Group;
   canManage: boolean;
 }) {
-  const { data: members = [], isLoading: isMembersLoading } = useGroupMembers(
-    orgId,
-    group.id
-  );
-  const { data: orgMembers = [], isLoading: isOrgMembersLoading } =
-    useOrganizationMembers(orgId);
+  const {
+    data: members = [],
+    isLoading: isMembersLoading,
+    error: membersError,
+  } = useGroupMembers(orgId, group.id);
+  const {
+    data: orgMembers = [],
+    isLoading: isOrgMembersLoading,
+    error: orgError,
+  } = useOrganizationMembers(orgId);
   const addMembers = useAddGroupMembers(orgId, group.id);
   const removeMember = useRemoveGroupMember(orgId, group.id);
 
-  const [selectedUserId, setSelectedUserId] = useState("");
+  const [adding, setAdding] = useState<string[]>([]);
+  const [removing, setRemoving] = useState<string[]>([]);
+  const busy = addMembers.isPending || removeMember.isPending;
   const [pendingId, setPendingId] = useState<string | null>(null);
 
   // Org members who aren't already in the group are the add candidates.
@@ -92,21 +87,34 @@ function MembersManager({
   }, [orgMembers, members]);
 
   const handleAdd = async () => {
-    // Guard against a stale selection (e.g. the user was added via another
-    // path and is no longer a candidate).
-    const added = candidates.find((c) => c.id === selectedUserId);
-    if (!added) {
-      setSelectedUserId("");
-      return;
-    }
+    const ids = candidates.filter((c) => adding.includes(c.id)).map((c) => c.id);
+    if (!ids.length) return;
     try {
-      await addMembers.mutateAsync([added.id]);
-      toast.success(
-        `Added ${added.displayName || added.username} to ${group.name}`
-      );
-      setSelectedUserId("");
+      await addMembers.mutateAsync(ids);
+      toast.success(`Added ${ids.length} to ${group.name}`);
+      setAdding([]);
     } catch (error) {
-      toast.error(groupErrorMessage(error, "Failed to add member"));
+      toast.error(groupErrorMessage(error, "Failed to add members"));
+    }
+  };
+
+  const removeSelected = async () => {
+    const selected = members.filter((m) => removing.includes(m.id));
+    if (
+      !selected.length ||
+      !(await confirmAction({
+        title: `Remove ${selected.length} from ${group.name}?`,
+        description: selected.map((m) => m.email).join(", "),
+        confirmLabel: "Remove members",
+      }))
+    )
+      return;
+    try {
+      await removeMember.mutateAsync(selected.map((m) => m.id));
+      setRemoving([]);
+      toast.success(`Removed ${selected.length} from ${group.name}`);
+    } catch (error) {
+      toast.error(groupErrorMessage(error, "Failed to remove members"));
     }
   };
 
@@ -114,6 +122,7 @@ function MembersManager({
     setPendingId(userId);
     try {
       await removeMember.mutateAsync(userId);
+      setRemoving(removing.filter((id) => id !== userId));
       toast.success(`Removed ${label}`);
     } catch (error) {
       toast.error(groupErrorMessage(error, "Failed to remove member"));
@@ -132,55 +141,42 @@ function MembersManager({
       </DialogHeader>
 
       <div className="space-y-4 py-2">
-        {canManage && (
+        {(membersError || (canManage && orgError)) && (
+          <p role="alert" className="text-sm text-destructive">
+            Unable to load the full membership list.
+          </p>
+        )}
+        {canManage && !orgError && !membersError && (
           <div className="space-y-2">
-            <Label className="text-foreground">Add member</Label>
-            <div className="flex gap-2">
-              <Select
-                value={selectedUserId}
-                onValueChange={setSelectedUserId}
-                disabled={
-                  addMembers.isPending ||
-                  isOrgMembersLoading ||
-                  candidates.length === 0
-                }
-              >
-                <SelectTrigger className="flex-1 bg-background border-border text-foreground">
-                  <SelectValue
-                    placeholder={
-                      isOrgMembersLoading
-                        ? "Loading members..."
-                        : candidates.length === 0
-                          ? "All members are in this group"
-                          : "Select a member"
+            <Label>Available members</Label>
+            <div className="max-h-40 space-y-2 overflow-y-auto text-sm">
+              {!candidates.length &&
+                (isOrgMembersLoading || isMembersLoading
+                  ? "Loading members…"
+                  : "No available members")}
+              {candidates.map((c) => (
+                <label key={c.id} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={adding.includes(c.id)}
+                    disabled={busy || isMembersLoading}
+                    onChange={(e) =>
+                      setAdding(
+                        e.target.checked ? [...adding, c.id] : adding.filter((id) => id !== c.id)
+                      )
                     }
                   />
-                </SelectTrigger>
-                <SelectContent className="bg-card border-border">
-                  {candidates.map((c) => (
-                    <SelectItem
-                      key={c.id}
-                      value={c.id}
-                      className="text-foreground focus:bg-accent focus:text-accent-foreground"
-                    >
-                      {c.displayName || c.username} ({c.email})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                type="button"
-                className="bg-primary hover:bg-primary/90"
-                onClick={handleAdd}
-                disabled={!selectedUserId || addMembers.isPending}
-              >
-                {addMembers.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Plus className="h-4 w-4" />
-                )}
-              </Button>
+                  {c.displayName || c.username} ({c.email})
+                </label>
+              ))}
             </div>
+            <Button
+              size="sm"
+              onClick={handleAdd}
+              disabled={!adding.length || busy || isMembersLoading}
+            >
+              <Plus /> Add selected ({adding.length})
+            </Button>
           </div>
         )}
 
@@ -204,17 +200,26 @@ function MembersManager({
                 const label = member.displayName || member.username;
                 const isPending = pendingId === member.id;
                 return (
-                  <li
-                    key={member.id}
-                    className="flex items-center justify-between px-3 py-2"
-                  >
-                    <div className="flex flex-col">
-                      <span className="text-sm font-medium text-foreground">
-                        {label}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {member.email}
-                      </span>
+                  <li key={member.id} className="flex items-center justify-between px-3 py-2">
+                    {canManage && (
+                      <input
+                        type="checkbox"
+                        className="mr-3"
+                        disabled={busy}
+                        aria-label={`Select ${label} for removal`}
+                        checked={removing.includes(member.id)}
+                        onChange={(e) =>
+                          setRemoving(
+                            e.target.checked
+                              ? [...removing, member.id]
+                              : removing.filter((id) => id !== member.id)
+                          )
+                        }
+                      />
+                    )}
+                    <div className="flex flex-1 flex-col">
+                      <span className="text-sm font-medium text-foreground">{label}</span>
+                      <span className="text-xs text-muted-foreground">{member.email}</span>
                     </div>
                     {canManage && (
                       <Button
@@ -222,7 +227,7 @@ function MembersManager({
                         variant="ghost"
                         className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                         onClick={() => handleRemove(member.id, label)}
-                        disabled={isPending}
+                        disabled={busy}
                         aria-label={`Remove ${label}`}
                       >
                         {isPending ? (
@@ -236,6 +241,11 @@ function MembersManager({
                 );
               })}
             </ul>
+          )}
+          {canManage && removing.length > 0 && (
+            <Button size="sm" variant="destructive" disabled={busy} onClick={removeSelected}>
+              Remove selected ({removing.length})
+            </Button>
           )}
         </div>
       </div>

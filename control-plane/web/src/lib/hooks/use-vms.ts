@@ -58,7 +58,9 @@ export function useMigrateVM(id: string) {
 
 export function useCancelVMMigration(id: string) {
   return useInvalidatingMutation(
-    (migrationId: string) => vmsApi.cancelMigration(id, migrationId),
+    (request: string | { migrationId: string; targetIsGone: true }) =>
+      typeof request === "string" ? vmsApi.cancelMigration(id, request)
+        : vmsApi.cancelMigration(id, request.migrationId, request.targetIsGone),
     () => [["vms", id]],
   );
 }

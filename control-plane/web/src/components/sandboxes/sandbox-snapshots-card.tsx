@@ -1,5 +1,6 @@
 "use client";
 
+import { ForkFields, forkPayload, type ForkOptions } from "./fork-options";
 import { Field } from "@/components/ui/field";
 import { FormDialogFrame } from "@/components/ui/form-dialog";
 import { formatDateTime } from "@/lib/format-time";
@@ -71,6 +72,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
   const [selected, setSelected] = useState<SandboxSnapshot | null>(null);
   const [name, setName] = useState("");
   const [copies, setCopies] = useState("1");
+  const [options, setOptions] = useState<ForkOptions>({});
   const [forkEnv, setForkEnv] = useState("");
   const { isLoading: isCreating, run: runCreate } = useAcceptedMutation();
   const { isLoading: isForking, run: runFork } = useAcceptedMutation();
@@ -152,6 +154,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     setName(`${[...sandbox.name].slice(0, 123).join("")}-fork`);
     setCopies("1");
     setForkEnv("");
+    setOptions({});
   };
 
   // Export records that the snapshot's artifacts should also exist in
@@ -237,11 +240,9 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     const base = name.trim();
     if (!selected || !base || !copiesAreValid) return;
 
-    // The forks stay in the source sandbox's project, whichever one the header
-    // switcher shows: a networked snapshot can't move without a new network.
     const env = parseEnv(forkEnv);
     const payload = {
-      count: copyCount,
+      ...forkPayload(options, copyCount),
       name: base,
       ...(Object.keys(env).length > 0 ? { env } : {}),
     };
@@ -262,12 +263,12 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
       watch: {
         kind: "create",
         resourceKind: "sandbox",
-        resourceName: copyCount === 1 ? base : `${base}-1`,
+        resourceName: payload.forks?.[0].name ?? (copyCount === 1 ? base : `${base}-1`),
       },
       errorMessage: "Failed to fork sandbox",
       successMessage:
         copyCount === 1
-          ? `Forking sandbox "${base}"`
+          ? `Forking sandbox "${payload.forks?.[0].name ?? base}"`
           : `Forking ${copyCount} sandboxes from "${selected.name}"`,
       onSuccess: (accepted) => {
         for (const other of others) {
@@ -512,7 +513,8 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         open={selected != null}
         onOpenChange={(open) => !open && setSelected(null)}
         title="Fork from snapshot"
-        description={`Create running sandboxes from “${selected?.name}”, each with a new identity, in the source sandbox's project.`}
+        size="lg"
+        description={`Create running sandboxes from “${selected?.name}”, each with a new identity.`}
         submitLabel={copiesAreValid && copyCount > 1 ? `Fork ${copyCount} Sandboxes` : "Fork Sandbox"}
         pendingLabel="Forking…"
         isPending={isForking}
@@ -569,6 +571,8 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
             className="resize-none font-mono text-xs md:text-xs"
           />
         </Field>
+        {selected && <ForkFields sandbox={sandbox} count={copiesAreValid ? copyCount : 0}
+          options={options} setOptions={setOptions} />}
         <p className="text-xs text-muted-foreground">
           {selected?.exportedAt
             ? "Forks can restore on any compatible agent, because the snapshot is exported."

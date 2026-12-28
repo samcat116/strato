@@ -14,13 +14,17 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { useUpdateAgent } from "@/lib/hooks";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { useAuth } from "@/providers";
+import { useUpdateAgent, usePermissions } from "@/lib/hooks";
 import { ApiError } from "@/lib/api/client";
 import type { Agent } from "@/types/api";
 
 interface AgentUpdateActionProps {
   agent: Agent;
-  size?: "sm" | "default";
+  compact?: boolean;
 }
 
 /**
@@ -40,25 +44,67 @@ interface AgentUpdateActionProps {
  * tempting. Matching on prose is the weak part; a machine-readable refusal code
  * on the endpoint would be the real fix.
  */
-export function AgentUpdateAction({ agent, size = "default" }: AgentUpdateActionProps) {
+export function AgentUpdateAction({ agent }: { agent: Agent }) {
+  const { permissions } = usePermissions([
+    { key: "manage", action: "agent:manage", node: { type: "agent", id: agent.id } },
+  ]);
+  return permissions.manage ? <AgentUpdateButton key={agent.id} agent={agent} /> : null;
+}
+
+// The table batches permission checks for all its rows before rendering this.
+export function AgentUpdateButton({ agent, compact }: AgentUpdateActionProps) {
   const [open, setOpen] = useState(false);
   const [conflict, setConflict] = useState<string | null>(null);
   const updateAgent = useUpdateAgent();
+  const { user } = useAuth();
+  const [custom, setCustom] = useState(false);
+  const [url, setUrl] = useState("");
+  const [checksum, setChecksum] = useState("");
+  const [kind, setKind] = useState<"tarball" | "binary">("tarball");
+  const [member, setMember] = useState("");
+  const [version, setVersion] = useState("");
+  const [verified, setVerified] = useState(false);
+  const allowCustom = !compact && user?.isSystemAdmin;
+  const explicit = allowCustom && custom;
+  const invalid =
+    explicit &&
+    (!verified ||
+      !/^https?:\/\/[^\s]+$/i.test(url.trim()) ||
+      !/^[a-f0-9]{64}$/i.test(checksum.trim()) ||
+      (!version.trim() && !agent.targetVersion));
   // Only the sandbox caveat is waivable; see the note above.
   const forceWaivable = conflict?.includes("sandbox") ?? false;
 
-  if (!agent.updateAvailable || !agent.isOnline) {
+  if ((!agent.updateAvailable && !allowCustom) || !agent.isOnline) {
     return null;
   }
 
   const closeDialog = () => {
     setOpen(false);
     setConflict(null);
+    setCustom(false);
+    setUrl("");
+    setChecksum("");
+    setVersion("");
+    setMember("");
+    setKind("tarball");
+    setVerified(false);
   };
 
   const handleUpdate = async (force: boolean) => {
     try {
-      const result = await updateAgent.mutateAsync({ id: agent.id, force });
+      if (invalid) return;
+      const result = await updateAgent.mutateAsync({
+        id: agent.id,
+        force,
+        ...(explicit && {
+          artifactUrl: url.trim(),
+          sha256: checksum.trim(),
+          artifactKind: kind,
+          tarballMember: kind === "tarball" ? member.trim() || undefined : undefined,
+          targetVersion: version.trim() || undefined,
+        }),
+      });
       closeDialog();
       toast.success(
         result.message ?? `Agent is updating to ${result.targetVersion} and restarting`
@@ -78,52 +124,126 @@ export function AgentUpdateAction({ agent, size = "default" }: AgentUpdateAction
     <>
       <Button
         variant="outline"
-        size={size}
+        size={compact ? "sm" : "default"}
         className="border-warning/50 text-warning hover:bg-warning/10"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setCustom(!agent.updateAvailable);
+          setOpen(true);
+        }}
       >
         <ArrowUpCircle className="h-4 w-4" />
-        Update
+        {agent.updateAvailable ? "Update" : "Custom update"}
       </Button>
 
-      <Dialog open={open} onOpenChange={(next) => (next ? setOpen(true) : closeDialog())}>
-        <DialogContent className="bg-card border-border text-foreground">
+      <Dialog open={open} onOpenChange={(next) => !next && !updateAgent.isPending && closeDialog()}>
+        <DialogContent className="overflow-y-auto bg-card border-border text-foreground">
           <DialogHeader>
             <DialogTitle>
               Update {agent.name}
-              {agent.targetVersion ? ` to ${agent.targetVersion}` : ""}?
+              {!explicit && agent.targetVersion ? ` to ${agent.targetVersion}` : ""}?
             </DialogTitle>
             <DialogDescription className="text-muted-foreground" asChild>
               <div className="space-y-2">
                 <p>
-                  The agent is told which build to run; it downloads the new binary,
-                  verifies its checksum, and restarts into it on its next sync. During
-                  the restart:
+                  The agent is told which build to run; it downloads the new binary, verifies its
+                  checksum, and restarts into it on its next sync. During the restart:
                 </p>
                 <ul className="list-disc pl-5 space-y-1">
                   <li>The agent briefly disconnects; it re-registers automatically.</li>
                   <li>
-                    Running VMs (QEMU and Firecracker) keep running and are re-adopted
-                    afterwards.
+                    Running VMs (QEMU and Firecracker) keep running and are re-adopted afterwards.
                   </li>
                   <li>
-                    Running sandboxes are <span className="font-medium">not</span> yet
-                    re-adopted — they keep running but can only be deleted afterwards.
+                    Running sandboxes are <span className="font-medium">not</span> yet re-adopted —
+                    they keep running but can only be deleted afterwards.
                   </li>
                 </ul>
                 <p>
-                  If the update fails verification, the current binary stays in place. The
-                  replaced binary is kept next to it as <code>.prev</code> for manual
-                  rollback.
+                  If the update fails verification, the current binary stays in place. The replaced
+                  binary is kept next to it as <code>.prev</code> for manual rollback.
                 </p>
               </div>
             </DialogDescription>
           </DialogHeader>
-          {conflict && (
-            <p className="text-sm text-warning">
-              {conflict}
-            </p>
+          {allowCustom && (
+            <fieldset
+              className="space-y-3 text-sm"
+              disabled={updateAgent.isPending || !!conflict}
+              onChange={(event) => {
+                if ((event.target as HTMLInputElement).id !== "artifact-verified")
+                  setVerified(false);
+              }}
+            >
+              {agent.updateAvailable && (
+                <label className="flex gap-2">
+                  <input
+                    type="checkbox"
+                    checked={custom}
+                    onChange={(e) => setCustom(e.target.checked)}
+                  />{" "}
+                  Use a custom build
+                </label>
+              )}
+              {explicit && (
+                <>
+                  <Field id="artifact-url" label="Artifact URL">
+                    <Input
+                      id="artifact-url"
+                      value={url}
+                      placeholder="https://"
+                      onChange={(e) => setUrl(e.target.value)}
+                    />
+                  </Field>
+                  <Field id="artifact-checksum" label="SHA-256 (64 hex digits)">
+                    <Input
+                      id="artifact-checksum"
+                      value={checksum}
+                      onChange={(e) => setChecksum(e.target.value)}
+                    />
+                  </Field>
+                  <Field id="artifact-version" label="Version reported by this build">
+                    <Input
+                      id="artifact-version"
+                      placeholder={agent.targetVersion || "Required"}
+                      value={version}
+                      onChange={(e) => setVersion(e.target.value)}
+                    />
+                  </Field>
+                  <Field id="artifact-kind" label="Artifact format">
+                    <NativeSelect
+                      id="artifact-kind"
+                      value={kind}
+                      onChange={(e) => setKind(e.target.value === "binary" ? "binary" : "tarball")}
+                    >
+                      <option value="tarball">Tarball</option>
+                      <option value="binary">Binary</option>
+                    </NativeSelect>
+                  </Field>
+                  {kind === "tarball" && (
+                    <Field id="artifact-member" label="Tarball member">
+                      <Input
+                        id="artifact-member"
+                        value={member}
+                        placeholder="strato-agent"
+                        onChange={(e) => setMember(e.target.value)}
+                      />
+                    </Field>
+                  )}
+                  <label className="flex items-start gap-2 text-warning">
+                    <input
+                      id="artifact-verified"
+                      type="checkbox"
+                      checked={verified}
+                      onChange={(e) => setVerified(e.target.checked)}
+                    />
+                    I verified the source and checksum. This build will run on {agent.name} with
+                    agent privileges.
+                  </label>
+                </>
+              )}
+            </fieldset>
           )}
+          {conflict && <p className="text-sm text-warning">{conflict}</p>}
           {updateAgent.isPending && (
             <p className="text-sm text-muted-foreground">Assigning the update…</p>
           )}
@@ -139,7 +259,7 @@ export function AgentUpdateAction({ agent, size = "default" }: AgentUpdateAction
             {(conflict === null || forceWaivable) && (
               <Button
                 onClick={() => handleUpdate(forceWaivable)}
-                disabled={updateAgent.isPending}
+                disabled={updateAgent.isPending || invalid}
               >
                 {updateAgent.isPending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />

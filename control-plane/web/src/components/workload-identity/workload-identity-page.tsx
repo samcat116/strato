@@ -5,15 +5,12 @@ import { Plus } from "lucide-react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import { Button } from "@/components/ui/button";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
-import {
-  NoOrganizationSelected,
-  PageLoading,
-  PageMessage,
-} from "@/components/ui/page-states";
+import { NoOrganizationSelected, PageLoading, PageMessage } from "@/components/ui/page-states";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { usePermissions } from "@/lib/hooks";
 import { useProjectsForOrganization } from "@/lib/hooks/use-projects";
 import { useAuth, useOrganization } from "@/providers";
+import { RegisterWorkload } from "./register-workload";
 import { ConnectWorkloadDialog } from "./connect-workload-dialog";
 import { IdentityList } from "./identity-list";
 import { Issuers } from "./issuers";
@@ -35,7 +32,11 @@ export function WorkloadIdentityPageContent() {
   const { permissions, isLoading, error, refetch } = usePermissions(
     organizationId
       ? [
-          { key: "read", action: "iam:readPolicy", node: { type: "organization", id: organizationId } },
+          {
+            key: "read",
+            action: "iam:readPolicy",
+            node: { type: "organization", id: organizationId },
+          },
         ]
       : []
   );
@@ -49,8 +50,7 @@ export function WorkloadIdentityPageContent() {
   if (!error && !permissions.read) {
     return (
       <PageMessage>
-        You need to be an administrator of {currentOrg.name} to see its workload
-        identities.
+        You need to be an administrator of {currentOrg.name} to see its workload identities.
       </PageMessage>
     );
   }
@@ -65,12 +65,24 @@ export function WorkloadIdentityPageContent() {
             : `Who vouches for ${currentOrg.name}'s machines, and whether it works`
         }
         actions={
-          grantable.length > 0 && (
-            <Button onClick={() => setIsConnecting(true)}>
-              <Plus />
-              Connect a Workload
-            </Button>
-          )
+          <div className="flex flex-wrap gap-2">
+            {user?.isSystemAdmin && permissions.read && (
+              <RegisterWorkload
+                key={organizationId}
+                organization={currentOrg}
+                onCreated={(id) => {
+                  setTab("identities");
+                  setPicked({ organizationId, id });
+                }}
+              />
+            )}
+            {grantable.length > 0 && (
+              <Button onClick={() => setIsConnecting(true)}>
+                <Plus />
+                Connect a Workload
+              </Button>
+            )}
+          </div>
         }
       />
       <QueryErrorNotice
@@ -97,9 +109,7 @@ export function WorkloadIdentityPageContent() {
               // Another organization starts over: its projects aren't these.
               key={organizationId}
               organizationId={organizationId}
-              pickedId={
-                picked?.organizationId === organizationId ? picked.id : undefined
-              }
+              pickedId={picked?.organizationId === organizationId ? picked.id : undefined}
               onPick={(id) => setPicked(id ? { organizationId, id } : undefined)}
             />
           </TabsPrimitive.Content>

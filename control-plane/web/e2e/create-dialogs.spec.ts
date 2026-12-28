@@ -206,6 +206,7 @@ test("a VM is created in the chosen environment", async ({ page }) => {
   await expect(dialog.getByLabel("Environment")).toHaveValue("development");
   await dialog.getByLabel("Environment").selectOption("production");
   await dialog.getByLabel("Name", { exact: true }).fill("web-1");
+  await dialog.getByLabel("Hostname (optional)").fill("web-prod");
   await dialog.getByLabel("Disk Image").selectOption("image-1");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
@@ -213,7 +214,7 @@ test("a VM is created in the chosen environment", async ({ page }) => {
   const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
   await dialog.getByRole("button", { name: "Create VM" }).click();
   const body = (await request).postDataJSON();
-  expect(body).toMatchObject({ environment: "production" });
+  expect(body).toMatchObject({ environment: "production", hostname: "web-prod" });
   expect(body).not.toHaveProperty("cmdline");
 });
 
@@ -309,6 +310,8 @@ test("a sandbox is burstable only where hosts can jail it", async ({ page }) => 
   await fixture(page);
   const dialog = await openDialog(page, "/sandboxes", "Create Sandbox");
   await dialog.getByLabel("Name", { exact: true }).fill("job-1");
+  await dialog.getByLabel("Environment", { exact: true }).selectOption("production");
+  await dialog.getByLabel("Start after creation").check();
   await dialog.getByLabel("Resource class").click();
   await expect(page.getByRole("option", { name: "Burstable · west (unavailable)" })).toBeDisabled();
   await page.getByRole("option", { name: "Burstable · east" }).click();
@@ -316,6 +319,8 @@ test("a sandbox is burstable only where hosts can jail it", async ({ page }) => 
   const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/sandboxes"));
   await dialog.getByRole("button", { name: "Create Sandbox" }).click();
   expect((await request).postDataJSON()).toMatchObject({
+    environment: "production",
+    start: true,
     resourceClass: { siteID: "00000000-0000-0000-0000-0000000000a1", classID: BURSTABLE },
   });
 });

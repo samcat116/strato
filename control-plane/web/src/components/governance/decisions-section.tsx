@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
@@ -19,24 +21,24 @@ const DECISIONS: Record<string, { label: string; className: string }> = {
 };
 
 export function DecisionsSection() {
-  const query = useDecisionLogs(100);
+  const [cursors, setCursors] = useState<string[]>([]);
+  const query = useDecisionLogs(100, cursors.at(-1));
+  const before = query.data?.at(-1)?.createdAt;
   const { data: users = [] } = useUsers();
   const decisions = query.data ?? [];
   // Users are logged by bare ID; anything else carries its type as a prefix.
   const subjectName = (subject: string) => {
-    const user = users.find(
-      ({ id }) => id.toLowerCase() === subject.toLowerCase()
-    );
+    const user = users.find(({ id }) => id.toLowerCase() === subject.toLowerCase());
     return user && (user.displayName || user.username);
   };
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg font-semibold">
-          Recent Authorization Decisions
-        </CardTitle>
-        <p className="text-sm text-muted-foreground">The latest 100.</p>
+        <CardTitle className="text-lg font-semibold">Recent Authorization Decisions</CardTitle>
+        <p className="text-sm text-muted-foreground">
+          Page {cursors.length + 1} · Up to 100 decisions per page
+        </p>
       </CardHeader>
       <CardContent className="space-y-4">
         <QueryErrorNotice
@@ -72,18 +74,30 @@ export function DecisionsSection() {
                     {entry.action ?? "—"}
                   </TableCell>
                   <TableCell title={entry.subject}>
-                    {name ?? (
-                      <span className="font-mono text-xs">{entry.subject}</span>
-                    )}
+                    {name ?? <span className="font-mono text-xs">{entry.subject}</span>}
                   </TableCell>
-                  <TableCell className="text-foreground/80">
-                    {entry.tier ?? "—"}
-                  </TableCell>
+                  <TableCell className="text-foreground/80">{entry.tier ?? "—"}</TableCell>
                 </TableRow>
               );
             })}
           </ResourceTable>
         )}
+        <div className="flex justify-end gap-2">
+          <Button
+            variant="outline"
+            disabled={!cursors.length}
+            onClick={() => setCursors(cursors.slice(0, -1))}
+          >
+            Newer
+          </Button>
+          <Button
+            variant="outline"
+            disabled={!before || decisions.length < 100 || cursors.includes(before)}
+            onClick={() => before && setCursors([...cursors, before])}
+          >
+            Older
+          </Button>
+        </div>
       </CardContent>
     </Card>
   );

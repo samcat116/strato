@@ -86,8 +86,10 @@ export function useRemoveGroupMember(orgId: string, groupId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (userId: string) =>
-      groupsApi.removeMember(orgId, groupId, userId),
+    mutationFn: (userId: string | string[]) =>
+      Array.isArray(userId)
+        ? groupsApi.removeMembers(orgId, groupId, userId)
+        : groupsApi.removeMember(orgId, groupId, userId),
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["group-members", orgId, groupId],

@@ -23,9 +23,11 @@ const ENTER_ID = "enter-id";
  */
 export function NodePicker({
   node,
+  prefix = "who",
   onChange,
 }: {
   node: IAMNode;
+  prefix?: string;
   /** `name` is absent when only the ID is known. */
   onChange: (node: IAMNode, name?: string) => void;
 }) {
@@ -55,9 +57,9 @@ export function NodePicker({
 
   return (
     <>
-      <Field id="who-node-type" label="Resource type">
+      <Field id={prefix + "-node-type"} label="Resource type">
         <NativeSelect
-          id="who-node-type"
+          id={prefix + "-node-type"}
           value={node.type}
           onChange={(event) => {
             setEnterId(false);
@@ -72,9 +74,9 @@ export function NodePicker({
         </NativeSelect>
       </Field>
       {typesId ? (
-        <Field id="who-node-id" label={`${NODE_TYPE_LABELS[node.type]} ID`}>
+        <Field id={prefix + "-node-id"} label={`${NODE_TYPE_LABELS[node.type]} ID`}>
           <Input
-            id="who-node-id"
+            id={prefix + "-node-id"}
             value={node.id}
             onChange={(event) =>
               onChange({ ...node, id: event.target.value.trim() })
@@ -85,9 +87,9 @@ export function NodePicker({
           />
         </Field>
       ) : (
-        <Field id="who-node" label={NODE_TYPE_LABELS[node.type]}>
+        <Field id={prefix + "-node"} label={NODE_TYPE_LABELS[node.type]}>
           <NativeSelect
-            id="who-node"
+            id={prefix + "-node"}
             value={node.id}
             onChange={(event) => {
               const id = event.target.value;

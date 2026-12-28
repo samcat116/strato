@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { NoOrganizationSelected } from "@/components/ui/page-states";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
+import { ResourceReport } from "@/components/quotas/resource-reports";
 import { QuotaCard, QuotaDialog } from "@/components/quotas";
 import {
   useHierarchy,
@@ -181,6 +182,7 @@ export default function QuotasPage() {
     <PageShell>
       <PageHeader
         title="Quotas"
+        actions={<ResourceReport key={currentOrg.id} kind="organization" id={currentOrg.id} name={currentOrg.name} />}
         description="Set and monitor resource limits across your organization, folders, and projects"
       />
 

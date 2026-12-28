@@ -10,7 +10,8 @@ import { Badge } from "@/components/ui/badge";
 import { AgentStatusBadge } from "./agent-status-badge";
 import { isPortInUse } from "./host-model";
 import { PortGlyph } from "./port-glyph";
-import { AgentUpdateAction } from "./agent-update-action";
+import { usePermissions } from "@/lib/hooks/use-permissions";
+import { AgentUpdateButton } from "./agent-update-action";
 import { formatCapacity } from "@/lib/format-bytes";
 import { useOrganization } from "@/providers/organization-provider";
 import type { Agent } from "@/types/api";
@@ -49,6 +50,13 @@ interface AgentTableProps {
 
 export function AgentTable({ agents, isLoading }: AgentTableProps) {
   const { organizations } = useOrganization();
+  const { permissions } = usePermissions(
+    agents.filter(agent => agent.isOnline && agent.updateAvailable).map(agent => ({
+      key: agent.id,
+      action: "agent:manage",
+      node: { type: "agent", id: agent.id },
+    }))
+  );
 
   // Agents are dedicated to an org (or a folder within one); resolve names for
   // orgs the viewer can see, fall back to a shortened id otherwise.
@@ -129,7 +137,7 @@ export function AgentTable({ agents, isLoading }: AgentTableProps) {
             )}
           </TableCell>
           <TableCell className="text-right">
-            <AgentUpdateAction agent={agent} size="sm" />
+            {permissions[agent.id] && <AgentUpdateButton agent={agent} compact />}
           </TableCell>
         </TableRow>
       ))}
