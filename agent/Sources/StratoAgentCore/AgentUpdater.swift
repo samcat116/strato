@@ -140,6 +140,8 @@ public struct AgentUpdater: Sendable {
     private let download: Downloader
     private let probe: BinaryProbe?
     private let runSubprocess: SubprocessRunner
+    /// Replaced by tests that check what reaches the disk before the swap.
+    var durableFiles = DurableFileWriter()
 
     public init(
         logger: Logger,
@@ -268,6 +270,15 @@ public struct AgentUpdater: Sendable {
             }
         }
 
+        // The rename below can reach the disk before the bytes it names. A
+        // power loss in between would leave an empty binary that no supervisor
+        // can start, so flush the new build first.
+        do {
+            try durableFiles.synchronizeFile(at: stagedBinary)
+        } catch {
+            throw AgentUpdateError.swapFailed("could not flush the staged binary: \(error)")
+        }
+
         // Preserve the current binary as .prev via a hard link (no window with
         // a missing binary: the old inode stays reachable while the rename
         // atomically replaces the path). Falls back to a copy on filesystems
@@ -279,6 +290,7 @@ public struct AgentUpdater: Sendable {
         } catch {
             do {
                 try FileManager.default.copyItem(atPath: binaryPath, toPath: previousPath)
+                try durableFiles.synchronizeFile(at: previousPath)
             } catch {
                 throw AgentUpdateError.swapFailed("could not preserve current binary: \(error)")
             }
@@ -297,6 +309,16 @@ public struct AgentUpdater: Sendable {
             // starts from the pre-attempt state.
             try? FileManager.default.removeItem(atPath: previousPath)
             throw AgentUpdateError.swapFailed("rename to \(binaryPath): \(detail)")
+        }
+
+        // The new build is in place either way. Losing this flush to a power cut
+        // only brings the old build back, which updates again.
+        do {
+            try durableFiles.synchronizeRemoval(at: binaryPath)
+        } catch {
+            logger.warning(
+                "Agent binary replaced, but its directory could not be flushed to disk",
+                metadata: ["binaryPath": .string(binaryPath), "error": .string("\(error)")])
         }
 
         logger.notice(
