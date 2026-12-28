@@ -88,6 +88,7 @@ export function CreateVMDialog({
   const [quotaError, setQuotaError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     name: "",
+    hostname: "",
     resourceClass: null as WorkloadResourceClassReference | null,
     description: "",
     imageId: "",
@@ -342,6 +343,7 @@ export function CreateVMDialog({
     const payload = {
       ...(formData.resourceClass ? { resourceClass: formData.resourceClass } : {}),
       name: formData.name,
+      hostname: formData.hostname.trim() || undefined,
       description: formData.description || undefined,
       projectId,
       environment: selectedEnvironment(currentProject, formData.environment),
@@ -401,6 +403,7 @@ export function CreateVMDialog({
         // Reset form
         setFormData({
           name: "",
+          hostname: "",
           resourceClass: null,
           description: "",
           imageId: "",
@@ -521,6 +524,13 @@ export function CreateVMDialog({
                       setFormData({ ...formData, name: e.target.value })
                     }
                     autoFocus
+                  />
+                </Field>
+                <Field id="hostname" label="Hostname (optional)" hint="Leave blank to generate a unique DNS label from the VM name.">
+                  <Input
+                    id="hostname"
+                    value={formData.hostname}
+                    onChange={(e) => setFormData({ ...formData, hostname: e.target.value })}
                   />
                 </Field>
                 <Field id="description" label="Description (optional)">

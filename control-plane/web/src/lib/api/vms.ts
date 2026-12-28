@@ -1,5 +1,7 @@
 // VM API endpoints
 
+import type { components } from "@/types/openapi";
+import type { Operation } from "@/types/api";
 import { api } from "./client";
 import { listAllCursorPages, listAllPages } from "./pagination";
 import { buildLogQueryString } from "./logs";
@@ -37,6 +39,10 @@ export const vmsApi = {
   replaceGuestConfiguration(id: string, body: ReplaceVMGuestConfigurationRequest, key?: string): Promise<VM | AcceptedMutation<VM>> {
     return api.put(`/api/vms/${id}/guest-config`, body, undefined, key);
   },
+  runCommand(id: string, body: components["schemas"]["VMRunCommandRequest"]) {
+    return api.post<Operation>(`/api/vms/${id}/actions/run`, body);
+  },
+
   exec(id: string, body: GuestExecRequest): Promise<GuestExecSession> {
     return api.post<GuestExecSession>(`/api/vms/${id}/exec`, body);
   },
@@ -165,8 +171,8 @@ export const vmsApi = {
     return api.post<VMMigration>(`/api/vms/${id}/migrate`, { targetAgentId });
   },
 
-  cancelMigration(id: string, migrationId: string): Promise<VMMigration> {
-    return api.post<VMMigration>(`/api/vms/${id}/migrations/${migrationId}/cancel`, {});
+  cancelMigration(id: string, migrationId: string, targetIsGone = false): Promise<VMMigration> {
+    return api.post<VMMigration>(`/api/vms/${id}/migrations/${migrationId}/cancel`, targetIsGone ? { targetIsGone } : {});
   },
 
   // Full-VM checkpoints (issue #564): memory + device state + disks captured

@@ -1,6 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import {
+  EnvironmentField,
+  selectedEnvironment,
+  type EnvironmentChoice,
+} from "@/components/projects/environment-field";
+import { usePermissions } from "@/lib/hooks/use-permissions";
 import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
 import {
@@ -36,6 +42,8 @@ interface CreateSandboxDialogProps {
 
 const EMPTY_FORM = {
   name: "",
+  environment: null as EnvironmentChoice | null,
+  startProject: "",
   resourceClass: null as WorkloadResourceClassReference | null,
   image: "",
   cpus: "1",
@@ -71,6 +79,12 @@ export function CreateSandboxDialog({
   const { currentProject } = useProjectContext();
   const projectId = currentProject?.id;
 
+  const { permissions } = usePermissions(
+    projectId
+      ? [{ key: "start", action: "sandbox:start", node: { type: "project", id: projectId } }]
+      : []
+  );
+  const start = !!projectId && permissions.start && formData.startProject === projectId;
   const { data: networks = [] } = useNetworks(projectId);
   const { data: securityGroups = [], isError: securityGroupsFailed } =
     useSecurityGroups(projectId);
@@ -111,6 +125,8 @@ export function CreateSandboxDialog({
       name: formData.name.trim(),
       image: formData.image.trim(),
       projectId,
+      environment: selectedEnvironment(currentProject, formData.environment),
+      ...(start && { start: true }),
       cpus: parseInt(formData.cpus, 10) || 1,
       memory: (parseInt(formData.memory, 10) || 1) * GB,
       // Without a size the server picks its default, and older hosts, which
@@ -204,17 +220,38 @@ export function CreateSandboxDialog({
           {/* The sandbox itself on the left; what runs inside it on the right. */}
           <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
             <div className="space-y-4">
-              <Field id="name" label="Name">
-                <Input
-                  id="name"
-                  autoFocus
-                  placeholder="my-sandbox"
-                  value={formData.name}
-                  onChange={(e) =>
-                    setFormData({ ...formData, name: e.target.value })
-                  }
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field id="name" label="Name">
+                  <Input
+                    id="name"
+                    autoFocus
+                    placeholder="my-sandbox"
+                    value={formData.name}
+                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  />
+                </Field>
+                <EnvironmentField
+                  id="sandbox-environment"
+                  project={currentProject}
+                  value={formData.environment}
+                  onChange={(environment) => setFormData({ ...formData, environment })}
                 />
-              </Field>
+              </div>
+              {permissions.start && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={start}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        startProject: e.target.checked ? (projectId ?? "") : "",
+                      })
+                    }
+                  />
+                  Start after creation
+                </label>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <Field id="cpus" label="vCPUs">
                   <Input
@@ -400,7 +437,7 @@ export function CreateSandboxDialog({
               </Field>
               <Field
                 id="env"
-                label="Environment (optional)"
+                label="Environment variables (optional)"
                 info={
                   <>
                     One <code>KEY=value</code> per line. These override the

@@ -1,5 +1,7 @@
 "use client";
 
+import { RunCommand } from "@/components/terminal/run-command";
+
 import { formatDate, formatDateTime, formatTime } from "@/lib/format-time";
 import { resourceClassSummary } from "@/lib/resource-class-summary";
 
@@ -123,7 +125,7 @@ export function SandboxDetailPage({ id }: { id: string }) {
         description={sandbox.image}
         descriptionClassName="text-muted-foreground mt-1 font-mono text-sm"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {permissions.exec && (
               <Button
                 size="sm"
@@ -139,6 +141,9 @@ export function SandboxDetailPage({ id }: { id: string }) {
                 <ExternalLink />
                 Open Port
               </Button>
+            )}
+            {permissions.exec && (
+              <RunCommand key={sandbox.id} kind="sandbox" id={sandbox.id} name={sandbox.name} disabled={!isRunning} />
             )}
             {permissions.update && (
               <Button

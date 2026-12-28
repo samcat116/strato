@@ -15,10 +15,22 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { toast } from "sonner";
+import { errorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { hierarchyApi } from "@/lib/api/hierarchy";
 import { useAuth, useOrganization } from "@/providers";
 import { flattenNav } from "./nav";
+
+const RESULT_LIMIT = 12;
+const SEARCH_BATCH_TIMEOUT_MS = 5_000;
+
+function matchRank(label: string, query: string) {
+  const name = label.toLowerCase();
+  if (name === query) return 0;
+  if (name.startsWith(query)) return 1;
+  return name.includes(query) ? 2 : 3;
+}
 
 interface PaletteEntry {
   key: string;
@@ -26,6 +38,7 @@ interface PaletteEntry {
   hint: string;
   href: string;
   icon: LucideIcon;
+  orgId?: string;
 }
 
 export function movePaletteSelection(
@@ -60,9 +73,12 @@ export function CommandPalette() {
 
   // Search through the bounded, permission-filtered server endpoint instead of
   // downloading every VM and agent whenever the palette opens.
-  const { currentOrg, isLoading: orgLoading } = useOrganization();
+  const [global, setGlobal] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const { currentOrg, organizations = [], switchOrg, isLoading: orgLoading } = useOrganization();
   const organizationId = currentOrg?.id;
 
+  const scope = global ? organizations : currentOrg ? [currentOrg] : [];
   const normalizedQuery = query.trim();
   const {
     data: hierarchySearch,
@@ -70,8 +86,47 @@ export function CommandPalette() {
     isFetching: hierarchySearchFetching,
     refetch: retryHierarchySearch,
   } = useQuery({
-    queryKey: ["hierarchy-search", organizationId, normalizedQuery],
-    queryFn: ({ signal }) => hierarchyApi.search(organizationId!, normalizedQuery, undefined, signal),
+    queryKey: ["hierarchy-search", scope.map((org) => org.id), normalizedQuery],
+    queryFn: async ({ client, queryKey, signal }) => {
+      // Global search lacks VMs and the owning org. Keep fan-out bounded.
+      const q = normalizedQuery.toLowerCase();
+      const matches = [];
+      const failures: string[] = [];
+      for (let i = 0; i < scope.length; i += 4) {
+        const chunk = scope.slice(i, i + 4);
+        const batchSignal =
+          scope.length > 1
+            ? AbortSignal.any([signal, AbortSignal.timeout(SEARCH_BATCH_TIMEOUT_MS)])
+            : signal;
+        const batch = await Promise.allSettled(
+          chunk.map(async (org) => {
+            const page = await hierarchyApi.search(org.id, normalizedQuery, undefined, batchSignal);
+            return page.results.map((result) => ({ ...result, org }));
+          })
+        );
+        signal.throwIfAborted();
+        for (const [index, result] of batch.entries()) {
+          if (result.status === "fulfilled") {
+            matches.push(...result.value);
+          } else if (scope.length === 1) throw result.reason;
+          else failures.push(chunk[index].name);
+        }
+        // Later organizations can have exact names even when descriptions
+        // filled the first batch. Keep the best candidates after each batch.
+        matches.sort((a, b) => matchRank(a.name, q) - matchRank(b.name, q));
+        matches.splice(RESULT_LIMIT);
+        if (i + chunk.length < scope.length) {
+          // Publish a snapshot, but keep it stale so an interrupted search
+          // runs again if the user returns to this query.
+          client.setQueryData(
+            queryKey,
+            { matches: [...matches], failures: [...failures] },
+            { updatedAt: 0 }
+          );
+        }
+      }
+      return { matches, failures };
+    },
     enabled: open && !orgLoading && !!organizationId && normalizedQuery.length >= 2,
     staleTime: 30_000,
   });
@@ -88,31 +143,51 @@ export function CommandPalette() {
         href: item.href!,
         icon: item.icon,
       }));
-    const results = (hierarchySearch?.results ?? []).map((result) => ({
-      key: `${result.type}:${result.id}`,
+    const results = (hierarchySearch?.matches ?? []).map((result) => ({
+      key: `${result.org.id}:${result.type}:${result.id}`,
+      orgId: result.org.id,
       label: result.name,
-      hint: result.type === "vm" ? "VM" : result.type === "project" ? "Project" : "Folder",
-      href: result.type === "vm" ? `/vms/${result.id}` : result.type === "project" ? `/projects/${result.id}` : "/hierarchy",
+      hint:
+        (global ? result.org.name + " · " : "") +
+        (result.type === "vm" ? "VM" : result.type === "project" ? "Project" : "Folder"),
+      href:
+        result.type === "vm"
+          ? `/vms/${result.id}`
+          : result.type === "project"
+            ? `/projects/${result.id}`
+            : `/folders/${result.id}`,
       icon: result.type === "vm" ? Rows3 : FolderKanban,
     }));
     return [...pages, ...results];
-  }, [hierarchySearch, isAdmin]);
+  }, [hierarchySearch, isAdmin, global]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return entries.slice(0, 12);
+    // The server also matches descriptions.
     return entries
-      .filter((e) => e.label.toLowerCase().includes(q))
-      .slice(0, 12);
+      .filter((e) => e.orgId || e.label.toLowerCase().includes(q))
+      .sort((a, b) => matchRank(a.label, q) - matchRank(b.label, q))
+      .slice(0, RESULT_LIMIT);
   }, [entries, query]);
   const activeIndex =
     filtered.length === 0 ? -1 : Math.min(selected, filtered.length - 1);
   const searchesResources =
     !!organizationId && normalizedQuery.length >= 2;
 
-  const openEntry = (entry: PaletteEntry | undefined) => {
-    if (!entry) return;
-    setOpen(false);
+  const openEntry = async (entry: PaletteEntry | undefined) => {
+    if (!entry || switching) return;
+    if (entry.orgId && entry.orgId !== organizationId) {
+      setSwitching(true);
+      try {
+        await switchOrg(entry.orgId);
+      } catch (error) {
+        toast.error(errorMessage(error, "Could not switch organization"));
+        return;
+      } finally {
+        setSwitching(false);
+      }
+    }
+    onOpenChange(false);
     router.push(entry.href);
   };
 
@@ -182,6 +257,20 @@ export function CommandPalette() {
               className="h-11 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
           </div>
+          {organizations.length > 1 && (
+            <label className="flex items-center gap-2 border-b px-4 py-2 text-xs">
+              <input
+                type="checkbox"
+                checked={global}
+                disabled={switching}
+                onChange={(e) => {
+                  setGlobal(e.target.checked);
+                  setSelected(0);
+                }}
+              />
+              Search all organizations
+            </label>
+          )}
           <div className="max-h-72 overflow-y-auto">
             <div
               id="command-palette-results"
@@ -196,6 +285,7 @@ export function CommandPalette() {
                 return (
                   <button
                     key={entry.key}
+                    disabled={switching}
                     id={`command-palette-option-${i}`}
                     role="option"
                     aria-selected={i === activeIndex}
@@ -228,6 +318,14 @@ export function CommandPalette() {
                 className="border-t border-border px-4 py-2 text-xs text-muted-foreground"
               >
                 Searching resources…
+              </div>
+            )}
+            {searchesResources && !!hierarchySearch?.failures.length && (
+              <div role="alert" className="px-4 py-2 text-xs text-destructive">
+                Search failed for {hierarchySearch.failures.join(", ")}.{" "}
+                <button className="underline" onClick={() => void retryHierarchySearch()}>
+                  Try again
+                </button>
               </div>
             )}
             {searchesResources && hierarchySearchError && (

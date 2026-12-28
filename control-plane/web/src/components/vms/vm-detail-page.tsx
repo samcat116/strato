@@ -1,5 +1,7 @@
 "use client";
 
+import { RunCommand } from "@/components/terminal/run-command";
+
 import { formatDateTime } from "@/lib/format-time";
 import { resourceClassSummary } from "@/lib/resource-class-summary";
 
@@ -118,6 +120,7 @@ export function VMDetailPage({ id }: { id: string }) {
   const { data: vm, isLoading, error, refetch } = useVM(id);
   const invalidateVMs = useInvalidateVMs();
   const { permissions } = usePermissions([
+    { key: "run", action: "vm:runCommand", node: { type: "virtual_machine", id } },
     { key: "exec", action: "vm:exec", node: { type: "virtual_machine", id } },
     { key: "update", action: "vm:update", node: { type: "virtual_machine", id } },
   ]);
@@ -180,7 +183,7 @@ export function VMDetailPage({ id }: { id: string }) {
               <CopyButton value={vm.id} label="Copy VM ID" />
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               disabled={!canUseConsole}
@@ -189,6 +192,10 @@ export function VMDetailPage({ id }: { id: string }) {
             >
               <Terminal aria-hidden="true" className="size-4" /> Open console
             </Button>
+            {permissions.run && (
+              <RunCommand key={vm.id} kind="vm" id={vm.id} name={vm.name}
+                disabled={!isRunning || !vm.guestAgentEnabled} />
+            )}
             {permissions.update && (
               <Button size="sm" variant="outline" onClick={() => setIsEditing(true)}>
                 <Pencil /> Edit

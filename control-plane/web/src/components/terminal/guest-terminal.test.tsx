@@ -32,6 +32,7 @@ vi.mock("@/lib/hooks", () => ({
   usePermissions: (checks: ActionCheckItem[]) => {
     const node = { type: "virtual_machine", id: mocks.vm.id };
     expect(checks).toEqual([
+      { key: "run", action: "vm:runCommand", node },
       { key: "exec", action: "vm:exec", node },
       { key: "update", action: "vm:update", node },
     ]);
@@ -80,6 +81,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("VM exec UI", () => {
   it("gates exec independently from recorded commands, preserves console and handles repeated tab closure", async () => {
     render(<VMDetailPage id="vm-1" />);
+    expect(screen.queryByRole("button", { name: "Run command" })).toBeNull();
     const exec = screen.getByRole("tab", { name: "Exec" });
     expect(screen.getByRole("tab", { name: "Console" })).toBeEnabled();
     fireEvent.mouseDown(exec, { button: 0, ctrlKey: false });

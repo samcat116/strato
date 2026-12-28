@@ -7,6 +7,7 @@ import {
   HierarchyIntegritySection,
   WhoCanSection,
 } from "@/components/governance";
+import { PrincipalChecks } from "@/components/governance/principal-checks";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { PageLoading, SystemAdminRequired } from "@/components/ui/page-states";
 import { useAuth, useProjectContext } from "@/providers";
@@ -36,6 +37,7 @@ export default function GovernancePage() {
         />
       )}
       <WhoCanSection />
+      <PrincipalChecks />
       <DecisionsSection />
     </PageShell>
   );
