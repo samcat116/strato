@@ -1128,19 +1128,29 @@ host permanently (STR-179):
 - **A VM the driver holds no session for.** For QEMU this case is gone with the
   process driver: libvirtd is the durable record, so `deleteVM` looks the domain
   up by name and a `SHUTOFF` or absent one is simply undefined and reclaimed.
-  The Firecracker driver still has the shape, one layer down, where
-  `FirecrackerClient.destroyVM` throws for a VM it does not track; it asks the
-  VM's deterministic API socket whether anything is still running from that
-  directory: a socket that answers is torn down for real (so the delete
-  converges), one that refuses outlived its process, and only a connect that
-  hangs is ambiguous enough to fail the delete and be retried by the next sync.
+  The Firecracker driver has no such daemon, so it reads the process table:
+  `FirecrackerClient.destroyUntrackedVM` finds every process carrying the VM's
+  exact `--id`, kills it, and returns only once none is left. A process it cannot
+  inspect or kill fails the delete, which the next sync retries. This needs no
+  re-adopted session, so for Firecracker it also settles an ambiguous adoption
+  and the entry is never released over a VMM that is still running.
 
-For Firecracker the evidence is the socket, not the process, so an *absent*
-socket is the weak case — it is the ordinary trace of a VMM that exited and
-unlinked it, but also what a still-running VM created before deterministic
-sockets (#260 / #433) looks like. The driver treats it as gone and logs it at
-`warning`, matching what `Agent.adoptVM` already does with the same error (it
-re-creates from the manifest spec, over the very same disks).
+For Firecracker the evidence is the process, not the API socket. A VMM that is
+overloaded, stopped or has lost its socket file does not answer, but it still
+has the VM's disk open. `FirecrackerService.adoptVM` therefore raises
+`adoptionTargetGone` only when no process carries the VM's id, because
+`Agent.adoptVM` answers that error by starting a replacement on the same disks.
+Any other failure leaves the VM orphaned for the next sync. The reverse holds
+too: after a host reboot the krbd mapping is gone together with the process, and
+the missing mapping does not keep the VM from being re-created.
+
+### Starting a stopped Firecracker VM
+
+A Firecracker process exits when its guest powers off or restarts, so a stopped
+VM has no VMM at all. `getVMStatus` reports `shutdown` once the process is
+proven gone, and `reconcileBoot` then builds a new VMM from the same disks and
+network attachments before booting it. A restart request takes the same path: it
+stops the guest, and the next sync finds the VM stopped and boots it.
 
 Directories leaked before this are not reclaimed by either path. A startup
 sweep would have to distinguish a leaked directory from one belonging to a

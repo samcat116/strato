@@ -776,7 +776,7 @@ extension Agent: ReconcileActuator {
     func reconcileBoot(_ item: ReconcileWorkItem) async throws {
         let service = try reconcileService(for: item.id)
         guard let desired = item.desired,
-            let current = managedVMs[item.id] ?? orphanedVMs[item.id]
+            var current = managedVMs[item.id] ?? orphanedVMs[item.id]
         else {
             throw HypervisorServiceError.invalidConfiguration("boot work item without a managed VM spec")
         }
@@ -805,6 +805,15 @@ extension Agent: ReconcileActuator {
             observedVolumes: observedVolumes)
         {
             throw ConvergenceError.sourceNotReady(reason)
+        }
+
+        // Firecracker has no stopped domain to start again: its process exits
+        // with the guest. Build a new one from the same disks, then boot it.
+        if desired.hypervisorType == .firecracker, !item.steps.contains(.create),
+            try await service.getVMStatus(vmId: item.id) == .shutdown
+        {
+            try await reconcileCreate(item)
+            if let recreated = managedVMs[item.id] { current = recreated }
         }
 
         // A surviving stopped domain may have been defined under a kernel,

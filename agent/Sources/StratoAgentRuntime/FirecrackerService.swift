@@ -70,6 +70,62 @@ actor FirecrackerService: HypervisorService {
             ])
     }
 
+    /// The injected client, or one created on first use. Any operation can be
+    /// the first after a restart, and even a service that has created nothing
+    /// needs a client to ask the host which VMMs are running.
+    private func sharedClient() -> FirecrackerClient {
+        if let firecrackerClient { return firecrackerClient }
+        let client = FirecrackerClient(
+            firecrackerBinaryPath: firecrackerBinaryPath,
+            socketDirectory: socketDirectory,
+            logger: logger,
+            apiObserver: AgentTelemetry.recordFirecrackerCall
+        )
+        firecrackerClient = client
+        return client
+    }
+
+    /// Whether the host's process table shows no VMM for `vmId`.
+    ///
+    /// This, not the API socket, decides that a VM's disks are free: a VMM that
+    /// is overloaded, stopped, or has lost its socket file does not answer but
+    /// still has the disk open. A process table that cannot be read throws, so
+    /// it never counts as proof.
+    private func hasNoProcess(vmId: String) async throws -> Bool {
+        try await sharedClient().discoverVMProcesses(idPrefix: vmId).allSatisfy { $0.vmId != vmId }
+    }
+
+    /// What to report when re-adopting `vmId` failed with `error`. Only a VM
+    /// with no process left is `adoptionTargetGone`, because callers answer
+    /// that by starting a replacement on the same disk.
+    private func adoptionFailure(vmId: String, error: any Error) async -> any Error {
+        do {
+            guard try await hasNoProcess(vmId: vmId) else {
+                logger.error(
+                    "A Firecracker process is running for this VM but could not be re-adopted; leaving it alone",
+                    metadata: ["strato.vm.id": .string(vmId), "error": .string(error.localizedDescription)])
+                return error
+            }
+        } catch let inspectionError {
+            logger.error(
+                "Could not tell whether a Firecracker process is still running for this VM; leaving it alone",
+                metadata: [
+                    "strato.vm.id": .string(vmId), "error": .string(error.localizedDescription),
+                    "inspectionError": .string(inspectionError.localizedDescription),
+                ])
+            return error
+        }
+        return HypervisorServiceError.adoptionTargetGone(
+            "VM \(vmId) has no Firecracker process: \(error.localizedDescription)")
+    }
+
+    private func forgetSession(vmId: String) {
+        vmManagers.removeValue(forKey: vmId)
+        vmSpecs.removeValue(forKey: vmId)
+        mmdsPayloads.removeValue(forKey: vmId)
+        mmdsInterfaces.removeValue(forKey: vmId)
+    }
+
     // MARK: - HypervisorService Protocol Implementation
 
     func createVM(
@@ -82,6 +138,17 @@ actor FirecrackerService: HypervisorService {
     ) async throws {
         try BurstableRuntimeGate.requireSupport(resourceClass: spec.optionalResourceClass)
         let bootArtifacts = try await resolveBootArtifacts(spec: spec, imageInfo: imageInfo)
+        // A Firecracker process exits when its guest powers off, so starting
+        // that VM again means building a new VMM. Clear the finished one first:
+        // the client refuses a second process for an id it still tracks.
+        if vmManagers[vmId] != nil {
+            guard try await hasNoProcess(vmId: vmId) else {
+                throw HypervisorServiceError.invalidConfiguration(
+                    "VM \(vmId) already has a running Firecracker process")
+            }
+            try await sharedClient().destroyUntrackedVM(vmId: vmId)
+            forgetSession(vmId: vmId)
+        }
         // A failed re-adoption can leave a provisional reference to a durable
         // mapping while proving that the old VMM is gone. Keep it alive until
         // the replacement has acquired its own reference, then release exactly
@@ -116,19 +183,7 @@ actor FirecrackerService: HypervisorService {
             }
         }
 
-        // Initialize client if needed
-        if firecrackerClient == nil {
-            firecrackerClient = FirecrackerClient(
-                firecrackerBinaryPath: firecrackerBinaryPath,
-                socketDirectory: socketDirectory,
-                logger: logger,
-                apiObserver: AgentTelemetry.recordFirecrackerCall
-            )
-        }
-
-        guard let client = firecrackerClient else {
-            throw HypervisorServiceError.hypervisorNotInstalled(firecrackerBinaryPath)
-        }
+        let client = sharedClient()
 
         // The root filesystem is always the canonical managed boot volume. Its
         // image bytes are materialized by the volume reconciler; this driver
@@ -204,7 +259,7 @@ actor FirecrackerService: HypervisorService {
                 let networkInterface = NetworkInterface.tap(
                     id: "eth\(index)",
                     tapName: tapName,
-                    macAddress: nic.macAddress ?? ""
+                    macAddress: nic.macAddress
                 )
                 try await manager.configureNetwork(networkInterface)
             }
@@ -310,35 +365,23 @@ actor FirecrackerService: HypervisorService {
         logger.info("Deleting Firecracker VM", metadata: ["strato.vm.id": .string(vmId)])
 
         // Destroy the VM through the client (network attachments are torn down
-        // by the agent's NetworkOrchestrator after this returns).
-        //
-        // No client means this service has never created or adopted anything:
-        // the Agent injects a shared one, and `createVM` builds it lazily
-        // before it can materialize a rootfs. So there is no process to stop
-        // and nothing of this VM's on disk — and in particular the removal
-        // below must not run without a preceding teardown, since it would
-        // unlink the rootfs of a VM that could still be executing it.
-        if let client = firecrackerClient {
-            if vmManagers[vmId] != nil {
-                try await client.destroyVM(vmId: vmId)
-            } else {
-                try await destroyWithoutSession(vmId: vmId, client: client)
-            }
-        } else if vmManagers[vmId] != nil {
-            throw HypervisorServiceError.hypervisorNotInstalled(firecrackerBinaryPath)
-        } else {
-            logger.info(
-                "Firecracker VM had no process to tear down; continuing durable disk cleanup",
+        // by the agent's NetworkOrchestrator after this returns). This also
+        // covers a VM this service has no manager for: the client finds its
+        // process by the exact `--id`, kills it, and returns only once the
+        // process table shows none left. A socket that is missing or does not
+        // answer is no proof of that, and the removal below must never unlink
+        // files a live VMM still has open.
+        if vmManagers[vmId] == nil {
+            logger.warning(
+                "Deleting a Firecracker VM this agent has no session for; stopping any process it still has",
                 metadata: ["strato.vm.id": .string(vmId)])
         }
+        try await sharedClient().destroyUntrackedVM(vmId: vmId)
 
         // The VMM is gone. Remove its control state before krbd cleanup so a
         // failed unmap can retry delete without trying to destroy the same
         // process twice. Keep realizedDisks until each release succeeds.
-        vmManagers.removeValue(forKey: vmId)
-        vmSpecs.removeValue(forKey: vmId)
-        mmdsPayloads.removeValue(forKey: vmId)
-        mmdsInterfaces.removeValue(forKey: vmId)
+        forgetSession(vmId: vmId)
         try await releaseRealizedDisks(vmId: vmId)
 
         // Remove the VM's directory, which holds the rootfs materialized at
@@ -348,44 +391,6 @@ actor FirecrackerService: HypervisorService {
         removeVMFiles(vmId: vmId)
 
         logger.info("Firecracker VM deleted", metadata: ["strato.vm.id": .string(vmId)])
-    }
-
-    /// Leaves the host with no Firecracker process for `vmId` when this service
-    /// holds no manager for it, so `deleteVM` can go on to reclaim its
-    /// directory.
-    ///
-    /// The client throws `vmNotFound` for a VM it does not track, which used to
-    /// abort the delete before its removal and leak the rootfs on every retry
-    /// (STR-179). The deterministic API socket answers the question here:
-    /// re-adoption over it registers the VM with the client (and verifies the
-    /// pid it finds), so a successful one turns this back into an ordinary
-    /// teardown, and a failure means there is no live VMM to tear down.
-    private func destroyWithoutSession(vmId: String, client: FirecrackerClient) async throws {
-        let socketPath = Self.adoptionSocketPath(socketDirectory: socketDirectory, vmId: vmId)
-        guard FileManager.default.fileExists(atPath: socketPath) else {
-            logger.warning(
-                "Deleting a Firecracker VM with no manager and no API socket; assuming nothing is left to tear down",
-                metadata: ["strato.vm.id": .string(vmId), "socket": .string(socketPath)])
-            return
-        }
-
-        do {
-            _ = try await client.adoptVM(vmId: vmId)
-        } catch {
-            logger.warning(
-                "VM has no live Firecracker behind its API socket; deleting what it left on this host",
-                metadata: [
-                    "strato.vm.id": .string(vmId),
-                    "socket": .string(socketPath),
-                    "error": .string(error.localizedDescription),
-                ])
-            return
-        }
-
-        logger.warning(
-            "Deleting a VM whose Firecracker is alive but had no manager on this agent",
-            metadata: ["strato.vm.id": .string(vmId), "socket": .string(socketPath)])
-        try await client.destroyVM(vmId: vmId)
     }
 
     /// See `HypervisorService.reclaimVMDirectory`. Same state `deleteVM`
@@ -430,8 +435,15 @@ actor FirecrackerService: HypervisorService {
             throw HypervisorServiceError.vmNotFound(vmId)
         }
 
-        let instanceInfo = try await manager.getInstanceInfo()
-        return Self.vmStatus(from: instanceInfo.state)
+        do {
+            return Self.vmStatus(from: try await manager.getInstanceInfo().state)
+        } catch {
+            // The VMM exits with its guest, whether Strato or the guest itself
+            // asked for the power-off. That is a stopped VM, not an unreadable
+            // one; anything less than a proven exit stays an error.
+            guard try await hasNoProcess(vmId: vmId) else { throw error }
+            return .shutdown
+        }
     }
 
     /// The single Firecracker `InstanceState` → `VMStatus` mapping, shared by
@@ -466,9 +478,9 @@ actor FirecrackerService: HypervisorService {
 
     /// Re-adopts a VM whose Firecracker process survived an agent restart by
     /// reconnecting to its deterministic API socket, and returns the observed
-    /// status. Fails (leaving the VM orphaned) when the socket is missing — e.g.
-    /// the VM predates deterministic sockets — or cannot be connected because
-    /// the process is gone.
+    /// status. Throws `adoptionTargetGone` only when the host has no process for
+    /// the VM; a process that is there but cannot be reached keeps the VM
+    /// orphaned, to be tried again on the next sync.
     func adoptVM(vmId: String, spec: VMSpec) async throws -> VMStatus {
         try BurstableRuntimeGate.requireSupport(resourceClass: spec.optionalResourceClass)
         if vmManagers[vmId] != nil {
@@ -478,32 +490,18 @@ actor FirecrackerService: HypervisorService {
             return try await getVMStatus(vmId: vmId)
         }
 
-        // Acquire the durable disk realization first. When the deterministic
-        // socket then proves the process is gone, orphan cleanup still has the
-        // canonical-to-device reference it needs to unmap krbd safely.
-        try await adoptBootDiskIfNeeded(vmId: vmId, spec: spec)
+        // Acquire the durable disk realization first. When the process then
+        // turns out to be gone, orphan cleanup still has the canonical-to-device
+        // reference it needs to unmap krbd safely. A host reboot loses the
+        // mapping together with the process, so that case must reach the same
+        // answer instead of failing on the missing device forever.
+        do {
+            try await adoptBootDiskIfNeeded(vmId: vmId, spec: spec)
+        } catch {
+            throw await adoptionFailure(vmId: vmId, error: error)
+        }
 
         let socketPath = Self.adoptionSocketPath(socketDirectory: socketDirectory, vmId: vmId)
-        guard FileManager.default.fileExists(atPath: socketPath) else {
-            throw HypervisorServiceError.adoptionTargetGone(
-                "VM \(vmId) has no re-adoption API socket at \(socketPath) (created before deterministic sockets, or its process is gone)"
-            )
-        }
-
-        // The client may not have been created yet if re-adoption is the first
-        // operation after a restart; mirror createVM's lazy initialization.
-        if firecrackerClient == nil {
-            firecrackerClient = FirecrackerClient(
-                firecrackerBinaryPath: firecrackerBinaryPath,
-                socketDirectory: socketDirectory,
-                logger: logger,
-                apiObserver: AgentTelemetry.recordFirecrackerCall
-            )
-        }
-        guard let client = firecrackerClient else {
-            throw HypervisorServiceError.hypervisorNotInstalled(firecrackerBinaryPath)
-        }
-
         logger.info(
             "Re-adopting orphaned Firecracker VM",
             metadata: [
@@ -514,13 +512,9 @@ actor FirecrackerService: HypervisorService {
         let manager: FirecrackerManager
         let info: InstanceInfo
         do {
-            (manager, info) = try await client.adoptVM(vmId: vmId)
+            (manager, info) = try await sharedClient().adoptVM(vmId: vmId)
         } catch {
-            // A live Firecracker always accepts connections on its API socket,
-            // so a refused/failed connect means the process is gone and the
-            // socket file merely outlived it.
-            throw HypervisorServiceError.adoptionTargetGone(
-                "VM \(vmId) Firecracker API socket at \(socketPath) is dead: \(error.localizedDescription)")
+            throw await adoptionFailure(vmId: vmId, error: error)
         }
 
         vmManagers[vmId] = manager
@@ -609,10 +603,7 @@ actor FirecrackerService: HypervisorService {
         if let manager = vmManagers[vmId] {
             try await quiesceForReplacement(vmId: vmId, manager: manager, client: client)
             try await client.destroyVM(vmId: vmId)
-            vmManagers.removeValue(forKey: vmId)
-            vmSpecs.removeValue(forKey: vmId)
-            mmdsPayloads.removeValue(forKey: vmId)
-            mmdsInterfaces.removeValue(forKey: vmId)
+            forgetSession(vmId: vmId)
         }
 
         // A replacement realizes the same canonical disk once more before it
@@ -778,10 +769,7 @@ actor FirecrackerService: HypervisorService {
                     "error": .string(error.localizedDescription),
                 ])
         }
-        vmManagers.removeValue(forKey: vmId)
-        vmSpecs.removeValue(forKey: vmId)
-        mmdsPayloads.removeValue(forKey: vmId)
-        mmdsInterfaces.removeValue(forKey: vmId)
+        forgetSession(vmId: vmId)
     }
 
     private static func mmdsPayload(for metadata: InstanceMetadata?) throws -> Data {

@@ -58,21 +58,15 @@ public enum OrphanDeleteAdoption: Equatable, Sendable {
     /// driver reclaims everything itself.
     case adopted
 
-    /// Adoption found no live process behind the VM's control socket, so there
-    /// is nothing to tear down — and, the reason this case exists separately,
-    /// nothing running from the VM's disks either.
+    /// The host has no process for this VM, so there is nothing to tear down —
+    /// and, the reason this case exists separately, nothing running from the
+    /// VM's disks either.
     ///
-    /// The evidence is the socket rather than the process, and both drivers
-    /// raise `adoptionTargetGone` for a socket that is *missing* as well as one
-    /// that is dead. A missing socket is the ordinary signature of a QEMU that
-    /// exited — it unlinks its monitor socket on the way out — but it is also
-    /// what a still-running VM created before deterministic sockets
-    /// (#260 / #433) looks like. Only a host that has not restarted its agent
-    /// since then can hold one of those, and `Agent.adoptVM` already treats the
-    /// same error as "gone" and re-creates from the manifest spec, which
-    /// materializes over the very same disks. So this reads the error the way
-    /// the rest of the agent already does rather than inventing a second,
-    /// stricter meaning for it on the delete path alone.
+    /// A driver raises `adoptionTargetGone` only on that evidence: libvirtd says
+    /// it has no such domain, or the process table shows no Firecracker with the
+    /// VM's id. A control socket that is missing or does not answer is not
+    /// enough, because `Agent.adoptVM` answers the same error by re-creating the
+    /// VM over the very same disks.
     case processGone
 
     /// Adoption failed without settling the question: no driver for the VM's

@@ -12,6 +12,11 @@ private actor CountingFirecrackerDiskRealizer: FirecrackerDiskRealizing {
     private var realizeCount = 0
     private var releaseCount = 0
     private var references = 0
+    private let adoptionError: HypervisorServiceError?
+
+    init(adoptionError: HypervisorServiceError? = nil) {
+        self.adoptionError = adoptionError
+    }
 
     func realize(
         _ attachment: DiskAttachment, readOnly: Bool
@@ -25,6 +30,13 @@ private actor CountingFirecrackerDiskRealizer: FirecrackerDiskRealizing {
     func release(_: FirecrackerRealizedDisk) async throws {
         releaseCount += 1
         references -= 1
+    }
+
+    func adopt(
+        _ attachment: DiskAttachment, readOnly: Bool
+    ) async throws -> FirecrackerRealizedDisk {
+        if let adoptionError { throw adoptionError }
+        return try await realize(attachment, readOnly: readOnly)
     }
 
     func counts() -> (realized: Int, released: Int, references: Int) {
@@ -75,6 +87,297 @@ struct FirecrackerServiceLifecycleTests {
             #expect(counts.released == attempt)
             #expect(counts.references == 0)
         }
+    }
+}
+
+/// A stand-in for the `firecracker` binary: serves the API socket it was given
+/// and, like the real one, exits when the guest is told to shut down.
+private let fakeFirecrackerScript = """
+    #!/usr/bin/env python3
+    import json, os, socket, sys, threading
+    path = sys.argv[sys.argv.index("--api-sock") + 1]
+    state = "Not started"
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(path)
+    server.listen(8)
+
+    def serve(connection):
+        global state
+        stream = connection.makefile("rwb")
+        while True:
+            request = stream.readline().split()
+            if not request:
+                return
+            length = 0
+            while True:
+                header = stream.readline().strip().lower()
+                if not header:
+                    break
+                if header.startswith(b"content-length:"):
+                    length = int(header.split(b":")[1])
+            body = json.loads(stream.read(length)) if length else {}
+            action = body.get("action_type")
+            if action == "InstanceStart":
+                state = "Running"
+            if request[0] == b"GET":
+                reply = json.dumps(
+                    {"id": "x", "state": state, "vmm_version": "1", "app_name": "Firecracker"}).encode()
+                stream.write(b"HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\n\\r\\n" % len(reply))
+                stream.write(reply)
+            else:
+                stream.write(b"HTTP/1.1 204 No Content\\r\\n\\r\\n")
+            stream.flush()
+            if action == "SendCtrlAltDel":
+                os._exit(0)
+
+    while True:
+        threading.Thread(target=serve, args=(server.accept()[0],), daemon=True).start()
+    """
+
+@Suite("Firecracker VMs whose process is gone or out of reach")
+struct FirecrackerServiceProcessEvidenceTests {
+    @Test("a live process that lost its API socket is not reported as gone")
+    func liveProcessWithoutSocketIsNotGone() async throws {
+        try await withHost { host in
+            let vmm = try host.startUnreachableVMM()
+            defer { vmm.terminate() }
+
+            await #expect { try await host.service().adoptVM(vmId: host.vmId, spec: host.spec) } throws: {
+                OrphanDeleteAdoption.classify(adoptionFailure: $0) == .indeterminate
+            }
+            #expect(vmm.isRunning)
+        }
+    }
+
+    @Test("a live process behind a dead API socket is not reported as gone")
+    func liveProcessBehindDeadSocketIsNotGone() async throws {
+        try await withHost { host in
+            let vmm = try host.startUnreachableVMM()
+            defer { vmm.terminate() }
+            #expect(FileManager.default.createFile(atPath: host.socketPath, contents: Data()))
+
+            await #expect { try await host.service().adoptVM(vmId: host.vmId, spec: host.spec) } throws: {
+                OrphanDeleteAdoption.classify(adoptionFailure: $0) == .indeterminate
+            }
+        }
+    }
+
+    @Test("a VM without a process is reported as gone")
+    func missingProcessIsGone() async throws {
+        try await withHost { host in
+            await #expect { try await host.service().adoptVM(vmId: host.vmId, spec: host.spec) } throws: {
+                OrphanDeleteAdoption.classify(adoptionFailure: $0) == .processGone
+            }
+        }
+    }
+
+    @Test("losing the disk mapping and the process together, as in a host reboot, is reported as gone")
+    func lostDiskMappingWithoutProcessIsGone() async throws {
+        try await withHost { host in
+            let service = host.service(
+                realizer: CountingFirecrackerDiskRealizer(adoptionError: .diskError("no mapping")))
+            await #expect { try await service.adoptVM(vmId: host.vmId, spec: host.spec) } throws: {
+                OrphanDeleteAdoption.classify(adoptionFailure: $0) == .processGone
+            }
+
+            let vmm = try host.startUnreachableVMM()
+            defer { vmm.terminate() }
+            await #expect { try await service.adoptVM(vmId: host.vmId, spec: host.spec) } throws: {
+                OrphanDeleteAdoption.classify(adoptionFailure: $0) == .indeterminate
+            }
+        }
+    }
+
+    @Test("deleting a VM kills a process that has no API socket before removing its files")
+    func deleteKillsUnreachableProcess() async throws {
+        try await withHost { host in
+            let vmm = try host.startUnreachableVMM()
+            defer { vmm.terminate() }
+            let vmDirectory = VMDirectoryLayout.directory(vmStoragePath: host.directory, vmId: host.vmId)
+            try FileManager.default.createDirectory(atPath: vmDirectory, withIntermediateDirectories: true)
+
+            try await host.service().deleteVM(vmId: host.vmId)
+
+            try await host.expectKilled(vmm)
+            #expect(!FileManager.default.fileExists(atPath: vmDirectory))
+        }
+    }
+
+    @Test("a VM whose guest shut down reads as stopped and starts again")
+    func shutDownVMStartsAgain() async throws {
+        try await withHost { host in
+            let realizer = CountingFirecrackerDiskRealizer()
+            let service = host.service(realizer: realizer)
+            for _ in 1...2 {
+                try await service.createVM(vmId: host.vmId, spec: host.spec)
+                try await service.bootVM(vmId: host.vmId)
+                #expect(try await service.getVMStatus(vmId: host.vmId) == .running)
+                await #expect(throws: (any Error).self) {
+                    try await service.createVM(vmId: host.vmId, spec: host.spec)
+                }
+                #expect(try await service.getVMStatus(vmId: host.vmId) == .running)
+
+                try await service.shutdownVM(vmId: host.vmId)
+                try await host.waitUntilStopped(service)
+            }
+            #expect(await realizer.counts().references == 1)
+            try await service.deleteVM(vmId: host.vmId)
+            #expect(await realizer.counts().references == 0)
+        }
+    }
+
+    @Test("reconciliation boots a VM again after its guest shut down")
+    func reconciliationRestartsStoppedVM() async throws {
+        try await withAgent { host, agent, item in
+            let service = host.service()
+            try await agent.install(service, spec: host.spec, storagePath: host.directory)
+            try await agent.reconcileCreate(item([.create]))
+            try await agent.reconcileBoot(item([.boot]))
+            try await service.shutdownVM(vmId: host.vmId)
+            try await host.waitUntilStopped(service)
+
+            let presence = await agent.observedPresence()
+            #expect(presence[host.vmId] == .managed(.shutdown))
+            try await agent.reconcileBoot(item([.boot]))
+
+            #expect(try await service.getVMStatus(vmId: host.vmId) == .running)
+            try await agent.reconcileDelete(item([.delete]))
+            #expect(await agent.managedVMs.isEmpty)
+        }
+    }
+
+    @Test("deleting an orphan keeps no process that this agent could not re-adopt")
+    func orphanDeleteKillsUnreachableProcess() async throws {
+        try await withAgent { host, agent, item in
+            let vmm = try host.startUnreachableVMM()
+            defer { vmm.terminate() }
+            try await agent.install(host.service(), spec: host.spec, storagePath: host.directory)
+            await agent.seedOrphan(vmId: host.vmId, spec: host.spec)
+
+            try await agent.reconcileDelete(item([.delete]))
+
+            try await host.expectKilled(vmm)
+            #expect(await agent.orphanedVMs.isEmpty)
+        }
+    }
+
+    private typealias MakeItem = @Sendable ([ReconcileStep]) -> ReconcileWorkItem
+
+    private func withAgent(_ body: (Host, Agent, MakeItem) async throws -> Void) async throws {
+        try await withHost { host in
+            let agent = Agent(
+                agentID: "firecracker-restart", webSocketURL: "wss://localhost/agent/ws",
+                configuration: runtimeTestConfiguration(
+                    path: host.directory, volumeStoragePath: host.directory, hypervisorType: .firecracker,
+                    hostMemoryReserveBytes: 0),
+                logger: Logger(label: "firecracker-restart"))
+            let desired = DesiredVMState(
+                vmId: UUID(uuidString: host.vmId)!, hypervisorType: .firecracker, spec: host.spec,
+                desiredStatus: .running, generation: 1)
+            do {
+                try await body(host, agent) { steps in
+                    ReconcileWorkItem(
+                        kind: .vm, id: desired.vmID, generation: 1, steps: steps, target: .vm(desired))
+                }
+                try await agent.eventLoopGroup.shutdownGracefully()
+            } catch {
+                try? await agent.eventLoopGroup.shutdownGracefully()
+                throw error
+            }
+        }
+    }
+
+    private func withHost(_ body: (Host) async throws -> Void) async throws {
+        let host = try Host()
+        defer { try? FileManager.default.removeItem(atPath: host.directory) }
+        try await body(host)
+    }
+
+    private struct Host {
+        // Short, because a Unix socket path is limited to 107 bytes.
+        let directory = "/tmp/fc-svc-\(UUID().uuidString.prefix(8))"
+        let vmId = UUID().uuidString
+        let spec: VMSpec
+        var binary: String { directory + "/firecracker" }
+        var socketPath: String { FirecrackerClient.socketPath(socketDirectory: directory, vmId: vmId) }
+
+        init() throws {
+            try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            let disk = directory + "/root.raw"
+            #expect(FileManager.default.createFile(atPath: disk, contents: Data()))
+            spec = VMSpec(
+                cpus: 1, memoryBytes: 256 * 1024 * 1024,
+                boot: .directKernel(kernel: "/kernel", initramfs: nil, cmdline: nil),
+                volumes: [
+                    VolumeSpec(
+                        volumeId: UUID(), deviceName: .disk(0),
+                        attachment: .file(path: disk, format: .raw), bootOrder: 0)
+                ])
+            try fakeFirecrackerScript.write(toFile: binary, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary)
+        }
+
+        func service(
+            realizer: CountingFirecrackerDiskRealizer = CountingFirecrackerDiskRealizer()
+        ) -> FirecrackerService {
+            FirecrackerService(
+                logger: Logger(label: "firecracker-evidence"), diskRealizer: realizer,
+                vmStoragePath: directory, firecrackerBinaryPath: binary, socketDirectory: directory)
+        }
+
+        /// A process with a VMM's exact arguments that serves no API.
+        func startUnreachableVMM() throws -> Process {
+            let vmm = Process()
+            vmm.executableURL = URL(fileURLWithPath: "/bin/sh")
+            vmm.arguments = [
+                "-c", "while :; do sleep 0.1; done",
+                "firecracker", "--api-sock", socketPath, "--id", vmId,
+            ]
+            try vmm.run()
+            return vmm
+        }
+
+        func expectKilled(_ vmm: Process) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while vmm.isRunning, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try #require(!vmm.isRunning, "the process outlived the delete")
+            #expect(vmm.terminationReason == .uncaughtSignal)
+        }
+
+        func waitUntilStopped(_ service: FirecrackerService) async throws {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while (try? await service.getVMStatus(vmId: vmId)) != .shutdown {
+                try #require(ContinuousClock.now < deadline, "the VM never read as stopped")
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+}
+
+extension Agent {
+    fileprivate func install(_ service: FirecrackerService, spec: VMSpec, storagePath: String) async throws {
+        let backend = MockStorageBackend(logger: logger, volumeStoragePath: storagePath)
+        storageBackend = backend
+        storageBackends = StorageBackendRegistry(
+            local: backend, makeCeph: { _ in fatalError("unexpected Ceph volume") })
+        hypervisorServices[.firecracker] = service
+        let volume = try #require(spec.volumes.values.first)
+        let volumeId = try #require(UUID(uuidString: volume.volumeID))
+        let attachment = try await backend.createVolume(
+            volumeId: volume.volumeID, sizeBytes: 1024, format: .raw)
+        // The mock records volumes without creating files.
+        let path = try FirecrackerDiskAttachment.hostPath(for: attachment)
+        try FileManager.default.createDirectory(
+            at: URL(fileURLWithPath: path).deletingLastPathComponent(), withIntermediateDirectories: true)
+        #expect(FileManager.default.createFile(atPath: path, contents: Data()))
+        desiredVolumeStates[volume.volumeID] = DesiredVolumeState(
+            volumeId: volumeId, desiredStatus: .present, generation: 1, sizeBytes: 1024, format: "raw")
+    }
+
+    fileprivate func seedOrphan(vmId: String, spec: VMSpec) {
+        orphanedVMs[vmId] = VMManifestEntry(hypervisorType: .firecracker, spec: spec)
     }
 }
 #endif
