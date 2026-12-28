@@ -27,7 +27,8 @@ package func expectMetadataFilters(
         return result
     }
 
-    #expect(try await get([], as: token).ids.contains(id.uuidString), "The unfiltered list", sourceLocation: sourceLocation)
+    #expect(
+        try await get([], as: token).ids.contains(id.uuidString), "The unfiltered list", sourceLocation: sourceLocation)
     let matching = [
         ["label:team=web"], ["annotation:owner=Kim, R&D = 1+1"], ["label:team"], ["annotation:owner"],
         ["!label:owner"], ["!annotation:team"],
