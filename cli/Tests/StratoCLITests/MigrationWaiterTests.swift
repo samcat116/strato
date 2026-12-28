@@ -1,5 +1,6 @@
 import Foundation
 import StratoAPIClient
+import Synchronization
 import Testing
 
 @testable import StratoCLICore
@@ -16,11 +17,16 @@ struct MigrationWaiterTests {
         """
     }
 
-    private func wait(_ responses: [String]) async throws -> (VMMigration, MockTransport) {
+    private func wait(
+        _ responses: [String], rateLimitFirst: Bool = false,
+        sleeper: @escaping @Sendable (Double) async throws -> Void = { _ in }
+    ) async throws -> (VMMigration, MockTransport) {
         try await withTemporaryDirectoryAsync { directory in
             let store = CredentialStore(directory: directory)
             try store.store(StoredCredentials(accessToken: "st_x", refreshToken: "rt_x"), for: "test")
-            let transport = MockTransport(responses: responses.map { .init(statusCode: 200, json: $0) })
+            var script = responses.map { MockTransport.ScriptedResponse(statusCode: 200, json: $0) }
+            if rateLimitFirst { script.insert(.init(statusCode: 429, json: #"{"reason":"retry"}"#), at: 0) }
+            let transport = MockTransport(responses: script)
             let client = StratoClient.authenticatedSession(
                 serverURL: URL(string: "https://strato.example.com")!, contextName: "test",
                 credentialStore: store, transport: transport
@@ -28,10 +34,23 @@ struct MigrationWaiterTests {
             let accepted = VMMigration(
                 id: Self.migrationID, vmId: Self.vmID, sourceAgentId: Self.vmID, targetAgentId: Self.vmID,
                 status: .running)
-            let final = try await MigrationWaiter(pollInterval: 0, timeout: 60, sleeper: { _ in })
+            let final = try await MigrationWaiter(pollInterval: 0, timeout: 60, sleeper: sleeper)
                 .wait(for: accepted, client: client)
             return (final, transport)
         }
+    }
+
+    @Test("Rate limiting backs off then observes the same move")
+    func rateLimited() async throws {
+        let pauses = Mutex<[Double]>([])
+        let (final, transport) = try await wait([Self.json("succeeded")], rateLimitFirst: true) { seconds in
+            pauses.withLock { $0.append(seconds) }
+        }
+        #expect(final.status == .succeeded)
+        #expect(pauses.withLock { $0 } == [0, 10])
+        #expect(transport.recordedRequests.count == 2)
+        #expect(
+            transport.recordedRequests.allSatisfy { $0.request.method == .get && $0.path.hasSuffix(Self.migrationID) })
     }
 
     @Test("Waits until the old host has let go of the VM too")

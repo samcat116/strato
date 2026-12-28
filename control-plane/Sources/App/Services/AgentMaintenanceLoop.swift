@@ -122,6 +122,8 @@ actor AgentMaintenanceLoop {
         try checkTickPreconditions()
         await sweepStrandedVolumeAttachments()
         try checkTickPreconditions()
+        await sweepUnplacedCephVolumes()
+        try checkTickPreconditions()
         await CephImageBaseService(app: app).sweep()
         try checkTickPreconditions()
         await VMMigrationService(app: app).sweep(at: instant)
@@ -156,6 +158,17 @@ actor AgentMaintenanceLoop {
                 }
             } catch {
                 app.logger.error("Idempotency retention sweep failed: \(error)")
+            }
+        }
+
+        try checkTickPreconditions()
+        if tick % 120 == 0, instant.permitsDestructiveSweeps {
+            do {
+                try await OrganizationInvitation.query(on: app.db)
+                    .filter(\.$expiresAt <= instant.date)
+                    .delete()
+            } catch {
+                app.logger.error("Organization invitation cleanup failed: \(error)")
             }
         }
 

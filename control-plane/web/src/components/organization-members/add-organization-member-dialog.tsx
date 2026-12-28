@@ -10,7 +10,7 @@ import { warnAboutGrantCeilings } from "@/lib/grant-ceilings";
 import { useAddOrganizationMember } from "@/lib/hooks";
 import type { IAMBindableRole } from "@/types/api";
 
-/** Add an existing user to the organization, with or without a role on it. */
+/** Invite an existing user to the organization, with or without a role on it. */
 export function AddOrganizationMemberDialog({
   orgId,
   roles,
@@ -31,10 +31,10 @@ export function AddOrganizationMemberDialog({
     <FormDialog
       open
       onOpenChange={(open) => !open && onClose()}
-      title="Add Member"
-      description="Add an existing user to this organization."
-      submitLabel="Add Member"
-      pendingLabel="Adding…"
+      title="Invite Member"
+      description="The user can accept in Profile within seven days. Access starts when they accept."
+      submitLabel="Invite Member"
+      pendingLabel="Inviting…"
       disabled={!userEmail}
       onSubmit={async () => {
         const result = await add.mutateAsync({
@@ -42,11 +42,11 @@ export function AddOrganizationMemberDialog({
           role: roleId || null,
         });
         if (role) {
-          warnAboutGrantCeilings(result, `${userEmail}'s ${role.name} role`);
+          warnAboutGrantCeilings(result, `${userEmail}'s proposed ${role.name} role`);
         }
       }}
-      successMessage={`Added ${userEmail}`}
-      errorFallback="Failed to add member"
+      successMessage={`Invited ${userEmail}`}
+      errorFallback="Failed to invite member"
     >
       <Field
         id="org-member-email"

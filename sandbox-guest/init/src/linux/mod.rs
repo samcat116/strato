@@ -19,7 +19,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
 
 use nix::sys::reboot::{reboot, RebootMode};
-use nix::unistd::{setgid, setgroups, setuid, Gid, Pid, Uid};
+use nix::unistd::{setgid, setgroups, setuid, Gid, Uid};
 
 use strato_sandbox_init::config::{GuestConfig, ResolvedProcess};
 use strato_sandbox_init::logbuf::LogBuffer;
@@ -126,7 +126,6 @@ fn bringup() -> Result<(), Box<dyn std::error::Error>> {
     }));
     let logs = Arc::new(LogBuffer::new());
     let children = Arc::new(ChildRegistry::new());
-    let workload_pid: reaper::SharedWorkloadPid = Arc::new(Mutex::new(None));
 
     // The vsock agent runs for the life of the microVM. A bind failure is
     // logged and non-fatal — the workload still runs, just without a control
@@ -139,7 +138,6 @@ fn bringup() -> Result<(), Box<dyn std::error::Error>> {
         process: Mutex::new(process.clone()),
         logs: logs.clone(),
         children: children.clone(),
-        workload_pid: workload_pid.clone(),
         // What this guest has already applied, so a later `launch`/`reidentify`
         // that re-addresses the NIC can find the device by the MAC currently on
         // it (STR-104). A warm template starts with neither.
@@ -166,7 +164,7 @@ fn bringup() -> Result<(), Box<dyn std::error::Error>> {
 
     // PID 1's forever duty: reap every child, route exec exit codes, and keep
     // the workload's exit status available until the host powers us off.
-    reaper::reap_forever(&workload_pid, &status, &children)
+    children.reap_forever(&status)
 }
 
 /// Spawn the workload and publish it to the shared state: the resolved
@@ -175,32 +173,15 @@ fn bringup() -> Result<(), Box<dyn std::error::Error>> {
 /// the cold-boot path and the warm-start `launch` request (issue #426),
 /// which calls it from a vsock connection thread.
 pub(crate) fn launch_workload(state: &GuestState, process: ResolvedProcess) -> Result<(), String> {
-    // Exits reaped before now belong to reparented orphans (template boot
-    // scripts, snapshot-frozen leftovers); drop them so a recycled pid can
-    // never mis-claim a stale exit as the workload's.
     let _admission = exec::IdleAdmission::new(state, None)?;
-    state.children.clear_unclaimed();
-    let pid = spawn_workload(
-        &process,
-        &state.logs,
-        state.idle.lock().expect("idle poisoned").supported(),
-    )
-    .map_err(|e| e.to_string())?;
+    let idle_enabled = state.idle.lock().expect("idle poisoned").supported();
+    spawn_workload(&process, &state.logs, &state.children, idle_enabled)
+        .map_err(|e| e.to_string())?;
     *state.process.lock().expect("process poisoned") = process;
-    *state.workload_pid.lock().expect("workload pid poisoned") = Some(pid);
-    state.children.notify_spawned();
-
-    // The reaper only learned the workload pid just now; if the process
-    // already exited and was reaped as an unknown pid, claim that exit —
-    // otherwise mark the workload running (unless the reaper beat us to the
-    // exit in the meantime, which record-once semantics respect).
-    if let Some(code) = state.children.claim_unclaimed(pid.as_raw()) {
-        reaper::record_workload_exit_once(&state.status, code);
-    } else {
-        let mut s = state.status.lock().expect("status poisoned");
-        if s.state != WorkloadState::Exited {
-            s.state = WorkloadState::Running;
-        }
+    // A short-lived workload may already have exited during pump setup.
+    let mut status = state.status.lock().expect("status poisoned");
+    if status.state != WorkloadState::Exited {
+        status.state = WorkloadState::Running;
     }
     Ok(())
 }
@@ -209,12 +190,13 @@ pub(crate) fn launch_workload(state: &GuestState, process: ResolvedProcess) -> R
 /// environment, working directory, and credentials. stdin is `/dev/null`;
 /// stdout/stderr are pipes whose pump threads mirror every chunk to the
 /// console (preserving serial-log debuggability, partial lines included) and
-/// append it to the log ring buffer (issue #423). Returns its pid.
+/// append it to the log ring buffer (issue #423).
 fn spawn_workload(
     process: &ResolvedProcess,
     logs: &Arc<LogBuffer>,
+    children: &ChildRegistry,
     idle_enabled: bool,
-) -> Result<Pid, Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error>> {
     let (program, args) = process.argv.split_first().ok_or("empty argv")?;
 
     let mut cmd = Command::new(program);
@@ -241,8 +223,8 @@ fn spawn_workload(
         });
     }
 
-    let mut child = cmd
-        .spawn()
+    let mut child = children
+        .spawn_workload(&mut cmd)
         .map_err(|e| format!("exec workload {program}: {e}"))?;
     // Register BOTH stdio writers before the first pump can possibly finish,
     // so a fast-EOFing stream cannot transiently close the buffer while the
@@ -270,7 +252,7 @@ fn spawn_workload(
         ),
         None => logs.writer_done(),
     }
-    Ok(Pid::from_raw(child.id() as i32))
+    Ok(())
 }
 
 /// Who the workload, and everything started beside it, runs as.

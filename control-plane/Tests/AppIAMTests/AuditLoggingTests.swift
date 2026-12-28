@@ -259,6 +259,21 @@ final class AuditLoggingTests {
                 #expect(bypassFlags == [true])
             }
 
+            // Both bounds and the event are in the same millisecond.
+            try await AuditEvent(
+                from: AuditRecord(
+                    eventType: "test.fractional", timestamp: Date(timeIntervalSince1970: 1_704_067_200.123456))
+            ).save(on: app.db)
+            try await app.test(
+                .GET,
+                "/api/audit-events?eventType=test.fractional&from=2024-01-01T00:00:00.123400Z&to=2024-01-01T00:00:00.123500Z"
+            ) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                let decoded = try res.content.decode(AuditEventListResponse.self)
+                #expect(decoded.total == 1)
+            }
+
             // A far-future lower bound matches nothing.
             try await app.test(
                 .GET, "/api/audit-events?eventType=test.alpha&from=2099-01-01T00:00:00Z"

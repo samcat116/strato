@@ -92,6 +92,11 @@ struct CurrentSchemaBaselineTests {
             // clusters, the STR-158 members of theirs, the STR-159 operations, the
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons and the STR-463 traces.
+            try await EnforceQuotaNames().revert(on: app.db)
+            try await AddSandboxAssemblyFailure().revert(on: app.db)
+            try await PreserveVolumeCreateSource().revert(on: app.db)
+            let invitations = AddIdentityOwnershipAndInvitations()
+            try await invitations.revert(on: app.db)
             let requestTraces = AddTraceToResourceEvents()
             try await requestTraces.revert(on: app.db)
             let failureReason = AddResourceEventFailureReason()
@@ -189,6 +194,10 @@ struct CurrentSchemaBaselineTests {
             try await sandboxDisk.prepare(on: app.db)
             try await failureReason.prepare(on: app.db)
             try await requestTraces.prepare(on: app.db)
+            try await invitations.prepare(on: app.db)
+            try await PreserveVolumeCreateSource().prepare(on: app.db)
+            try await AddSandboxAssemblyFailure().prepare(on: app.db)
+            try await EnforceQuotaNames().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -238,13 +247,17 @@ struct CurrentSchemaBaselineTests {
             // resting divergence.
             // The certificate health of hosts adds one agents column.
             // STR-460 and STR-463 add one resource_events column each.
-            #expect(upgradedCounts.tables == 93)
-            #expect(upgradedCounts.columns == 1242)
-            #expect(upgradedCounts.constraints == 435)
-            #expect(upgradedCounts.indexes == 298)
+            // STR-512 adds the SCIM owner FK and six invitation columns with a primary key,
+            // four foreign keys and a unique user/organization pair.
+            // STR-510 adds two volume columns with a trigger and function,
+            // three sandbox assembly columns and three quota indexes.
+            #expect(upgradedCounts.tables == 94)
+            #expect(upgradedCounts.columns == 1254)
+            #expect(upgradedCounts.constraints == 442)
+            #expect(upgradedCounts.indexes == 303)
             #expect(upgradedCounts.enums == baselineCounts.enums)
-            #expect(upgradedCounts.triggers == baselineCounts.triggers + 6)
-            #expect(upgradedCounts.functions == baselineCounts.functions + 4)
+            #expect(upgradedCounts.triggers == baselineCounts.triggers + 7)
+            #expect(upgradedCounts.functions == baselineCounts.functions + 5)
             let logs = try await MigrationLog.query(on: app.db).sort(\.$batch).all()
             #expect(logs.first?.name == CurrentSchemaBaseline().name)
             #expect(logs.count > 1, "the equivalence check must exercise the forward chain")
@@ -256,9 +269,43 @@ struct CurrentSchemaBaselineTests {
         try await app.shutdownForTesting()
     }
 
+    @Test("Upgrading revokes untrusted legacy OIDC sessions without inferring SCIM ownership")
+    func identityOwnershipUpgrade() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let org = try await builder.createOrganization(name: "Legacy")
+            let provider = OIDCProvider(
+                organizationID: org.id!, name: "Existing", clientID: "client", clientSecret: "secret")
+            try await provider.save(on: app.db)
+            for source in UserSource.allCases {
+                let user = User(
+                    username: source.rawValue, email: "\(source.rawValue)@example.com", displayName: source.rawValue,
+                    source: source, oidcProviderID: provider.id, oidcSubject: source.rawValue,
+                    scimProvisioned: source == .scim)
+                try await user.save(on: app.db)
+                try await builder.addUserToOrganization(user: user, organization: org)
+            }
+            let migration = AddIdentityOwnershipAndInvitations()
+            try await migration.revert(on: app.db)
+            try await migration.prepare(on: app.db)
+
+            let users = try await User.query(on: app.db).filter(\.$oidcProvider.$id == provider.id).all()
+            #expect(users.count == UserSource.allCases.count)
+            for user in users {
+                #expect(user.scimOrganizationID == nil)
+                #expect(user.sessionEpoch == (user.source == .oidc ? 0 : 1))
+                #expect(user.oidcSubject == user.source.rawValue)
+            }
+        }
+    }
+
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await EnforceQuotaNames().revert(on: app.db)
+            try await AddSandboxAssemblyFailure().revert(on: app.db)
+            try await PreserveVolumeCreateSource().revert(on: app.db)
+            try await AddIdentityOwnershipAndInvitations().revert(on: app.db)
             try await AddTraceToResourceEvents().revert(on: app.db)
             try await AddResourceEventFailureReason().revert(on: app.db)
             try await AddSandboxDisk().revert(on: app.db)
@@ -338,6 +385,10 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await EnforceQuotaNames().revert(on: app.db)
+            try await AddSandboxAssemblyFailure().revert(on: app.db)
+            try await PreserveVolumeCreateSource().revert(on: app.db)
+            try await AddIdentityOwnershipAndInvitations().revert(on: app.db)
             try await AddTraceToResourceEvents().revert(on: app.db)
             try await AddResourceEventFailureReason().revert(on: app.db)
             try await AddSandboxDisk().revert(on: app.db)

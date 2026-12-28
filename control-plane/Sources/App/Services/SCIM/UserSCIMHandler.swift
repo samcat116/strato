@@ -41,6 +41,7 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
             },
             source: .scim,
             scimProvisioned: true,
+            scimOrganizationID: organizationID,
             scimActive: resource.active ?? true
         )
         if try await User.query(on: db).filter(\.$email == user.email).first() != nil {
@@ -102,31 +103,28 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         return try await userToSCIMUser(user, context: context)
     }
 
-    // MARK: - Replace
-
-    func replace(id: String, with resource: SCIMUser, context: SCIMRequestContext) async throws -> SCIMUser {
-        guard let uuid = UUID(uuidString: id) else {
-            throw SCIMServerError.notFound(resourceType: "User", id: id)
-        }
-
-        guard
-            let user = try await User.query(on: db)
-                .filter(\.$id == uuid)
-                .first()
+    /// Only the provisioning directory may change a global identity. Legacy
+    /// accounts without a verified owner remain read-only until reviewed.
+    private func ownedMembership(id: String) async throws -> UserOrganization {
+        guard let uuid = UUID(uuidString: id),
+            let membership = try await UserOrganization.query(on: db)
+                .filter(\.$user.$id == uuid)
+                .filter(\.$organization.$id == organizationID)
+                .with(\.$user)
+                .first(),
+            membership.user.isProvisionedBySCIM(in: organizationID)
         else {
             throw SCIMServerError.notFound(resourceType: "User", id: id)
         }
+        return membership
+    }
 
-        // Verify user is in this organization
-        let isMember =
-            try await UserOrganization.query(on: db)
-            .filter(\.$user.$id == uuid)
-            .filter(\.$organization.$id == organizationID)
-            .first() != nil
+    // MARK: - Replace
 
-        guard isMember else {
-            throw SCIMServerError.notFound(resourceType: "User", id: id)
-        }
+    func replace(id: String, with resource: SCIMUser, context: SCIMRequestContext) async throws -> SCIMUser {
+        let membership = try await ownedMembership(id: id)
+        let user = membership.user
+        let uuid = membership.$user.id
 
         // PATCH replays the stored resource through replace. Unchanged historic
         // identities must not block offboarding or become dirty model fields.
@@ -204,27 +202,9 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
     // MARK: - Delete
 
     func delete(id: String, context: SCIMRequestContext) async throws {
-        guard let uuid = UUID(uuidString: id) else {
-            throw SCIMServerError.notFound(resourceType: "User", id: id)
-        }
-
-        guard
-            let user = try await User.query(on: db)
-                .filter(\.$id == uuid)
-                .first()
-        else {
-            throw SCIMServerError.notFound(resourceType: "User", id: id)
-        }
-
-        // Verify user is in this organization
-        guard
-            let membership = try await UserOrganization.query(on: db)
-                .filter(\.$user.$id == uuid)
-                .filter(\.$organization.$id == organizationID)
-                .first()
-        else {
-            throw SCIMServerError.notFound(resourceType: "User", id: id)
-        }
+        let membership = try await ownedMembership(id: id)
+        let user = membership.user
+        let uuid = membership.$user.id
 
         // Soft delete - set scimActive to false, and revoke access immediately
         // (mirrors the SSF disable path): `disabledAt` makes the security

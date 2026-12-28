@@ -38,9 +38,6 @@ struct IAMDecisionLogController: RouteCollection {
         let credentialID: UUID?
         let createdAt: Date?
 
-        /// Only the last entry of a non-final page carries a continuation.
-        var nextCursor: String?
-
         init(_ entry: IAMDecisionLog) throws {
             self.id = try entry.requireID()
             self.requestID = entry.requestID
@@ -73,37 +70,35 @@ struct IAMDecisionLogController: RouteCollection {
 
     // MARK: - Handlers
 
-    /// Preserve the array response and the existing ISO8601 time filter.
-    /// Pagination uses a separate keyset cursor because JSON dates lose subseconds.
+    /// Use the last row's id for an exact continuation. The legacy timestamp
+    /// bound is still useful for querying a time range.
     func list(req: Request) async throws -> [DecisionLogDTO] {
         try await requireDecisionLogRead(req)
 
         let limit = try req.intQuery("limit", default: 100, in: 1...500)
+
         let query = IAMDecisionLog.query(on: req.db)
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
-            .limit(limit + 1)
-        if let before = try timestampQuery(req, "before") {
+            .limit(limit)
+        if let raw = req.query[String.self, at: "beforeId"] {
+            guard req.query[String.self, at: "before"] == nil, let id = UUID(uuidString: raw),
+                try await IAMDecisionLog.find(id, on: req.db) != nil
+            else {
+                throw Abort(.badRequest, reason: "Provide an existing beforeId without before")
+            }
+            // Compare both keys inside PostgreSQL to preserve the exact stored
+            // timestamp even when many decisions share a second.
+            query.filter(
+                .sql(
+                    embed: """
+                        (created_at, id) < (SELECT created_at, id FROM iam_decision_logs WHERE id = \(bind: id))
+                        """))
+        } else if let before = try timestampQuery(req, "before") {
             query.filter(\.$createdAt < before)
         }
-        if let raw: String = req.query["cursor"] {
-            let cursor = try ListCursor(decoding: raw)
-            // PostgreSQL sorts nullable timestamps first in descending order.
-            if cursor.createdMicros == Int64.max {
-                query.filter(.sql(embed: "(created_at IS NOT NULL OR id < \(bind: cursor.id))"))
-            } else {
-                let seconds = Double(cursor.createdMicros) / 1_000_000
-                query.filter(.sql(embed: "(created_at, id) < (to_timestamp(\(bind: seconds)), \(bind: cursor.id))"))
-            }
-        }
 
-        let entries = try await query.all()
-        var page = try entries.prefix(limit).map { try DecisionLogDTO($0) }
-        if entries.count > limit, let last = page.last {
-            let micros = last.createdAt.map { Int64(($0.timeIntervalSince1970 * 1_000_000).rounded()) }
-            page[page.count - 1].nextCursor = ListCursor(createdMicros: micros ?? Int64.max, id: last.id).encoded
-        }
-        return page
+        return try await query.all().map { try DecisionLogDTO($0) }
     }
 
     /// `GET /api/iam/decision-logs/summary?sinceHours=24&limit=200` — the

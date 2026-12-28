@@ -564,10 +564,13 @@ pins that sandbox's follow resume point permanently (the guest only replays
 `seq >= since_seq`); it is self-inflicted and silent, and a plausibility check
 on per-record seq advance is the outstanding fix.
 
-PID 1's reaper is restructured to run forever with a child registry (exec
-waiters + a bounded unclaimed-exit map), so exec exit codes are routed to
-their sessions while the workload's exit still lands in the shared status the
-control connections report.
+PID 1 reports the workload's exit through shared status and routes each exec
+or file transfer exit to its own waiter. Connection threads start children
+outside the registry lock so a slow launch cannot block other sessions.
+If a child exits before registration, the kernel retains its status and
+reserves its PID. During a launch, the init thread uses Linux `__WNOTHREAD`
+for unknown PIDs so it can reap adopted orphans without taking an exit from
+the thread that started the child.
 
 ### Host bridging and the wire
 

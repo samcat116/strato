@@ -49,9 +49,47 @@ claims onto the authorization model:
 - **`defaultRole`** — role for just-in-time provisioned users when no claim
   matches: any role name or org-owned role ID (default `member`).
 
-When SCIM provisioning and OIDC login share an IdP, the two paths converge
-on one user record (by `sub`/`externalId` with a single provider, else by
-verified email); users deactivated via SCIM are denied OIDC login.
+An organization’s provider can link an existing account only if that organization
+created it through SCIM and the user is still a member. The account must be
+active, have no provider or subject already set, and have no system admin
+privileges. A single provider can match its `sub` to the SCIM `externalId`.
+Otherwise the provider must supply a matching verified email. Joining an
+organization never authorizes its provider to sign in as a local user.
+
+### Upgrading existing OIDC links
+
+Before rolling out STR-512, confirm that a platform administrator can sign in
+with a local passkey. Stop serving logins on older replicas during the upgrade.
+The migration preserves existing links for review and invalidates browser
+sessions on non-OIDC-origin accounts with a stored OIDC subject. Local users
+must use their passkeys. Accounts created by OIDC continue to sign in with
+their existing provider and subject.
+
+Older SCIM records have no reliable provisioning organization. Until ownership
+is verified, OIDC sign-in is blocked and SCIM cannot update, deactivate or
+delete these accounts. Plan the ownership review before rollout to avoid
+interrupting offboarding. Verify the original organization and any stored
+provider and subject against provisioning records, then record that
+organization’s UUID in `users.scim_organization_id`. Do not
+infer ownership from memberships, current organization, or external IDs.
+Review historical provider changes, API keys, passkeys and role grants for
+affected accounts. Revoking browser sessions does not revoke those credentials.
+
+## Organization invitations
+
+From the organization’s Members page, invite an existing account by email.
+The invitee can accept or decline in **Profile** or during onboarding. Admins
+can withdraw pending invitations on the Members page. Invitations expire after
+seven days. Periodic maintenance removes expired invitations.
+Acceptance checks the inviter’s current authority and grants the
+membership and optional role together.
+
+![A pending organization invitation in Profile with Accept and Decline actions](./organization-invitation.png)
+
+API clients should treat a `201` from `POST /api/organizations/{organizationID}/members`
+as a pending invitation. The invitee lists their invitations with
+`GET /api/organizations/invitations` and accepts one with
+`POST /api/organizations/{organizationID}/invitations/{invitationID}/accept`.
 
 ## Programmatic credentials
 

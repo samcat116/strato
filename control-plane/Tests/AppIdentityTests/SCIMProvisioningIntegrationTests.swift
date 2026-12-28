@@ -59,7 +59,10 @@ struct SCIMProvisioningIntegrationTests {
         try await withTestApp { app in
             let fixture = try await makeSCIMFixture(app)
             let builder = TestDataBuilder(db: app.db)
-            let user = try await builder.createUser(username: "legacy-user", email: "legacy@example.com")
+            let user = User(
+                username: "legacy-user", email: "legacy@example.com", displayName: "Legacy",
+                source: .scim, scimProvisioned: true, scimOrganizationID: fixture.organization.id)
+            try await user.save(on: app.db)
             try await builder.addUserToOrganization(user: user, organization: fixture.organization, role: "member")
             let token = try await user.generateAPIKey(on: app.db)
             let userID = try user.requireID()
@@ -193,12 +196,60 @@ struct SCIMProvisioningIntegrationTests {
                 .first()
             let createdUser = try #require(created)
             #expect(createdUser.scimProvisioned == true)
+            #expect(createdUser.scimOrganizationID == fixture.organization.id)
 
             let membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == createdUser.id!)
                 .filter(\.$organization.$id == fixture.organization.id!)
                 .first()
             #expect(membership != nil)
+        }
+    }
+
+    @Test("SCIM writes require a known, matching provisioning organization", arguments: [false, true])
+    func onlyProvisioningOrganizationCanModifyOwnedUser(knownOwner: Bool) async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let owner = try await builder.createOrganization(name: "Owner")
+            let second = try await makeSCIMFixture(app)
+            let user = User(
+                username: "owned", email: "owned@example.com", displayName: "Owned",
+                source: .scim, scimProvisioned: true, scimOrganizationID: knownOwner ? owner.id : nil)
+            try await user.save(on: app.db)
+            for org in [owner, second.organization] {
+                try await builder.addUserToOrganization(user: user, organization: org)
+            }
+            let path = "/organizations/\(second.organization.id!)/scim/v2/Users/\(user.id!)"
+            for method in [HTTPMethod.PUT, .PATCH, .DELETE] {
+                try await app.test(method, path) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: second.rawToken)
+                    req.headers.contentType = HTTPMediaType(type: "application", subType: "scim+json")
+                    if method == .PATCH {
+                        req.body = ByteBufferAllocator().buffer(
+                            string: """
+                                {"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                                 "Operations":[{"op":"replace","path":"active","value":false}]}
+                                """)
+                    } else if method == .PUT {
+                        req.body = ByteBufferAllocator().buffer(
+                            string: """
+                                {"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],
+                                 "userName":"owned","emails":[{"value":"new@example.com"}]}
+                                """)
+                    }
+                } afterResponse: { res in
+                    #expect(res.status == .notFound)
+                }
+            }
+            let stored = try #require(try await User.find(user.id!, on: app.db))
+            #expect(stored.email == user.email)
+            #expect(stored.scimActive)
+            #expect(stored.scimOrganizationID == user.scimOrganizationID)
+            #expect(stored.disabledAt == nil)
+            #expect(stored.sessionEpoch == user.sessionEpoch)
+            let memberships = try await UserOrganization.query(on: app.db)
+                .filter(\.$user.$id == user.id!).count()
+            #expect(memberships == 2)
         }
     }
 

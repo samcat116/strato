@@ -211,6 +211,9 @@ struct ResourceQuotaController: RouteCollection {
 
         // Update fields
         if let name = updateRequest.name {
+            try await validateQuotaNameUniqueness(
+                name: name, organizationID: quota.$organization.id, ouID: quota.$organizationalUnit.id,
+                projectID: quota.$project.id, environment: quota.environment, excludeQuotaID: quotaID, on: req.db)
             quota.name = name
         }
 
@@ -320,7 +323,7 @@ struct ResourceQuotaController: RouteCollection {
         // fixes it. Every limit this request *did* change was checked against the
         // same fresh figures above.
         try quota.validate()
-        try await quota.save(on: req.db)
+        try await saveQuota(quota, on: req.db)
 
         return ResourceQuotaResponse(from: quota)
     }
@@ -612,6 +615,18 @@ struct ResourceQuotaController: RouteCollection {
     /// decided on the platform node, and refused with this reason.
     private static let scopelessQuotaReason = "Quota has no scope"
 
+    // A competing create or rename can commit after the friendly preflight.
+    private func saveQuota(_ quota: ResourceQuota, on db: any Database) async throws {
+        do {
+            try await quota.save(on: db)
+        } catch {
+            guard let constraint = DatabaseTransactionFailure.uniqueConstraint(error),
+                constraint.hasPrefix("uq:resource_quotas.") || constraint.hasPrefix("uq_quota_name_")
+            else { throw error }
+            throw Abort(.conflict, reason: "Quota name already exists in this scope")
+        }
+    }
+
     private func validateQuotaNameUniqueness(
         name: String,
         organizationID: UUID?,
@@ -702,7 +717,7 @@ struct ResourceQuotaController: RouteCollection {
         // tenant's usage is legitimate — that's how enforcement starts on a live
         // tenant, and admission then blocks any further growth.
         try await QuotaEnforcementService.resyncReservations(quota, on: db)
-        try await quota.save(on: db)
+        try await saveQuota(quota, on: db)
 
         return quota
     }

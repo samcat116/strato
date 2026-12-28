@@ -25,11 +25,11 @@ export function useDecisionSummary(sinceHours: number) {
   });
 }
 
-export function useDecisionLogs(limit: number, cursor?: string) {
+export function useDecisionLogs(limit: number, beforeId?: string) {
   return useQuery({
-    queryKey: ["iam-decision-logs", limit, cursor],
+    queryKey: ["iam-decision-logs", limit, beforeId],
     queryFn: ({ signal }) =>
-      platformOperationsApi.listDecisionLogs(limit, signal, cursor),
+      platformOperationsApi.listDecisionLogs(limit, signal, beforeId),
   });
 }
 

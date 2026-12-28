@@ -12,6 +12,61 @@ import VaporTesting
 
 @Suite("idle assembly batch snapshots", .serialized, .postgresFixture)
 struct SandboxIdleAssemblyTests {
+    @Test("Unreadable suspension provenance isolates one sandbox until repaired")
+    func unreadableFenceIsLocal() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let org = try await builder.createOrganization(name: "idle-fence")
+            let project = try await builder.createProject(name: "idle", description: "", organization: org)
+            let agent = try await builder.registerAgent(
+                on: app, named: "idle-owner", sandboxCapable: true, sandboxNetworkingCapable: true,
+                resolverCapable: true)
+            let bad = try await builder.createSandbox(name: "bad", project: project)
+            let good = try await builder.createSandbox(name: "good", project: project)
+            bad.desiredStatus = .suspended
+            for sandbox in [bad, good] {
+                sandbox.hypervisorId = agent
+                try await sandbox.save(on: app.db)
+            }
+            let id = try bad.requireID()
+            let sql = try #require(app.db as? any SQLDatabase)
+            try await sql.raw(
+                """
+                INSERT INTO sandbox_idle_fences(sandbox_id, activity_revision, agent_key, inventory_session_id, fence, valid)
+                VALUES (\(bind: id), 1, \(bind: agent), \(bind: UUID()), '"malformed"'::jsonb, true)
+                """
+            ).run()
+            let message = try await app.desiredStateAssembler.assemble(agentId: agent)
+            #expect(message.sandboxes.values.map(\.sandboxID) == [good.id!.uuidString])
+            let held = try #require(await Sandbox.find(id, on: app.db))
+            #expect(held.conditions.degraded != nil)
+            let network = try await builder.createNetwork(name: "idle-network", project: project)
+            network.resolverIndex = 300
+            try await network.save(on: app.db)
+            let nic = SandboxNetworkInterface(
+                sandboxID: id, logicalNetworkID: try network.requireID(), macAddress: "00:0c:29:ab:cd:ef")
+            try await nic.save(on: app.db)
+            try await SandboxInterfaceAddress(
+                interfaceID: try nic.requireID(), logicalNetworkID: try network.requireID(), family: .ipv4,
+                address: "192.168.1.7", prefixLength: 24, gateway: network.gateway
+            ).save(on: app.db)
+            held.desiredStatus = .running
+            held.status = .running
+            try await held.save(on: app.db)
+            let running = try await app.desiredStateAssembler.assemble(agentId: agent)
+            let entry = try #require(running.sandboxes.values.first { $0.sandboxID == id.uuidString })
+            #expect(entry.desiredStatus == .running)
+            #expect(!entry.hasAutomaticSuspensionFence)
+            #expect(entry.spec.network.resolverEnabled)
+            #expect(!entry.spec.network.resolverAddresses.values.isEmpty)
+            try await sql.raw("DELETE FROM sandbox_idle_fences WHERE sandbox_id = \(bind: id)").run()
+            let repaired = try await app.desiredStateAssembler.assemble(agentId: agent)
+            #expect(repaired.sandboxes.values.count == 2)
+            let restored = try #require(await Sandbox.find(id, on: app.db))
+            #expect(restored.conditions.degraded == nil)
+        }
+    }
+
     @Test func boundedQueriesPreserveFenceAndLeaseStates() async throws {
         let app = try await Application.makeForTesting()
         do {

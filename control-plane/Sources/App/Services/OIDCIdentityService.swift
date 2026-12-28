@@ -1,6 +1,7 @@
 import Crypto
 import Fluent
 import Foundation
+import SQLKit
 import StratoShared
 import Vapor
 
@@ -47,13 +48,9 @@ struct OIDCIdentityService {
 
     /// Find the user for a validated OIDC identity, or JIT-provision one.
     ///
-    /// Resolution order converges the OIDC and SCIM identity paths on a single
-    /// user record: (1) previously linked OIDC user, (2) SCIM-provisioned user
-    /// whose externalId matches the OIDC subject (only when this is the org's
-    /// sole provider — subjects aren't unique across issuers), (3) org member
-    /// with the same email; both (2) and (3) link the user to the provider. Otherwise a new
-    /// user is created and added to the org with the role derived from the
-    /// provider's admin claim values and configured default role.
+    /// Reuse an exact provider/subject pair. A first link requires a SCIM
+    /// account created by this organization, matched by external ID (sole
+    /// provider only) or verified email. Membership alone confers no trust.
     func resolveUser(
         userInfo: OIDCUserInfo,
         provider: OIDCProvider,
@@ -64,7 +61,16 @@ struct OIDCIdentityService {
             throw Abort(.internalServerError, reason: "Provider and organization IDs are required")
         }
 
+        guard provider.$organization.id == organizationID else {
+            throw Abort(.forbidden, reason: "Provider does not belong to this organization")
+        }
+
         if let existingUser = try await User.findOIDCUser(subject: userInfo.subject, providerID: providerID, on: db) {
+            // Older versions could attach a provider to an unrelated local
+            // account. Only trust links with known provisioning provenance.
+            guard existingUser.source == .oidc || existingUser.isProvisionedBySCIM(in: organizationID) else {
+                throw Abort(.forbidden, reason: "Account ownership could not be verified")
+            }
             return existingUser
         }
 
@@ -84,46 +90,21 @@ struct OIDCIdentityService {
                 resourceType: .user,
                 organizationID: organizationID,
                 on: db
-            ), let scimUser = try await User.find(internalID, on: db)
+            )
         {
-            scimUser.linkToOIDCProvider(providerID, subject: userInfo.subject)
-            if scimUser.currentOrganizationId == nil {
-                scimUser.currentOrganizationId = organizationID
-            }
-            try await scimUser.save(on: db)
-            logger.info(
-                "Linked OIDC login to SCIM-provisioned user",
-                metadata: [
-                    "user_id": .string(internalID.uuidString),
-                    "provider_id": .string(providerID.uuidString),
-                ])
-            return scimUser
+            return try await linkSCIMUser(
+                id: internalID, matchingEmail: nil, subject: userInfo.subject,
+                providerID: providerID, organizationID: organizationID)
         }
 
-        // Fall back to an existing org member with the same email — but only when
-        // the IdP asserts the email is verified. Linking on an unverified email
-        // would let a user who can set an arbitrary `email` claim take over a
-        // victim's existing account by matching their address.
         let claimedEmail = try userInfo.email.map { try UserController.validateEmail($0) }
         if let email = claimedEmail, userInfo.emailVerified,
-            !email.lowercased().hasSuffix("@identity.invalid")
+            !email.lowercased().hasSuffix("@identity.invalid"),
+            let candidate = try await User.query(on: db).filter(\.$email == email).first()
         {
-            let usersWithEmail = try await User.query(on: db)
-                .filter(\.$email == email)
-                .with(\.$organizations)
-                .all()
-
-            for user in usersWithEmail {
-                let userOrgIDs = user.organizations.compactMap { $0.id }
-                if userOrgIDs.contains(organizationID) {
-                    user.linkToOIDCProvider(providerID, subject: userInfo.subject)
-                    if user.currentOrganizationId == nil {
-                        user.currentOrganizationId = organizationID
-                    }
-                    try await user.save(on: db)
-                    return user
-                }
-            }
+            return try await linkSCIMUser(
+                id: candidate.requireID(), matchingEmail: email, subject: userInfo.subject,
+                providerID: providerID, organizationID: organizationID)
         }
 
         // JIT-provision a new user. The user, membership, and role-binding
@@ -159,11 +140,7 @@ struct OIDCIdentityService {
         let resolvedRole = await resolveDesiredOrgRole(
             provider: provider, organizationID: organizationID, groupValues: groupValues)
 
-        // Reaching here with an email that already belongs to a user means we were
-        // not allowed to link to that account — either the IdP didn't verify the
-        // email, or the matching user isn't a member of this org. `users.email` is
-        // unique, so JIT-provisioning would fail the constraint; deny with a clear
-        // reason instead of surfacing a 500, and never auto-adopt the address.
+        // Refuse identifier collisions before attempting the unique insert.
         do {
             let identifierTaken =
                 try await User.query(on: db).group(.or) { group in
@@ -236,6 +213,45 @@ struct OIDCIdentityService {
                 )
             }
 
+            return user
+        }
+    }
+
+    /// Serialize first logins for the same account. Read the identity fields
+    /// after taking the lock so a competing link cannot be overwritten.
+    private func linkSCIMUser(
+        id: UUID, matchingEmail: String?, subject: String, providerID: UUID, organizationID: UUID
+    ) async throws -> User {
+        try await db.transaction { transaction in
+            guard let sql = transaction as? any SQLDatabase else { throw Abort(.internalServerError) }
+            try await sql.raw(
+                "SELECT id FROM users WHERE id = \(bind: id) FOR UPDATE"
+            ).run()
+            guard let user = try await User.find(id, on: transaction),
+                user.isProvisionedBySCIM(in: organizationID), !user.isSystemAdmin,
+                user.disabledAt == nil, user.scimActive,
+                matchingEmail == nil || user.email == matchingEmail,
+                try await UserOrganization.query(on: transaction)
+                    .filter(\.$user.$id == id)
+                    .filter(\.$organization.$id == organizationID)
+                    .first() != nil
+            else {
+                throw Abort(.conflict, reason: "This account cannot be automatically linked. Contact an administrator.")
+            }
+
+            // Another callback may have linked this exact identity while we
+            // waited for the lock. Only that pair is safe to reuse.
+            if user.$oidcProvider.id == providerID, user.oidcSubject == subject {
+                return user
+            }
+            guard user.$oidcProvider.id == nil, user.oidcSubject == nil else {
+                throw Abort(.conflict, reason: "This account cannot be automatically linked. Contact an administrator.")
+            }
+            user.linkToOIDCProvider(providerID, subject: subject)
+            if user.currentOrganizationId == nil {
+                user.currentOrganizationId = organizationID
+            }
+            try await user.save(on: transaction)
             return user
         }
     }

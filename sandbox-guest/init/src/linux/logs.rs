@@ -120,7 +120,7 @@ pub fn run_follow_stream(
     loop {
         let records = logs.wait_since(next, FOLLOW_IDLE_PROBE);
         if records.is_empty() {
-            if logs.is_closed() {
+            if logs.is_drained_since(next) {
                 // Every pipe hit EOF and everything retained was delivered:
                 // tell the host the stream is complete so it can flush a
                 // partial final line, then end the connection.

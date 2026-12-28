@@ -14,6 +14,14 @@ func printResult(_ value: some Encodable, format: OutputFormat, table: () -> Tex
     }
 }
 
+/// Successful 204 responses have no body. Keep their affected IDs available to scripts.
+func printAcknowledgment(_ message: String, ids: [String: String], format: OutputFormat) throws {
+    switch format {
+    case .table: print(message)
+    case .json: print(try renderJSON(ids))
+    }
+}
+
 func formatDate(_ date: Date?) -> String {
     guard let date else { return "" }
     let formatter = DateFormatter()
@@ -42,20 +50,32 @@ func handleMutation(
     client: any APIProtocol,
     noWait: Bool,
     format: OutputFormat,
-    successMessage: String
+    successMessage: String,
+    resourceID: String? = nil
 ) async throws {
     if noWait {
         switch format {
         case .table:
             print("Accepted: operation \(accepted.id).")
+            if let resourceID { print("Resource: \(resourceID)") }
             print("Track it with 'strato operation wait \(accepted.id)'.")
         case .json:
-            print(try renderJSON(["operationId": accepted.id]))
+            var receipt = ["operationId": accepted.id]
+            receipt["resourceId"] = resourceID
+            print(try renderJSON(receipt))
         }
         return
     }
 
-    let final = try await OperationWaiter().wait(for: accepted, client: client)
+    let final: ResourceOperation
+    do {
+        final = try await OperationWaiter().wait(for: accepted, client: client)
+    } catch {
+        let resource = resourceID.map { " for resource \($0)" } ?? ""
+        let receipt = "Operation \(accepted.id) accepted\(resource). Check 'strato operation get \(accepted.id)'.\n"
+        FileHandle.standardError.write(Data(receipt.utf8))
+        throw error
+    }
     switch format {
     case .table:
         print(successMessage)

@@ -78,13 +78,18 @@ struct CLIEnvironment {
         )
     }
 
-    func makeClient() -> any APIProtocol {
-        makeAuthenticatedSession().client
+    func makeClient(explicitNulls: [String] = []) -> any APIProtocol {
+        makeAuthenticatedSession(explicitNulls: explicitNulls).client
     }
 
-    func makeAuthenticatedSession() -> StratoClient.AuthenticatedSession {
+    func makeAuthenticatedSession(explicitNulls: [String] = []) -> StratoClient.AuthenticatedSession {
         StratoClient.authenticatedSession(
-            serverURL: serverURL, contextName: contextName, credentialStore: credentialStore)
+            serverURL: serverURL, contextName: contextName, credentialStore: credentialStore,
+            explicitNulls: explicitNulls,
+            onInterruptedRefresh: {
+                let warning = "Token refresh was interrupted. If the session expires, run 'strato login' again.\n"
+                FileHandle.standardError.write(Data(warning.utf8))
+            })
     }
 }
 

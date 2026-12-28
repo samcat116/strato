@@ -2,12 +2,6 @@ import ArgumentParser
 import Foundation
 import StratoCLICore
 
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
-
 extension VMCommand {
     struct Exec: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
@@ -46,8 +40,7 @@ extension VMCommand {
                 // Raw mode disables ISIG, so typed Ctrl-C remains guest input.
                 // External SIGINT still needs cleanup. Install the monitor before
                 // entering raw mode so interruption cannot leave the terminal raw.
-                let terminationMonitor = TerminalTerminationMonitor(
-                    signalNumbers: [SIGINT, SIGTERM, SIGHUP])
+                let terminationMonitor = TerminalTerminationMonitor()
                 defer { withExtendedLifetime(terminationMonitor) {} }
                 let operation = {
                     let resizeMonitor = terminal.map { TerminalResizeMonitor(terminal: $0) }

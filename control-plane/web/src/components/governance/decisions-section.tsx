@@ -20,12 +20,17 @@ const DECISIONS: Record<string, { label: string; className: string }> = {
   },
 };
 
+const PAGE_SIZE = 100;
+
 export function DecisionsSection() {
   const [cursors, setCursors] = useState<string[]>([]);
-  const query = useDecisionLogs(100, cursors.at(-1));
-  const cursor = query.data?.at(-1)?.nextCursor;
+  // Look ahead one row to detect a full final page. Continue from the
+  // last *visible* ID so the extra row starts the next page.
+  const query = useDecisionLogs(PAGE_SIZE + 1, cursors.at(-1));
+  const rows = query.data ?? [];
+  const decisions = rows.slice(0, PAGE_SIZE);
+  const cursor = rows.length > PAGE_SIZE ? decisions.at(-1)?.id : undefined;
   const { data: users = [] } = useUsers();
-  const decisions = query.data ?? [];
   // Users are logged by bare ID; anything else carries its type as a prefix.
   const subjectName = (subject: string) => {
     const user = users.find(
@@ -41,7 +46,7 @@ export function DecisionsSection() {
           Recent Authorization Decisions
         </CardTitle>
         <p className="text-sm text-muted-foreground">
-          Page {cursors.length + 1} · Up to 100 decisions per page
+          Page {cursors.length + 1} · Up to {PAGE_SIZE} decisions per page
         </p>
       </CardHeader>
       <CardContent className="space-y-4">

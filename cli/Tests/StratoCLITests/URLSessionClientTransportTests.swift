@@ -1,5 +1,6 @@
 import Foundation
 import HTTPTypes
+import OpenAPIRuntime
 import Testing
 
 @testable import StratoCLICore
@@ -8,6 +9,18 @@ import Testing
 /// generated client's relative path onto the context's server URL.
 @Suite("URLSessionClientTransport")
 struct URLSessionClientTransportTests {
+    @Test("Connection errors wrapped by the client remain network failures")
+    func connectionFailure() {
+        let error = ClientError(
+            operationID: "listVMs", operationInput: (), causeDescription: "Transport threw an error.",
+            underlyingError: URLError(.cannotConnectToHost))
+        guard case .network(let detail) = CLIError.from(error) else {
+            Issue.record("Expected a network error")
+            return
+        }
+        #expect(!detail.isEmpty)
+    }
+
     private func request(path: String) -> HTTPRequest {
         HTTPRequest(method: .get, scheme: nil, authority: nil, path: path)
     }

@@ -73,7 +73,7 @@ struct OperationWaiterTests {
                 for: AcceptedMutation(id: Self.operationID),
                 client: try client(transport: transport, directory: directory))
             #expect(final.succeeded)
-            #expect(pauses.withLock { $0 } == [10, 1, 10, 1])
+            #expect(pauses.withLock { $0 } == [10, 1, 10])
         }
     }
 
@@ -100,8 +100,40 @@ struct OperationWaiterTests {
                     client: try client(transport: transport, directory: directory))
             }
             #expect(longest.withLock { $0 } <= 0.5)
-            #expect(!transport.recordedRequests.isEmpty)
+            #expect(transport.recordedRequests.count == 1)
         }
+    }
+
+    @Test("Invalid timeouts fail before polling", arguments: [Double.nan, .infinity, -.infinity, 1e300, -1, 0])
+    func invalidTimeout(_ timeout: Double) async throws {
+        try await withTemporaryDirectoryAsync { directory in
+            let transport = MockTransport(responses: [])
+            do {
+                try await OperationWaiter(timeout: timeout).wait(
+                    for: AcceptedMutation(id: Self.operationID),
+                    client: try client(transport: transport, directory: directory))
+                Issue.record("Expected invalid timeout")
+            } catch CLIError.config(let message) {
+                #expect(message.contains("--timeout"))
+            }
+            #expect(transport.recordedRequests.isEmpty)
+        }
+    }
+
+    @Test("An in-flight read is cancelled at the deadline")
+    func cancelInFlight() async throws {
+        let deadline = try PollingDeadline(timeout: 0.1, message: "expired")
+        let cancelled = Mutex(false)
+        do {
+            try await deadline.run {
+                defer { cancelled.withLock { $0 = Task.isCancelled } }
+                try await Task.sleep(for: .seconds(5))
+            }
+            Issue.record("Expected deadline to expire")
+        } catch CLIError.timedOut(let message) {
+            #expect(message == "expired")
+        }
+        #expect(cancelled.withLock { $0 })
     }
 
     @Test("A failed operation throws with its error message")

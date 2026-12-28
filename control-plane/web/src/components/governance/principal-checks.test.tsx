@@ -64,27 +64,33 @@ it("sends a principal and multiple keyed checks and clears outdated results", as
   expect(screen.queryByText("Allowed")).toBeNull();
 });
 
-it("requests earlier decisions using the opaque cursor even when timestamps tie", async () => {
-  const createdAt = "2026-01-01T12:01:12Z";
-  const cursor = "opaque-next-page";
-  const row = { createdAt, subject: "user", decision: "allow", action: "vm:exec" };
+it("pages by the last visible decision ID across tied timestamps and stops on a full final page", async () => {
+  const rows = Array.from({ length: 200 }, (_, i) => ({
+    id: crypto.randomUUID(),
+    createdAt: "2026-01-01T12:01:12Z",
+    subject: "user",
+    decision: "allow",
+    action: i < 100 ? "vm:exec" : "vm:update",
+  }));
   vi.mocked(api.get)
-    .mockResolvedValueOnce([{ ...row, id: "first" }, { ...row, id: "last", nextCursor: cursor }])
-    .mockResolvedValueOnce([{ ...row, id: "older", action: "vm:update" }]);
+    .mockResolvedValueOnce(rows.slice(0, 101))
+    .mockResolvedValueOnce(rows.slice(100));
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })}>
       <DecisionsSection />
     </QueryClientProvider>
   );
-  await screen.findAllByText("vm:exec");
+  expect(await screen.findAllByText("vm:exec")).toHaveLength(100);
+  expect(screen.queryByText("vm:update")).toBeNull();
+  expect(screen.getByText("Newer")).toBeDisabled();
   fireEvent.click(screen.getByText("Older"));
-  expect(await screen.findByText("vm:update")).toBeVisible();
+  expect(await screen.findAllByText("vm:update")).toHaveLength(100);
   expect(api.get).toHaveBeenLastCalledWith(
     "/api/iam/decision-logs",
-    { limit: "100", cursor },
+    { limit: "101", beforeId: rows[99].id },
     expect.any(AbortSignal)
   );
   expect(screen.getByText("Older")).toBeDisabled();
   fireEvent.click(screen.getByText("Newer"));
-  expect((await screen.findAllByText("vm:exec")).length).toBe(2);
+  expect(await screen.findAllByText("vm:exec")).toHaveLength(100);
 });

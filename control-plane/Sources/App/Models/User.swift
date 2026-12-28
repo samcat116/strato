@@ -41,6 +41,10 @@ final class User: Model, @unchecked Sendable {
     @Field(key: "scim_provisioned")
     var scimProvisioned: Bool
 
+    // Set only during SCIM creation. Joining or switching orgs never changes ownership.
+    @OptionalField(key: "scim_organization_id")
+    var scimOrganizationID: UUID?
+
     @Field(key: "scim_active")
     var scimActive: Bool
 
@@ -83,6 +87,7 @@ final class User: Model, @unchecked Sendable {
         oidcProviderID: UUID? = nil,
         oidcSubject: String? = nil,
         scimProvisioned: Bool = false,
+        scimOrganizationID: UUID? = nil,
         scimActive: Bool = true
     ) {
         self.id = id
@@ -96,6 +101,7 @@ final class User: Model, @unchecked Sendable {
         }
         self.oidcSubject = oidcSubject
         self.scimProvisioned = scimProvisioned
+        self.scimOrganizationID = scimOrganizationID
         self.scimActive = scimActive
         self.sessionEpoch = 0
         self.disabledAt = nil
@@ -169,6 +175,10 @@ extension User {
     /// Check if user is authenticated via OIDC
     var isOIDCAuthenticated: Bool {
         return oidcSubject != nil && $oidcProvider.id != nil
+    }
+
+    func isProvisionedBySCIM(in organizationID: UUID) -> Bool {
+        source == .scim && scimProvisioned && scimOrganizationID == organizationID
     }
 
     /// Link user to an OIDC provider
