@@ -219,34 +219,41 @@ struct Journal {
     failed_item: Option<ItemFailure>,
 }
 
+struct DiskJournal;
+
+trait JournalStore: Send {
+    fn read(&self, path: &Path) -> std::io::Result<Option<Vec<u8>>>;
+    fn write(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()>;
+}
+
+impl JournalStore for DiskJournal {
+    fn read(&self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        read_regular_file(path, 16384).map(|file| file.map(|(bytes, _)| bytes))
+    }
+
+    fn write(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        atomic_write(path, bytes, 0o600)
+    }
+}
+
 /// One instance is held under the VM daemon's mutex: concurrent host requests
 /// serialize both generation decisions and guest effects.
 pub struct Converger {
     journal: PathBuf,
+    store: Box<dyn JournalStore>,
     budget: Duration,
-    #[cfg(test)]
-    fixture_journal: Option<tests::FixtureJournal>,
 }
 impl Converger {
     pub fn new(journal: PathBuf, budget: Duration) -> Self {
         Self {
             journal,
+            store: Box::new(DiskJournal),
             budget,
-            #[cfg(test)]
-            fixture_journal: None,
         }
-    }
-
-    fn read_journal(&self) -> std::io::Result<Option<Vec<u8>>> {
-        #[cfg(test)]
-        if let Some(bytes) = &self.fixture_journal {
-            return Ok(bytes.borrow().clone());
-        }
-        read_regular_file(&self.journal, 16384).map(|file| file.map(|(bytes, _)| bytes))
     }
 
     fn load(&self) -> Result<Option<Journal>, String> {
-        let bytes = match self.read_journal() {
+        let bytes = match self.store.read(&self.journal) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => return Ok(None),
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
@@ -269,12 +276,8 @@ impl Converger {
     fn save(&self, journal: &Journal) -> Result<(), String> {
         let bytes =
             serde_json::to_vec(journal).map_err(|_| "serialize guest convergence journal")?;
-        #[cfg(test)]
-        if let Some(stored) = &self.fixture_journal {
-            stored.replace(Some(bytes));
-            return Ok(());
-        }
-        atomic_write(&self.journal, &bytes, 0o600)
+        self.store
+            .write(&self.journal, &bytes)
             .map_err(|_| "persist guest convergence journal".into())
     }
     pub fn converge(
@@ -1120,7 +1123,18 @@ mod tests {
 
     // Only the fake backend opts into an in-memory journal on non-Linux
     // hosts. Linux exercises the production journal across engine restarts.
-    pub(super) type FixtureJournal = std::rc::Rc<std::cell::RefCell<Option<Vec<u8>>>>;
+    type FixtureJournal = std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>;
+
+    impl JournalStore for FixtureJournal {
+        fn read(&self, _: &Path) -> std::io::Result<Option<Vec<u8>>> {
+            Ok(self.lock().unwrap().clone())
+        }
+
+        fn write(&self, _: &Path, bytes: &[u8]) -> std::io::Result<()> {
+            *self.lock().unwrap() = Some(bytes.to_vec());
+            Ok(())
+        }
+    }
 
     struct Fixture {
         root: PathBuf,
@@ -1140,7 +1154,9 @@ mod tests {
         }
         fn engine(&self) -> Converger {
             let mut engine = Converger::new(self.root.join("journal.json"), Duration::from_secs(1));
-            engine.fixture_journal = self.journal.clone();
+            if let Some(journal) = &self.journal {
+                engine.store = Box::new(journal.clone());
+            }
             engine
         }
     }
@@ -1349,7 +1365,15 @@ mod tests {
             Status::Converged
         );
         assert_eq!(fake.effects, ["file"]);
-        let journal = String::from_utf8(fixture.engine().read_journal().unwrap().unwrap()).unwrap();
+        let journal = String::from_utf8(
+            fixture
+                .engine()
+                .store
+                .read(&fixture.root.join("journal.json"))
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
         assert!(!journal.contains("private contents"));
     }
     #[test]
@@ -1463,12 +1487,11 @@ mod tests {
     fn corrupt_journal_and_invalid_intent_fail_closed() {
         let fixture = Fixture::new();
         let mut fake = Fake::default();
-        if let Some(bytes) = &fixture.journal {
-            bytes.replace(Some(b"bad".to_vec()));
-        } else {
-            std::fs::create_dir_all(&fixture.root).unwrap();
-            std::fs::write(fixture.root.join("journal.json"), "bad").unwrap();
-        }
+        fixture
+            .engine()
+            .store
+            .write(&fixture.root.join("journal.json"), b"bad")
+            .unwrap();
         assert!(fixture
             .engine()
             .converge(1, Some(config()), &mut fake)
