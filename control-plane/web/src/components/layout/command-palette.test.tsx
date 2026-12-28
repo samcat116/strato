@@ -92,7 +92,8 @@ describe("command palette", () => {
     expect(screen.getAllByRole("option", { name: /Second/ })).toHaveLength(4);
   });
 
-  it("ranks an exact VM name above earlier description matches across batches", async () => {
+  it("shows early matches while a later batch is pending and promotes its exact match", async () => {
+    const lastBatch = Promise.withResolvers<void>();
     searchHierarchy.mockImplementation(async (organizationId, query) => {
       const results = Array.from({ length: 12 }, (_, i) => ({
         type: i < 6 ? "organizational_unit" : "project",
@@ -101,6 +102,7 @@ describe("command palette", () => {
         description: query,
         path: "",
       }));
+      if (organizationId === "org-5") await lastBatch.promise;
       const exact = { type: "vm", id: "vm", name: "Web-01", description: "", path: "" };
       const items = organizationId === "org-5" ? [...results, exact] : results;
       return { organizationId, query, totalResults: items.length, results: items };
@@ -109,10 +111,67 @@ describe("command palette", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open search" }));
     fireEvent.click(screen.getByLabelText("Search all organizations"));
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "web-01" } });
-    const options = await screen.findAllByRole("option");
+    expect(await screen.findAllByRole("option")).toHaveLength(12);
+    expect(screen.getByRole("listbox")).toHaveAttribute("aria-busy", "true");
+    lastBatch.resolve();
+    await screen.findByRole("option", { name: /Web-01/ });
+    const options = screen.getAllByRole("option");
     expect(options).toHaveLength(12);
     expect(options[0]).toHaveTextContent("Web-01");
     expect(options[0]).toHaveTextContent("Fifth");
+  });
+
+  it("restarts a cancelled search instead of treating partial results as complete", async () => {
+    let pending: AbortSignal | undefined;
+    searchHierarchy.mockImplementation(async (organizationId, query, _type, signal) => {
+      if (organizationId === "org-5" && !pending) {
+        pending = signal;
+        await new Promise<never>((_, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      }
+      const results = [{ type: "vm", id: "vm", name: "Host", description: query, path: "" }];
+      return { organizationId, query, results, totalResults: 1 };
+    });
+    render(<CommandPalette />, { wrapper });
+    fireEvent.click(screen.getByRole("button", { name: "Open search" }));
+    fireEvent.click(screen.getByLabelText("Search all organizations"));
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "fleetmatch" } });
+    expect(await screen.findAllByRole("option")).toHaveLength(4);
+    fireEvent.change(input, { target: { value: "" } });
+    expect(pending?.aborted).toBe(true);
+    fireEvent.change(input, { target: { value: "fleetmatch" } });
+    expect(await screen.findByRole("option", { name: /Host.*Fifth/ })).toBeVisible();
+  });
+
+  it("reports a timed-out organization and continues to the next batch", async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+    try {
+      searchHierarchy.mockImplementation(async (organizationId, query, _type, signal) => {
+        if (organizationId === "org-1") {
+          await new Promise<never>((_, reject) => {
+            signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+        }
+        const results = organizationId === "org-5"
+          ? [{ type: "vm", id: "vm5", name: "Later host", description: query, path: "" }]
+          : [];
+        return { organizationId, query, results, totalResults: results.length };
+      });
+      render(<CommandPalette />, { wrapper });
+      fireEvent.click(screen.getByRole("button", { name: "Open search" }));
+      fireEvent.click(screen.getByLabelText("Search all organizations"));
+      fireEvent.change(screen.getByRole("combobox"), { target: { value: "fleetmatch" } });
+      await waitFor(() => expect(searchHierarchy).toHaveBeenCalledTimes(4));
+      deadline.abort();
+      expect(await screen.findByRole("alert")).toHaveTextContent("Search failed for Example");
+      expect(await screen.findByRole("option", { name: /Later host.*Fifth/ })).toBeVisible();
+      expect(screen.getByRole("listbox")).toHaveAttribute("aria-busy", "false");
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it("reports a resource-search failure without hiding page results", async () => {

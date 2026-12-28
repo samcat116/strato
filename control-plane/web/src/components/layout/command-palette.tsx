@@ -23,6 +23,7 @@ import { useAuth, useOrganization } from "@/providers";
 import { flattenNav } from "./nav";
 
 const RESULT_LIMIT = 12;
+const SEARCH_BATCH_TIMEOUT_MS = 5_000;
 
 function matchRank(label: string, query: string) {
   const name = label.toLowerCase();
@@ -86,16 +87,20 @@ export function CommandPalette() {
     refetch: retryHierarchySearch,
   } = useQuery({
     queryKey: ["hierarchy-search", scope.map((org) => org.id), normalizedQuery],
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ client, queryKey, signal }) => {
       // Global search lacks VMs and the owning org. Keep fan-out bounded.
       const q = normalizedQuery.toLowerCase();
       const matches = [];
       const failures: string[] = [];
       for (let i = 0; i < scope.length; i += 4) {
         const chunk = scope.slice(i, i + 4);
+        const batchSignal =
+          scope.length > 1
+            ? AbortSignal.any([signal, AbortSignal.timeout(SEARCH_BATCH_TIMEOUT_MS)])
+            : signal;
         const batch = await Promise.allSettled(
           chunk.map(async (org) => {
-            const page = await hierarchyApi.search(org.id, normalizedQuery, undefined, signal);
+            const page = await hierarchyApi.search(org.id, normalizedQuery, undefined, batchSignal);
             return page.results.map((result) => ({ ...result, org }));
           })
         );
@@ -110,6 +115,15 @@ export function CommandPalette() {
         // filled the first batch. Keep the best candidates after each batch.
         matches.sort((a, b) => matchRank(a.name, q) - matchRank(b.name, q));
         matches.splice(RESULT_LIMIT);
+        if (i + chunk.length < scope.length) {
+          // Publish a snapshot, but keep it stale so an interrupted search
+          // runs again if the user returns to this query.
+          client.setQueryData(
+            queryKey,
+            { matches: [...matches], failures: [...failures] },
+            { updatedAt: 0 }
+          );
+        }
       }
       return { matches, failures };
     },
