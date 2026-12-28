@@ -269,6 +269,48 @@ struct ResolverSupervisorTests {
         #expect(await host.overlappingSpawns() == 0)
     }
 
+    @Test("An address that appears ends the wait, but the failures still count until a run lasts")
+    func newAddressEndsBackoff() async {
+        // After a host restart CoreDNS exited six times for want of its address,
+        // and then sat out another 26 seconds although it was there (STR-581).
+        let host = FakeResolverHost()
+        let clock = TestClock()
+        let supervisor = supervisor(host: host, clock: clock)
+        await supervisor.reconcile(request([a]))
+        await host.kill()
+        for failures in 1..<6 {
+            let delay = ResolverSupervisionPolicy.restartDelay(consecutiveFailures: failures)
+            await clock.advance(by: TimeInterval(delay.components.seconds))
+            await host.kill()
+        }
+        #expect(host.spawned() == 6)
+        #expect(await supervisor.failures() == 6)
+
+        await supervisor.reconcile(request([a]))
+        #expect(host.spawned() == 6, "a sync that changed nothing leaves the delay alone")
+
+        await supervisor.reconcile(request([a]), addressesAppeared: true)
+        #expect(host.spawned() == 7)
+        #expect(await supervisor.isServing())
+        #expect(clock.scheduledCount() == 0, "the old wakeup must not start a second one")
+        #expect(await supervisor.failures() == 6)
+
+        await host.kill()
+        #expect(await supervisor.failures() == 7)
+        #expect(host.spawned() == 7)
+        #expect(host.overlappingSpawns() == 0)
+    }
+
+    @Test("An address that appears doesn't restart a running resolver")
+    func newAddressLeavesRunningResolver() async {
+        let host = FakeResolverHost()
+        let supervisor = supervisor(host: host)
+        await supervisor.reconcile(request([a]))
+        await supervisor.reconcile(request([a, b]), addressesAppeared: true)
+        #expect(host.spawned() == 1)
+        #expect(host.terminatedHandles() == 0)
+    }
+
     @Test("A resolver disabled during backoff is not restarted")
     func disablingCancelsRestart() async {
         let host = FakeResolverHost()

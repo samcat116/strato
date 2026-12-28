@@ -12,6 +12,10 @@ public struct NetnsCommand: Sendable, Equatable {
     /// A non-zero exit whose output contains one of these is not a failure.
     public let tolerated: [String]
 
+    /// What `ip addr add` says when the address is already set. The second text
+    /// comes from newer kernels, in place of the first.
+    public static let addressPresent = ["File exists", "address already assigned"]
+
     public init(_ executable: String, _ arguments: [String], tolerated: [String] = []) {
         self.executable = executable
         self.arguments = arguments

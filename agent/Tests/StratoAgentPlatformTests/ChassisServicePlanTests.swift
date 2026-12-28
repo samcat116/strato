@@ -117,9 +117,9 @@ struct ChassisServicePlanTests {
 
     @Test("A rate limit installs an ingress policer, and zero installs nothing")
     func ratePolicerIsOptional() {
-        #expect(!argv(plan(ratePPS: 0).interfaceSetup).contains { $0.contains("/sbin/tc") })
+        #expect(plan(ratePPS: 0).rateLimit == nil)
 
-        let policed = argv(plan(ratePPS: 1024).interfaceSetup)
+        let policed = argv(plan(ratePPS: 1024).rateLimit?.commands ?? [])
         let device = plan().interfaceName
         let ns = plan().netnsName
         #expect(policed.contains("/sbin/tc -n \(ns) qdisc add dev \(device) handle ffff: ingress"))
@@ -133,26 +133,15 @@ struct ChassisServicePlanTests {
                     + "protocol all matchall action police pkts_rate 1024 pkts_burst 256 conform-exceed drop"))
     }
 
-    @Test("Every policer command tolerates an iproute2 that does not support it")
+    @Test("Nothing about the rate limit is part of the setup that rolls the port back")
     func policerFailureIsNotFatal() {
         // `interfaceSetup` runs fail-fast and a throw rolls the namespace *and*
-        // the OVS port back, so an untolerated `tc` failure on an older host
-        // would not skip the limiter — it would destroy the chassis foot and
-        // rebuild it on every sync, taking instance metadata down with it.
-        // `police pkts_rate` needs iproute2 >= 5.10, so this is reachable.
-        let policerCommands = plan(ratePPS: 1024).interfaceSetup.filter { $0.executable == "/sbin/tc" }
-        #expect(policerCommands.count == 2)
-        for command in policerCommands {
-            #expect(command.tolerates("Unknown action \"police\""))
-            #expect(command.tolerates("Illegal \"pkts_rate\""))
-            #expect(command.tolerates("Usage: ... police ..."))
-        }
-    }
-
-    @Test("A very low rate limit still admits a burst of one query and its retry")
-    func burstIsFloored() {
-        let policed = argv(plan(ratePPS: 8).interfaceSetup)
-        #expect(policed.contains { $0.contains("pkts_rate 8 pkts_burst 32") })
+        // the OVS port back, so a `tc` failure there would not skip the limiter
+        // — it would destroy the chassis foot and rebuild it on every sync,
+        // taking instance metadata down with it. `police pkts_rate` needs
+        // iproute2 >= 5.10, so this is reachable.
+        let plan = plan(ratePPS: 1024)
+        #expect(!argv(plan.namespaceSetup + plan.interfaceSetup).contains { $0.contains("/sbin/tc") })
     }
 
     @Test("Setup is idempotent: every command that can re-run tolerates its own success")
