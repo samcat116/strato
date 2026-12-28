@@ -172,30 +172,6 @@ fn bind_listener(port: u32) -> Result<OwnedFd, String> {
     }
 }
 
-#[test]
-fn unrelated_exec_does_not_delay_connection_eof() {
-    use std::io::Read;
-    use std::net::{TcpListener, TcpStream};
-    use std::process::{Command, Stdio};
-    use std::time::Duration;
-
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let connection = accept_connection(&listener).unwrap();
-    // Hold the unrelated command open until after checking the connection.
-    let mut child = Command::new("/bin/cat")
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    drop(connection);
-    client
-        .set_read_timeout(Some(Duration::from_secs(1)))
-        .unwrap();
-    let read = client.read(&mut [0]);
-    child.wait().unwrap();
-    assert_eq!(read.unwrap(), 0);
-}
-
 /// Read the connection's first request and dispatch by role.
 fn handle_connection(conn: OwnedFd, state: &GuestState) -> std::io::Result<()> {
     // One fd, read and write halves; clone for buffered reading.
@@ -900,5 +876,35 @@ fn idle_response(request: Request, state: &GuestState) -> Response {
             }
         }
         _ => error("invalid idle request".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Use TCP loopback to exercise the same accept4 path without AF_VSOCK.
+    #[test]
+    fn tcp_accept_does_not_leave_the_connection_open_in_an_unrelated_exec() {
+        use std::io::Read;
+        use std::net::{TcpListener, TcpStream};
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let connection = accept_connection(&listener).unwrap();
+        // Hold the unrelated command open until after checking the connection.
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(connection);
+        client
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        let read = client.read(&mut [0]);
+        child.wait().unwrap();
+        assert_eq!(read.unwrap(), 0);
     }
 }

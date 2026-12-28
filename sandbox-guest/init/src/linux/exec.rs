@@ -548,21 +548,23 @@ mod tests {
         let (host, guest) = std::os::unix::net::UnixStream::pair().unwrap();
         drop(host);
         let writer = Mutex::new(File::from(OwnedFd::from(guest)));
-        let mut child = Command::new("/bin/sleep")
-            .arg("2")
-            .process_group(0)
-            .spawn()
+        let registry = crate::linux::reaper::ChildRegistry::new();
+        let (child, exit) = registry
+            .spawn(Command::new("/bin/sleep").arg("5").process_group(0))
             .unwrap();
         let pid = child.id() as i32;
-        let (tx, rx) = std::sync::mpsc::channel();
-        let reaper = std::thread::spawn(move || {
-            use std::os::unix::process::ExitStatusExt;
-            assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
-            tx.send(137).unwrap();
+        std::thread::scope(|scope| {
+            let announcement =
+                scope.spawn(move || announce_start(&writer, "n", pid, &exit, &mut admission));
+            registry.reap_killed_exec(pid, || {
+                monitor
+                    .lock()
+                    .unwrap()
+                    .begin_exec(Some(session.clone()))
+                    .is_err()
+            });
+            assert!(!announcement.join().unwrap());
         });
-        assert!(!announce_start(&writer, "n", pid, &rx, &mut admission));
-        reaper.join().unwrap();
-        drop(admission);
         assert!(monitor.lock().unwrap().begin_exec(Some(session)).is_ok());
     }
 

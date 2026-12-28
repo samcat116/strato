@@ -119,12 +119,6 @@ impl LogBuffer {
         }
     }
 
-    /// True once every registered writer has finished — the record stream is
-    /// complete and a follower that has drained it can stop following.
-    pub fn is_closed(&self) -> bool {
-        self.inner.lock().expect("log buffer poisoned").closed
-    }
-
     /// A writer can append and close after a follower's wait timed out.
     /// Decide EOF and check for that last record under the same lock.
     pub fn is_drained_since(&self, since: u64) -> bool {
@@ -318,11 +312,11 @@ mod tests {
         let buf = LogBuffer::new();
         buf.register_writer();
         buf.register_writer();
-        assert!(!buf.is_closed());
+        assert!(!buf.is_drained_since(1));
         buf.writer_done();
-        assert!(!buf.is_closed(), "one writer still open");
+        assert!(!buf.is_drained_since(1), "one writer still open");
         buf.writer_done();
-        assert!(buf.is_closed());
+        assert!(buf.is_drained_since(1));
     }
 
     #[test]

@@ -1,7 +1,7 @@
-//! PID 1 reaps the workload, exec and file-transfer children, and any
-//! reparented orphans. Spawning and registering a child must be atomic with
-//! respect to collecting its exit. Otherwise an early exit can be lost, or
-//! an orphan's cached exit can be handed to a later user of the same pid.
+//! PID 1 reaps the workload, exec and file-transfer children, and adopted
+//! orphans. A connection thread can block in spawn, so leave early exits in
+//! the kernel until the thread registers the pid. Never cache an orphan's
+//! exit for a future user of the same pid.
 
 use std::collections::HashMap;
 use std::os::unix::process::ExitStatusExt;
@@ -25,6 +25,7 @@ struct RegistryInner {
     workload: Option<i32>,
     waiters: HashMap<i32, Sender<i32>>,
     spawn_generation: u64,
+    spawning: usize,
 }
 
 impl ChildRegistry {
@@ -33,21 +34,30 @@ impl ChildRegistry {
     }
 
     pub fn spawn_workload(&self, command: &mut Command) -> std::io::Result<Child> {
-        let mut inner = self.inner.lock().expect("child registry poisoned");
-        let child = command.spawn()?;
-        inner.workload = Some(child.id() as i32);
-        inner.spawn_generation += 1;
-        self.activity.notify_one();
-        Ok(child)
+        self.spawn_registered(|| command.spawn(), |inner, pid| inner.workload = Some(pid))
+            .map(|(child, ())| child)
     }
 
     pub fn spawn(&self, command: &mut Command) -> std::io::Result<(Child, Receiver<i32>)> {
+        self.spawn_registered(|| command.spawn(), RegistryInner::register)
+    }
+
+    fn spawn_registered<T>(
+        &self,
+        spawn: impl FnOnce() -> std::io::Result<Child>,
+        register: impl FnOnce(&mut RegistryInner, i32) -> T,
+    ) -> std::io::Result<(Child, T)> {
+        self.inner.lock().expect("child registry poisoned").spawning += 1;
+        // Changing directory and loading the executable may block indefinitely.
+        let result = spawn();
         let mut inner = self.inner.lock().expect("child registry poisoned");
-        let child = command.spawn()?;
-        let exit = inner.register(child.id() as i32);
+        inner.spawning -= 1;
         inner.spawn_generation += 1;
         self.activity.notify_one();
-        Ok((child, exit))
+        result.map(|child| {
+            let registration = register(&mut inner, child.id() as i32);
+            (child, registration)
+        })
     }
 
     fn spawn_generation(&self) -> u64 {
@@ -74,11 +84,28 @@ impl ChildRegistry {
 
     fn collect(&self, pid: i32, status: &SharedStatus) -> Result<(), Errno> {
         let mut inner = self.inner.lock().expect("child registry poisoned");
+        // The init thread adopts orphans. During a concurrent spawn, an
+        // unknown pid could instead belong to a connection thread that has
+        // not registered it yet (or must reap a failed exec itself). Linux
+        // __WNOTHREAD lets us collect only the init thread's own children
+        // in that case. The cold launch finishes before the reaper starts.
+        let unregistered =
+            inner.spawning != 0 && inner.workload != Some(pid) && !inner.waiters.contains_key(&pid);
+        let flags = libc::WNOHANG | if unregistered { libc::__WNOTHREAD } else { 0 };
         let mut raw = 0;
-        // SAFETY: raw is writable. A failed Command::spawn may already have
-        // waited for this child. Never block with the registry locked.
-        let result = unsafe { libc::waitpid(pid, &mut raw, libc::WNOHANG) };
+        // SAFETY: raw is writable and WNOHANG never waits under the lock.
+        let result = unsafe { libc::waitpid(pid, &mut raw, flags) };
         match Errno::result(result) {
+            Err(Errno::ECHILD) if unregistered => {
+                // WNOWAIT can return the same zombie until registration.
+                // Release the lock and bound the pause in case spawn already
+                // reaped a failed exec while another spawn remains in flight.
+                let _wake = self
+                    .activity
+                    .wait_timeout(inner, std::time::Duration::from_millis(1))
+                    .expect("child registry poisoned");
+                Ok(())
+            }
             Ok(0) | Err(Errno::ECHILD) => Ok(()),
             Ok(pid) => {
                 let exit = ExitStatus::from_raw(raw);
@@ -166,6 +193,143 @@ mod tests {
         }))
     }
 
+    // Never reap another test's child when tests run in parallel.
+    fn wait_for_child(pid: i32) -> nix::sys::wait::WaitStatus {
+        use nix::sys::wait::{waitid, Id, WaitPidFlag};
+        waitid(
+            Id::Pid(nix::unistd::Pid::from_raw(pid)),
+            WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT,
+        )
+        .unwrap()
+    }
+
+    impl ChildRegistry {
+        pub(in crate::linux) fn reap_killed_exec(
+            &self,
+            pid: i32,
+            still_active: impl FnOnce() -> bool,
+        ) {
+            use nix::sys::{signal::Signal, wait::WaitStatus};
+            let observed = wait_for_child(pid);
+            let active = still_active();
+            self.collect(pid, &running()).unwrap();
+            assert!(active, "admission released before reaping");
+            assert!(matches!(
+                observed,
+                WaitStatus::Signaled(_, Signal::SIGKILL, _)
+            ));
+        }
+    }
+
+    #[test]
+    fn exit_before_registration_stays_available_to_its_spawning_thread() {
+        let registry = ChildRegistry::new();
+        let status = running();
+        // Pause a worker after its child exits but before it publishes the pid.
+        std::thread::scope(|scope| {
+            let (ready, pending) = channel();
+            let (resume, paused) = channel();
+            let registry = &registry;
+            let worker = scope.spawn(move || {
+                registry
+                    .spawn_registered(
+                        || {
+                            let child = Command::new("/bin/sh").args(["-c", "exit 23"]).spawn()?;
+                            ready.send(child.id() as i32).unwrap();
+                            paused
+                                .recv_timeout(std::time::Duration::from_secs(5))
+                                .unwrap();
+                            Ok(child)
+                        },
+                        RegistryInner::register,
+                    )
+                    .unwrap()
+            });
+            let pid = pending
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            wait_for_child(pid);
+            registry.collect(pid, &status).unwrap();
+            resume.send(()).unwrap();
+            let (_child, exit) = worker.join().unwrap();
+            registry.collect(pid, &status).unwrap();
+            assert_eq!(exit.try_recv().unwrap(), 23);
+        });
+    }
+
+    #[test]
+    fn stalled_spawn_does_not_block_other_exits_or_spawns() {
+        use std::io::{Read, Write};
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use std::os::unix::process::CommandExt;
+        use std::time::Duration;
+
+        let registry = ChildRegistry::new();
+        let status = running();
+        let (first, first_exit) = registry
+            .spawn(Command::new("/bin/sh").args(["-c", "exit 7"]))
+            .unwrap();
+        let first_pid = first.id() as i32;
+        wait_for_child(first_pid);
+
+        let (mut parent, child) = UnixStream::pair().unwrap();
+        child
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut slow = Command::new("/bin/true");
+        // SAFETY: the child only uses read/write on a live socket. Signal
+        // that spawn is in progress and hold it until the parent replies.
+        unsafe {
+            slow.pre_exec(move || {
+                let mut byte = 1u8;
+                if libc::write(child.as_raw_fd(), (&byte as *const u8).cast(), 1) != 1
+                    || libc::read(child.as_raw_fd(), (&mut byte as *mut u8).cast(), 1) != 1
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        std::thread::scope(|scope| {
+            let stalled = scope.spawn(|| registry.spawn(&mut slow).unwrap());
+            parent
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            parent.read_exact(&mut [0]).unwrap();
+            // A child owned by the init thread is still collectible, just
+            // like an adopted orphan, even with a worker stalled in spawn.
+            let (tx, rx) = channel();
+            let registry = &registry;
+            let status = &status;
+            scope.spawn(move || {
+                let mut orphan = Command::new("/bin/true").spawn().unwrap();
+                let pid = orphan.id() as i32;
+                wait_for_child(pid);
+                registry.collect(pid, status).unwrap();
+                assert_eq!(
+                    orphan.wait().unwrap_err().raw_os_error(),
+                    Some(libc::ECHILD)
+                );
+                registry.collect(first_pid, status).unwrap();
+                let (next, next_exit) = registry.spawn(&mut Command::new("/bin/true")).unwrap();
+                let pid = next.id() as i32;
+                wait_for_child(pid);
+                registry.collect(pid, status).unwrap();
+                tx.send(next_exit.try_recv().unwrap()).unwrap();
+            });
+            let progress = rx.recv_timeout(Duration::from_secs(2));
+            parent.write_all(&[1]).unwrap();
+            let (slow_child, slow_exit) = stalled.join().unwrap();
+            let pid = slow_child.id() as i32;
+            wait_for_child(pid);
+            registry.collect(pid, status).unwrap();
+            assert_eq!(slow_exit.try_recv().unwrap(), 0);
+            assert_eq!(first_exit.try_recv().unwrap(), 7);
+            assert_eq!(progress, Ok(0));
+        });
+    }
+
     #[test]
     fn no_children_before_launch_does_not_end_a_new_workload() {
         let registry = ChildRegistry::new();
@@ -178,14 +342,8 @@ mod tests {
             .unwrap();
         registry.no_children(generation, &status);
         assert_eq!(status.lock().unwrap().state, WorkloadState::Running);
-        // Restrict the wait to this test's child when other tests run in parallel.
-        use nix::sys::wait::{waitid, Id, WaitPidFlag};
         let pid = child.id() as i32;
-        waitid(
-            Id::Pid(nix::unistd::Pid::from_raw(pid)),
-            WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT,
-        )
-        .unwrap();
+        wait_for_child(pid);
         registry.collect(pid, &status).unwrap();
         assert_eq!(child.wait().unwrap_err().raw_os_error(), Some(libc::ECHILD));
         assert_eq!(status.lock().unwrap().exit_code, Some(7));
