@@ -1,36 +1,34 @@
 # Instance metadata and VM bootstrap
 
-New x86_64 QEMU VMs use the instance metadata service (IMDS) for cloud-init by
-default. ARM64 QEMU and Firecracker VMs default to the ISO path. An IMDS-backed
-VM's seed ISO contains its hostname, its network configuration, and the address
-of its user data on `169.254.169.254`; the guest fetches its SSH keys and user
-data from the agent after the network is online.
+This page covers how a VM gets its cloud-init configuration, how to choose the
+source, and how to move a VM from one source to the other.
 
-Choose **Seed ISO** in the create-VM dialog, or pass
-`--metadata-source iso` to `strato vm create`, when an image cannot fetch its
-user data over the network. This writes the complete, immutable cloud-init
-payload to the ISO instead. A VM using IMDS must leave its instance metadata
-service enabled and must attach to at least one network with metadata enabled.
+| Source | Default for | How the guest is configured |
+| --- | --- | --- |
+| Instance metadata service (`imds`) | x86_64 QEMU VMs | The seed ISO holds the hostname, the network configuration, and the address of the user data on `169.254.169.254`. The guest fetches its SSH keys and user data from the agent once the network is online. |
+| Seed ISO (`iso`) | ARM64 QEMU and Firecracker VMs | The complete, immutable cloud-init payload is written to the ISO. |
 
-## Existing VMs do not change
+Choose the source in the create-VM dialog under **Guest Setup → Guest bootstrap
+source**, with `strato vm create --metadata-source iso|imds`, or with
+`metadataSource` in the create API request. Use the seed ISO when an image
+cannot fetch its user data over the network.
 
-The default applies only when an x86_64 QEMU VM is created without an explicit
-`metadataSource`. Every existing VM keeps the value stored when it was created,
-including VMs created before the field existed, which remain on `iso`. Upgrading
-Strato never rewrites those rows or regenerates their seed media.
+A VM using IMDS must keep **Serve instance metadata to this VM** enabled and
+must attach to at least one network with metadata enabled.
 
-The source cannot be changed in place. It determines the contents of the seed
-ISO and the discovery information cloud-init sees at first boot. Changing only
-the database value would leave the persisted VM and its seed media disagreeing,
-so it is not a supported migration.
+## The source is fixed at creation
+
+The source determines the contents of the seed ISO and what cloud-init
+discovers at first boot, so it cannot be changed in place. Every VM keeps the
+value stored when it was created; upgrading Strato never rewrites it or
+regenerates seed media. To change it, replace the VM.
 
 ## Move an existing VM to IMDS
 
 1. Record the VM's image, sizing, networks, security groups, SSH keys, user
    data, and attached data volumes.
-2. Create a replacement QEMU VM from the same image. Select **Instance metadata
-   service**, pass `--metadata-source imds`, or set
-   `"metadataSource": "imds"` in the create API request.
+2. Create a replacement QEMU VM from the same image with the source set to
+   **Instance metadata service** (`imds`).
 3. Restore or copy application data through your normal backup workflow, and
    reattach any durable data volumes that should move to the replacement.
 4. Start the replacement and verify cloud-init before moving traffic:
@@ -58,20 +56,20 @@ effect immediately.
 
 ## Repair a VM that lost network settings
 
-Agents built before STR-454 was fixed gave IMDS-backed VMs a seed that
-cloud-init's first stage rejects. Those VMs lost part of their network
-configuration at their first restart: the IPv6 routes to the metadata service
-and the network's resolver, and the configuration of any further interface. A
-current agent stops this from happening again, but cloud-init doesn't rewrite
-the network configuration of an instance it already knows.
+An IMDS-backed VM whose seed was written by an outdated agent can lose part of
+its network configuration at its first restart: the IPv6 routes to the
+metadata service and to the network's resolver, and the configuration of every
+interface after the first. cloud-init does not rewrite the network
+configuration of an instance it already knows, so repair it by hand:
 
-To restore it, update the agent, stop and start the VM in Strato so that it gets
-a new seed, then run this inside the guest:
+1. Update the agent.
+2. Stop and start the VM in Strato so that it gets a new seed.
+3. Inside the guest, run:
 
-```bash
-sudo rm /var/lib/cloud/data/instance-id
-sudo reboot
-```
+   ```bash
+   sudo rm /var/lib/cloud/data/instance-id
+   sudo reboot
+   ```
 
 cloud-init applies the network configuration again at that boot. It keeps the
 SSH host keys and does not repeat its other first-boot steps.

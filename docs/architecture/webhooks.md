@@ -1,12 +1,12 @@
 # Webhooks
 
-User-managed event notifications (issue #559): organizations subscribe webhook
-endpoints to typed platform events, and the control plane delivers signed JSON
-payloads reliably through a transactional outbox. This closes the automation
-loop — external systems no longer need to poll operations or resources.
+Organizations subscribe webhook endpoints to typed platform events, and the
+control plane delivers signed JSON payloads through a transactional outbox, so
+external systems do not have to poll operations or resources. This page covers
+the event catalog, subscriptions, the outbox, and delivery.
 
-This subsystem supersedes the operator-level `AUDIT_WEBHOOK_URL` audit export
-for product use; that backend remains as an ops trail export.
+Webhooks are separate from the operator-level `AUDIT_WEBHOOK_URL` audit
+backend, which exports the audit trail.
 
 ## Event catalog
 
@@ -77,8 +77,7 @@ the state change that produced the event:
   so the two agree on it. A **delete** is the exception, because its success is the resource's
   absence: the finalizer reap enqueues `operation.completed` from the terminal
   `resource_events` row, which is the only place the delivery context still
-  exists. (Both replaced `ResourceOperation.completeIfPending`, which was the
-  single funnel until the operations table retired in STR-152.)
+  exists.
 - `quota.threshold_exceeded` is enqueued inside the quota admission
   transaction (`QuotaEnforcementService.reserveWorkload`), comparing the
   post-resync baseline against the post-admission reservation so only a
@@ -100,22 +99,11 @@ and can be manually redelivered. A capacity drop is not an endpoint failure and
 does not advance the subscription's auto-disable streak. The ceiling is a fixed
 safety invariant, not an operator-tunable setting.
 
-The drop transition preserves the original enqueue time in `enqueued_at` and
-refreshes the legacy `created_at` retention anchor. This keeps an older replica's
-pre-STR-264 retention query from deleting a newly dropped old backlog row during
-a rolling deployment; current replicas still return the immutable enqueue time
-through the API and retain terminal history from its latest transition.
-
-Only rows with no active explicit lease are eligible for shedding. A future
-retry schedule also receives one 120-second claim-lease grace period after its
-last update. During a rolling upgrade, an older worker claims by advancing the
-retry schedule and `updated_at` without writing the lease column, and it can
-leave any previous lease value untouched. The grace period therefore protects
-that mixed-version worker's active POST; afterwards an old scheduled retry can
-still be shed before its backoff expires. The ceiling can be temporarily soft
-during the grace period rather than risking in-flight work. New workers
-dual-write the legacy retry deadline while claiming, which prevents old workers
-from reclaiming their rows.
+A row is shed only while no claim lease is active on it. A row with a future
+retry time is also protected for 120 seconds (one claim lease) after its last
+update, so the ceiling can be briefly exceeded rather than risk in-flight work.
+A dropped row keeps its original enqueue time in `enqueued_at`, which is what
+the API returns; its 7-day history retention counts from the drop.
 
 ## Delivery sweep
 
@@ -161,22 +149,20 @@ For every claimed delivery:
 
 ## Multi-replica properties
 
-Reliability falls out of the same machinery as the rest of the control plane:
-PostgreSQL is the only source of truth (any replica can enqueue — it is just
-a row insert in the caller's transaction). Once a row is claimed, its POST is
+PostgreSQL is the only source of truth, and any replica can enqueue: it is a
+row insert in the caller's transaction. Once a row is claimed, its POST is
 **at-least-once** — a crash between POST and the success write replays the
 delivery once the claim lease lapses. Consumers dedupe on the event id. Rows
 explicitly shed at the per-subscription pending ceiling are the exception: they
 are recorded as `dropped`, counted, and receive no further POST attempt. A
 dropped retry retains its earlier failed-attempt history.
 
-Concurrent drainers are safe by construction. Each pass **claims** its batch
+Concurrent drainers are safe. Each pass **claims** its batch
 with one atomic `UPDATE … FOR UPDATE SKIP LOCKED … RETURNING`, writing an
 explicit lease deadline that is separate from retry scheduling. Concurrent
 replicas therefore claim disjoint rows without a cluster-wide sweep lock. A
-crashed drainer's rows become claimable again when their leases expire.
-Claims also advance the legacy `next_attempt_at` lease deadline so an older
-replica participating in a rolling deployment cannot reclaim new work.
+crashed drainer's rows become claimable again when their leases expire
+(120 seconds).
 
 The effective drain ceiling is governed by replica count, eight concurrent
 requests per replica, endpoint latency (requests time out after 10 seconds), and

@@ -6,7 +6,7 @@
 - **Deciders**: Sam Schmitt
 - **Scope**: the control-plane authorization engine — policy language,
   evaluator, and stores — and the migration that replaced SpiceDB
-- **Related**: [`docs/architecture/iam.md`](../architecture/iam.md) documents
+- **Related**: [`docs/architecture/iam.md`](../../architecture/iam.md) documents
   how the shipped system works. This ADR records why it is shaped the way it
   is and the migration that produced it; both began as one document and were
   split once the migration completed.
@@ -50,7 +50,7 @@ resource), so neither bug is expressible.
 Cedar additionally gives us what SpiceDB structurally cannot:
 
 - **Decidable, statically analyzable policies.** The guardrail mechanism
-  ([Guardrails](../architecture/iam.md#guardrails-tier-2) in the architecture
+  ([Guardrails](../../architecture/iam.md#guardrails-tier-2) in the architecture
   doc) depends on answering "does policy set A permit anything policy set B
   forbids?" offline. The open-source
   [`cedar-policy-symcc`](https://crates.io/crates/cedar-policy-symcc) crate
@@ -59,7 +59,7 @@ Cedar additionally gives us what SpiceDB structurally cannot:
 - **A formally verified evaluator**, differentially fuzzed against the spec.
 - **`forbid` semantics** with a fixed evaluation rule (explicit forbid >
   explicit permit > default deny — see
-  [The shape](../architecture/iam.md#the-shape)). Our SpiceDB schema was
+  [The shape](../../architecture/iam.md#the-resource-tree)). Our SpiceDB schema was
   100% additive; there was no way to express a ceiling.
 
 ### What we give up, and how we cover it
@@ -86,27 +86,27 @@ Phases; each landed independently:
    be exported before any cutover. Shipped `who-can` and `expires_at` early.
 2. **Guardrail store + policy versioning.** Forbid-only by construction;
    versioned policy sets. **Shipped** — see
-   ["The store"](../architecture/iam.md#the-store-shipped) under Guardrails
+   ["The store"](../../architecture/iam.md#the-guardrail-store) under Guardrails
    and "Versioning" under
-   ["Architecture: the evaluator is in-process"](../architecture/iam.md#architecture-the-evaluator-is-in-process).
+   ["Architecture: the evaluator is in-process"](../../architecture/iam.md#architecture-the-evaluator-is-in-process).
    Guardrails are stored and evaluable but not yet on the enforcement path,
    which arrives with the evaluator.
 3. **Cedar integration.** Swift binding (separate track), Cedar schema (entity
    types, action groups, binding templates), entity-slice loader, compiled
    policy-set cache with Valkey invalidation. **Shipped** — see
-   ["The Cedar encoding"](../architecture/iam.md#the-cedar-encoding-shipped-with-480).
+   ["The Cedar encoding"](../../architecture/iam.md#the-cedar-encoding).
 4. **Shadow evaluation + decision logs.** Every check ran through both
    engines; mismatches were logged with both verdicts and burned down against
-   the target semantics (now documented in [iam](../architecture/iam.md)).
+   the target semantics (now documented in [iam](../../architecture/iam.md)).
    The decision-log infrastructure was built here. **Shipped** (#481,
    including the real engine behind `CedarEngine`) — see
-   ["Decision logs"](../architecture/iam.md#decision-logs-shipped-with-481)
+   ["Decision logs"](../../architecture/iam.md#decision-logs)
    and "Shadow evaluation" below. The burn-down itself was the gate on
    phase 5, not part of this phase.
 5. **Cutover.** Flip `req.can` and the middleware to Cedar; default-deny
    middleware; admin bypass through the evaluator; creator bindings at create.
    **Shipped** (#482) — see
-   ["Enforcement path"](../architecture/iam.md#enforcement-path-shipped-with-482).
+   ["Enforcement path"](../../architecture/iam.md#enforcement-path).
    During the rollback
    window SpiceDB kept receiving writes and answered the background reverse
    shadow, the regression watch for the cutover. The cutover release also
@@ -131,7 +131,7 @@ Phases; each landed independently:
    resource-level grants that existed only in SpiceDB.
 7. **Payoff features.** The symcc write-time guardrail analysis **shipped** —
    every grant comes back naming the ceilings that narrow it; see
-   ["The write-time ceiling report"](../architecture/iam.md#the-write-time-ceiling-report-shipped-484).
+   ["The write-time ceiling report"](../../architecture/iam.md#the-write-time-ceiling-report).
    Still ahead: policy simulator, workload registry/principals, service
    accounts.
 
@@ -200,7 +200,7 @@ the default-deny allowlist keeps these login-only):
   `APIKeyOwnershipTests`.
 - `/api/users/:id` — was self-or-system-admin here; since the identity plane
   became [a resource
-  type](../architecture/iam.md#the-identity-plane-is-a-resource-type) it is
+  type](../../architecture/iam.md#the-identity-plane-is-a-resource-type) it is
   an ordinary evaluator check and the route is
   `handlerChecked`, not login-only. Still pinned by `UserControllerTests`.
 - `/api/operations/:id` — falls back to "initiator may read" when the

@@ -551,27 +551,46 @@ extension Agent {
         guard let client = websocketClient else {
             throw AgentError.registrationFailed("WebSocket client was not initialized")
         }
-        guard try await establishInitialControlPlaneConnection(client) else { return }
-
-        // Heartbeats are driven by the WebSocket client's connection-scoped loop
-        // (see WebSocketClient.startHeartbeat), so it stops firing while
-        // disconnected and restarts on reconnect — no separate agent-side loop.
-
-        isRunning = true
-        logger.info("Agent started successfully")
-
-        // Park until stop() (typically from a SIGINT/SIGTERM handler) or a
-        // terminal failure resumes this continuation. If shutdown was already
-        // requested while we were still starting up, stop() has already torn
-        // everything down — skip parking so the process can exit.
-        if !shutdownRequested {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                self.shutdownContinuation = continuation
-            }
+        // False when a shutdown was requested while still starting up.
+        if try await establishInitialControlPlaneConnection(client) {
+            // Heartbeats are driven by the WebSocket client's connection-scoped
+            // loop (see WebSocketClient.startHeartbeat), so it stops firing
+            // while disconnected and restarts on reconnect — no separate
+            // agent-side loop.
+            isRunning = true
+            logger.info("Agent started successfully")
         }
+
+        await waitForShutdown()
 
         if let error = terminalError {
             throw error
+        }
+    }
+
+    /// Parks until a stop() has finished, so that whoever runs the agent does
+    /// not go on to exit the process in the middle of the teardown. A terminal
+    /// failure ends the wait too, and nothing is torn down after one.
+    private func waitForShutdown() async {
+        guard !stopFinished else { return }
+        // signalShutdown() got here first, and no stop() follows it.
+        if shutdownRequested, !stopStarted { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            self.shutdownContinuation = continuation
+        }
+    }
+
+    func setShutdownTrigger(_ trigger: @escaping @Sendable () async -> Void) {
+        shutdownTrigger = trigger
+    }
+
+    /// Shuts the agent down from the inside, as after a self-update: through
+    /// the group that runs it, so that the loops stop in their order first.
+    func requestShutdown() async {
+        if let shutdownTrigger {
+            await shutdownTrigger()
+        } else {
+            await stop()
         }
     }
 
@@ -614,9 +633,9 @@ extension Agent {
     }
 
     /// Wakes start() out of its run-forever suspension after an unrecoverable
-    /// failure (set `terminalError` first). stop() deliberately does NOT use
-    /// this: it resumes the continuation only after teardown completes, so the
-    /// process doesn't exit mid-cleanup.
+    /// failure (set `terminalError` first), which it then throws. stop()
+    /// deliberately does NOT use this: it resumes the continuation only after
+    /// teardown completes, so the process doesn't exit mid-cleanup.
     func signalShutdown() {
         shutdownRequested = true
         isRunning = false
@@ -631,11 +650,13 @@ extension Agent {
         shutdownRequested = true
         isRunning = false
 
+        // The group that runs the agent has stopped these already, incoming
+        // work first. Only an agent that no group runs still has them.
+        await loops.stopAll()
+
         // Fence work before closing any resource it can still mutate. A queue
         // item already executing finishes before the backends are released.
         inboundContinuation.finish()
-        messageConsumerTask?.cancel()
-        messageConsumerTask = nil
         await messageQueue.closeAndDrain()
         await desiredStatePoller?.stop()
         desiredStatePoller = nil
@@ -655,19 +676,8 @@ extension Agent {
         await guestCertificates?.shutdown()
         guestCertificates = nil
 
-        reconnectTask?.cancel()
-        reconnectTask = nil
         reconnectState.finishLoop()
-
-        networkConnectTask?.cancel()
-        networkConnectTask = nil
-
-        dependencyObservationTask?.cancel()
-        dependencyObservationTask = nil
         dependencyManager = nil
-
-        resourceTelemetryTask?.cancel()
-        resourceTelemetryTask = nil
 
         // Stop the per-network resolvers (STR-40). A draining host must not keep
         // a CoreDNS answering for networks whose guests have moved elsewhere:
@@ -690,14 +700,10 @@ extension Agent {
 
         await sandboxStreams.closeAll()
 
-        // Stop the sandbox exec/log pumps the same way.
+        // The pumps that drained these have stopped.
         await sandboxRuntime?.controlPlaneDisconnected()
         sandboxExecEventsContinuation.finish()
         sandboxLogLines.finish()
-        sandboxExecPumpTask?.cancel()
-        sandboxExecPumpTask = nil
-        sandboxLogPumpTask?.cancel()
-        sandboxLogPumpTask = nil
 
         // Unregister from control plane — but not when restarting into an
         // updated binary: the agent re-registers seconds later, and the
@@ -719,11 +725,9 @@ extension Agent {
         }
         websocketClient = nil
 
-        // Stop the lifecycle pumps and their trigger before the backends they
-        // drain, so nothing is still asking for a report while the drivers are
-        // being torn down.
-        for task in lifecyclePumpTasks.values { task.cancel() }
-        lifecyclePumpTasks.removeAll()
+        // The lifecycle pumps have stopped. Stop their trigger too before the
+        // backends they drain, so nothing is still asking for a report while
+        // the drivers are being torn down.
         await observedStateTrigger?.stop()
         observedStateTrigger = nil
 
@@ -786,6 +790,7 @@ extension Agent {
         sandboxJailUIDs = SandboxJailUIDAllocator(uidBase: configuration.sandboxJailerUidBase)
 
         logger.info("Agent stopped")
+        stopFinished = true
 
         // Unblock start(), which parks on this continuation for the agent's
         // lifetime, so the process can exit cleanly.

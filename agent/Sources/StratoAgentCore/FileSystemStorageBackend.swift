@@ -259,12 +259,21 @@ public actor FileSystemStorageBackend: StorageBackend {
         var retainPrepared = false
         defer { if !retainPrepared { prepared.remove() } }
         let sourcePath = prepared.path
-        let sourceInfo: QemuImgInfo
-        do { sourceInfo = try await queryImageInfo(path: sourcePath) } catch {
+        // The format is the one the image's own signature gives, never one
+        // `qemu-img` probed (STR-481).
+        let sourceFormat = prepared.format.rawValue
+        let sourceVirtualSize: Int64
+        do {
+            let info = try await runQemuImg(ImportedImageInspection.arguments(for: prepared))
+            guard info.terminationStatus == 0 else {
+                throw StorageBackendError.createFailed("qemu-img info failed: \(info.combinedOutput)")
+            }
+            sourceVirtualSize = try ImportedImageInspection.requireSelfContained(
+                info.standardOutput, image: prepared)
+        } catch {
             retainPrepared = SubprocessBudget.preserveStaging(after: error)
             throw error
         }
-        let sourceFormat = sourceInfo.format
 
         let destinationDirectory = (path as NSString).deletingLastPathComponent
         try DurableFileWriter().createDirectory(at: destinationDirectory)
@@ -301,7 +310,7 @@ public actor FileSystemStorageBackend: StorageBackend {
                         "-O", format.protocolValue,
                         sourcePath,
                         stagingPath,
-                    ], budget: .imageWork(bytes: sourceInfo.virtualSize))
+                    ], budget: .imageWork(bytes: sourceVirtualSize))
                 if result.terminationStatus != 0 {
                     let output = result.combinedOutput
                     logger.error(
@@ -470,7 +479,8 @@ public actor FileSystemStorageBackend: StorageBackend {
                 "newSize": .stringConvertible(newSizeBytes),
             ])
 
-        let result = try await runQemuImg(["resize", protocolFile.path, "\(newSizeBytes)"])
+        let result = try await runQemuImg(
+            ["resize", "-f", protocolFile.format.protocolValue, protocolFile.path, "\(newSizeBytes)"])
         if result.terminationStatus != 0 {
             let output = result.combinedOutput
             logger.error(
@@ -509,9 +519,9 @@ public actor FileSystemStorageBackend: StorageBackend {
     /// reserves the volume's full virtual size for a local snapshot, which
     /// bounds the copy.
     ///
-    /// The source format is detected rather than assumed, so raw volumes
-    /// snapshot correctly too. The copy itself is always qcow2: that keeps
-    /// sparse regions compact and the derived path stable.
+    /// The source is read as the format the volume was created in, so raw
+    /// volumes snapshot correctly too. The copy itself is always qcow2: that
+    /// keeps sparse regions compact and the derived path stable.
     public func createSnapshot(
         volumeId: String, snapshotId: String, attachment: DiskAttachment
     ) async throws -> String {
@@ -546,8 +556,8 @@ public actor FileSystemStorageBackend: StorageBackend {
                 "volumePath": .string(protocolFile.path),
             ])
 
-        let sourceInfo = try await queryImageInfo(path: protocolFile.path)
-        let sourceFormat = sourceInfo.format
+        let sourceFormat = protocolFile.format.protocolValue
+        let sourceInfo = try await queryImageInfo(path: protocolFile.path, format: sourceFormat)
 
         // A copy occupies real space, so refuse before the first write when
         // the volume's allocated footprint cannot fit, exactly like a clone.
@@ -640,7 +650,7 @@ public actor FileSystemStorageBackend: StorageBackend {
             "Restoring snapshot",
             metadata: ["volumeId": .string(volumeId), "snapshotId": .string(snapshotId)])
 
-        let snapshot = try await queryImageInfo(path: snapshotPath)
+        let snapshot = try await queryImageInfo(path: snapshotPath, format: "qcow2")
         // Until the rename there are two copies of the volume.
         try requireCopyCapacity(
             requiredBytes: snapshot.actualSize, destinationPath: volume.path,
@@ -700,7 +710,7 @@ public actor FileSystemStorageBackend: StorageBackend {
         }
         let staging = "\(volumeDirectory(volumeId: volumeId))/.export-\(snapshotId)"
         return try await withStagingDirectory(staging) { directory in
-            let snapshot = try await self.queryImageInfo(path: snapshotPath)
+            let snapshot = try await self.queryImageInfo(path: snapshotPath, format: "qcow2")
             try self.requireCopyCapacity(
                 requiredBytes: snapshot.actualSize + Int64(self.exportPartBytes), destinationPath: directory,
                 destinationDirectory: self.volumeStoragePath, operation: "export a snapshot")
@@ -800,11 +810,8 @@ public actor FileSystemStorageBackend: StorageBackend {
             throw StorageBackendError.cloneFailed(
                 "filesystem storage cannot clone non-file attachment \(sourceAttachment)")
         }
-        let sourceInfo = try await queryImageInfo(path: protocolFile.path)
-        let sourceFormatString = sourceInfo.format
-        guard let format = DiskFormat(rawValue: sourceFormatString) else {
-            throw StorageBackendError.unsupportedFormat(sourceFormatString)
-        }
+        let format = protocolFile.format
+        let sourceInfo = try await queryImageInfo(path: protocolFile.path, format: format.protocolValue)
         let targetPath = volumePath(volumeId: targetVolumeId, format: format)
 
         // Idempotent for the same reason `createVolume` is: a clone is how a
@@ -892,12 +899,13 @@ public actor FileSystemStorageBackend: StorageBackend {
         }
         logger.debug("Getting volume info", metadata: ["path": .string(protocolFile.path)])
 
-        let info = try await queryImageInfo(path: protocolFile.path)
+        let format = protocolFile.format.protocolValue
+        let info = try await queryImageInfo(path: protocolFile.path, format: format)
 
         return VolumeInfoResult(
             actualSize: info.actualSize,
             virtualSize: info.virtualSize,
-            format: info.format,
+            format: format,
             dirty: info.dirty ?? false,
             encrypted: info.encrypted ?? false
         )
@@ -1133,21 +1141,24 @@ public actor FileSystemStorageBackend: StorageBackend {
         return fallback("\(context) failed: \(output)")
     }
 
-    /// Detects an image's format string (e.g. "qcow2", "raw") via qemu-img info.
-    private func detectFormat(of path: String) async throws -> String {
-        try await queryImageInfo(path: path).format
-    }
-
-    /// Reads `qemu-img info` for an image that may be open elsewhere.
+    /// Reads `qemu-img info` for a volume or snapshot this backend owns, which
+    /// may be open elsewhere.
+    ///
+    /// `format` is the one the file was created in, and is always passed with
+    /// `-f`. Without it `qemu-img` works the format out from the file's first
+    /// bytes, and a guest writes those of a raw volume: one qcow2 header later
+    /// the volume would have a backing file anywhere on this host, and a clone
+    /// or snapshot would copy it (STR-482). The same holds for the size, which
+    /// the resize planner acts on.
     ///
     /// `-U` (force-share) is what makes that possible: a running QEMU holds a
     /// write lock on every image it has opened, and without `-U` this call
     /// fails outright (STR-193). Resize is where that bit: both the size probe
     /// and the grow precheck inspect the volume, so a grow against an attached
     /// volume died here — reported as `Volume info query failed` — instead of
-    /// reaching the guard that decides online vs offline. `detectFormat` runs
-    /// the same query, so snapshot and clone would have failed identically had
-    /// the control plane not refused those on an attached volume already.
+    /// reaching the guard that decides online vs offline. Snapshot and clone
+    /// run the same query, and would have failed identically had the control
+    /// plane not refused those on an attached volume already.
     ///
     /// It belongs on this call and no other. `-U` is safe here precisely
     /// because inspection is read-only: the worst case is reading fields a
@@ -1155,8 +1166,8 @@ public actor FileSystemStorageBackend: StorageBackend {
     /// (`create`, `convert`, `resize`) the lock is doing real work — it is the
     /// only thing standing between us and rewriting qcow2 metadata underneath
     /// a live guest — so it must never be forced there.
-    private func queryImageInfo(path: String) async throws -> QemuImgInfo {
-        let result = try await runQemuImg(["info", "-U", "--output=json", path])
+    private func queryImageInfo(path: String, format: String) async throws -> QemuImgInfo {
+        let result = try await runQemuImg(["info", "-U", "-f", format, "--output=json", path])
         if result.terminationStatus != 0 {
             throw StorageBackendError.infoFailed("qemu-img info failed: \(result.combinedOutput)")
         }

@@ -14,6 +14,9 @@ A cluster should have **three hosts with at least one spare disk each**. Every v
 then kept three times, on different hosts, so one host can fail without anyone noticing.
 With fewer hosts, a cluster can [keep a single copy](#start-with-one-host) at first.
 
+[Storage architecture](../architecture/storage.md) describes how volumes, images, snapshots and
+quotas work in a Ceph pool.
+
 ## Prepare the hosts
 
 Every host that is to run a part of the cluster needs cephadm's requirements:
@@ -43,7 +46,7 @@ Allow these ports between the site's hosts, and nowhere else:
 | TCP 6800-7568 | Managers and disks |
 
 The address must belong to a network card. A host whose tunnels end at a
-loopback address, as at a site with [only routed links](/deployment/agents#hosts-with-only-routed-links),
+loopback address, as at a site with [only routed links](./agents.md#hosts-with-only-routed-links),
 can't run a monitor yet.
 
 ## Create the cluster
@@ -134,7 +137,7 @@ Projects' keys are of the older kind, for AES-128, because the Ceph libraries in
 26.04 can't read the newer one. Ceph 20.2.6 warns about that with
 `AUTH_INSECURE_KEYS_ALLOWED`, `AUTH_INSECURE_KEYS_CREATABLE` and
 `AUTH_INSECURE_CLIENT_KEY_TYPE`. Strato mutes these three, and no others. Ceph's own
-daemons use the newer keys. [More about it](/architecture/distributed-storage#what-the-cluster-is-made-of).
+daemons use the newer keys.
 :::
 
 ## How full it is

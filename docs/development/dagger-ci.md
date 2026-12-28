@@ -1,9 +1,10 @@
 # Dagger CI
 
-Strato's Dagger module is `.dagger/modules/strato-ci/main.dang`. It runs
-containerized checks locally with Docker and a local cache, and the same checks
-run on Dagger Cloud for Entire Trails (see [Dagger Cloud and Entire](#dagger-cloud-and-entire)).
-They are the only automatic run of these checks: GitHub Actions does not repeat them.
+Dagger runs the checks every change needs: Swift compilation and formatting,
+the agent protocol contract, the frontend, OpenAPI, and docs. The module is
+`.dagger/modules/strato-ci/main.dang`. The checks run on Dagger Cloud for
+Entire Trails (see [Dagger Cloud and Entire](#dagger-cloud-and-entire)) and
+locally with Docker; GitHub Actions does not repeat them.
 Use Dagger **1.0.0**, matching the API version in the module's `dang.toml`.
 Local runs need no Dagger Cloud account.
 
@@ -87,13 +88,13 @@ The test environment adds Python and `scripts/tests/test-guest-daemon-bootstrap.
 for the shared suite. The agent suite reads `agent/config.toml.example` from
 the agent package.
 
-Use the existing **Full Test Suite (manual)** GitHub workflow for the complete
+Use the **Full Test Suite (manual)** GitHub workflow for the complete
 Swift suite, including control-plane tests with disposable PostgreSQL and cvc5.
 The Dagger browser check does not exercise real passkeys, an actual control
 plane, or guest VMs. Containers running on macOS are Linux checks; macOS package
 resolution and native Apple Virtualization validation remain separate.
 
-GitHub Actions still handles releases, deployment, and the pull request checks
+GitHub Actions handles releases, deployment, and the pull request checks
 that need something Dagger does not have or that only matter for a few paths:
 Helm, Rust guests, shell scripts, the Homebrew formula, the frontend image
 build, and macOS package resolution. See the
@@ -164,10 +165,9 @@ The build checks run `swift build --quiet`, which prints errors and warnings but
 not one line per compile step. Those lines count toward the Dagger Cloud
 telemetry limit, and past the limit a trace loses its call tree.
 
-`agent-build` and `control-plane-build` also pass `-debug-info-format none`.
-Nothing runs or ships the binaries these checks produce, and on a 4-core machine
-leaving debug info out took a clean agent build from 240 to 133 seconds and a
-clean control-plane build from 380 to 230. Test builds, release builds and the
+`agent-build` and `control-plane-build` also pass `-debug-info-format none`,
+which cuts a clean build by about 40%. Nothing runs or ships the binaries these
+checks produce. Test builds, release builds and the
 cloud-session build cache (`scripts/ci/swift-build-cache.sh`) keep debug info: a test
 crash needs line numbers, and the cache has to match the flags a plain
 `swift build` uses in a session.

@@ -215,7 +215,10 @@ struct HostRuntimeDependencyModuleTests {
                 return true
             }
         }
-        started.wait()
+        // Darwin refuses a semaphore wait written straight into an async
+        // function. The probe signals within moments, so the wait is short.
+        let waitUntilStarted = { started.wait() }
+        waitUntilStarted()
 
         let module = QemuImgDependencyModule(
             path: "/usr/bin/qemu-img", fileSystem: ScriptedHostFileSystem(), gate: gate)

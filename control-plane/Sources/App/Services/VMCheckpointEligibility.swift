@@ -14,7 +14,7 @@ import Foundation
 /// state the agent would only report back as degraded. The agent checks the
 /// live domain again (`DomainSnapshotXML.internalSnapshotBlockers`), because a
 /// volume can be attached between this request and the capture.
-/// `docs/adr/0012-refuse-checkpoints-on-non-qcow2-disks.md` records why this is
+/// `docs/internal/adr/0012-refuse-checkpoints-on-non-qcow2-disks.md` records why this is
 /// a refusal for now rather than a second place to keep machine state.
 enum VMCheckpointEligibility {
 

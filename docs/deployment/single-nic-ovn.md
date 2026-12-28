@@ -1,5 +1,8 @@
 # Hosts with one network card
 
+This page shows how to put a host's only network card on the uplink bridge
+without losing the host's own connection.
+
 At a LAN site, a host's card has to be a port of the uplink bridge before floating
 IPs work on that host. A card in a bridge can't carry the host's own addresses, so
 on a host with one card, those addresses have to move to the bridge too. One command
@@ -21,7 +24,7 @@ there instead.
 - systemd-networkd, set up by hand or through Netplan. The command refuses hosts
   that use NetworkManager, ifupdown or another network manager.
 - A plain network card. Bonds, VLANs and Linux bridges on the card are refused.
-- Open vSwitch, running and enabled at boot. The [agent installer](agents.md#one-command-install)
+- Open vSwitch, running and enabled at boot. The [agent installer](./agents.md#one-command-install)
   takes care of that.
 - A free address on the LAN for each project's router. Set it in the site's uplink
   settings. It must not be the host's own address.
@@ -70,6 +73,7 @@ sudo strato-agent host-uplink confirm
 
 For scripts, `--yes` skips the first question and `--no-confirm` the last one. With
 `--no-confirm`, nothing proves that anyone can reach the host from outside.
+`--skip-control-plane-check` leaves the control plane out of step 3.
 
 ## When a move is undone
 
@@ -117,7 +121,12 @@ that matches the card, because the bridge has the same MAC address.
 
 ## Limits
 
-- Tested on Ubuntu 26.04 in virtual machines, with Netplan. Not yet tested on
-  physical hosts.
-- Never run `ovs-vsctl add-port br-ex <card>` on a host that you reach through that
-  card. That takes the addresses away and undoes nothing.
+::: danger
+Never run `ovs-vsctl add-port br-ex <card>` on a host that you reach through that
+card. That takes the addresses away and undoes nothing.
+:::
+
+::: info Tested platforms
+Tested on Ubuntu 26.04 in virtual machines, with Netplan. Not yet tested on
+physical hosts.
+:::

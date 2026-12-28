@@ -389,6 +389,27 @@ struct ResolverSupervisorTests {
         #expect(await host.written() == 1)
     }
 
+    /// STR-501: `recordsHash` covers records only, so every empty zone carries
+    /// the same one. The key has to tell them apart by identity and name.
+    @Test("Renaming or swapping an empty zone moves the key")
+    func renderFollowsEmptyZoneIdentity() async {
+        let host = FakeResolverHost()
+        let supervisor = supervisor(host: host)
+        let first = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
+        let second = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!
+        func request(_ zoneId: UUID, _ name: String) -> ResolverRenderRequest {
+            zoned(DesiredDNSZone(zoneId: zoneId, zoneName: name, networkIds: [a], records: [], recordsHash: "empty"))
+        }
+        let original = request(first, "corp.example.com")
+        #expect(original.renderKey == request(first, "corp.example.com").renderKey)
+        #expect(original.renderKey != request(first, "lab.example.com").renderKey)
+        #expect(original.renderKey != request(second, "corp.example.com").renderKey)
+
+        await supervisor.reconcile(original)
+        await supervisor.reconcile(request(first, "lab.example.com"))
+        #expect(await host.written() == 2)
+    }
+
     @Test("An upstream change moves the key even with identical zones")
     func renderFollowsUpstreams() async {
         let host = FakeResolverHost()

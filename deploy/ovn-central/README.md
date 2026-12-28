@@ -1,24 +1,28 @@
 # Per-site OVN central
 
 One OVN control cluster (northbound DB, southbound DB, `ovn-northd`) per
-**site** (availability zone). This is what lets a single logical network span
-multiple hypervisors: all of a site's agents share this northbound DB, and
-their `ovn-controller`s form geneve tunnels between chassis registered in the
-shared southbound DB (issue #343, [networking architecture](../../docs/architecture/networking.md)).
+**site** (availability zone). It lets a single logical network span several
+hypervisors: all of a site's agents share this northbound DB, and their
+`ovn-controller`s form geneve tunnels between the chassis registered in the
+shared southbound DB. See the
+[networking architecture](../../docs/architecture/networking.md#sites-and-topology-authority).
 
-Run it on one host per site that every hypervisor in the site can reach
-(Phase 2 assumes a routable site network — LAN or customer-provided):
+## Running it
+
+Run it on one host per site that every hypervisor in the site can reach:
 
 ```sh
 cd deploy/ovn-central
 docker compose up -d --build
 ```
 
-It listens on plain TCP: `6641` (northbound) and `6642` (southbound). Plain
-TCP assumes the site network is trusted; for anything less, issue certs with
-`ovn-pki` and switch the remotes to `ssl:`. On the agent side, point
-`ovn_northbound` at `ssl:<central-host>:6641` and put the PKI material in
-`[ovn_northbound_tls]` (the counterparts of ovn-nbctl's `-C`/`-c`/`-p`):
+The container uses host networking and listens on plain TCP: `6641`
+(northbound) and `6642` (southbound). The image is Ubuntu 26.04 (OVN 26.03).
+
+Plain TCP assumes that the site network is trusted. Otherwise, issue certificates
+with `ovn-pki` and switch the remotes to `ssl:`. On the agent, point
+`ovn_northbound` at the `ssl:` endpoint and put the PKI material in
+`[ovn_northbound_tls]` (the counterparts of `ovn-nbctl`'s `-C`/`-c`/`-p`):
 
 ```toml
 ovn_northbound = "ssl:<central-host>:6641"
@@ -41,22 +45,22 @@ ovn_remote = "tcp:<central-host>:6642"
 ovn_northbound = "tcp:<central-host>:6641"
 ```
 
-Each hypervisor still runs `ovn-controller` and Open vSwitch locally
-(`ovn-host` + `openvswitch-switch`); it must **not** run its own
-`ovn-central` — that is the old per-node model this replaces.
+Each hypervisor runs `ovn-controller` and Open vSwitch locally (`ovn-host` and
+`openvswitch-switch`). It must **not** run its own `ovn-central`.
 
-The host running ovn-central can be (and typically is) also a hypervisor; its
-agent uses the same `tcp:` endpoints (or the local unix sockets).
+The host that runs ovn-central can also be a hypervisor. Its agent uses the same
+`tcp:` endpoints, or the local unix sockets.
 
 ## Control-plane side
 
-1. Create a site and register the agents into it (`POST /api/sites`, then
-   agent enrollments carrying `siteId`).
-2. Designate exactly one agent as the site's **network controller**
-   (`PUT /api/sites/:id` with `networkControllerAgentId`) — the single writer
-   of this NB's topology. Until one is designated, VMs place and their ports
-   bind, but no switches/routers are created.
-3. Pin networks to the site (`POST /api/networks` with `siteId`) so the
+1. Create a site (`POST /api/sites`) and enroll the agents into it, with `siteId`
+   on each enrollment.
+2. Check the site's **network controller**, the single writer of this NB's
+   topology. The first OVN-capable agent to join the site is designated
+   automatically. To choose another, use `PUT /api/sites/:id` with
+   `networkControllerAgentId`. Without a usable controller, VM placement and
+   starts at the site are refused.
+3. Create networks at the site (`POST /api/networks` with `siteId`). The
    scheduler keeps their VMs on the site's hosts.
 
 ## Verifying the site fabric
@@ -72,5 +76,5 @@ ovs-vsctl show | grep -A3 geneve
 ovn-nbctl --db=tcp:<central-host>:6641 show
 ```
 
-Then ping between the two VMs on the same logical network — that traffic
-crosses the geneve tunnel.
+Then ping between the two VMs on the same logical network. That traffic crosses
+the geneve tunnel.

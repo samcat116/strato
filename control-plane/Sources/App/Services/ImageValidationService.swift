@@ -39,9 +39,11 @@ struct ImageValidationService {
     /// probe finding nothing positively disproves a claim of that format.
     ///
     /// The others can legitimately look like raw data at the head: a fixed VHD
-    /// is raw sectors plus a footer at EOF, and a monolithic-flat VMDK's header
-    /// is a plain-text descriptor. Claims of those must be taken on trust —
+    /// is raw sectors plus a footer at EOF, and a flat VMDK's data file is raw
+    /// sectors with no header at all. Claims of those must be taken on trust —
     /// which is much of the point of letting a caller state the format at all.
+    /// (A flat VMDK's text descriptor is not one of them: it only names other
+    /// files, and `validateImport` refuses it.)
     static func mustHaveHeaderSignature(_ format: ImageFormat) -> Bool {
         switch format {
         case .qcow2, .vhdx: return true

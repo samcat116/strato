@@ -1,98 +1,119 @@
-# Suspended sandboxes: STR-312
+# Sandbox suspension
 
-The guarded lifecycle is wired end to end, and a plain stop uses it. `POST stop`
-with no body (or no `suspend` field) suspends when the owning agent has reported a
-checkpoint estimate, its host has room to verify the checkpoint (128 MiB of memory
-and two copies of the checkpoint on disk, by the agent's last report), and the
-project's storage quota can hold it. Otherwise it pauses as before.
-`{"suspend": true}` requires suspension and returns the
-refusal (`409` without an estimate, `403` over quota) instead of pausing;
-`{"suspend": false}` always pauses. The agent makes the final capacity decision. If
-the host filled up since its last report, or `{"suspend": true}` skipped the check,
-the agent's refusal shows on the sandbox, and the agent tries again until the stop's
-convergence deadline. `POST snapshots` with `stop=true,suspend=true`
-first captures the user-owned snapshot, then suspends the parent on its shared
-lane. Automatic idle suspension (STR-313) stays off by default.
+A suspended sandbox has no Firecracker process and no memory on its host: only a
+verified checkpoint on disk remains. This page covers when a stop suspends, how
+checkpoint storage and compute are accounted, how a sandbox wakes, the agent's
+journaled lifecycle, and automatic idle suspension. For the rest of the sandbox
+runtime, see [sandboxes](./sandboxes.md).
 
-Wire version **68** adds desired and observed `Suspended`, a total internal
-checkpoint storage budget, an optional capture dependency and a retained
-checkpoint ID. Versions 64–67 are reserved for the parent's coordinated guest
-configuration, density, headroom and resource-class changes. These wire numbers
-belong to the former JSON protocol; all of them are part of the Protobuf protocol
-major 1 baseline.
+::: warning
+Automatic idle suspension is off by default and not validated on real VMs. It
+needs a guest built with the `idle-policy-v5` feature, which no published guest
+image has.
+:::
 
-The control plane reserves checkpoint storage using the owning agent's estimate:
+## Stopping a sandbox
+
+`POST /api/sandboxes/:id/stop` chooses between suspending and pausing:
+
+| Body | Behavior |
+| --- | --- |
+| none, or no `suspend` field | Suspends when all three hold: the owning agent has reported a checkpoint estimate, its host has room to verify the checkpoint (128 MiB of memory and two copies of the checkpoint on disk, by the agent's last report), and the project's storage quota can hold it. Otherwise pauses |
+| `{"suspend": true}` | Requires suspension. Returns the refusal instead of pausing: `409` without an estimate, `403` over quota |
+| `{"suspend": false}` | Always pauses |
+
+The agent makes the final capacity decision. If the host filled up since its last
+report, or `{"suspend": true}` skipped the check, the agent's refusal shows on
+the sandbox, and the agent tries again until the stop's convergence deadline.
+
+`POST /api/sandboxes/:id/snapshots` with `stop=true,suspend=true` first captures
+the user-owned snapshot, then suspends the sandbox on the same lane.
+
+Stopping a sandbox that has no microVM fails, because there is no memory left to
+save, and it stays stopped.
+
+## Storage and compute accounting
+
+The control plane reserves checkpoint storage from the owning agent's estimate:
 guest memory, config, and what the sparse rootfs occupies plus room for more
 writes, never more than the disk's full size (`SandboxSuspensionStorage`). A
 guest can write past that before it is frozen. The agent then waits and reports
 a higher estimate, and the control plane adds the difference to the budget if the
-quota has room for it. Otherwise the suspension runs into its deadline. It retains CPU/memory until a settled,
-verified, VMM-destroyed fact matches the current desired generation and admitted
-budget. Sandbox count, placement, UID/network identity and checkpoint storage
-remain reserved. Start, explicit restore and exec wake transactionally readmit
-compute under the shared quota locks before writing running intent. Concurrent
-wakes cannot exceed the same quota. Stale reports cannot undo a newer reservation.
+quota has room for it. Otherwise the suspension runs into its deadline.
 
-A wake that fails is not retried. As for any failed operation, the control plane
+- **Compute is released late.** CPU and memory stay reserved until a settled,
+  verified, VMM-destroyed report matches the current desired generation and
+  admitted budget.
+- **Everything else stays reserved** while suspended: the sandbox count,
+  placement, uid and network identity, and checkpoint storage.
+- **A wake readmits compute first.** Start, explicit restore and exec wake
+  readmit compute under the shared quota locks in the transaction that writes
+  running intent. Concurrent wakes cannot exceed the quota, and stale reports
+  cannot undo a newer reservation.
+- **The ledger is the database.** A control-plane restart or failover reads the
+  same rows; no replica owns a reservation locally.
+
+Sandbox detail exposes the retained checkpoint's evidence and the restore
+duration.
+
+## Waking
+
+A start, an explicit restore, an exec or a
+[file transfer](./sandboxes.md#file-transfer) wakes a suspended sandbox.
+
+**Exec** on a suspended sandbox returns the `202` accepted wake mutation; no exec
+session is minted during restore. Retry after convergence. The frontend and the
+CLI wait at most 30 seconds and refuse superseded or degraded generations before
+they request the session. When the target generation has moved, they ask the
+wake's operation whether it failed or another change replaced it.
+
+**A failed wake is not retried.** As for any failed operation, the control plane
 sends an `operation.failed` webhook event and sets the desired state back to what
-it observes, here suspended, at a new generation, which the agent is sent at once.
-The error stays on the sandbox only until the agent has applied that generation;
-the wake's operation keeps it (STR-460). The agent restores the runtime's
-own record in its manifest, which frees the guest memory it had reserved for the
+it observes, here suspended, at a new generation, which the agent is sent at
+once. The error stays on the sandbox only until the agent has applied that
+generation; the wake's operation keeps it. The agent restores the runtime's own
+record in its manifest, which frees the guest memory it had reserved for the
 wake, and reports the retained checkpoint's evidence for the new generation. The
 sandbox is then converged as suspended again, its compute is released, and the
 next start or exec tries another wake.
 
-Exec on a suspended sandbox returns the existing `202` accepted wake mutation;
-no exec session is minted during restore. Retry after convergence. The frontend
-and the CLI wait at most 30 seconds, refusing superseded/degraded generations before
-making the session request. When the target generation has moved, they ask the
-wake's operation whether it failed or another change replaced it. The runtime separately guards pending handshakes before
-awaiting and established sessions through their lifetime.
+**A resume loads the sandbox's own checkpoint file**, so a woken sandbox no
+longer shares clean memory pages with others from its template.
 
-Retained checkpoint evidence and restore duration are exposed in sandbox detail.
-Control-plane restart/failover reads the same durable database ledger; no local
-replica owns the reservation. Local checkpoint state remains pinned to its agent.
-If the journal or its artifacts are unavailable, or a guest was lost while it was
-being captured or resumed, recovery blocks instead of silently replaying old
-memory or creating fresh OCI state. A sandbox that has fully resumed and then
-loses its microVM boots from its own disk, which is newer than the checkpoint
-(see [sandboxes](sandboxes.md#when-the-firecracker-process-is-gone)). Stopping a
-sandbox without a microVM fails, because there is no memory left to save, and it
-stays stopped. Cross-host checkpoint transport is not provided by this local lifecycle.
+## Checkpoint integrity
 
-## Implemented checkpoint foundation
+A local checkpoint publishes `checkpoint-integrity.json` after capturing
+memory and vmstate and copying rootfs and config while the guest is paused. It
+binds the sandbox ID, snapshot ID, guest identity nonce, Firecracker version,
+guest protocol, and the size and SHA-256 of all four artifacts.
 
-New local sandbox checkpoints publish `checkpoint-integrity.json` after capturing
-memory/vmstate and copying rootfs/config while the guest is paused. It binds the
-sandbox ID, snapshot ID, guest identity nonce, Firecracker version, guest protocol,
-and sizes/SHA-256 of all four artifacts. Since version 2 the digest skips the
-holes and zero blocks of a sparse file, and the manifest also records what each
-file occupies, which is what the checkpoint is charged. Version 1 manifests are
-still accepted. An agent from before version 2 refuses a version 2 manifest, so
-sandboxes suspended by a newer agent can't be woken after a downgrade. Hashing uses bounded buffers off the
-runtime actor. Files are opened relative to a pinned archive directory with
-`O_NOFOLLOW`; nonregular files and hard links are refused. Artifacts are fsynced
-before an exclusive temporary manifest is fsynced and renamed; the archive and its
-two parent directories are fsynced before publication succeeds.
+- **Sparse files.** A version 2 manifest's digest skips the holes and zero
+  blocks of a sparse file, and records what each file occupies, which is what
+  the checkpoint is charged. Version 1 manifests are accepted. An agent that
+  only knows version 1 refuses a version 2 manifest, so sandboxes suspended by a
+  newer agent can't be woken after a downgrade.
+- **Hostile files.** Files are opened relative to a pinned archive directory
+  with `O_NOFOLLOW`; nonregular files and hard links are refused. Hashing uses
+  bounded buffers off the runtime actor.
+- **Flush order.** Artifacts are fsynced before an exclusive temporary manifest
+  is fsynced and renamed; the archive and its two parent directories are fsynced
+  before publication succeeds.
+- **Restore in place** verifies this evidence, when present, before it drains
+  streams or destroys the existing VMM. Invalid evidence cannot fall back to an
+  unverified restore. An archive without the manifest restores unverified.
+- **Exports** use control-plane-hashed download descriptors. The manifest is
+  local evidence, not an exported artifact or a trust signature.
+- **VMM teardown errors block replacement.** A missing client registry entry
+  permits a retry only after the process and jail identity checks prove absence.
 
-Restore-in-place verifies this evidence when present before draining streams or
-destroying the existing VMM. Invalid evidence cannot downgrade to the legacy
-path. Existing archives without a sidecar retain their prior restore behavior;
-exported copies continue to use control-plane-hashed download descriptors. The
-sidecar is local evidence and is not an exported artifact or a trust signature.
+These checks establish local integrity and flush ordering, not restorable
+machine state. They do not pin a filesystem lease across restore or prove
+Firecracker, kernel or CPU compatibility. The shadow validation below is what
+proves a checkpoint loads.
 
-VMM teardown errors now block replacement. A missing client registry entry permits
-a retry only after the existing process/jail identity checks prove absence.
+## Agent lifecycle
 
-These checks establish local integrity and flush ordering, **not restorable
-machine state**. They do not pin an immutable filesystem lease across restore,
-prove Firecracker/kernel/CPU compatibility, simulate power loss, or validate an
-actual snapshot/load. They cannot authorize destroying the only running copy.
-
-## Lifecycle and generation contract
-
-Agent-local interfaces:
+The runtime's entry points (`SandboxRuntimeService`), all async and throwing:
 
 ```swift
 noteSandboxIntent(sandboxId: String, generation: Int64, desiredRunning: Bool)
@@ -102,88 +123,228 @@ suspensionStorageEstimate(sandboxId: String) -> Int64
 resumeSuspension(sandboxId: String, networkAttachments: [ResolvedNetworkAttachment])
 ```
 
-Each method is async; operations and record reads throw on failure. STR-313 must
-enter through `Agent.sandboxReconcileSuspend(_:automatic:)`, which reserves host
-headroom for the extra validation VMM and checkpoint staging. It must not call
-the driver directly. Runtime admission registers pending exec handshakes before
-their first await; established user exec sessions refuse suspension. Internal log
-followers drain without counting as user activity. The generation/activity commit
-is synchronous. Activity before destruction aborts capture and resumes the
-original; activity/new running intent after destruction requests restore.
+Callers enter through `Agent.sandboxReconcileSuspend(_:automatic:)`, which
+reserves host headroom for the validation VMM and checkpoint staging, and never
+call the driver directly.
 
-The runtime journals capturing/verified/destroying/suspended/restoring/resuming/
-resumed before side effects. It validates a real jailed shadow VMM through
-`PUT /snapshot/load` with `resume_vm: false`, checks Paused, and proves shadow
-teardown before original destruction. Shadow IDs/UID records reuse the existing
-warm-template crash sweep. A distinct jail/vsock filesystem prevents a duplicate
-guest identity channel; paused vCPUs do not execute the workload. Networked shadow
-validation remaps to an isolated TAP in the shadow's own namespace, attached to
-nothing; it never contends for the original single-queue TAP. Networked validation
-therefore requires Firecracker's existing network-overrides gate. This path
-still needs real Firecracker/KVM evidence; fixture tests do not prove it.
+### Journal and shadow validation
 
-Restore admission defaults to two per agent (validated range 1...32), with a
-1200-second default deadline (validated range 5...1200). Admission includes shadow
-validation. Timeout cancels and waits for side effects to unwind; permits are held
-through cleanup, so an unresponsive operation cannot race a retry. This is not a
-hard bound on uninterruptible kernel I/O. Internal restore loads paused, commits
-`resuming`, then resumes and verifies identity. A failure after that commit retains
-the guest and memory reservation instead of replaying an older checkpoint.
+The runtime journals each stage before its side effects: capturing, verified,
+destroying, suspended, restoring, resuming, resumed. Internal artifacts live
+under `<sandbox>/hibernation/<id>`; retiring an earlier internal checkpoint
+cannot delete a user snapshot.
 
-Host admission reserves both capture and shadow filesystem copies, plus the fixed
-128 MiB allowance of the extra proof VMM. It does not reserve the guest's memory or
-vCPUs a second time: the proof VMM maps the memory file privately and never runs a
-vCPU, so guest pages are clean page cache that the host can reclaim. Its jail gets the
-same 128 MiB as its `memory.max`, so it can't exceed what was reserved. A full host can
-therefore still suspend sandboxes to free memory. File restore reserves the archive and fresh jail copy through restart.
-Host manifests retain spec/UID, release guest CPU/RAM only on verified suspended
-facts, and retain checkpoint storage. Restore persists the full reservation before
-spawning. Failed reservation writes retain the admission claim for retry.
-Each validation VMM publishes its own durable RAM/disk reservation and restore
-permit before spawning. Failed destruction or process inventory keeps those
-owners across agent restart; cleanup releases them only after process death and
-artifact removal are proved. Unknown proof inventory advertises no available
-capacity, including when the sandbox runtime is disabled. Recovery skips active
-validation owners and retries abandoned proofs separately from warm-template
-builds.
-Internal artifacts live under `<sandbox>/hibernation/<id>`; retiring a previous
-internally owned checkpoint cannot delete a user snapshot. Cold recreation is
-refused when a suspension journal represents the only copy or a guest that may
-have advanced past the checkpoint. Such a guest boots from its own disk instead.
+Before the original is destroyed, the runtime loads the checkpoint into a real
+jailed *shadow* VMM through `PUT /snapshot/load` with `resume_vm: false`, checks
+that it is paused, and proves its teardown.
 
-STR-313 supplies eligibility but must request the desired `Suspended` generation
-and admitted storage budget through the control plane before actuation. A
-running goal cannot be treated as already suspended.
+- The shadow has its own jail and vsock filesystem, so there is never a
+  duplicate guest identity channel. Its paused vCPUs never run the workload.
+- A networked shadow's device is remapped to an isolated TAP in the shadow's own
+  namespace, attached to nothing. This needs Firecracker's `network_overrides`
+  (1.12.0 or newer).
+- Shadow IDs and uid records are swept after a crash by the warm-template sweep.
 
-STR-273 did not add another memory backend. A resume always loads the sandbox's
-own verified checkpoint file, so the sandbox no longer shares clean pages with
-the others from its template ([ADR 0019](../adr/0019-share-snapshot-memory-through-one-file.md)).
-After resume, the guest may have advanced and must not be rewound silently.
+### Activity during a suspension
 
-## Real KVM acceptance
+- Pending exec handshakes are registered before their first await, and
+  established user exec sessions refuse suspension. Internal log followers drain
+  without counting as user activity.
+- The generation and activity commit is synchronous. Activity before destruction
+  aborts the capture and resumes the original. Activity or new running intent
+  after destruction requests a restore.
+- A wake or explicit restore binds the requested running generation before the
+  first load, and rechecks it immediately before the durable `resuming` commit
+  and the resume RPC. A newer stop or delete leaves the replacement paused.
+  Activity recovery after committed destruction is permitted only for the
+  original suspension generation.
 
-The fixture suites prove ordering and recovery contracts, not real capture/load,
-the VMM RSS/cgroup floor, process continuity, agent-restart behavior, or restore
-latency under a herd. `deploy/compose/sandbox-suspend-test.py` measures those on
-a Firecracker agent host; see
-[sandbox suspension in the E2E runbook](../development/e2e-testing.md#sandbox-suspension-str-312).
-The documented floor for a suspended sandbox is no Firecracker process and no
-cgroup memory on the host; only the checkpoint's bytes on disk remain. A full
-run on real KVM (Firecracker 1.16.1, agent restart while suspended, a burst of 6
-against the default restore cap of 2) passed on 2026-12-22; the numbers are on
-STR-312. A 512 MiB sandbox's checkpoint took about 1 GiB of disk, and restore
-took about 0.8 s in the agent.
+### Restore admission
 
-Journal-backed wake and explicit restore bind the requested running generation before the first load await and recheck it immediately before the durable resuming commit and resume RPC. A newer stop or delete leaves the replacement paused; activity recovery after committed destruction is permitted only for the original suspension generation.
+| Limit | Default | Range |
+| --- | --- | --- |
+| Concurrent restores per agent | 2 | 1–32 |
+| Restore deadline, `sandbox_suspension_restore_timeout_seconds` | 1200 | 5–1200 |
 
-## Optional automatic guest fence (STR-313 integration seam)
+Admission includes shadow validation. A timeout cancels and waits for side
+effects to unwind; permits are held through cleanup, so an unresponsive operation
+cannot race a retry. It is not a hard bound on uninterruptible kernel I/O.
 
-The STR-312 lifecycle follow-up adds the optional journaled transport seam. STR-313 supplies its wire 69 DTOs, guest-control v5 monitor, durable CP admission and production adapter. Both CP and agent automatic-policy gates default off. Default guest builds and published/bootstrap v4 contracts remain v4; only an opt-in build with a working trusted monitor advertises v5. Manual requests retain the existing path. Only a no-NIC, already-running, negotiated-v5 guest can use the fenced automatic entry point.
+A restore loads paused, commits `resuming`, then resumes and verifies the guest's
+identity. A failure after that commit retains the guest and its memory
+reservation instead of replaying an older checkpoint.
 
-Policy enters through `Agent.sandboxReconcileSuspend(_:automatic:fence:)` with `automatic: true`, a CP-admitted Suspended desired generation and matching fence, retaining existing host admission. `SandboxRuntimeService.suspendSandbox(sandboxId:fence:)` accepts `SandboxAutomaticSuspensionFence` with `operationId`, `generation`, `activityRevision`, `admissionToken` and `guestProtocolVersion`. Its journal envelope binds the sandbox/checkpoint IDs and guest identity nonce. The transport methods are `prepare(context) -> UUID`, `query(context) -> SandboxGuestFenceStatus`, `validateAdmission(context)` and `release(context)`. Guest status is absent, prepared(token), or released. The adapter must make guest operations idempotent by operation ID, retain that state through checkpoint/restore and prohibit reuse of a released operation.
+### Host admission
 
-The lifecycle persists prepare-pending before querying or freezing the guest. A lost prepare response is recovered by querying the same operation, without a second freeze. The prepared token is journaled before capture. Guest prepare must atomically close admission, quiesce and freeze workloads while keeping the control service available. After capture and shadow verification, final admission validation contacts the durable CP token only: the VMM is paused and cannot answer guest queries. The synchronous host generation/activity check remains immediately before the destruction commit. CP admissions must invalidate that durable token and request cancellation/wake; a sampled activity revision is insufficient.
+- **Disk.** A suspension reserves both the capture and the shadow's filesystem
+  copies. A restore reserves the archive and the fresh jail copy, and the
+  reservation survives an agent restart.
+- **Memory.** The validation VMM costs a fixed 128 MiB, which is also its jail's
+  `memory.max`. Guest memory and vCPUs are not reserved a second time: the VMM
+  maps the memory file privately and never runs a vCPU, so guest pages are clean
+  page cache that the host can reclaim. A full host can therefore still suspend
+  sandboxes to free memory.
+- **Manifest.** The host manifest keeps the spec and uid, releases guest CPU and
+  RAM only on a verified suspended report, and keeps checkpoint storage. A
+  restore persists the full reservation before it spawns. A failed reservation
+  write keeps the admission claim for a retry.
+- **Validation VMMs.** Each publishes its own durable RAM and disk reservation
+  and restore permit before it spawns. If its destruction or the process
+  inventory fails, those survive an agent restart, and cleanup releases them only
+  once process death and artifact removal are proved. While that inventory is
+  unknown, the agent advertises no available capacity. Recovery skips active
+  validations and retries abandoned ones separately from warm-template builds.
 
-An interrupted capture or resumed journal with a closed guest fence reports Starting, even when its VMM is Running, so the planner keeps original-guest recovery level-triggered. Paused adoption learns the resumed guest's actual v5 capability from an identity-verified ping before releasing its fence. Rollback verifies the surviving original's identity and releases the guest fence before deleting the candidate journal. Verified restore releases the fence before committing resumed or admitting exec. Release-pending is durable before its RPC, and the journal remains blocked until query confirms released. A restart retries the same operation even when the host never received its prepare token. Restoring an older checkpoint repeats release even if an earlier guest copy acknowledged it. Prepare, final CP validation and release each have a 20-second stage budget; failed release retains recovery evidence and blocks exec. Missing guest or adapter never implies successful thaw or authorizes cold recreation. Partial artifact accounting remains conservative until its owner completes cleanup.
+### Recovery
 
-The existing real VM acceptance gap still applies. Transport/journal fixture tests establish ordering and recovery contracts; they do not prove guest freezing, memory reclamation, or automatic-policy safety. No automatic activation, guest release publication, live policy or deployment is included.
+Checkpoint state is local to its agent; there is no cross-host transport for it.
+
+- If the journal or its artifacts are unavailable, or a guest was lost while it
+  was being captured or resumed, recovery blocks. It never silently replays old
+  memory or creates fresh state from the OCI image.
+- Cold recreation is refused when a suspension journal represents the only copy,
+  or a guest that may have advanced past the checkpoint.
+- A sandbox that has fully resumed and then loses its microVM boots from its own
+  disk, which is newer than the checkpoint. See
+  [when the Firecracker process is gone](./sandboxes.md#when-the-firecracker-process-is-gone).
+
+## Automatic idle suspension
+
+The control plane can suspend a sandbox that is provably idle. Both switches
+default off, and both must be on:
+
+| Where | Setting | Default |
+| --- | --- | --- |
+| Control plane | `SANDBOX_IDLE_SUSPEND_ENABLED` | `false` |
+| Agent TOML | `sandbox_idle_suspend_enabled` | `false` |
+| Agent TOML | `sandbox_idle_seconds` (positive) | 300 |
+| Agent TOML | `sandbox_minimum_residency_seconds` (positive) | 60 |
+| Agent TOML | `sandbox_idle_excluded_sandbox_ids` (UUID array; an invalid entry refuses the configuration) | empty |
+
+Enabling the agent setting alone cannot bypass the control-plane switch, the
+negotiated guest version or missing evidence.
+
+### Which guests are eligible
+
+Only a running sandbox with no NIC whose guest negotiated control protocol 5 in
+its handshake. Published guest images use version 6, which has no idle policy; a
+build with the `idle-policy-v5` Cargo feature advertises version 5 only if its
+cgroup monitor works. Manual suspension has no such requirement.
+
+Within such a guest, the workload's processes must be non-root and fully
+contained in the monitored cgroup. CPU and I/O counters, runnable tasks, sockets
+and active or anonymous execs count as activity. Networked, root or privileged,
+unaccounted, unreadable and incomplete workloads are *unknown*, never idle.
+
+### Evidence
+
+Idle is proved, never assumed. Seeing no API calls or no telemetry is not proof.
+
+- Eligibility requires fresh, authoritative evidence of zero active sessions and
+  pending commands, no snapshot or restore work, full-snapshot backend support,
+  and known guest and network activity. Missing counters, stale evidence, and
+  invalid or future timestamps deny it.
+- The runtime combines pending handshakes, established exec sessions, explicit
+  user-stream observations, and guest and network coverage. An absent
+  user-stream count, queued control-plane command count, or guest or network
+  proof is unknown, never zero. Runtime handshakes alone do not prove that no
+  command is waiting on the control plane.
+- Host sampling uses a monotonic idle and residency window; a guest cannot
+  backdate the first host observation. Freshness is the control plane's receipt
+  time, not the guest's clock.
+- Replay, agent restart, reconnect, source changes and unknown samples reset
+  eligibility. Snapshot, restore, boot and stop requests invalidate idle proofs.
+  A new runtime uses a new activity incarnation, and a persisted timestamp alone
+  cannot authorize suspension.
+- Minimum residency starts again after a restore. It does not reset the
+  independent [idle TTL](./sandboxes.md#quotas-ttl-and-expiry) clock, and
+  automatic suspension does not reset idle TTL either.
+
+### Nomination and admission
+
+Activity reports are ordered and bound to the guest's identity. They only
+nominate. The control plane then:
+
+1. Takes the sandbox row lock and admits checkpoint quota.
+2. Records system intent through `ResourceMutation`, as a desired `Suspended`
+   generation marked automatic.
+3. Issues a durable, expiring token bound to the generation, activity revision,
+   placement and the agent's current inventory session.
+
+A user admission invalidates the token. Metadata, log and snapshot activity
+cancels automatic intent through a quota-admitted wake. Explicit stop and
+deletion keep their meanings.
+
+On the agent, `prepareIdleSuspension(sandboxId:policy:)` only prepares
+eligibility and never calls the suspend driver. Automatic suspension requires
+that claim at entry and rechecks it immediately before the destruction commit. A
+changed activity epoch, fresh user stream, unknown coverage, concurrent snapshot,
+expired observation or changed residency cancels the capture and recovers the
+original guest. Repeated quiet observations refresh freshness without
+invalidating the activity epoch. A runtime without support answers with an
+explicit unsupported-backend verdict.
+
+### The guest fence
+
+Between nomination and destruction, the guest itself is fenced so that no command
+can start unnoticed. Policy enters through
+`Agent.sandboxReconcileSuspend(_:automatic:fence:)` with `automatic: true`, the
+admitted desired generation and a matching `SandboxAutomaticSuspensionFence`
+(`operationId`, `generation`, `activityRevision`, `admissionToken`,
+`guestProtocolVersion`). The journal envelope binds the sandbox and checkpoint
+IDs and the guest identity nonce.
+
+The fence transport has four operations, each with a 20-second budget where it
+talks to the guest or the control plane:
+
+| Operation | Effect |
+| --- | --- |
+| `prepare(context) -> UUID` | The guest atomically closes command admission and freezes the workload cgroup, while PID 1 keeps answering |
+| `query(context)` | Returns `absent`, `prepared(token)` or `released` |
+| `validateAdmission(context)` | Asks the control plane whether its token still holds. The VMM is paused at this point and cannot answer |
+| `release(context)` | Thaws the guest and reopens admission |
+
+Guest operations are idempotent by operation ID, keep that state through
+checkpoint and restore, and never reuse a released operation. A release that
+arrives before its prepare leaves a cancellation tombstone.
+
+The order, with what is durable at each step:
+
+1. Persist prepare-pending, then prepare. A lost reply is recovered by querying
+   the same operation, without a second freeze.
+2. Journal the prepared token, then capture and shadow-verify.
+3. Validate admission against the control plane's token. A sampled activity
+   revision is not enough: admissions invalidate the token and request a wake.
+4. Recheck host generation and activity synchronously, then commit destruction.
+
+Recovery rules:
+
+- An interrupted capture, or a resumed journal with a closed fence, reports
+  Starting even when its VMM is Running, so the planner keeps recovering the
+  original guest.
+- Rollback verifies the surviving original's identity and releases the fence
+  before it deletes the candidate journal.
+- A verified restore releases the fence before it commits `resumed` or admits
+  exec. Restoring an older checkpoint repeats the release even if an earlier
+  copy of the guest acknowledged it.
+- Release-pending is durable before its RPC, and the journal stays blocked until
+  a query confirms `released`. A restart retries the same operation, even when
+  the host never received its prepare token.
+- A failed release keeps the recovery evidence and blocks exec. An unknown thaw
+  keeps admission closed. A missing guest or adapter never implies a successful
+  thaw and never authorizes cold recreation.
+- When an adopted guest is found paused, the agent learns its actual protocol
+  version from an identity-verified ping before it releases the fence.
+
+## Validation
+
+Fixture suites prove ordering and recovery contracts. Real capture and load, the
+host memory floor, process continuity, agent-restart behavior and restore latency
+under load are measured by `deploy/compose/sandbox-suspend-test.py` on a
+Firecracker agent host; see
+[sandbox suspension in the E2E runbook](../development/e2e-testing.md#sandbox-suspension).
+
+The floor for a suspended sandbox is no Firecracker process and no cgroup memory
+on the host; only the checkpoint's bytes on disk remain. As a reference point
+from a run on Firecracker 1.16.1, a 512 MiB sandbox's checkpoint took about 1 GiB
+of disk and restored in about 0.8 s in the agent.

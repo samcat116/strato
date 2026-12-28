@@ -76,7 +76,17 @@ private actor BlockPolicyAttachHypervisor: HypervisorService {
     func getVMStatus(vmId: String) async throws -> VMStatus { .running }
     func consoleEndpoint(vmId: String) async throws -> ConsoleEndpoint? { nil }
     func reservationInventory() async -> HypervisorReservationInventory? { nil }
-    func hasLiveSession(vmId: String) async -> Bool { true }
+    private var liveSessionFailure: (any Error)?
+    private var beforeDetachReturns: (@Sendable () async -> Void)?
+
+    func failLiveSessionLookup(with error: any Error) { liveSessionFailure = error }
+    /// Runs once, while the agent is suspended inside `detachDisk`.
+    func interleaveWithDetach(_ work: @escaping @Sendable () async -> Void) { beforeDetachReturns = work }
+
+    func hasLiveSession(vmId: String) async throws -> Bool {
+        if let liveSessionFailure { throw liveSessionFailure }
+        return true
+    }
 
     func attachDisk(
         vmId: String, volumeId: String, attachment: DiskAttachment,
@@ -99,7 +109,11 @@ private actor BlockPolicyAttachHypervisor: HypervisorService {
         return policy
     }
 
-    func detachDisk(vmId: String, volumeId: String, deviceName: String) async throws {}
+    func detachDisk(vmId: String, volumeId: String, deviceName: String) async throws {
+        let work = beforeDetachReturns
+        beforeDetachReturns = nil
+        await work?()
+    }
 }
 
 extension Agent {
@@ -133,6 +147,19 @@ extension Agent {
             spec: entry.spec.withVolumes(
                 entry.spec.volumes.values.map { $0.withAppliedBlockPolicy(nil) }))
         managedVMs[vmId] = pending.recordingAdoption(of: pending.spec)
+    }
+
+    fileprivate func attachVolumesForManifestTest(_ volumes: [VolumeSpec], vmId: String) {
+        guard let entry = managedVMs[vmId] else { return }
+        managedVMs[vmId] = entry.with(spec: entry.spec.withVolumes(volumes))
+    }
+
+    fileprivate func recordedVolumeIDs(vmId: String) -> [String]? {
+        (managedVMs[vmId] ?? orphanedVMs[vmId])?.spec.volumes.values.map(\.volumeID)
+    }
+
+    fileprivate func forgetVMForManifestTest(vmId: String) {
+        managedVMs.removeValue(forKey: vmId)
     }
 
     fileprivate func shutDownBlockPolicyTestResources() async throws {
@@ -234,5 +261,109 @@ struct BlockPolicyLifecycleTests {
         #expect(await hypervisor.receivedPolicies().count == 2)
 
         try await agent.shutDownBlockPolicyTestResources()
+    }
+}
+
+@Suite("Volume attachment record")
+struct VolumeAttachmentRecordTests {
+    private struct Fixture {
+        let agent: Agent
+        let hypervisor: BlockPolicyAttachHypervisor
+        let vmId = UUID().uuidString
+        let volumeId = UUID()
+        let directory: URL
+        let attachment: DiskAttachment
+
+        init() async throws {
+            directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("volume-attachment-record-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            attachment = .file(path: directory.appendingPathComponent("volume.qcow2").path, format: .qcow2)
+            hypervisor = BlockPolicyAttachHypervisor()
+            agent = Agent(
+                agentID: "test-agent", webSocketURL: "ws://127.0.0.1/agent/ws",
+                configuration: runtimeTestConfiguration(path: directory.path, volumeStoragePath: directory.path),
+                logger: Logger(label: "volume-attachment-record-test"))
+            await hypervisor.allowAttach()
+        }
+
+        var desired: DesiredVolumeState {
+            DesiredVolumeState(
+                volumeId: volumeId, desiredStatus: .present, generation: 1,
+                sizeBytes: 1 << 30, format: "qcow2",
+                attachment: DesiredVolumeAttachment(vmId: UUID(uuidString: vmId)!, deviceName: .disk(1)))
+        }
+
+        func configure() async {
+            await agent.configureBlockPolicyTest(
+                vmId: vmId, volumeId: volumeId, backend: BlockPolicyTestStorage(attachment: attachment),
+                hypervisor: hypervisor, desired: desired,
+                volumeSpec: VolumeSpec(volumeId: volumeId, deviceName: .disk(1)))
+        }
+
+        func tearDown() async {
+            try? await agent.shutDownBlockPolicyTestResources()
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    @Test("An attach whose domain lookup fails records nothing and is not reported as done")
+    func failedLookupIsNotAMissingDomain() async throws {
+        let fixture = try await Fixture()
+        await fixture.configure()
+        await fixture.hypervisor.failLiveSessionLookup(with: HypervisorServiceError.timeout("libvirt-lookup"))
+        let item = ReconcileWorkItem(
+            kind: .volume, id: fixture.volumeId.uuidString, generation: 1,
+            steps: [.attach], target: .volume(fixture.desired))
+
+        await #expect(throws: HypervisorServiceError.self) {
+            try await fixture.agent.volumeReconcileAttach(item)
+        }
+        // Nothing recorded: the planner reads a record as "attached", and the
+        // disk is in no domain.
+        #expect(await fixture.agent.recordedVolumeIDs(vmId: fixture.vmId) == [])
+        #expect(await fixture.hypervisor.receivedPolicies().isEmpty)
+        await fixture.tearDown()
+    }
+
+    @Test("Two detaches from one VM that interleave both leave the manifest")
+    func interleavedDetachesBothLand() async throws {
+        let fixture = try await Fixture()
+        await fixture.configure()
+        let other = UUID()
+        await fixture.agent.attachVolumesForManifestTest(
+            [
+                VolumeSpec(volumeId: fixture.volumeId, deviceName: .disk(1), attachment: fixture.attachment),
+                VolumeSpec(volumeId: other, deviceName: .disk(2), attachment: fixture.attachment),
+            ], vmId: fixture.vmId)
+        let agent = fixture.agent
+        let vmId = fixture.vmId
+        await fixture.hypervisor.interleaveWithDetach {
+            try? await agent.detachVolumeFromVM(volumeId: other.uuidString, vmId: vmId, deviceName: "disk2")
+        }
+
+        try await agent.detachVolumeFromVM(
+            volumeId: fixture.volumeId.uuidString, vmId: vmId, deviceName: "disk1")
+
+        #expect(await agent.recordedVolumeIDs(vmId: vmId) == [])
+        await fixture.tearDown()
+    }
+
+    @Test("A detach does not bring back a VM that was deleted while it waited")
+    func detachDoesNotResurrectADeletedVM() async throws {
+        let fixture = try await Fixture()
+        await fixture.configure()
+        await fixture.agent.attachVolumesForManifestTest(
+            [VolumeSpec(volumeId: fixture.volumeId, deviceName: .disk(1), attachment: fixture.attachment)],
+            vmId: fixture.vmId)
+        let agent = fixture.agent
+        let vmId = fixture.vmId
+        await fixture.hypervisor.interleaveWithDetach { await agent.forgetVMForManifestTest(vmId: vmId) }
+
+        try await agent.detachVolumeFromVM(
+            volumeId: fixture.volumeId.uuidString, vmId: vmId, deviceName: "disk1")
+
+        #expect(await agent.recordedVolumeIDs(vmId: vmId) == nil)
+        await fixture.tearDown()
     }
 }

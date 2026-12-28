@@ -50,6 +50,9 @@ public struct DomainMemoryLayout: Sendable, Equatable {
     /// The `<memory model='virtio-mem'>` device, absent for a VM defined with
     /// no hot-plug headroom.
     public let virtioMem: VirtioMem?
+    /// `<currentMemory>` — the balloon allocation, absent when the document
+    /// does not state one. Never the boot size; see the type's discussion.
+    public let allocationBytes: Int64?
 
     /// What the guest boots with — the floor a virtio-mem resize works up from.
     public var bootBytes: Int64 { maximumBytes - memoryDeviceBytes }
@@ -82,10 +85,13 @@ public struct DomainMemoryLayout: Sendable, Equatable {
         }
     }
 
-    public init(maximumBytes: Int64, memoryDeviceBytes: Int64, virtioMem: VirtioMem?) {
+    public init(
+        maximumBytes: Int64, memoryDeviceBytes: Int64, virtioMem: VirtioMem?, allocationBytes: Int64? = nil
+    ) {
         self.maximumBytes = maximumBytes
         self.memoryDeviceBytes = memoryDeviceBytes
         self.virtioMem = virtioMem
+        self.allocationBytes = allocationBytes
     }
 
     /// The `<requested>` that would leave the guest holding `targetBytes` in
@@ -116,6 +122,25 @@ public struct DomainMemoryLayout: Sendable, Equatable {
         let total = min(targetBytes, grantedBytes, maximumBytes)
         guard let virtioMem, let plugged = requestedBytes(forTotal: grantedBytes) else { return total }
         return min(max(total - plugged, virtioMem.blockBytes), bootBytes)
+    }
+
+    /// The `<currentMemory>` a definition with a virtio-mem device must be
+    /// given for its next boot to hold `grantedBytes`, or nil when it already
+    /// states that size or has no such device.
+    ///
+    /// Read from the **persistent** definition's layout. The device's
+    /// `<requested>` carries everything above the boot size, so the allocation
+    /// is the boot size for any grant at or above it. Below it there is nothing
+    /// to unplug, and the balloon is the only thing that can hold the guest to
+    /// the grant: without this the next boot hands back the full boot size
+    /// while the manifest records the smaller one (STR-499). The same number
+    /// restores the boot size when the grant grows back.
+    ///
+    /// libvirt stores the value in KiB, so the comparison is made there.
+    public func definedAllocationUpdate(forGrant grantedBytes: Int64) -> Int64? {
+        guard virtioMem != nil, let allocationBytes else { return nil }
+        let wanted = balloonBytes(forTotal: grantedBytes, granted: grantedBytes)
+        return (wanted + 1023) / 1024 == (allocationBytes + 1023) / 1024 ? nil : wanted
     }
 
     /// How much of `targetBytes` this domain cannot deliver, or nil when it can
@@ -176,7 +201,7 @@ public enum DomainMemoryInventory {
         }
         return DomainMemoryLayout(
             maximumBytes: maximum, memoryDeviceBytes: delegate.memoryDeviceBytes,
-            virtioMem: virtioMem)
+            virtioMem: virtioMem, allocationBytes: delegate.currentMemory)
     }
 
     /// A libvirt memory value in its declared unit, as bytes.
@@ -212,8 +237,8 @@ public enum DomainMemoryInventory {
 /// hangs off `<domain>` and a memory *device* when it hangs off `<devices>`,
 /// and `<size>` appears under half a dozen unrelated elements.
 ///
-/// `<currentMemory>` is deliberately not collected — see `DomainMemoryLayout`
-/// for why it is not the boot size.
+/// `<currentMemory>` is collected as the allocation only — see
+/// `DomainMemoryLayout` for why it is not the boot size.
 private struct ParsedVirtioMem {
     let sizeBytes: Int64
     let blockBytes: Int64
@@ -233,6 +258,7 @@ private final class MemoryCollector: NSObject, XMLParserDelegate {
     }
 
     private(set) var memory: Int64?
+    private(set) var currentMemory: Int64?
     private(set) var memoryDeviceBytes: Int64 = 0
     private(set) var virtioMem: ParsedVirtioMem?
     private(set) var virtioMemDevices: [DomainXMLNode] = []
@@ -277,7 +303,7 @@ private final class MemoryCollector: NSObject, XMLParserDelegate {
             return
         }
         switch (path.last, elementName) {
-        case ("domain", "memory"):
+        case ("domain", "memory"), ("domain", "currentMemory"):
             text = ""
             unit = attributes["unit"]
         case ("target", "size"), ("target", "block"), ("target", "requested"):
@@ -331,6 +357,7 @@ private final class MemoryCollector: NSObject, XMLParserDelegate {
 
         switch elementName {
         case "memory" where path.last == "domain": memory = value
+        case "currentMemory" where path.last == "domain": currentMemory = value
         case "size" where inMemoryDevice: deviceSize = value
         case "block" where inMemoryDevice: deviceBlock = value
         case "requested" where inMemoryDevice: deviceRequested = value

@@ -18,10 +18,42 @@ struct ImportedDiskImageValidationTests {
     @Test(arguments: [UInt32(2), 3]) func selfContainedVersions(version: UInt32) throws {
         try ImportedDiskImageValidation.validate(prefix: Self.image(version: version))
     }
+    /// A sparse VMDK header: magic, version, flags, then the capacity.
+    static func vmdk(capacity: UInt8) -> [UInt8] {
+        Array("KDMV".utf8) + [1, 0, 0, 0, 0, 0, 0, 0] + [capacity, 0, 0, 0, 0, 0, 0, 0]
+    }
     @Test func nonQcowFormatsRemainOpaque() throws {
-        for signature in ["raw bytes", "KDMV", "conectix", "vhdxfile"] {
-            try ImportedDiskImageValidation.validate(prefix: Array(signature.utf8))
+        for prefix in [Array("raw bytes".utf8), Self.vmdk(capacity: 8), Array("conectix".utf8), Array("vhdxfile".utf8)]
+        {
+            try ImportedDiskImageValidation.validate(prefix: prefix)
         }
+    }
+    @Test func formatComesFromTheSignatureAlone() {
+        typealias Format = ImportedDiskImageValidation.Format
+        #expect(Format(prefix: Self.image()) == .qcow2)
+        #expect(Format(prefix: Self.vmdk(capacity: 8)) == .vmdk)
+        #expect(Format(prefix: Array("conectix".utf8)) == .vpc)
+        #expect(Format(prefix: Array("vhdxfile".utf8)) == .vhdx)
+        // Formats that QEMU would probe, and that name other files to read,
+        // are only bytes here.
+        #expect(Format(prefix: Array("QED\0".utf8)) == .raw)
+        #expect(Format(prefix: []) == .raw)
+    }
+    @Test func rejectsVMDKsThatKeepTheirDataInOtherFiles() {
+        let descriptor = "# Disk DescriptorFile\ncreateType=\"monolithicFlat\"\nRW 8 FLAT \"/etc/shadow\" 0\n"
+        for prefix in [Array(descriptor.utf8), Self.vmdk(capacity: 0), Array("KDMV".utf8)] {
+            #expect(throws: ImportedDiskImageValidation.InvalidImage.self) {
+                try ImportedDiskImageValidation.validate(prefix: prefix)
+            }
+        }
+    }
+    @Test func preparedImportCarriesItsFormat() throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("format-\(UUID()).img")
+        defer { try? FileManager.default.removeItem(at: source) }
+        try Data(Self.image()).write(to: source)
+        let prepared = try ImportedDiskImageValidation.prepare(filePath: source.path)
+        defer { prepared.remove() }
+        #expect(prepared.format == .qcow2)
     }
     @Test func absentBackingFileIgnoresUndefinedNameSize() throws {
         var bytes = Self.image()
