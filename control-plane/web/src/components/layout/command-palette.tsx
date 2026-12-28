@@ -24,6 +24,13 @@ import { flattenNav } from "./nav";
 
 const RESULT_LIMIT = 12;
 
+function matchRank(label: string, query: string) {
+  const name = label.toLowerCase();
+  if (name === query) return 0;
+  if (name.startsWith(query)) return 1;
+  return name.includes(query) ? 2 : 3;
+}
+
 interface PaletteEntry {
   key: string;
   label: string;
@@ -81,6 +88,7 @@ export function CommandPalette() {
     queryKey: ["hierarchy-search", scope.map((org) => org.id), normalizedQuery],
     queryFn: async ({ signal }) => {
       // Global search lacks VMs and the owning org. Keep fan-out bounded.
+      const q = normalizedQuery.toLowerCase();
       const matches = [];
       const failures: string[] = [];
       for (let i = 0; i < scope.length; i += 4) {
@@ -94,11 +102,14 @@ export function CommandPalette() {
         signal.throwIfAborted();
         for (const [index, result] of batch.entries()) {
           if (result.status === "fulfilled") {
-            matches.push(...result.value.slice(0, RESULT_LIMIT - matches.length));
+            matches.push(...result.value);
           } else if (scope.length === 1) throw result.reason;
           else failures.push(chunk[index].name);
         }
-        if (matches.length === RESULT_LIMIT) break;
+        // Later organizations can have exact names even when descriptions
+        // filled the first batch. Keep the best candidates after each batch.
+        matches.sort((a, b) => matchRank(a.name, q) - matchRank(b.name, q));
+        matches.splice(RESULT_LIMIT);
       }
       return { matches, failures };
     },
@@ -141,6 +152,7 @@ export function CommandPalette() {
     // The server also matches descriptions.
     return entries
       .filter((e) => e.orgId || e.label.toLowerCase().includes(q))
+      .sort((a, b) => matchRank(a.label, q) - matchRank(b.label, q))
       .slice(0, RESULT_LIMIT);
   }, [entries, query]);
   const activeIndex =
