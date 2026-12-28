@@ -1,21 +1,13 @@
 # Observability: Metrics & Traces
 
-The control plane emits OpenTelemetry **metrics** and **traces** (and logs) over
-OTLP. Metrics started with the failure modes the 2026-06-12 end-to-end test made
-painful to diagnose — agents silently going away, heartbeats drying up, VMs
-landing in `.error` — and have since grown to cover the request path and the
-core control-loop subsystems. Traces give a per-request span tree so a slow or
-failing API call can be followed through authorization, scheduling, and the
-agent sync it triggers.
-
-This page is the catalog of those signals and the alert runbook built on them.
+The control plane exports OpenTelemetry metrics, traces and logs over OTLP.
+This page covers how to enable and collect them, the metric catalog, what is
+traced, and the alert runbook.
 
 ## Enabling metrics & traces
 
-Metrics flow through the swift-metrics facade and traces through the
-swift-distributed-tracing facade, both backed by the OTLP exporter when
-OpenTelemetry is bootstrapped. Controlled by environment variables (see
-`configure.swift`):
+Environment variables control each signal (see
+`control-plane/Sources/App/Telemetry/ObservabilityBootstrap.swift`):
 
 | Variable | Default | Notes |
 |----------|---------|-------|
@@ -33,13 +25,12 @@ setup, next to the host metrics from the agents. Logs and traces are off there:
 the manifest sets both to `false`. See [Metrics in the Compose
 deployment](#metrics-in-the-compose-deployment).
 
-When metrics or traces are disabled, their facade uses a no-op backend —
-emission call sites (`Counter`/`Gauge`/`Timer`, `withSpan`) stay in the code but
-cost nothing. Disabling OTLP logs leaves the console backend in place. The OTel
-backends are skipped entirely under the `.testing` environment.
+A disabled signal uses a no-op backend and costs nothing. Disabling OTLP logs
+leaves console logging in place. Nothing is exported under the `.testing`
+environment.
 
-Production should run with `OTEL_METRICS_ENABLED=true` pointed at a collector.
-The Helm chart wires this via the `opentelemetry.*` values.
+Run production with metrics on and pointed at a collector. The Helm chart wires
+this through its `opentelemetry.*` values.
 
 ## Metrics in the Compose deployment
 
@@ -65,12 +56,6 @@ container can reach. A collector that speaks gRPC, usually on port 4317, also
 needs `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`. The bundled Prometheus then has no
 control plane metrics, and its alerts have nothing to work with.
 `OTEL_METRICS_ENABLED=false` turns the export off.
-
-::: warning Upgrading a deployment that already uses a collector
-Compose used to send OTLP over gRPC. If your `.env` sets
-`OTEL_EXPORTER_OTLP_ENDPOINT` to a gRPC collector, add
-`OTEL_EXPORTER_OTLP_PROTOCOL=grpc` before you update.
-:::
 
 ## Alerts
 
@@ -134,7 +119,7 @@ opentelemetry:
     url: "http://kube-prometheus-stack-prometheus.monitoring.svc:9090"
 ```
 
-This renders three ServiceMonitors:
+This renders three ServiceMonitors with four scrape targets:
 
 | Target | Port | What it carries |
 |--------|------|-----------------|
@@ -226,10 +211,9 @@ other port (or off-cluster) needs its own rule.
 
 ## Metric catalog
 
-Almost all metrics of the control plane are defined in one place:
-`control-plane/Sources/App/Telemetry/Telemetry.swift`. Emission goes through the
-swift-metrics facade, so every call site is a no-op unless `OTEL_METRICS_ENABLED`
-is on. Agents send [metrics of their own](#agent-work) by another route.
+Almost all control-plane metrics are defined in
+`control-plane/Sources/App/Telemetry/Telemetry.swift`. Agents send
+[metrics of their own](#agent-work) by another route.
 
 In Prometheus, `job` is the service name and `instance` is one control plane
 process, with a new value at every start. A timer is a histogram in seconds,
@@ -259,21 +243,21 @@ bounded; unmatched requests fall back to `unmatched`.
 | `strato_advisory_lock_slow_waits_total` | counter | `namespace` | Waits of a second or more for a transaction lock, including those that failed. A warning is logged for each |
 | `strato_database_transaction_aborts_total` | counter | `sqlstate_class` = `40`, `55`, `23`, …, `outcome` = `retry` \| `exhausted` | PostgreSQL aborted a transaction that may be retried (`40001`, `40P01`, `55P03`, or a named unique race). `exhausted`: the last attempt failed too, and the caller got an error |
 
-`namespace` is deliberately the only metric label. Resource UUIDs and digests
-belong in logs and diagnostic queries, not an unbounded metric dimension. The
-stable `classid` mapping in PostgreSQL's two-`int4` advisory-lock space is:
+`namespace` is the only label; resource UUIDs and digests appear in logs and
+the diagnostic queries below. Each namespace is a stable `classid` in
+PostgreSQL's two-`int4` advisory-lock space:
 
 | `classid` | Namespace | `classid` | Namespace |
 |-----------|-----------|-----------|-----------|
-| 1 | `schema_migration` | 7 | `floating_ip_pool` |
-| 2 | `user_registration` | 8 | `resolver_index` |
-| 3 | `project_network` | 9 | `dns_zone` |
-| 4 | `sandbox_snapshot_lineage` | 10 | `volume_attachment` |
-| 5 | `quota` | 11 | `security_group_membership` |
-| 6 | `ipam` | 12 | `agent_enrollment` |
-| 13 | `floating_ip_site_admission` | 14 | `vm_placement` |
-| 15 | `folder_tree` | 16 | `dns_export` |
-| 17 | `agent_placement` | 0 | `agent_inventory` |
+| 0 | `agent_inventory` | 9 | `dns_zone` |
+| 1 | `schema_migration` | 10 | `volume_attachment` |
+| 2 | `user_registration` | 11 | `security_group_membership` |
+| 3 | `project_network` | 12 | `agent_enrollment` |
+| 4 | `sandbox_snapshot_lineage` | 13 | `floating_ip_site_admission` |
+| 5 | `quota` | 14 | `vm_placement` |
+| 6 | `ipam` | 15 | `folder_tree` |
+| 7 | `floating_ip_pool` | 16 | `dns_export` |
+| 8 | `resolver_index` | 17 | `agent_placement` |
 
 List held and waiting Strato locks with signed digests that match the
 application's logs:
@@ -341,7 +325,7 @@ FROM hashed;
 | `strato_volume_io_observed_at_ceiling_volumes` | gauge | `agent`, `dimension` = `iops` \| `bytes_per_second` | Number of volumes currently at or above 90% of the applied ceiling |
 | `strato_vm_errors_total` | counter | `reason` = `reconciliation` \| `convergence_failed` \| `stuck_convergence` \| `mutation_failed` | A VM transitioned into `.error` |
 | `strato_sandbox_errors_total` | counter | `reason`, the same four | A sandbox transitioned into `.error` |
-| `strato_vm_drift_total` | counter | — | A VM's observed state changed out-of-band with no mutation in flight (issue #260) |
+| `strato_vm_drift_total` | counter | — | A VM's observed state changed out-of-band with no mutation in flight |
 | `strato_load_balancer_unauthorized_observations_total` | counter | — | Load-balancer observations rejected because the reporting agent does not author the logical network. Debug logs identify the reporter and resource; investigate stale or misconfigured controllers |
 | `strato_desired_state_assembly_failures_total` | counter | `kind` = `vm`, `reason` = `boot_volume_count` \| `non_canonical_boot_volume` \| `terminating_boot_volume` \| `missing_volume_identity` \| `invalid_volume_device_name` \| `unexpected` | One workload entry could not be assembled and was omitted while the rest of the host payload continued. Alert on any increase; inspect the named VM in the paired error log and its degraded condition |
 | `strato_desired_state_write_conflicts_total` | counter | `resource_kind`, `writer` | A background task found that a newer change had overtaken it, and dropped its own write. Normal in small numbers |
@@ -350,12 +334,10 @@ FROM hashed;
 
 ### Host pressure and workload contention
 
-Agents sample Linux pressure and contention every **15 seconds**. The sampler
-runs in its own detached utility task and writes a last-completed in-memory
-snapshot. The 20-second heartbeat and observed-state loops only read that
-cache; they never perform procfs, sysfs, cgroup, QMP, or guest I/O. A slow or
-failed read can therefore make a signal unavailable, but cannot delay
-heartbeat liveness or desired-state reconciliation.
+Agents sample Linux pressure and contention every **15 seconds** in a separate
+task. The heartbeat and observed-state loops only read the last completed
+sample, so a slow or failed read makes a signal unavailable but never delays
+heartbeats or reconciliation.
 
 Host data comes from `/proc/pressure/{cpu,memory,io}`, `/proc/meminfo`,
 `/proc/vmstat`, zram `mm_stat`, and the MGLRU control file. Workload data comes
@@ -371,17 +353,16 @@ Every remotely read scalar has a companion
 measurement, including a legitimate zero; `0` means the kernel, backend, guest
 source, or latest read did not provide it, and the raw gauge is removed. PSI
 `some` and `full` lines are independently available. Guest steal time follows
-the same contract and remains unavailable until a guest metrics source supplies
-it. QEMU balloon total, available, and actual bytes retain their existing
-guest/QMP source and are exported alongside the cgroup signals.
+the same contract and is unavailable until a guest metrics source supplies it.
+QEMU balloon total, available, and actual bytes come from the guest and QMP.
 
 Host metrics carry only a control-plane-issued `agent_id`. Workload metrics
 add the control-plane-issued `workload_id` and bounded `kind` (`vm` or
 `sandbox`). The remaining labels (`resource`, `stall`, `event`, and `signal`)
 are closed vocabularies. Tenant names, projects, tags, errors, paths, and guest
-values never become labels. Cardinality is therefore a fixed number of series
-per live agent plus a fixed number per live workload; finalization explicitly
-removes a workload's UUID series.
+values never become labels. Cardinality is a fixed number of series per live
+agent plus a fixed number per live workload; a deleted workload's series are
+removed.
 
 | Metric family | Type | Labels | Meaning |
 |---------------|------|--------|---------|
@@ -408,10 +389,9 @@ removes a workload's UUID series.
 | `strato_workload_cpu_throttled_seconds_total` | gauge | `agent_id`, `workload_id`, `kind` | Cumulative cgroup CPU throttling time |
 | `strato_workload_cpu_throttled_periods_total` | gauge | `agent_id`, `workload_id`, `kind` | Cgroup periods in which CPU was throttled |
 | `strato_workload_guest_steal_seconds_total` | gauge | `agent_id`, `workload_id`, `kind` | Guest-reported cumulative steal time, when a guest source exists |
-| `strato_workload_balloon_{total,available,actual}_bytes` | gauge | `agent_id`, `workload_id`, `kind` | Preserved virtio-balloon guest statistics and QMP actual size |
+| `strato_workload_balloon_{total,available,actual}_bytes` | gauge | `agent_id`, `workload_id`, `kind` | virtio-balloon guest statistics and QMP actual size |
 
-The raw PSI values are the alert authority. The health gauge is a compact
-operator and future-placement field derived from `avg10`: `pressured` starts at
+Alert on the raw PSI values. The health gauge is a summary derived from `avg10`: `pressured` starts at
 CPU `some` 10%, memory `some` 5% or `full` 0.5%, and I/O `some` 10% or `full`
 1%; `critical` starts at CPU `some` 50%, memory `some` 20% or `full` 2%, and I/O
 `some` 30% or `full` 5%. Agent, VM, and sandbox detail responses also expose
@@ -458,14 +438,14 @@ Totals are gauges that start over with the agent.
 
 | Metric | Type | Labels | Meaning |
 |--------|------|--------|---------|
-| `strato_site_network_controller_up` | gauge | `site` | `1` while the site's designated network controller can author its topology, `0` while it is offline or unable to, or while a site with overlay-capable hosts has none (issue #833). Read from the database like `strato_agent_up`. Absent for a site without overlay networking. **Alert on `== 0`** — the highest-value alert in this area: one node going quiet stalls *every* new networked workload in its site, and this fires before an operator sees the first refusal |
+| `strato_site_network_controller_up` | gauge | `site` | `1` while the site's designated network controller can author its topology, `0` while it is offline or unable to, or while a site with overlay-capable hosts has none. Read from the database like `strato_agent_up`. Absent for a site without overlay networking. **Alert on `== 0`**: one node going quiet stalls every new networked workload in its site |
 | `strato_fleet_state_read_timestamp_seconds` | gauge | — | When this replica last read `strato_agent_up` and `strato_site_network_controller_up` from the database, by the database's clock. A replica that loses the database keeps exporting its last values, so the alerts pass over one where this has not changed for 10 minutes |
 | `strato_workload_tombstones_total` | counter | `kind` | A workload an agent holds was confirmed to have no control-plane row, so its teardown was authorized by tombstone. Expected near zero — ordinary deletes keep their rows until the agent confirms absence |
-| `strato_workload_teardowns_withheld_total` | counter | `reason` = `row_present_here` \| `row_on_other_agent` | An agent reported holding a workload a sync omitted while the row still exists, so teardown was refused. **Alert on it firing at all**: it means the control plane described a host incorrectly (before STR-98 the same condition destroyed the workloads instead of counting them) |
+| `strato_workload_teardowns_withheld_total` | counter | `reason` = `row_present_here` \| `row_on_other_agent` | An agent reported holding a workload a sync omitted while the row still exists, so teardown was refused. **Alert on it firing at all**: it means the control plane described a host incorrectly |
 | `strato_workload_claims_held` | gauge | `agent`, `reason` | Level-triggered companion to the counter above: how many workloads an agent currently holds that the control plane refused to tear down, recorded on every report including zero. Alert on `> 0` — the counter only fires at the transition, so it goes silent across a control-plane restart while the condition persists |
 | `strato_agent_teardown_refusals_total` | counter | — | An agent refused a sync's teardowns because its blast-radius guard tripped |
 
-### Agent auto-update rollout (issue #434)
+### Agent auto-update rollout
 
 | Metric | Type | Labels | Meaning |
 |--------|------|--------|---------|
@@ -626,14 +606,13 @@ sum by (stream, cause, destination) (
 ) > 0
 ```
 
-This counter makes known gaps loud; the in-memory queues still cannot report a
-replica that is killed before it can emit the metric. Eliminating that crash
-window requires a durable transactional outbox.
+The queues are in memory, so a replica that is killed before it can emit the
+metric loses its queued records without counting them.
 
 ### Authorization (Cedar)
 
-Every `IAMAuthorizer.authorize` funnels through the same instrumented entry, so
-this is the allow/deny rate and evaluation latency for the entire API.
+Every authorization check goes through one instrumented entry, so these cover
+the entire API.
 
 | Metric | Type | Labels | Meaning |
 |--------|------|--------|---------|
@@ -668,8 +647,8 @@ the same OTLP endpoint as metrics. Every signal is stamped with the
 attributes, so a trace can be tied back to the exact build and replica that
 produced it.
 
-Note that enabling the pillar only gets spans as far as the collector — see
-[Sending traces to a backend](#sending-traces-to-a-backend) for storing them.
+Enabling traces only gets spans as far as the collector; see
+[Sending traces to a backend](#sending-traces-to-a-backend) to store them.
 
 ### Coverage
 
@@ -697,11 +676,9 @@ Note that enabling the pillar only gets spans as far as the collector — see
   agent sends (`agent heartbeat`, `agent observed state`, …).
 - **`fluent.query`** — one client span per database query, with
   `fluent.query.operation` (`read`/`update`/…), `fluent.query.collection` (the
-  table), `fluent.query.namespace`, and a combined `fluent.query.summary`. No
-  call site in this repo opens it: FluentKit emits it itself (fluent-kit 1.57.0,
-  the version we resolve), so it appears the moment a real tracer is installed.
-- **Valkey commands** — likewise emitted by the client library rather than by
-  any call site here: valkey-swift opens a client span per command, named after
+  table), `fluent.query.namespace`, and a combined `fluent.query.summary`. FluentKit
+  emits it itself.
+- **Valkey commands** — valkey-swift opens a client span per command, named after
   the command (`GET`, `SETEX`, `PUBLISH`, …) plus `Pipeline` and `MULTI` for
   batched and transactional execution, with `db.system.name`, `db.operation.name`,
   and `server.address`/`server.port`.
@@ -710,11 +687,6 @@ Note that enabling the pillar only gets spans as far as the collector — see
   deliveries, audit export), from AsyncHTTPClient's own instrumentation, named
   after the HTTP method and carrying `http.request.method` and
   `http.status_code`.
-
-Spans go through the swift-distributed-tracing facade, which installs a no-op
-tracer unless OpenTelemetry bootstraps a real one — so the `withSpan` call sites
-cost nothing when tracing is disabled, and are safe under `.testing` (where OTel
-is never bootstrapped).
 
 ### Into the agent
 
@@ -745,73 +717,36 @@ An agent records traces only when its own configuration names a receiver, with
 while it works on a request carry `trace_id` and `span_id`, like
 [those of the control plane](#correlating-traces-with-logs).
 
-### Bootstrap ordering (why client spans can silently vanish)
+### Notes for control-plane developers
 
-`configure(_:)` bootstraps OpenTelemetry **first**, ahead of every client it
-configures. This is load-bearing, not stylistic. Fluent resolves the tracer per
-query, but the Valkey and HTTP clients resolve it once, when their
-*configuration value* is constructed:
+Three rules keep spans attached to their request. Breaking one produces no
+error, only missing or orphaned spans.
 
-- `HTTPClient.Configuration.TracingConfiguration.init()` stores
-  `InstrumentationSystem.tracer`. Vapor's `app.http.client.configuration` is a
-  get-modify-set property, so even reading it to set an unrelated option
-  materializes a config that has already captured a tracer.
-- `ValkeyTracingConfiguration.tracer` defaults the same way, captured when
-  `ValkeyClientConfiguration` is built in `configureValkey`. Both the
-  coordination and session clients are built there, for exactly this reason:
-  constructing either configuration anywhere earlier — a global, a lazy
-  initializer — would leave that client spanless for the process lifetime.
-
-Whatever tracer is installed at that moment is the one those clients use for the
-life of the process. Bootstrapping afterwards left both holding the `NoOpTracer`
-— both libraries were instrumented and enabled, and neither emitted a single
-span. If Valkey or outbound-HTTP spans disappear from the backend while
-`fluent.query` and the request spans keep arriving, suspect that something was
-constructed ahead of `bootstrapObservability()`.
-
-### Why spans nest: the task-local context, and where it breaks
-
-Every tracer involved — our own `withSpan` call sites, FluentKit, valkey-swift,
-async-http-client — finds its parent by reading the task-local
-`ServiceContext.current`. Vapor's `TracingMiddleware` binds it when it opens the
-server span, and it then flows down the responder chain by task inheritance.
-
-It does not survive a future-based middleware. Vapor 4 still ships several
-(`SessionsMiddleware`, `RequestAuthenticator`, `SessionAuthenticator`), and each
-chains downstream from inside an `EventLoopFuture` callback:
-
-```swift
-return future.flatMap { _ in next.respond(to: request) }
-```
-
-That callback runs on the event loop, outside any Swift task, so task-local
-storage is gone; the `AsyncMiddleware` bridge below it then starts a fresh
-`Task` with nothing to inherit from. Until this was fixed, `ServiceContext`
-read back `nil` for the entire remainder of every request — `iam.authorize`, the
-rate limiter's Valkey `EVAL`, and every controller's `fluent.query` each opened
-a root span in a trace of its own, which is why a dev-cluster sample found 95 of
-100 traces containing a `fluent.query` rooted at `fluent.query` itself.
-
-`ServiceContextRestoringMiddleware` closes it: `request.serviceContext` lives on
-the `Request` object and is untouched by the event-loop hop, so re-binding the
-task-local from it restores parenting for everything below. It is registered
-right after the session authenticator, and **any future-based middleware added
-after that point needs another one behind it**.
-
-This is what the locally-observed orphan `EVAL` turned out to be — an `EVAL`
-issued **inside** a `GET /api/vms` landing in its own trace. Nothing about
-valkey-swift's connection pool was involved: it resolves the parent from
-`ServiceContext.current` like everything else, and there was no parent to find.
-
-Fluent's `transaction` breaks it the same way: it runs its closure in a task
-started from the event loop. The control plane declares a `transaction` of its own
-on `Database`, in `Telemetry/TraceContext.swift`, that carries the context over.
-It hides FluentKit's inside the `App` module, so call sites need nothing special.
-
-Timer-driven work and messages from an agent have no request to attach to. They
-run in `withBackgroundSpan`, which starts a trace per round. Use it for a new
-background loop. Without it, each of the loop's database queries and Valkey
-commands is a trace by itself.
+- **Bootstrap OpenTelemetry before any client configuration exists.**
+  `bootstrapObservability()` runs in the foundation bootstrap, ahead of every
+  client. Fluent resolves the
+  tracer per query, but AsyncHTTPClient's and valkey-swift's configuration
+  values capture the installed tracer when they are constructed, and even
+  reading `app.http.client.configuration` constructs one. A configuration built
+  earlier, in a global or a lazy initializer, leaves that client without spans
+  for the life of the process. If Valkey or outbound-HTTP spans disappear while
+  `fluent.query` and request spans keep arriving, look for this.
+- **Restore the context after a future-based middleware.** Every span finds
+  its parent in the task-local `ServiceContext.current`, which Vapor's
+  `TracingMiddleware` binds. Vapor's future-based middleware
+  (`SessionsMiddleware`, `RequestAuthenticator`, `SessionAuthenticator`) call
+  downstream from an `EventLoopFuture` callback, outside any task, so the
+  context is lost and everything below opens root spans in traces of its own.
+  `ServiceContextRestoringMiddleware` re-binds it from `request.serviceContext`
+  and is registered right after the session authenticator. Any future-based
+  middleware added after that point needs another one behind it. Fluent's
+  `transaction` loses the context the same way; the `transaction` that
+  `Telemetry/TraceContext.swift` declares on `Database` carries it over, so call
+  sites need nothing special.
+- **Run background work in `withBackgroundSpan`.** Timer-driven work and
+  messages from an agent have no request to attach to. `withBackgroundSpan`
+  starts a trace per round; without it, each database query and Valkey command
+  of the loop is a trace by itself.
 
 ### Correlating traces with logs
 
@@ -825,15 +760,12 @@ bracketed suffix:
 [ INFO ] http_request [http.route: /api/vms, method: GET, path: /api/vms, span_id: 5f3a…, trace_flags: 1, trace_id: 9c1e…]
 ```
 
-That is what makes a log line addressable from its trace. In Grafana, a Loki
-derived field extracting `trace_id: ([0-9a-f]+)` links each line to the trace in
+In Grafana, a Loki derived field extracting `trace_id: ([0-9a-f]+)` links each line to the trace in
 Tempo, and Tempo's `tracesToLogsV2` links the other way.
 
-The provider costs nothing when there is no active span: it reads
-`ServiceContext.current` and returns no metadata, which covers every line logged
-before OTel bootstraps and every deployment running with tracing off.
+Lines logged outside a span, or with tracing off, carry none of the three.
 
-### Not yet traced
+### Not traced
 
 A desired-state poll and the doorbell that woke it are not linked to the request
 that caused them. One poll can deliver many changes, so it is a trace of its own.
@@ -1217,7 +1149,7 @@ emit availability `0` and no raw zero-valued gauge.
 - Kill an agent → expect `strato_agent_up{agent="…"}` to drop to `0` (and stay
   there) and a `strato_agent_disconnections_total{reason="stale"}` (or
   `connection_closed`) increment. While it's still in the 60s grace window,
-  `strato_agent_heartbeat_staleness_seconds` climbs before the sweep removes it.
+  `strato_agent_heartbeat_staleness_seconds` climbs until the sweep removes it.
 - With an online agent, query
   `strato_agent_desired_state_last_full_refetch_timestamp_seconds`; it should
   advance only on an unconditional poll roughly every 300 seconds by default.

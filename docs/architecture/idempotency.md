@@ -1,8 +1,27 @@
 # Mutation idempotency
 
-The matched Vapor route opts in with `.supportsIdempotency()` at registration.
-Every POST, PUT, PATCH and DELETE route without that declaration rejects any
-`Idempotency-Key` header before principal/replay lookup or handler execution:
+A client can send an `Idempotency-Key` header on a supported mutation so that a
+retry returns the first committed outcome instead of repeating the work. This
+page lists the supported routes and the rules for adding one.
+
+## Behavior
+
+- A key is scoped to the acting principal and expires after 24 hours.
+- A key binds the method, the path (including query) and the canonical JSON
+  body. Reusing it for a different request returns 422.
+- A replay reauthorizes the caller against the resource before answering.
+- A concurrent duplicate waits for the winner and replays its outcome; if the
+  winner has not committed, it returns 409.
+- An empty key, or one longer than 255 characters, returns 400.
+- Requests without the header, and non-mutation methods, are unaffected.
+
+Authentication, credential-restriction and user-security middleware run before
+the idempotency check. Supported handlers reserve and complete the claim inside
+the transaction that performs the mutation.
+
+A route opts in with `.supportsIdempotency()` at registration. Every other
+POST, PUT, PATCH and DELETE route rejects the header before principal lookup,
+replay lookup or handler execution:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -11,21 +30,10 @@ Content-Type: application/json
 {"error":true,"reason":"Idempotency-Key is not supported for this route"}
 ```
 
-Authentication, credential restrictions and user-security middleware still run
-first. Requests without the header and non-mutation methods retain their existing
-behavior. Empty or oversized keys on supported routes still return 400.
+## Supported routes
 
-Supported handlers reserve and complete claims in their existing transactions.
-Keys remain scoped to the acting principal, expire after 24 hours, bind method,
-path (including query) and canonical JSON body, and reject mismatched reuse with
-422. Replays retain the existing resource reauthorization and concurrent winner
-semantics; the route declaration adds no replay or resource abstraction.
-
-## Audited supported inventory
-
-This inventory was audited against main `7cb24c7b` for STR-359 / #1429.
-Placement retry was added in #1478 and guest configuration in #1441. The 37 operations
-below correspond to OpenAPI `IdempotencyKey` parameters.
+These 37 operations are the ones that carry the OpenAPI `IdempotencyKey`
+parameter.
 
 | Method | Route | Claim path |
 | --- | --- | --- |
@@ -67,31 +75,35 @@ below correspond to OpenAPI `IdempotencyKey` parameters.
 | POST | `/api/volumes/{volumeId}/snapshots/{snapshotId}/restore` | ResourceMutation.accept |
 | POST | `/api/volumes/{volumeId}/snapshots/{snapshotId}/export` | SnapshotArtifactMutation → ResourceMutation |
 
-## Unsupported inventory and future routes
+## Unsupported routes
 
-All other mutation routes are unsupported, including floating-IP allocation,
-network mutations, VM metadata PATCH, sandbox/volume metadata PUT, VM recorded
-commands, VM/sandbox exec, console/session/API-key minting, identity and IAM
-mutations, generated project handlers, SCIM/SSF, agent control and artifact
-uploads. There are no keyed-mutation exemptions. The update-only
-`GET /agent/update/v1` exchange is outside this mutation inventory: like other
-reads it ignores the header and needs no support annotation.
+Every other mutation route is unsupported, with no exemptions. That includes
+floating-IP allocation, network mutations, VM metadata PATCH, sandbox and volume
+metadata PUT, VM recorded commands, VM and sandbox exec, console, session and
+API-key minting, identity and IAM mutations, generated project handlers, SCIM,
+SSF, agent control and artifact uploads.
 
-Sandbox exec is deliberately unsupported even though its suspended-wake branch
-uses ResourceMutation: its running branch mints a session without a claim.
-Natural repeatability of an update or artifact upload is not a replay guarantee.
+- Sandbox exec stays unsupported although its suspended-wake branch uses
+  `ResourceMutation`: its running branch mints a session without a claim.
+- An update or artifact upload that is naturally repeatable is not a replay
+  guarantee.
+- `GET /agent/update/v1` is a read, so it ignores the header.
 
-Adding support requires auditing every successful branch and all side effects,
-then changing the route declaration, this inventory, and OpenAPI together.
-Structural tests compare registered declarations with the bundled OpenAPI
-supported set and inventory, and exercise every unmarked registered mutation
-through the guard with a side-effect sentinel. New unmarked routes are rejected
-automatically and included in that coverage. Existing principal, concurrent
-claim and replay tests remain in IdempotencyTests.
+## Adding a supported route
 
-The CLI generates keys only for the same supported OpenAPI operation IDs.
-Unsupported calls (including both exec/wake attempts) stay headerless by default;
-explicit caller keys pass through for the server to accept or reject. The key
-stays outside the existing authentication middleware so token-refresh replay
-retains the same key and body. CLI tests check the OpenAPI operation inventory,
-unsupported defaults and supported refresh replay without changing auth retries.
+1. Audit every successful branch of the handler and all of its side effects.
+2. Change the route declaration, the table above and `openapi.yaml` together.
+
+`IdempotencyRouteTests` compares the registered declarations with the OpenAPI
+parameters and with the table on this page, and drives every unmarked mutation
+through the guard with a side-effect sentinel, so a new unmarked route is
+rejected and covered automatically. `IdempotencyTests` covers principal
+scoping, concurrent claims and replay.
+
+## CLI
+
+The CLI generates a key only for the supported OpenAPI operation IDs.
+Unsupported calls, including both exec and wake attempts, are sent without the
+header unless the caller supplies a key, which the server then accepts or
+rejects. The key is added outside the authentication middleware, so a retry
+after a token refresh carries the same key and body.

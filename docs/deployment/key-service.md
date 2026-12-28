@@ -2,9 +2,8 @@
 
 The key service holds the keys that sign the certificates of VMs and sandboxes,
 one for each organization. It is an [OpenBao](https://openbao.org) server that
-Strato installs next to the control plane. [ADR 0018](/adr/0018-key-service-for-guest-certificates)
-explains why it is separate. For the certificates themselves, see
-[Guest Identity](/deployment/guest-identity).
+Strato installs next to the control plane. For the certificates themselves, see
+[Guest Identity](./guest-identity.md).
 
 It runs by itself once installed. What it needs from you is a backup.
 
@@ -21,9 +20,8 @@ deployment today.
 A new install needs nothing extra: `./setup.sh` generates the secrets, and
 `docker compose up -d` starts the `key-service` container.
 
-To add it to an install from before the key service, run `./setup.sh` again
-before the next `docker compose up -d`. It adds three secrets to `.env` and
-changes nothing else.
+If `.env` has no key service secrets, run `./setup.sh` again before the next
+`docker compose up -d`. It adds the three secrets and changes nothing else.
 
 | In `.env` | What it is |
 | --- | --- |
@@ -65,13 +63,18 @@ with the policy shown there. Then set:
 
 The examples on this page use `bao`, which stands for:
 
-```bash
-# Docker Compose, in deploy/compose
-bao() { docker compose exec key-service bao "$@"; }
+::: code-group
 
-# Kubernetes
+```bash [Docker Compose]
+# in deploy/compose
+bao() { docker compose exec key-service bao "$@"; }
+```
+
+```bash [Kubernetes]
 bao() { kubectl exec -it <release>-strato-control-plane-key-service-0 -- bao "$@"; }
 ```
+
+:::
 
 Sign in with the operator password. The session lasts an hour, and the token is
 kept in the container until it restarts.
@@ -93,13 +96,19 @@ A backup is a snapshot plus the unseal key.
 
 ```bash
 bao operator raft snapshot save /tmp/keys.snap
+```
 
-# Docker Compose
+::: code-group
+
+```bash [Docker Compose]
 docker compose cp key-service:/tmp/keys.snap ./keys.snap
+```
 
-# Kubernetes
+```bash [Kubernetes]
 kubectl cp <release>-strato-control-plane-key-service-0:/tmp/keys.snap ./keys.snap
 ```
+
+:::
 
 Take one after an organization turns on its first certificate, because that is
 when its key is created. Nothing else that matters changes afterwards.
@@ -131,7 +140,7 @@ them the trust that other services placed in them.
 
 1. Start the key service on an empty volume.
 2. In each organization, [bring its new key into
-   use](/deployment/guest-identity#after-an-organization-gets-a-new-key). Until
+   use](./guest-identity.md#after-an-organization-gets-a-new-key). Until
    every guest has its new certificate, some of them refuse each other.
 
 ## Upgrade
@@ -201,7 +210,7 @@ holds them only in memory. Nothing else in Strato is affected.
 `strato_guest_signer_requests_total` counts the requests to it by organization and
 result, which tells a key service that is down from one organization whose signer is
 broken: see
-[Guest certificates are failing](/deployment/observability#guest-certificates-are-failing).
+[Guest certificates are failing](./observability.md#guest-certificates-are-failing).
 If it comes back without its data, the next time someone turns certificates on for an
 organization it gets a new signer, and the audit trail an
 `identity.guest_signer_replaced` event. The server writes every request to its log, with
@@ -211,4 +220,4 @@ secrets hashed.
 | --- | --- |
 | It stays unhealthy, and the log says `failed to unseal core` | The unseal key isn't the one the volume was created with |
 | The control plane logs `permission denied` or `invalid role or secret ID` | `KEY_SERVICE_SECRET` was changed after the first start. Set it back, or [change it](#change-a-secret) in the key service too |
-| `docker compose up` says to run `./setup.sh` | The install is older than the key service |
+| `docker compose up` says to run `./setup.sh` | `.env` has no key service secrets |

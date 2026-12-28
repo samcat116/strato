@@ -65,7 +65,7 @@ SPIRE server for each organization.
   the control plane's container and against leaked backups, not against someone
   who has root on the host.
 - **There is one more thing to back up**, and its backup is worthless without the
-  unseal key. [Key service](../deployment/key-service.md) has the steps.
+  unseal key. [Key service](../../deployment/key-service.md) has the steps.
 - While the key service is down, no certificate is signed. Guests keep the ones
   they have until they expire. Agents renew at half of the lifetime, which leaves
   about 30 minutes for a VM and 7 for a sandbox by default. Nothing else in Strato

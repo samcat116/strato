@@ -25,7 +25,7 @@ inode or RBD parent; independent full copies do not test page-cache sharing.
 ## Prerequisites
 
 - A source-built fresh stack and Linux QEMU agent from
-  [E2E testing](../development/e2e-testing.md).
+  [E2E testing](../../development/e2e-testing.md).
 - A QEMU guest image with the Strato guest agent enabled, plus `fio`, `fstrim`,
   and a filesystem mounted with discard support.
 - Four or more assigned vCPUs for the multiqueue case.

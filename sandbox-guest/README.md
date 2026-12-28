@@ -1,8 +1,12 @@
 # Strato sandbox guest image
 
-The guest half of a Strato sandbox (umbrella [#410], this piece [#419]): the
-artifacts an agent hosts to turn a booted Firecracker microVM into a running
-container workload. Two artifacts per architecture:
+The guest half of a Strato sandbox: the artifacts an agent hosts to turn a
+booted Firecracker microVM into a running container workload. This directory
+also builds the two daemons that run inside ordinary Linux VMs,
+`strato-guest-agent` and `strato-guest-identity`. The host side is described in
+[sandboxes](../docs/architecture/sandboxes.md).
+
+The sandbox image is two artifacts per architecture:
 
 - **`vmlinux-<arch>`** — a minimal maintained Linux kernel configured for
   Firecracker (virtio-mmio, virtio-vsock, ext4, serial console; no modules).
@@ -21,20 +25,20 @@ boot args) and, at **manifest schema v2**, what this guest build can *do*:
 Together they install into `sandbox_guest_image_path` (default
 `/var/lib/strato/sandbox/guest`); a readable schema-v2 manifest is what lights
 up an agent's `sandbox_runtime` capability, and `capabilities` is what lights up
-`sandbox_networking` (STR-103). The two are separate because this image is
+`sandbox_networking`. The two are separate because this image is
 distributed separately from the agent binary. The agent accepts exactly
-manifest schema v2; an older installed guest disables the sandbox runtime with
-an actionable replacement error (see `StratoAgentCore/SandboxGuestImage.swift`
-and `SandboxRuntimeProbe`).
+manifest schema v2; an installed guest with another schema disables the sandbox
+runtime with an actionable replacement error (see
+`StratoAgentCore/SandboxGuestImage.swift` and `SandboxRuntimeProbe`).
 
 **Adding a capability**: name it in `build.sh`'s manifest *and* teach the agent
 probe to read it. Never advertise one the initramfs cannot actually serve — the
 list is the only evidence the host has.
 
-The Cargo package under [`init/`](init/) also builds `strato-guest-agent`
-(STR-77), the normal-service counterpart for general-purpose Linux VMs. It is
+The Cargo package under [`init/`](init/) also builds `strato-guest-agent`,
+the normal-service counterpart for general-purpose Linux VMs. It is
 not part of this initramfs or `guest.json`; it ships in its own per-architecture
-release tarball with a systemd unit (STR-80). Both executables import the same
+release tarball with a systemd unit. Both executables import the same
 Rust `protocol` module, so their NDJSON shapes and portable protocol tests are
 one contract.
 
@@ -49,8 +53,8 @@ as PID 1 and:
    spec + guest params as JSON;
 3. brings up `lo`, and — when the config drive carries a `network` block —
    the NIC: matched by MAC, addressed statically, given its default route and
-   MTU ([STR-101]);
-4. mounts the flattened container rootfs ([#418]) from its block device (default
+   MTU;
+4. mounts the flattened container rootfs from its block device (default
    `/dev/vda`), writes `/etc/resolv.conf` and `/etc/hosts` into it, and
    `switch_root`s onto it, leaving that image otherwise **pristine** — the
    init is never written into it;
@@ -61,10 +65,11 @@ as PID 1 and:
    256 KiB ring buffer), keeping PID 1 as a forever-running reaper that routes
    every child's exit code;
 7. serves the **vsock** control surface — health `ping` / `get_status`,
-   interactive `exec` sessions (PTY or pipes), and `stream_logs` follow
-   streams of the workload's captured stdio ([#423]).
+   interactive `exec` sessions (PTY or pipes), `stream_logs` follow
+   streams of the workload's captured stdio, file transfers, and port
+   connections.
 
-### Config-drive schema (the host's contract — produced by [#421])
+### Config-drive schema
 
 Raw JSON at the start of the config block device, NUL-padded to the device
 size (no filesystem). Fields: see [`init/src/config.rs`](init/src/config.rs)
@@ -93,8 +98,8 @@ size (no filesystem). Fields: see [`init/src/config.rs`](init/src/config.rs)
 }
 ```
 
-`network` is absent for a sandbox with no NIC (and for warm-start templates,
-which carry no network device at all); everything inside it but the addresses
+`network` is absent for a sandbox with no NIC and for warm-start templates;
+everything inside it but the addresses
 is optional. `hostname` sits *beside* it rather than inside it, because a
 hostname belongs to the sandbox and not to its NIC — nesting it would leave two
 sandboxes of one image differing in name by NIC presence alone.
@@ -102,11 +107,10 @@ sandboxes of one image differing in name by NIC presence alone.
 **Every document is schema v2.** Network-free drives omit `network`, but still
 carry schema v2 plus a non-empty sandbox identity and nonce. The guest accepts
 exactly v2. Since the guest image is distributed separately from the agent, the
-host also requires a schema-v2 manifest before it advertises sandbox capacity;
-an old image or checkpoint is replaced, recreated, or purged rather than read
-through a compatibility path.
+host also requires a schema-v2 manifest before it advertises sandbox capacity.
+There is no compatibility path for another schema.
 
-### Guest networking ([STR-101])
+### Guest networking
 
 Static, not DHCP: the control plane's IPAM has already picked the address by
 the time the microVM boots, so a DHCP exchange would spend a cold-start round
@@ -134,7 +138,7 @@ drive.
 Testable end to end with a hand-plugged TAP on a dev host: boot the guest with
 a `network` block and a `tap` device, no OVN or control plane involved.
 
-### Re-addressing a restored guest ([STR-104])
+### Re-addressing a restored guest
 
 A guest that came out of *someone else's* checkpoint — a warm template shared
 across sandboxes, or a fork of another sandbox's snapshot — holds that guest's
@@ -159,18 +163,19 @@ present — that one.
 
 Newline-delimited JSON, host connects to the guest port; one guest thread per
 connection. See [`init/src/protocol.rs`](init/src/protocol.rs). `pong` carries
-`control_protocol_version`, which is how a host tells a new guest from an older
-init frozen inside a checkpoint — v3 added `sync_clock`, `launch` and
-`reidentify`; v4 ([STR-104]) put a `network` block on the latter two; v5 is the
-optional `idle-policy-v5` build; v6 (STR-170) added `set_identity_channel`. The
-**first request on a connection determines its role**:
+`control_protocol_version`, which is how a host learns what the init frozen
+inside a checkpoint supports. The host accepts versions 4 to 6: v4 has
+`sync_clock`, `launch` and `reidentify` (the latter two with a `network`
+block); v5 is the optional `idle-policy-v5` build; v6, the default build, adds
+`set_identity_channel`. The **first request on a connection determines its
+role**:
 
 - **Control** — `{"type":"ping"}` → `{"type":"pong",…}`;
   `{"type":"get_status"}` →
-  `{"type":"status","state":"running|exited","exit_code":…}` (the v1 surface,
-  unchanged; the connection keeps serving requests). `pong` and `status` echo
+  `{"type":"status","state":"running|exited","exit_code":…}` (the connection
+  keeps serving requests). `pong` and `status` echo
   `sandbox_id` + `nonce` so a host can re-identify a guest after a
-  snapshot/resume (phase 4, [#426]). Every response variant carries `nonce`,
+  snapshot/resume. Every response variant carries `nonce`,
   including exec and log stream records, so the host can pin a whole connection
   to one guest generation.
   `{"type":"set_identity_channel","enabled":true}` →
@@ -178,7 +183,7 @@ optional `idle-policy-v5` build; v6 (STR-170) added `set_identity_channel`. The
   [SPIFFE Workload API socket](../docs/architecture/guest-identity.md#the-sandbox-channel)
   at `/run/spire/sockets/agent.sock`, and `false` removes it and ends its
   connections before the answer is sent.
-- **Exec session** ([#423]) —
+- **Exec session** —
   `{"type":"exec","argv":[…],"env":{…},"cwd":…,"tty":…,"rows":…,"cols":…}`
   runs a command in the workload's context (its resolved env with the
   request's merged over it, its cwd unless overridden, its uid/gid). The
@@ -191,13 +196,12 @@ optional `idle-policy-v5` build; v6 (STR-170) added `set_identity_channel`. The
   is reaped and output flushed the guest sends one terminal
   `{"type":"exec_exit","exit_code":N}` (signal N → `128+N`) and closes. A
   host disconnect before that SIGKILLs the exec process group.
-- **Log follow stream** ([#423]) — `{"type":"stream_logs","since_seq":N}`
+- **Log follow stream** — `{"type":"stream_logs","since_seq":N}`
   replays retained workload stdio records (`seq` starts at 1, monotonic
   across streams; already-evicted records are silently skipped) and then
   follows new output forever as
   `{"type":"log","seq":…,"stream":"stdout|stderr","data":"<base64>"}` lines.
-
-- **Port connection** (STR-318) — `{"type":"connect_port","port":3000}` connects
+- **Port connection** — `{"type":"connect_port","port":3000}` connects
   to that TCP port on `127.0.0.1`, then `::1`. The guest answers
   `{"type":"port_connected","nonce":…}`, or
   `{"type":"port_unavailable","nonce":…,"reason":"refused|busy|failed","message":…}`
@@ -209,15 +213,20 @@ optional `idle-policy-v5` build; v6 (STR-170) added `set_identity_channel`. The
   the only way to find out that the host has closed the connection. The host
   ignores it, also after the end. Offered as `connect_port` in the `pong`'s
   `capabilities`, at most 128 at once.
+- **File transfer** — `write_files` and `read_files` move a file or a directory
+  (as tar) in the same length-prefixed chunks, after one `transfer_started`
+  line. Offered as `file_transfer` in the `pong`'s `capabilities`. See
+  [file transfer](../docs/architecture/sandboxes.md#file-transfer).
 
-### VM guest agent (STR-77)
+## VM guest agent
 
 `strato-guest-agent` attaches this protocol to an already-booted Linux VM. It
 does no config-drive parsing, mounting, pivot, OCI merge, or workload log
-capture. It serves `ping`, `get_status`, and `exec`; status is `running` for the
+capture. It serves `ping`, `get_status`, `exec`, and
+[`converge_guest_config`](#managed-guest-configuration); status is `running` for the
 life of the service, and unsupported sandbox-only operations return `error`.
 
-The historical `sandbox_id` response field carries `/etc/machine-id`. The
+The `sandbox_id` response field carries `/etc/machine-id`. The
 generation `nonce` is `/proc/sys/kernel/random/boot_id`: a VM reboot changes it,
 while restarting only the systemd service preserves it and simply rebinds the
 listener. The daemon binds AF_VSOCK port 1024 only and accepts CID 2 (the host),
@@ -225,7 +234,79 @@ never a guest network or guest-local vsock client. Exec commands run in their
 own process group (or PTY session), inherit the service environment with request
 overrides, default to `/`, and are killed as a group if the host disconnects.
 
-### VM guest identity (STR-172)
+### Managed guest configuration
+
+The node's per-VM serial reconciliation lane sends `converge_guest_config` over
+its existing host-only vsock control connection after a nonce-checked ping.
+The VM daemon advertises `capabilities: ["guest_config_convergence"]` in its
+`pong`; the sandbox init does not. The host requires that capability before
+sending intent. A guest without it remains reachable for exec/health, and its
+guest configuration waits for an explicit daemon upgrade instead of failing the
+generation.
+
+First-boot installation pins the daemon release (`GuestAgentBootstrap.defaultRelease`,
+**v0.1.3**), and the installer rejects a release manifest that does not advertise
+`guest_config_convergence`. The pin does not update existing VMs: operators must
+explicitly install a compatible daemon in those guests.
+
+The request contains `generation` (the enclosing VM generation) and
+`guest_config` (four arrays: packages, files, services, sysctls). The guest
+diffs live facts, applies only
+mismatches, reads them back, and returns `guest_config_state` with `nonce` and
+`observation`. The node forwards that observation as
+`ObservedVMState.guestConfigObservation`; failures also use the existing VM
+`lastError` / `failedGeneration` path.
+
+Generic control frames retain their 1 MiB ceiling. The configuration request
+and response use a 4 MiB ceiling, including when convergence is the first
+control frame, so every valid intent still fits after JSON escaping;
+oversized or unrelated frames are rejected.
+
+Observation fields use camelCase: `generation`, `status` (`converged` or
+`failed`), `error`, `packages` (`name`, nullable `version`), `files` (`path`,
+nullable `sha256` and `mode`), `services` (`name`, nullable `enabled` and
+`activeState`), and `sysctls` (`key`, nullable `value`). A failure can carry
+partial facts; a successful observation contains all managed identities. File
+contents and package-manager output never appear in diagnostics or the journal.
+
+This surface is for Linux VMs that opted into the Strato guest agent. It runs
+only while the VM's desired status is running; intent for stopped or paused VMs
+is deferred until they run. Package realization selects one complete dpkg/apt
+or rpm/dnf pair per pass and uses its database for observation, mutation, and
+read-back. A lone query utility from the other distribution cannot change the
+selected backend; incomplete pairs are unsupported.
+Services manage boot enablement only, never start/stop policy. Sysctls are live
+kernel values and are re-applied after reboot when a sync observes drift. File
+writes atomically publish UTF-8 content and ordinary permission bits; managed
+paths containing symlinks, nonregular files, or existing files exceeding the
+64 KiB observation bound fail explicitly. Removed entries, empty intent, and
+nil intent cease management without reversing any prior effect.
+
+Each convergence pass has a shared 180-second budget. A package command has at
+most 120 seconds; other commands have at most 10 seconds, always bounded by the
+remaining pass budget. Captured command output is capped at 64 KiB; the entire
+command group is killed and reaped on timeout/error. apt network retries are
+zero and mirror timeouts are 30 seconds. Failed generations are terminal: an
+operator submits a newer VM generation to retry after repairing the cause.
+
+`/var/lib/strato-guest-agent/convergence.json` is an atomic, fsynced write-ahead
+journal containing only the generation, intent SHA-256, state, and fixed error.
+An interrupted apply becomes a visible terminal failure after service/VM/node
+restart. A converged replay re-observes drift, so a restart never assumes old
+facts still hold. Older generations and different intent at an unchanged
+generation cannot apply. A corrupt/unreadable journal fails closed. Removing a
+journal manually discards its generation and failure guard and is not a recovery
+procedure; use a newer desired generation instead.
+
+Item-level failures are explicit: optional `failedItem` contains `section`
+(`packages`, `files`, `services`, or `sysctls`), `identity` (package/service
+name, file path, or sysctl key), and fixed `reason` matching the top-level
+`error`. It names the failed observation/apply/read-back row; other unmet rows
+were not necessarily attempted. Journal, validation, or interrupted-pass errors
+have no failed item. Failed-item identity and reason survive restart in the
+metadata journal.
+
+## VM guest identity
 
 `strato-guest-identity` exposes the host's per-guest SPIFFE Workload API inside a
 VM at `/run/spire/sockets/agent.sock`. Set
@@ -245,7 +326,7 @@ journalctl -u strato-guest-identity
 | Journal line | Meaning |
 |---|---|
 | `connected to the host identity service` | The daemon and host are compatible. Certificate problems from here on are the host's. |
-| `host identity service unreachable` | The host agent is down, or too old to serve identities. |
+| `host identity service unreachable` | The host agent is down, or does not serve identities. |
 | `host refused the identity channel: Disabled` | Identity is off for this VM. |
 | `host refused the identity channel: UnsupportedVersion` | Install a newer daemon. |
 | `systemd passed in no socket` | Another program owns the socket path. |
@@ -317,8 +398,7 @@ sudo ip netns del guest-test
 `guest.json` pins `version` (`<kernel>+init<crate>`) and `gitSHA`. CI
 (`.github/workflows/sandbox-guest.yaml`) builds both arches on a tag, uploads
 the artifacts + `.sha256` sidecars as GitHub Release assets, and publishes a
-`sandbox-guest-manifest.json` (download URLs + checksums) mirroring the agent
-release flow. Install onto a host with `deploy/agent/install.sh
+`sandbox-guest-manifest.json` (download URLs + checksums). Install onto a host with `deploy/agent/install.sh
 --sandbox-guest`, which downloads the published `sandbox-guest-<arch>.tar.gz`
 into the agent's `sandbox_guest_image_path` (default
 `/var/lib/strato/sandbox/guest`).
@@ -335,7 +415,7 @@ manifest lists both systemd units.
 Publishing an artifact is not permission to mutate a tenant's VM. There is no
 timer or automatic updater for either daemon: initial installation is an explicit,
 tenant-visible opt-in, and later updates must be operator-triggered and audited.
-Protocol versioning handles skew; the host must withhold capabilities an older
+Protocol versioning handles skew; the host must withhold capabilities a
 guest does not advertise rather than silently replacing software inside it.
 
 ## Kernel version
@@ -343,89 +423,3 @@ guest does not advertise rather than silently replacing software inside it.
 Pinned in [`kernel/LINUX_VERSION`](kernel/LINUX_VERSION) (currently the 6.1 LTS
 series, matching what Firecracker's CI guest configs track). Bump the version
 and its sha256 together.
-
-[#410]: https://github.com/samcat116/strato/issues/410
-[#418]: https://github.com/samcat116/strato/issues/418
-[#419]: https://github.com/samcat116/strato/issues/419
-[#421]: https://github.com/samcat116/strato/issues/421
-[#423]: https://github.com/samcat116/strato/issues/423
-[#426]: https://github.com/samcat116/strato/issues/426
-[STR-101]: https://github.com/samcat116/strato/issues/846
-[STR-104]: https://github.com/samcat116/strato/issues/849
-
-### Managed VM guest configuration (STR-90 / STR-91)
-
-The node's per-VM serial reconciliation lane sends `converge_guest_config` over
-its existing host-only vsock control connection after a nonce-checked ping.
-The VM daemon advertises `capabilities: ["guest_config_convergence"]` in its
-v4 `pong`; the sandbox daemon does not advertise this VM-only capability. The
-host requires that capability before sending intent. An older guest remains
-reachable for exec/health, but guest configuration waits for an explicit guest
-upgrade instead of sending an unsupported command or permanently failing the
-generation.
-
-First-boot installation is pinned to **v0.1.3**. Publish that release from a
-commit containing STR-91, including both architecture tarballs and a
-`guest-agent-manifest.json` advertising `guest_config_convergence`, before
-deploying the wire-v70 control plane/agent. The installer rejects a manifest
-missing this capability. The pin does not update existing VMs: operators must
-explicitly install the compatible daemon in those guests. v0.1.2 does not
-support guest configuration.
-
-The request contains `generation` (the enclosing VM generation) and
-`guest_config` (the four STR-90 arrays). The guest diffs live facts, applies only
-mismatches, reads them back, and returns `guest_config_state` with `nonce` and
-`observation`. The node forwards that observation as
-`ObservedVMState.guestConfigObservation`; failures also use the existing VM
-`lastError` / `failedGeneration` path. The control plane/API persistence and
-projection of the detailed observation belong to STR-92.
-
-Generic control frames retain their 1 MiB ceiling. The configuration request
-and response use a 4 MiB ceiling, including when convergence is the first
-control frame, so every valid STR-90 intent still fits after JSON escaping;
-oversized or unrelated frames are rejected without changing the v64 model
-contract.
-
-Observation fields use camelCase: `generation`, `status` (`converged` or
-`failed`), `error`, `packages` (`name`, nullable `version`), `files` (`path`,
-nullable `sha256` and `mode`), `services` (`name`, nullable `enabled` and
-`activeState`), and `sysctls` (`key`, nullable `value`). A failure can carry
-partial facts; a successful observation contains all managed identities. File
-contents and package-manager output never appear in diagnostics or the journal.
-
-This surface is for Linux VMs that opted into the Strato guest agent. It runs
-only while the VM's desired status is running; intent for stopped or paused VMs
-is deferred until they run. Package realization selects one complete dpkg/apt
-or rpm/dnf pair per pass and uses its database for observation, mutation, and
-read-back. A lone query utility from the other distribution cannot change the
-selected backend; incomplete pairs are unsupported.
-Services manage boot enablement only, never start/stop policy. Sysctls are live
-kernel values and are re-applied after reboot when a sync observes drift. File
-writes atomically publish UTF-8 content and ordinary permission bits; managed
-paths containing symlinks, nonregular files, or existing files exceeding the
-64 KiB observation bound fail explicitly. Removed entries, empty intent, and
-nil intent cease management without reversing any prior effect.
-
-Each convergence pass has a shared 180-second budget. A package command has at
-most 120 seconds; other commands have at most 10 seconds, always bounded by the
-remaining pass budget. Captured command output is capped at 64 KiB; the entire
-command group is killed and reaped on timeout/error. apt network retries are
-zero and mirror timeouts are 30 seconds. Failed generations are terminal: an
-operator submits a newer VM generation to retry after repairing the cause.
-
-`/var/lib/strato-guest-agent/convergence.json` is an atomic, fsynced write-ahead
-journal containing only the generation, intent SHA-256, state, and fixed error.
-An interrupted apply becomes a visible terminal failure after service/VM/node
-restart. A converged replay re-observes drift, so a restart never assumes old
-facts still hold. Older generations and different intent at an unchanged
-generation cannot apply. A corrupt/unreadable journal fails closed. Removing a
-journal manually discards its generation and failure guard and is not a recovery
-procedure; use a newer desired generation instead.
-
-Item-level failures are explicit: optional `failedItem` contains `section`
-(`packages`, `files`, `services`, or `sysctls`), `identity` (package/service
-name, file path, or sysctl key), and fixed `reason` matching the top-level
-`error`. It names the failed observation/apply/read-back row; other unmet rows
-were not necessarily attempted. Journal, validation, or interrupted-pass errors
-have no failed item. Failed-item identity and reason survive restart in the
-metadata journal.

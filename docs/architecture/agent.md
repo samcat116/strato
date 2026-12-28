@@ -51,10 +51,9 @@ into `launchAgent`. Bootstrap resolves `AgentRuntimeConfiguration` once; the
   able to connect. The agent persists no credential state at all — its name
   comes from `--agent-id` (defaulting to the hostname) and its identity from
   SPIRE, so there is nothing on disk to rotate, corrupt, or leak. That is the
-  agent's *own* SVID; a separate proposal
-  ([guest-identity](./guest-identity.md), #496) has the agent additionally act as
-  a SPIRE **delegate**, brokering SVIDs for the VMs and sandboxes it hosts.
-  `strato-agent spiffe-delegated-probe` is the node-side diagnostic for it.
+  agent's *own* SVID; identities for the VMs and sandboxes it hosts are covered
+  in [guest-identity](./guest-identity.md). `strato-agent spiffe-delegated-probe`
+  is the node-side diagnostic for the SPIRE delegated identity API.
 - **Server identity is pinned, not just chain-verified**: every workload in
   the trust domain holds a bundle-signed SVID, so "chains to the bundle"
   would accept a compromised workload impersonating the control plane. The
@@ -66,7 +65,7 @@ into `launchAgent`. Bootstrap resolves `AgentRuntimeConfiguration` once; the
   callback, so `SPIFFEWebSocketConnector` builds the client pipeline itself
   (`NIOSSLClientHandler` → HTTP upgrade → hand-off to websocket-kit); the
   shared `SPIFFEVerification` target holds the verifier, which the control
-  plane also uses to pin the SPIRE server's identity. See issue #552.
+  plane also uses to pin the SPIRE server's identity.
 - **`WebSocketClient`** (actor, runtime target): WebSocketKit with a
   16 MiB max frame, inbound frames decoded and yielded into an `AsyncStream`
   to preserve arrival order, and a connection-scoped 20s heartbeat.
@@ -75,8 +74,7 @@ into `launchAgent`. Bootstrap resolves `AgentRuntimeConfiguration` once; the
   registration-rejected error is terminal (the node's SPIRE identity is no
   longer accepted — re-enroll it).
 - **Desired state arrives by long-poll** (`DesiredStatePoller` in
-  `StratoAgentCore`, STR-146) — the only sync transport since wire v38. The
-  agent starts a loop over
+  `StratoAgentCore`), the only sync transport. The agent starts a loop over
   `GET /agent/desired-state` after registration — over
   `MTLSArtifactDownloader` with the `.longPoll` timeout profile, so the same
   SVID mTLS transport as image downloads, resolved fresh per request so a
@@ -90,12 +88,11 @@ into `launchAgent`. Bootstrap resolves `AgentRuntimeConfiguration` once; the
   (default and maximum 300, minimum 1) after each successful unconditional
   payload. Once due, the next attempt omits the validator entirely and the
   control plane must answer with a full payload —
-  the correctness invariant, and deliberately a rule rather than a tuning knob.
-  Making *every* request conditional is the natural way to write an HTTP client
-  and is exactly the bug: a wrong server-side "unchanged" would then strand the
-  agent on stale desired state forever, with no error anywhere.
+  the correctness invariant. If *every* request were conditional, a wrong
+  server-side "unchanged" would strand the agent on stale desired state
+  forever, with no error anywhere.
 
-  Every unhappy path is paced (STR-291). A fetch that throws and a fetch that
+  Every unhappy path is paced. A fetch that throws and a fetch that
   completes but returns something unusable — an undecodable payload, a wrong
   message type, a `304` answering an unconditional request, an unexpected
   status — share one 1s → 30s doubling backoff with each delay sampled at 80–100%
@@ -105,7 +102,7 @@ into `launchAgent`. Bootstrap resolves `AgentRuntimeConfiguration` once; the
   is an unconditional request the control plane must answer with a freshly
   assembled full payload, and their trigger is usually a property of the
   control plane's *output*, so it fires for the whole site at once — unpaced,
-  a bad deploy became a correlated full-assembly storm against Postgres. A
+  a bad deploy would become a correlated full-assembly storm against Postgres. A
   conditional `304` re-polls immediately only when the round trip actually
   consumed the server's hold window; answered faster, the loop sleeps out a
   one-second floor, so an instant-`304` server (or intermediary) cannot spin
@@ -113,17 +110,17 @@ into `launchAgent`. Bootstrap resolves `AgentRuntimeConfiguration` once; the
   at `warning`, paced by the backoff itself), and the poller counts
   `unusableResponses` alongside `deliveredSyncs`/`notModifiedResponses`.
 
-  The WebSocket is still dialed and still carries consoles, exec, log
-  forwarding, heartbeats, and observed state. Only desired state moves.
+  The WebSocket carries consoles, exec, log forwarding, heartbeats, and
+  observed state.
 
-- **Guest identity minting has an agent-facing HTTP endpoint** on the same
+- **Guest identity minting** uses an agent-facing HTTP endpoint on the same
   SVID-mTLS listener: `POST /agent/vms/{vmID}/jwt-svid`. The control plane
-  verifies that VM is currently placed on the authenticated agent before
-  issuing a bearer token. The production agent's guest-facing request path and
-  token cache land separately; until then the desired-state sync does not
-  advertise audiences or a TTL to guests.
+  verifies that the VM is currently placed on the authenticated agent before
+  issuing a bearer token. The agent calls it on behalf of a guest that asks the
+  metadata service for a token, within the audiences and TTL its
+  `IdentityPolicy` allows.
 
-- **Guest certificates** (`GuestCertificateManager`, STR-168). Every desired state
+- **Guest certificates** (`GuestCertificateManager`). Every desired state
   says which guests should have an X.509 certificate, and the manager keeps one
   task for each of those. The task makes a key, has it signed over the mTLS
   listener, and renews at about half of the lifetime with a new key.
@@ -146,7 +143,7 @@ into `launchAgent`. Bootstrap resolves `AgentRuntimeConfiguration` once; the
 ## Shutdown
 
 Before permission migration or manifest access, startup takes a nonblocking
-exclusive lock on `.agent.lock` in `vm_storage_path`. A second local process
+exclusive lock on `.agent.lock` in `vm_storage_dir`. A second local process
 using that directory fails before touching workload state. Ownership is held
 through startup errors and shutdown until the agent process exits; a stopping
 background loop is waited for only briefly, so `stop()` alone does not release it.
@@ -186,9 +183,8 @@ not gone away within 20s. It is a Dispatch timer and not one of the group's
 own time limits, so that it still fires when Swift concurrency is what is
 stuck. It exits with the code a finished shutdown would have had: 0, 75 after
 a self-update, or 1 after a failure.
-Before that, a completed shutdown could leave the process alive on some
-straggling thread until systemd's `TimeoutStopSec` SIGKILLed it — taking every
-VM in the cgroup with it (issue #522).
+Otherwise a straggling thread could keep the process alive until systemd's
+`TimeoutStopSec` SIGKILLs it — taking every VM in the cgroup with it.
 
 ## Hypervisor driver registry
 
@@ -199,14 +195,10 @@ opt-in `adoptVM` for orphan re-adoption, and `reclaimVMDirectory` for the
 delete path that has no session to tear down (below).
 
 The two driver host-inventory queries — `listVMs()` and
-`reservedResources()` — return **optionals** (STR-196). Nil means the backend
-could not answer and must not be coerced to an empty list or zero reservation.
-The agent substitutes its durable manifest for unknown reservations;
-`listVMs()` has no live reporting consumer since the v38 heartbeat stopped
-carrying that inventory, but preserves the same contract for future callers.
-The distinction is load-bearing because a synthesized zero reads exactly like
-an idle host to the scheduler, which is how STR-190 stayed invisible in the
-field.
+`reservedResources()` — return **optionals**. Nil means the backend could not
+answer and must not be coerced to an empty list or zero reservation: a
+synthesized zero reads exactly like an idle host to the scheduler. The agent
+substitutes its durable manifest for unknown reservations.
 
 The registry is a dictionary on the `Agent` actor keyed by
 `HypervisorType`, populated once at `start()`. That dictionary and
@@ -253,7 +245,7 @@ VMs belong to the agent process. An agent exit stops them; adoption reports
 surviving managed volumes and cold-boot when desired. This is not live adoption
 or stateful migration. The backend charges a fixed 512 MiB overhead per VM.
 
-The first implementation has no OVN/TAP networking, Ceph disks, IMDS transport,
+The driver has no OVN/TAP networking, Ceph disks, IMDS transport,
 serial socket bridge, VNC, guest-exec bridge, checkpoints, online resize, device
 hot-plug, Secure Boot/TPM, balloon targets, or burstable cgroup enforcement.
 Unsupported specs fail explicitly. Registration reports snapshots, vsock,
@@ -266,47 +258,40 @@ explicit signing and an existing SPIFFE identity; see
 
 ### The libvirt QEMU driver
 
-`LibvirtService` (STR-133) drives domains over `qemu:///system` through
-swift-libvirt, which speaks libvirt's RPC wire protocol over NIO rather than
-linking libvirt's C library. It builds on the pieces that landed ahead of it:
-`DomainXMLBuilder`/`DomainXMLNode` (spec → domain XML), `ResolvedDisk` and
-`VMDirectoryLayout` (STR-131), and the libvirtd provisioning and preflight in
-`deploy/agent/install.sh` (STR-132) — including the `qemu.conf` ownership
+`LibvirtService` drives domains over `qemu:///system` through swift-libvirt,
+which speaks libvirt's RPC wire protocol over NIO instead of linking libvirt's
+C library. It uses `DomainXMLBuilder`/`DomainXMLNode` (spec → domain XML),
+`ResolvedDisk` and `VMDirectoryLayout`, and the libvirtd provisioning and
+preflight in `deploy/agent/install.sh` — including the `qemu.conf` ownership
 settings the agent's own-every-path invariant needs.
 
 **libvirt's reachability is what `.qemu` availability means.** There is no
-binary probe left — libvirtd picks the emulator from its own capabilities — so
-one `virsh version --daemon` call answers both reachability and version, and its
-result is threaded into `HypervisorProbe.probeAll` rather than looked up twice.
+binary probe — libvirtd picks the emulator from its own capabilities — so one
+`virsh version --daemon` call answers both reachability and version, and its
+result is threaded into `HypervisorProbe.probeAll`.
 The split between the two is deliberate: the probe reports *unavailable* for a
 daemon it cannot reach, so a caller that never reaches the gate cannot come away
 believing a host with no libvirt can run VMs, while the **version floor** stays
 in `HostPreflight`, which owns the check and its remediation. The preflight's
 libvirt checks are gating, so a daemon below the 11.5 floor is demoted there.
-Either way the node stops attracting placements it cannot serve. The rationale
-for driving libvirt rather than QEMU — and what it cost — is
-[ADR 0005](../adr/0005-agent-drives-libvirt-not-qemu.md).
+Either way the node stops attracting placements it cannot serve.
 
-It is much smaller than the process driver it replaced, and the reason is that
-libvirtd is a durable store rather than a process the agent has to remember:
+libvirtd is a durable store, not a process the agent has to remember:
 
 - **Create is `domainDefineXML`**, which leaves the domain `SHUTOFF` — the
-  `ReconcileStep.create` contract ("exists, not running") with none of the `-S`
-  plus `prelaunch`-versus-`paused` disambiguation `awaitingFirstStart` exists
-  for. Idempotency comes free: define is keyed by name and UUID, so a replayed
-  create updates rather than spawning a second machine.
-- **Re-adoption is a query**, not a mechanism: `connectListAllDomains` plus a
-  state read. libvirtd owns the QEMU monitor and outlives the agent, so there is
-  nothing to reattach to — where a process driver needs a second, deterministic
-  monitor socket precisely because it cannot attach to a process it did not
-  spawn.
+  `ReconcileStep.create` contract ("exists, not running"). Define is keyed by
+  name and UUID, so a replayed create updates the domain instead of spawning a
+  second machine.
+- **Re-adoption is a query**: `connectListAllDomains` plus a state read.
+  libvirtd owns the QEMU monitor and outlives the agent, so there is nothing to
+  reattach to.
 - **A guest that powers itself off** leaves the domain `SHUTOFF` and restarts
-  with `domainCreate`; there is no respawn-from-stored-configuration path.
+  with `domainCreate`.
 - **libvirt owns swtpm**, so the agent supervises none of it. The UEFI varstore
   is the exception: libvirt will seed one from a template but will not convert
   it, and Strato's has to be qcow2 for checkpoints, so `createVM` writes it with
   `UEFIVarstore` before defining the domain and the document names a file with
-  no `template` (STR-188). The undefine on delete
+  no `template`. The undefine on delete
   carries the `TPM` flag, because swtpm's per-domain state lives under
   `/var/lib/libvirt/swtpm/` rather than in the VM's own directory. Whether a
   vTPM is possible at all is libvirt's answer to give: the agent reads
@@ -319,20 +304,18 @@ libvirtd is a durable store rather than a process the agent has to remember:
   capabilities, so installing swtpm under a running daemon changes nothing until
   it restarts — the preflight's remediation, and the scheduler's placement
   error, both say so.
-- **Consoles are unchanged.** The domain document binds the serial,
-  virtio-console, guest-agent and VNC sockets at the same paths under the VM's
-  directory, so `ConsoleSocketManager` and the noVNC relay need no libvirt
-  knowledge.
+- **Consoles need no libvirt knowledge.** The domain document binds the
+  serial, virtio-console, guest-agent and VNC sockets at fixed paths under the
+  VM's directory, which `ConsoleSocketManager` and the noVNC relay open
+  directly.
 - **Guest observation is a libvirt call.** `domainGetGuestInfo` and
-  `domainInterfaceAddresses(source: AGENT)` reach the same
-  `org.qemu.guest_agent.0` channel a direct qga client would open, and
-  `domainMemoryStats` replaces the third QMP monitor that only existed because
-  a QMP server socket admits one client. What the control plane is told does not
-  change with the driver, which is why `guestInfo`/`memoryStats` are
-  `HypervisorService` requirements rather than one driver's methods.
+  `domainInterfaceAddresses(source: AGENT)` reach the
+  `org.qemu.guest_agent.0` channel, and `domainMemoryStats` reads the balloon.
+  `guestInfo`/`memoryStats` are `HypervisorService` requirements, so what the
+  control plane is told does not depend on the driver.
 
 - **Transitions are announced, not discovered.** The driver holds a
-  `withDomainEvents` lifecycle subscription (STR-135) for as long as the agent
+  `withDomainEvents` lifecycle subscription for as long as the agent
   wants one, so a guest that powers itself off is reported in about a second
   rather than at the next 20-second sweep. Events are an **accelerant, not a
   source of truth**: what they carry is a request to re-read the host, and the
@@ -353,19 +336,18 @@ libvirtd is a durable store rather than a process the agent has to remember:
 #### The domain document is the configuration, and a boot reads it
 
 `createVM` defines a domain, and the next boot starts *that definition* rather
-than re-reading the spec. That single fact shapes every in-place mutation
-(STR-134), and the rule it produces is worth stating on its own: **hot-plug and
+than re-reading the spec. That shapes every in-place mutation: **hot-plug and
 resize are sent with `AFFECT_LIVE|AFFECT_CONFIG`**, so they land on the running
-guest *and* in the persistent definition. A process driver can leave the
-definition alone because it respawns from a stored configuration the agent keeps
-in step and re-reads the spec at every boot; here a live-only change silently
-un-happens at the guest's next power cycle. A running virtio-mem resize reaches
-both with two calls, definition first: libvirt matches the live device by its
-alias, which the definition does not have, so it refuses one combined update.
-The same correction applies to a memory change on a VM with no virtio-mem
-device: it is written to `CONFIG` alone rather than left for a boot that would
-not pick it up. A running vCPU shrink is different: because it cannot change the
-live domain, it is rejected rather than reported as a completed online resize.
+guest *and* in the persistent definition. A live-only change would silently
+un-happen at the guest's next power cycle.
+
+- A running virtio-mem resize takes two calls, definition first: libvirt
+  matches the live device by its alias, which the definition does not have, so
+  it refuses one combined update.
+- A memory change on a VM with no virtio-mem device is written to `CONFIG`
+  alone.
+- A running vCPU shrink cannot change the live domain, so it is rejected
+  instead of reported as a completed online resize.
 
 Three consequences follow:
 
@@ -380,31 +362,26 @@ Three consequences follow:
   above the declared maximum.
 
   The spares carry **explicit indexes**, derived from the count of PCI devices
-  the document declares, and that is the whole mechanism rather than a detail
-  (STR-192). An un-indexed `pcie-root-port` is numbered by libvirt out of the
-  range it was going to allocate for the domain's own devices and then filled
-  with one of them, so it reserves nothing: before the indexes went in, every
-  golden defined with zero free ports and every disk hot-plug on a running VM
-  failed with "No more available PCI slots". libvirt materializes every index
+  the document declares. An un-indexed `pcie-root-port` is numbered by libvirt
+  out of the range it allocates for the domain's own devices and then filled
+  with one of them, so it reserves nothing. libvirt materializes every index
   below the highest one declared, so the top index is the port count and the
   spares are what is left over the top.
 
-  None of them is permanent. An attach to a *stopped* VM was never bound by the
+  None of them is permanent. An attach to a *stopped* VM is not bound by the
   first — it goes to the persistent definition with `AFFECT_CONFIG` alone and
-  libvirt grows the bus itself — and since STR-187 a **boot widens all three**:
-  see "Redefining a stopped domain" below. So the remedy those errors name is
-  "stop and start the VM", not "recreate it". It also makes two things the
-  control plane already did honest under this driver rather than only under the
-  process one: its `422` ("restart it to grow beyond that"), and its raising of
-  a stopped VM's recorded `maxCpu`/`maxMemory` on the assumption that the next
-  boot re-reads them.
+  libvirt grows the bus itself — and a **boot widens all three** (see
+  [Redefining a stopped domain](#redefining-a-stopped-domain)). So the remedy
+  those errors name is "stop and start the VM", not "recreate it". The control
+  plane relies on this: its `422` says "restart it to grow beyond that", and it
+  raises a stopped VM's recorded `maxCpu`/`maxMemory` on the assumption that
+  the next boot re-reads them.
 - **A volume names itself in the document.** Each volume-backed `<disk>` carries
   `<serial>vol-<uuid></serial>`, minted by `QEMUDiskIdentity`, so a detach
-  resolves exactly that disk on a domain the agent keeps no model of (STR-129).
-  `hasLiveSession` returns true for *any* domain here for a related reason: its
-  false branch means "recording the attachment realizes it", which is true of a
-  respawn-from-configuration path and false of this one. A lookup that fails is
-  thrown instead of answered, for the same reason (STR-489).
+  resolves exactly that disk on a domain the agent keeps no model of.
+  `hasLiveSession` returns true for *any* domain, because recording an
+  attachment does not realize it: the definition has to change. A lookup that fails is thrown
+  instead of answered, for the same reason.
 - **Whole-document edits are narrow.** Capacity widening and disk boot-order
   reconciliation both edit libvirt's inactive XML rather than rebuilding a VM
   from a spec that does not describe all of its realized hardware. See below.
@@ -412,7 +389,7 @@ Three consequences follow:
 #### Redefining a stopped domain
 
 `LibvirtService.redefineVM` runs before every boot the reconciler plans for a VM
-it did not just create (STR-187). It reads the domain's **persistent** definition
+it did not just create. It reads the domain's **persistent** definition
 (`VIR_DOMAIN_XML_INACTIVE`), hands it to `DomainRedefinition`, and defines the
 result only if it differs — so an ordinary boot costs one `dumpxml` and nothing
 else. Disk attachment has one additional whole-document edit: after
@@ -450,9 +427,8 @@ immediately overwritten, and paid for again on every boot forever. A VM being
 restored keeps the ceilings its checkpoint was captured with, and widens on its
 next boot instead.
 
-**It edits the existing document rather than rebuilding one**, and that is the
-design decision worth knowing. Rebuilding from the spec looks obvious and is
-wrong: the spec is not a complete description of an existing domain — a VM
+**It edits the existing document instead of rebuilding one.** The spec is not
+a complete description of an existing domain — a VM
 created from an image boots off a `disk.qcow2` no `VolumeSpec` names, its MAC may
 be one libvirt generated, its `<os>` names the firmware resolved on the day it
 was created — so each of those would have to be recovered from the domain
@@ -466,7 +442,7 @@ it had. A widening that fails
 outright is logged and the boot proceeds: a VM that comes up with its old ceiling
 is the status quo, while a VM that does not come up is a regression.
 
-The guest's CPU gets the same treatment (STR-413). When a stopped VM's CPU type
+The guest's CPU gets the same treatment. When a stopped VM's CPU type
 differs from what its domain has, `convergeCPUType` replaces the `<cpu>` element
 before the boot and keeps only its `<numa>` cell. Unlike a widening that fails, a
 CPU type that can't be applied fails the boot: a guest with another CPU than its
@@ -493,15 +469,15 @@ disks in place of a hand-computed block-node list. Two host preconditions make
 them work,
 and both are established elsewhere: the NVRAM varstore is qcow2 rather than raw
 (`DomainXMLBuilder` declares it, `UEFIVarstore` writes it — libvirt cannot,
-since it refuses to convert a raw VARS template on the way, which is what
-STR-188 was), and the host runs libvirt ≥ 11.5 — below which
+since it refuses to convert a raw VARS template on the way), and the host
+runs libvirt ≥ 11.5 — below which
 `snapshot-create-as` refuses a pflash guest outright, since internal snapshots
 only moved onto the modern job API in 10.9. `LibvirtProbe.minimumVersion` gates
 `.qemu` on that floor, so a node too old to checkpoint stops advertising QEMU at
 all rather than advertising a capture it cannot take. A checkpoint delete works
 on a stopped VM.
 
-A libvirt node is a full-capability QEMU node (STR-134, STR-135), and nothing in
+A libvirt node is a full-capability QEMU node, and nothing in
 its lifecycle path needs a raw monitor, so no domain it manages is ever tainted
 by `qemuDomainMonitorCommand`.
 
@@ -523,28 +499,25 @@ failure.
 
 ## Firmware and the machine profile
 
-`VMSpec.machine` (`MachineProfile`, wire v17) carries the two guest features
-that are not resource sizing: Secure Boot and a TPM 2.0. Both default off, so
-a spec that omits the field describes exactly the machine the agent built
-before issue #565.
+`VMSpec.machine` (`MachineProfile`) carries the two guest features that are
+not resource sizing: Secure Boot and a TPM 2.0. Both default off.
 
-`StratoAgentCore/FirmwareResolver.swift` decides which EDK2 files a QEMU VM
+`StratoAgentKit/FirmwareResolver.swift` decides which EDK2 files a QEMU VM
 boots with. It prefers the **split CODE/VARS pair** every distribution
 actually ships, converting the VARS template into a qcow2 `nvram.fd` in the
-VM's own directory and attaching both as pflash drives. The pre-#565 agent passed a
-single blob as `-bios`, which runs firmware with no writable variable store:
-UEFI boot entries the guest writes are silently discarded on the next
-respawn — a bug Linux guests hit too — and Secure Boot keys can never be
-enrolled at all. The monolithic `-bios` form survives as a fallback so hosts
-(and operator configs) that only have a single image keep booting.
+VM's own directory and attaching both as pflash drives. A single blob passed
+as `-bios` runs firmware with no writable variable store: UEFI boot entries
+the guest writes are discarded, and Secure Boot keys can never be enrolled.
+That monolithic form is only a fallback, so hosts (and operator configs) that
+have a single image keep booting.
 
 Candidates are matched as **pairs**, never as a cross product: OVMF's 4MB
 build requires its own 4MB variable store, and pairing `OVMF_CODE_4M.fd` with
 the 2MB `OVMF_VARS.fd` yields a firmware that fails to boot in a way that
 looks like a corrupt guest image. Secure Boot narrows the candidate list to
 the signed build (`OVMF_CODE_4M.secboot.fd` plus the pre-enrolled
-`OVMF_VARS_4M.ms.fd`) and adds `q35,smm=on` with
-`-global driver=cfi.pflash01,property=secure,value=on`; if no signed pair
+`OVMF_VARS_4M.ms.fd`) and adds `<smm state='on'/>` with a `secure='yes'`
+loader; if no signed pair
 resolves, the create **fails** rather than falling back to an unsigned build,
 since booting without Secure Boot would quietly contradict what the API says
 the VM has. macOS hosts ship no signed EDK2 build, so Secure Boot is a
@@ -558,10 +531,10 @@ only the fallback for a host whose EDK2 build sits somewhere the candidate list
 has never heard of, because autoselection cannot be reconciled with a qcow2
 varstore: libvirt matches the requested format against its descriptors at
 *define* time, and every descriptor Debian and Ubuntu ship declares its nvram
-template `raw`. Asking for both failed every VM create on those hosts with
-"Unable to find 'efi' firmware that is compatible with the current
-configuration" — a message that reads like a missing OVMF package rather than
-the format collision it is (STR-188). Where the fallback is taken, the agent
+template `raw`. Asking for both fails the define with "Unable to find 'efi'
+firmware that is compatible with the current configuration" — a message that
+reads like a missing OVMF package, not the format collision it is. Where the
+fallback is taken, the agent
 logs why, and the Secure Boot guarantee survives it: the autoselect document
 still carries `<feature name='secure-boot' enabled='yes'/>`, so libvirt refuses
 the define rather than handing back an unsigned firmware.
@@ -578,7 +551,7 @@ anything the guest sealed to the TPM (BitLocker keys) is not lost.
 What the agent advertises as `tpmCapable` at registration (plus a `vtpm`
 capability string) is **libvirt's own answer**: `virsh domcapabilities` reporting
 a `<tpm>` element with an `emulator` backend, parsed by
-`StratoAgentCore/DomainCapabilities.swift`. A `passthrough`-only host has a
+`StratoAgentDomainXML/DomainCapabilities.swift`. A `passthrough`-only host has a
 physical TPM to hand through and cannot serve the emulated one Strato asks for,
 so it does not count. Asking libvirt rather than looking for an `swtpm` binary
 matters on a containerized agent, which sees its own image rather than the
@@ -589,10 +562,9 @@ without a vTPM is perfectly useful, it just never receives a TPM placement.
 
 ## Graphics console (VNC)
 
-A VM whose spec carries `ConsoleSpec.graphics == .vnc` (issue #566) gets a
+A VM whose spec carries `ConsoleSpec.graphics == .vnc` gets a
 display device and a VNC server on a Unix socket, so its framebuffer can be
-relayed to noVNC in the web UI. Headless is the default and its document is
-unchanged.
+relayed to noVNC in the web UI. Headless is the default.
 
 `DomainXMLBuilder` writes the elements, and `DomainXMLBuilderTests` is where the
 reasoning behind each is asserted — a device libvirt or QEMU rejects fails the
@@ -632,7 +604,7 @@ re-adopted after an agent restart resolves its console from
 `vmStoragePath + vmId` alone; the listener belongs to libvirt's QEMU process,
 not to the agent. Conversely, a VM created headless can never gain a display
 without being recreated: the redefine that runs before each boot adds spare
-capacity and deliberately touches no device (STR-187), so nothing ever gives a
+capacity and deliberately touches no device, so nothing ever gives a
 domain a framebuffer it was not created with.
 
 `ConsoleSocketManager` relays whichever socket a session asked for as opaque
@@ -654,7 +626,7 @@ and metadata snapshots use `0600` from creation. The durable writer defaults to
 bookkeeping files and UUID directories identified by QEMU manifest entries, seed or NVRAM artifacts;
 only the seed ISO is chmod'ed inside those directories. Disk images, NVRAM, backing
 chains, sockets, sandbox directories, operator files, and existing ancestors retain
-their modes. Manifest staging leftovers (the legacy fixed name and UUID names) are also
+their modes. Manifest staging leftovers (the fixed name and UUID names) are also
 restricted without deleting their contents when owned by the agent; foreign-owned
 crash candidates retain their modes and contents.
 Symlinks or hardlinks at canonical managed secret paths abort startup.
@@ -681,10 +653,10 @@ whole owned tree before descriptor-relative removal; it never recursively remove
 an unrelated or unknown tree.
 
 `StratoAgentCore/CloudInitProvisioner.swift` generates the NoCloud seed ISO
-QEMU disk-boot VMs consume. `VMSpec.metadataSource` (wire v48) selects its
+QEMU disk-boot VMs consume. `VMSpec.metadataSource` selects its
 shape at creation:
 
-- `iso` is the compatibility option and carries `meta-data`, `user-data`, and
+- `iso` is self-contained and carries `meta-data`, `user-data`, and
   — when addressing requires it — a v2 `network-config`.
 - `imds` is the default for new x86_64 QEMU VMs. ARM64 QEMU defaults to `iso`
   until the seed has been verified there without the SMBIOS hint. IMDS keeps
@@ -699,7 +671,7 @@ The ISO cannot disappear even in `imds` mode: a statically addressed QEMU guest
 needs `network-config` before it can reach the link-local listener. The seed
 must not use an HTTP `seedfrom` either. cloud-init's local stage rejects one
 together with the `network-config` beside it, and writes its fallback (DHCP on
-one interface) on every boot (STR-453, STR-454). The hostname is therefore read
+one interface) on every boot. The hostname is therefore read
 from the ISO, which the agent rebuilds each time it boots the VM. A restart from
 inside the guest refreshes user data, but not the hostname. Guest
 bootstrap is deliberately per-backend. Firecracker has no seed disk and does
@@ -718,13 +690,12 @@ enabled, and their kernel command line must not contain `cloud-init=disabled`.
 Without those guest prerequisites MMDS still serves the document, but nothing
 inside the guest consumes it.
 
-Before an existing IMDS-backed QEMU VM boots, the agent refreshes that local
-seed from current desired state and narrowly migrates its inactive libvirt
-definition when the x86 NoCloud network-mode SMBIOS hint is absent. This makes
-the bootstrap repair apply to VMs created by older agents without rebuilding
-their domain XML or changing full-ISO guests. A failed refresh or migration
-keeps the VM stopped; a running QEMU process alone is not evidence that
-cloud-init selected the intended datasource.
+Before an existing IMDS-backed QEMU VM boots, the agent rebuilds that local
+seed from current desired state and adds the x86 NoCloud network-mode SMBIOS
+hint to its inactive libvirt definition when it is absent
+(`convergeGuestBootstrap`). A failed refresh keeps the VM stopped; a running
+QEMU process alone is not evidence that cloud-init selected the intended
+datasource.
 
 VM creation rejects `imds` when the VM-level metadata switch is off or when
 none of its selected logical networks publish metadata. Either configuration
@@ -737,25 +708,19 @@ supervisor; the scheduler requires both signals, so `metadata_service = false`
 and missing host prerequisites fail closed before placement.
 
 The seed's `local-hostname` is the VM's **desired hostname**, taken from
-`DesiredVMState.metadata.hostname` (STR-48) and passed to `createVM` alongside
+`DesiredVMState.metadata.hostname` and passed to `createVM` alongside
 the spec. It must be the name the control plane publishes, because a VM's DNS
 zone is assembled from that same `VM.hostname` (see [dns](./dns.md)) — a seed
 that invented its own name would leave forward and reverse DNS naming a host
-that does not answer to it. The historical `vm-<id-prefix>` derivation survives
-only as the fallback for VMs that have no hostname at all (those predating the
-column, and control planes predating the metadata field); the agent also
-re-checks the label against the RFC 1123 rule before rendering it, since the
-value lands unquoted in a YAML document. An unusable label falls back too and
-logs a warning rather than failing the create — a guest with a wrong name beats
-a guest that will not boot — but a control plane that validated on write cannot
-produce one.
+that does not answer to it. `vm-<id-prefix>` is the fallback for a VM with no
+hostname. The agent re-checks the label against the RFC 1123 rule before
+rendering it, since the value lands unquoted in a YAML document. An unusable
+label falls back too and logs a warning instead of failing the create — a
+guest with a wrong name beats a guest that will not boot.
 
-The ISO is written once at create, so a later hostname change reaches the guest
-through the metadata service rather than this seed. That also bounds what
-fixing this repaired: **VMs created before it keep booting under their
-`vm-<prefix>` name until something re-runs `createVM` for them** — a recreate,
-or a migration, whose destination agent renders a fresh seed from current
-metadata. Existing DNS drift is not repaired in place.
+An `iso` seed is written once at create, so a later hostname change reaches
+that guest only through the metadata service. An `imds` seed is rebuilt before
+each boot.
 
 The QEMU `user-data` document — embedded in an `iso` seed or served over the
 metadata listener for `imds` — has two shapes:
@@ -781,16 +746,16 @@ metadata listener for `imds` — has two shapes:
   control (this skips Strato's console/password/SSH-key provisioning).
 
 Both non-passthrough shapes also install and enable the **QEMU guest agent**
-(issue #563) so stock cloud images gain verified shutdown and guest IP
+so stock cloud images gain verified shutdown and guest IP
 reporting without image changes. Both use the same best-effort shell script,
 which skips package installation when the image already contains QGA and does
-not fail cloud-init when package repositories are unavailable (STR-305). The
+not fail cloud-init when package repositories are unavailable. The
 no-caller path embeds it in `runcmd`; the multipart path carries it as a
 `text/x-shellscript` part so a caller cloud-config cannot replace it under
 cloud-init's `dict(replace)+list()` policy (the same reason console setup
 travels as a script part).
 
-### Strato guest-agent opt-in (STR-86)
+### Strato guest-agent opt-in
 
 New Linux/QEMU VMs may explicitly request `guestAgentEnabled` (default false).
 The create dialog and `strato vm create --guest-agent` disclose that this installs
@@ -801,8 +766,7 @@ First boot downloads `guest-agent-manifest.json` from the pinned `v0.1.3`
 release, requires its `guest_config_convergence` capability, selects `x86_64` or
 `aarch64` from the guest, and verifies the native tarball's SHA-256 before
 publishing either file. The installer places the packaged binary and unit, then
-enables/starts `strato-guest-agent.service`. Publish the compatible v0.1.3
-artifacts and manifest before deploying the wire-v72 control plane/agent. The installer
+enables/starts `strato-guest-agent.service`. The installer
 requires cloud-init, Python 3, systemd and HTTPS egress to GitHub. Download,
 manifest, architecture, checksum and startup errors fail the cloud-init script;
 an image without cloud-init cannot execute it at all. Opt-in does not prove
@@ -811,12 +775,12 @@ booting without its installer. There are no automatic guest software updates.
 
 The installer is an explicitly named MIME script part on both ISO and IMDS
 NoCloud paths. Caller user data, including a full MIME document, is preserved;
-cloud-init walks the nested MIME parts. The historical full-MIME escape hatch
-still skips console/SSH provisioning, but an explicit guest-agent opt-in adds
+cloud-init walks the nested MIME parts. The full-MIME escape hatch
+skips console/SSH provisioning, but an explicit guest-agent opt-in adds
 its installer alongside it. Tenants can inspect the delivered ISO `user-data`,
 IMDS `/latest/user-data`, or `/var/lib/cloud/instance/user-data.txt` in the guest.
 `InstanceMetadata.guestAgentRelease` carries the optional release pin for IMDS;
-missing means no bootstrap, so old peers cannot accidentally opt in.
+missing means no bootstrap.
 
 VM detail and `strato vm get` separate enabled/disabled policy from the optional
 `guestAgentObservation { reachable, checkedAt }`. Node agents probe the Strato
@@ -830,7 +794,7 @@ probe timestamp; replay does not refresh it.
 ## QEMU guest agent (qga)
 
 Every VM's domain document binds a `virtserialport` named
-`org.qemu.guest_agent.0` at `<vmStoragePath>/<vmId>/qga.sock` (issue #563).
+`org.qemu.guest_agent.0` at `<vmStoragePath>/<vmId>/qga.sock`.
 libvirtd owns that socket: the transport, the JSON framing and the
 `guest-sync-delimited` resync that reaching a guest agent needs are its problem,
 and it multiplexes, so the agent never speaks qga itself. The driver reaches the
@@ -839,8 +803,7 @@ and `domainShutdownFlags`, mapped by `StratoAgentCore/LibvirtGuestInfo.swift`.
 
 qga is **unresponsive whenever the guest is not running the agent**, so every
 call that reaches it is bounded by a short `StageBudget.guestAgentSeconds` and a
-timeout is the *normal* path, not the error path — each use site degrades to
-pre-qga behavior:
+timeout is the *normal* path, not the error path — each use site degrades:
 
 - **Verified shutdown**: `shutdownVM` sends `SHUTDOWN_DEFAULT`, so libvirt tries
   the guest agent first and falls back to the ACPI power button when it does not
@@ -849,49 +812,41 @@ pre-qga behavior:
   probes running QEMU VMs for hostname and configured addresses off the report's
   hot path, caching the result the observed-state report reads. This is the only
   way DHCP/SLAAC addresses the control plane never allocated become visible.
-- **fs-freeze snapshots** (withdrawn in issue #747): the volume-snapshot handler
-  used to freeze the attached guest's filesystems around overlay creation.
-  Nothing made that overlay the guest's active layer, so the freeze only lent an
-  inconsistent snapshot a consistency signal. The capture now refuses any
-  artifact whose entry names an attached VM
-  (`DesiredSnapshotCapture.attachedVMId`). See
+- **No fs-freeze snapshots.** A volume snapshot capture refuses any artifact
+  whose entry names an attached VM (`DesiredSnapshotCapture.attachedVMId`),
+  because a freeze would not make the result point-in-time. See
   [storage](./storage.md#snapshots).
 
-There is **no guest-exec path**. The agent's own qga client and its
-`guest-exec` spawn-and-poll implementation went with the process driver
-(STR-136): nothing called them, and qga's exec model — a PID plus polling, with
-no completion notification, no PTY, no further stdin and no way to signal a
-running process — could never have backed an interactive session anyway. Sandbox
-exec goes through the Firecracker guest agent instead.
+There is **no qga guest-exec path**. qga's exec model — a PID plus polling,
+with no completion notification, no PTY, no further stdin and no way to signal
+a running process — cannot back an interactive session. VM exec goes through
+the [Strato guest control daemon](#vm-guest-control-daemon), and sandbox exec
+through the sandbox guest init.
 
 ## Balloon memory stats (virtio-balloon)
 
 Every QEMU VM's domain document carries
-`<memballoon model='virtio' freePageReporting='on'/>` (issue #567): inert until
+`<memballoon model='virtio' freePageReporting='on'/>`: inert until
 the guest's virtio_balloon driver binds it, after which free-page reporting lets
 KVM drop guest-freed pages (shrinking host RSS with no policy work) and the
 device's `guest-stats` expose real guest memory usage.
 
-Free-page **reporting**, not the hinting a hand-built QEMU command line used.
-They solve the same problem, and reporting is the newer mechanism; the practical
-difference here is that hinting requires a per-VM `iothread` (QEMU processes the
-hints off the main loop and refuses to start the device without one) while
-reporting does not — so the device that made an extra object mandatory, and the
-argv builder that assembled the pair, both disappear with the process driver.
+Free-page **reporting** is used instead of hinting: hinting requires a per-VM
+`iothread`, and reporting does not.
 
 Stats come from `domainMemoryStats`, mapped by
-`StratoAgentCore/LibvirtDomain.swift` — no second monitor socket and no QMP
-client, because libvirtd owns the monitor and multiplexes access to it. The
-guest-info slow poll caches the result as `VMMemoryStats`, attached to each
-`ObservedVMState` (wire v16). Guests without the driver, or not yet reporting,
-yield nil — never a fabricated zero. The same call carries the balloon's
-`actual` (issue #567 phase 2) — QEMU's own view of how much memory the balloon
+`StratoAgentCore/LibvirtDomain.swift`; libvirtd owns the monitor and
+multiplexes access to it. The guest-info slow poll caches the result as
+`VMMemoryStats`, attached to each `ObservedVMState`. Guests without the driver,
+or not yet reporting, yield nil — never a fabricated zero. The same call
+carries the balloon's `actual`: QEMU's own view of how much memory the balloon
 currently leaves the guest, reported even when the guest driver never binds.
 
 ### Operator balloon targets
 
-An operator can ask a running guest to give memory back: `VMSpec.balloonTargetBytes`
-(wire v19) names the memory the guest may keep, and the agent inflates the
+An operator can ask a running guest to give memory back:
+`VMSpec.balloonTargetBytes` names the memory the guest may keep, and the agent
+inflates the
 balloon to the difference with `domainSetMemoryFlags`. The grant itself does
 not move — the quota charge and the scheduler's reservation stay at what was
 committed — so this is reclaim, not resize; growing a guest is still
@@ -914,11 +869,10 @@ resize:
 ## CPU/memory hot-add (resize without a reboot)
 
 A VM created with headroom — `maxCpus > cpus` or `maxMemoryBytes >
-memoryBytes` in its spec (issue #568) — is defined with the elements that make
+memoryBytes` in its spec — is defined with the elements that make
 it resizable: `<vcpu current='n'>max</vcpu>` for the vCPU hotplug slots, and a
 `<maxMemory slots='1'>` plus a `<memory model='virtio-mem'>` device for memory.
-Without headroom none of that is emitted, so the overwhelming majority of VMs
-are defined exactly as they were before the feature existed.
+Without headroom none of that is emitted.
 
 Resizing is **declarative, not an RPC**: the control plane writes the new
 sizing into the VM's desired state and bumps its generation, and the
@@ -937,17 +891,17 @@ level-triggered sync re-derives the same diff. The step reaches
 Hot-*remove* of vCPUs is deliberately not attempted — guest support for CPU
 unplug is unreliable — so the API rejects a running vCPU shrink and tells the
 caller to stop the VM, resize it, and start it again. The libvirt driver repeats
-that guard so a desired entry accepted by an older control plane — or a smaller
-last-writer target racing with pending growth — cannot advance
-`observedGeneration` without changing the live count. While the VM is stopped,
+that guard, so a smaller last-writer target racing with pending growth cannot
+advance `observedGeneration` without changing the live count. While the VM is
+stopped,
 the resize updates the persistent definition before convergence and before a
 planned boot, so the next guest starts with the smaller count. Memory never
 shrinks below the boot size; that smaller figure is written to `CONFIG` and
 applies at the next reboot.
 Growing past the ceilings the domain was defined with fails on the agent and is
-a `422` at the API, both naming a restart as the remedy — and since STR-187 that
-remedy works, because the boot rewrites `<vcpu>`'s maximum and `<maxMemory>` to
-what the current spec asks for. Hot-plugged
+a `422` at the API, both naming a restart as the remedy: the boot rewrites
+`<vcpu>`'s maximum and `<maxMemory>` to what the current spec asks for.
+Hot-plugged
 resources arrive offline, so the cloud-init provisioning installs udev rules
 that online them (modern distros already ship equivalents).
 
@@ -970,17 +924,17 @@ failed resize is re-planned by the next sync rather than looking applied.
   A managed VM or sandbox whose status probe did not answer (`.unknown`) gets
   no item and its generation stays unapplied, so a slow hypervisor cannot plan
   a boot for a guest that is already running; only a delete is still planned
-  for it (STR-486).
+  for it.
   A stopped QEMU vCPU shrink is ordered before `.boot`; if changing the
   persistent definition fails, the item does not advance `lastApplied` and the
   VM does not start from the stale definition. More generally, a failing item
   never advances `lastApplied`. The control plane treats a failure at the
-  current generation as not converged (STR-191).
+  current generation as not converged.
 - **The `Reconciler` actor** executes items on **per-workload serial
   lanes** (`SerialTaskQueue` in `MessageOrdering.swift`: FIFO per key,
   concurrent across keys). A VM's lane key is its bare ID — the same lane
-  the imperative message handlers use — so reconcile and imperative
-  operations can never interleave on one VM. Failures are tracked per
+  the VM's other message handlers use — so reconcile work and those handlers
+  can never interleave on one VM. Failures are tracked per
   generation and classification. Transient failures retry indefinitely with
   `1m → 5m → 15m → 1h`, then repeat hourly; an injected clock makes every
   boundary deterministic in tests. Permanent failures suppress later retries
@@ -990,14 +944,14 @@ failed resize is re-planned by the next sync rather than looking applied.
   retries silently: on every sync, and as soon as other work on this host may
   have satisfied it (below), while `blocked` records the reason and also
   retries every sync — the precondition it names clears without anyone
-  minting a new generation (STR-199). `.adopt` executes first and then
+  minting a new generation. `.adopt` executes first and then
   re-plans from the adopted workload's actual status. A transient or blocked
   failure at the applied generation is cleared by an empty-step item once the
   workload is observed converged, so a report never says converged and failed
-  at one generation (STR-487). A step cut short by the agent stopping
-  (`ConvergenceInterrupted`) records no failure and sends no report (STR-488).
+  at one generation. A step cut short by the agent stopping
+  (`ConvergenceInterrupted`) records no failure and sends no report.
 
-### Retrying dependency waits (STR-385)
+### Retrying dependency waits
 
 A dependency wait does not sit out the idle poll window (45 s). The reconciler
 keeps the last sync it planned and the set of workloads that are waiting. When
@@ -1015,18 +969,17 @@ the VM it attaches to. The VM is then defined, and its boot waits for that
 volume to reach the admitted size. Sandbox restores over the host's concurrency
 cap use the same path: each finished restore lets a refused one try again.
 
-### Volume lanes and the enqueue order (STR-148)
+### Volume lanes and the enqueue order
 
-Volumes joined the engine as a third `WorkloadKind` rather than a forked
-planner: the staleness guard, the retry policy, the failure classification and
+Volumes are a third `WorkloadKind` in the same engine: the staleness guard,
+the retry policy, the failure classification and
 the hold-and-report logic are all shared. A volume's presence and attachment
 come from the storage backend's own inventory, not the manifest. Durable
 storage has no hypervisor session to lose, so there is nothing to adopt.
 
 Two things are volume-specific. First, a work item can hold **more than one
 lane**: an attach or detach drives the target VM's hypervisor session, so it
-takes the VM's lane alongside `volume/<id>`, reproducing exactly what the
-imperative `volume_attach` frame's routing gave it. Second, enqueue *order*
+takes the VM's lane alongside `volume/<id>`. Second, enqueue *order*
 matters even though multi-lane items already give mutual exclusion, because
 holding two lanes guarantees isolation and not sequence. One sync enqueues in
 four passes: volume data-plane work (create/resize/delete) first, so a volume
@@ -1039,29 +992,27 @@ grow lands before an attachment *moves*, and an attachment that is merely
 *wrong* is unplugged before it is re-plugged elsewhere. A desired **removal** of
 the attachment is the one inversion and outranks a pending grow, because the
 detach is what makes the grow possible: the agent refuses to grow an image a
-guest may still hold open and names two remedies, and with the resize planned
-first only "stop the guest" could ever run — the refused resize was the only
-step planned, so the detach that would lift it was never reached (STR-199). Two
+guest may still hold open, and with the resize planned first the detach that
+would lift that refusal would never be reached. Two
 things are deliberately not steps at all — a shrink and a format change —
 because neither is something the agent can converge, so they surface as
 permanent failures rather than as work that silently never completes.
 
 A size the agent could not read plans a `.resize` too, last, after every other
 difference is settled. It never grows anything — the actuator refuses it as
-`blocked` naming the unreadable image — but planning *nothing* was worse than
-it looked: the item is still emitted whenever the generation is newer, and an
+`blocked` naming the unreadable image. Planning nothing would be wrong: an
 item that runs no steps records its generation as applied, so a resize whose
-current size was never successfully probed reported as converged.
+current size was never probed would report as converged.
 
 After every item the agent sends a full `ObservedStateReport` — live status
 plus `observedGeneration`, `convergencePhase`, and error/failed-generation
 per workload; absence from the report is what confirms a deletion. The one
 exception is a report carrying `manifestStatus.inventoryComplete == false`,
 which is an agent saying it cannot enumerate its own workloads at all (see
-[Storage](#when-the-manifest-cant-be-read-str-138)); the control plane applies
+[Storage](#when-the-manifest-can-t-be-read)); the control plane applies
 nothing from its lists.
 
-Finished deletions are also said out loud, in `confirmedAbsences` (STR-386):
+Finished deletions are also said out loud, in `confirmedAbsences`:
 every `.absent` entry of the last sync that this process deleted or found
 already gone. The control plane refuses an unexplained omission in the first
 report after a registration, and an agent that restarted right after a teardown
@@ -1069,7 +1020,7 @@ has no work left that would change its next report. An artifact the report still
 lists, one that is still converging, and any family the agent cannot enumerate
 are never confirmed.
 
-### Holding what the control plane didn't mention (STR-98)
+### Holding what the control plane didn't mention
 
 A workload present here that a sync doesn't list is not destroyed. The agent
 keeps running it and reports it in `ObservedStateReport.unrecognized`; the
@@ -1080,11 +1031,9 @@ permanent suppression and transient backoff — nothing can mint a new
 generation for a workload with no record, so a suppressed failure would leak
 the stray forever.
 
-This matters because the alternative was catastrophic and quiet: omission used
-to mean "destroy", so any control-plane condition that produced a short list —
-a restored database, this node re-enrolled under a new agent record, a
-scoping regression — force-stopped every workload it failed to mention. The
-disks survived; the records and the running guests did not.
+If omission meant "destroy", any control-plane condition that produces a short
+list — a restored database, this node re-enrolled under a new agent record, a
+scoping regression — would force-stop every workload it failed to mention.
 
 A second layer bounds the authorized path itself. `TeardownGuard` refuses a
 sync whose tombstones would remove more than `reconcile_teardown_minimum`
@@ -1093,14 +1042,12 @@ running (defaults 3 and 25%). The refusal is logged at `error`, reported in
 `ObservedStateReport.teardownRefusal` so it reaches operators through the
 control plane, and everything else in the sync still converges. A deliberate
 drain sets `allow_bulk_teardown` in the agent config. Ordinary `.absent`
-deletes — the ones someone asked for through the API, with an operation row
-and an audit trail — are deliberately not counted, so normal bulk deletes are
-unaffected.
+deletes — the ones someone asked for through the API — are not counted, so
+normal bulk deletes are unaffected.
 
-### VMs that move to another host (STR-13)
+### VMs that move to another host
 
-[ADR 0015](../adr/0015-agents-migrate-vms-directly.md) has the reasoning. On the
-agent, live migration is one actor, `LiveMigrationCoordinator`, that takes every
+On the agent, live migration is one actor, `LiveMigrationCoordinator`, that takes every
 decision about who may run the guest, and a `LiveMigrationHost` that carries
 them out: `Agent+LiveMigration.swift` for the agent's own records,
 `LibvirtLiveMigration.swift` for libvirt and
@@ -1136,9 +1083,8 @@ address peers dial; it defaults to the OVN encap IP and port 16510.
 
 A delete normally converges through the driver's `deleteVM`, which tears the
 hypervisor process down and then removes `<vm_storage_dir>/<vmId>` whole —
-boot disk, cloud-init ISO, UEFI varstore, TPM state, sockets (#969). Two
-deletes never reach that removal, and both used to leave the directory on the
-host permanently (STR-179):
+boot disk, cloud-init ISO, UEFI varstore, TPM state, sockets. Two
+deletes never reach that removal:
 
 - **An orphan that cannot be re-adopted.** `reconcileDelete` re-adopts first,
   so a surviving workload is really destroyed rather than abandoned. The failure
@@ -1147,11 +1093,11 @@ host permanently (STR-179):
   VM's name on the host — reaches the driver's `reclaimVMDirectory`, and it runs
   *before* the manifest entry is released, since that entry is the host's last
   record the VM existed. Every other failure is ambiguous (the VM may be alive
-  and merely unreachable) and keeps the older contract: release the entry, log,
-  leave the files for manual cleanup.
-- **A VM the driver holds no session for.** For QEMU this case is gone with the
-  process driver: libvirtd is the durable record, so `deleteVM` looks the domain
-  up by name and a `SHUTOFF` or absent one is simply undefined and reclaimed.
+  and merely unreachable): the entry is released and logged, and the files are
+  left for manual cleanup.
+- **A VM the driver holds no session for.** For QEMU, libvirtd is the durable
+  record, so `deleteVM` looks the domain up by name and a `SHUTOFF` or absent
+  one is simply undefined and reclaimed.
   The Firecracker driver has no such daemon, so it reads the process table:
   `FirecrackerClient.destroyUntrackedVM` finds every process carrying the VM's
   exact `--id`, kills it, and returns only once none is left. A process it cannot
@@ -1176,9 +1122,9 @@ proven gone, and `reconcileBoot` then builds a new VMM from the same disks and
 network attachments before booting it. A restart request takes the same path: it
 stops the guest, and the next sync finds the VM stopped and boots it.
 
-Directories leaked before this are not reclaimed by either path. A startup
-sweep would have to distinguish a leaked directory from one belonging to a
-running VM whose manifest entry is missing, which needs its own design.
+A directory with no manifest entry is not reclaimed at startup: a sweep could
+not distinguish a leaked directory from one belonging to a running VM whose
+manifest entry is missing.
 
 ## Sandboxes on the agent
 
@@ -1191,7 +1137,7 @@ reports itself not sandbox-capable.
 A sandbox is a Firecracker microVM booted from a maintained guest
 kernel/initramfs with the flattened OCI image as its root disk and a small
 config drive; host↔guest control runs over vsock. Differences from the VM
-path: a reduced step vocabulary (no pause/resume), no cold stop yet (a
+path: a reduced step vocabulary (no pause/resume), no cold stop (a
 stopped sandbox keeps its Firecracker process and its memory reservation),
 and images come from the OCI pipeline instead of the VM image cache.
 
@@ -1235,20 +1181,20 @@ managed workloads load as **orphans**, keep reserving capacity, and are
 re-adopted by the reconciler where the backend supports it (QEMU by asking
 libvirtd for the domain, Firecracker via its API socket).
 
-### When the manifest can't be read (STR-138)
+### When the manifest can't be read
 
-The manifest is the agent's durable memory of what it is running, so `load()` returning
-"nothing" on a read error used to be an assertion that the host was idle.
-Three subsystems act on that immediately: capacity accounting frees the whole
-machine (and `least_loaded` then preferentially fills it), the reconciler plans
-`.create` for guests that are still running, and the observed report's
-full-list semantics confirm deletions that never happened.
+The manifest is the agent's durable memory of what it is running. A read
+error must never be taken as "the host is idle", because three subsystems act
+on that immediately: capacity accounting frees the whole machine (and
+`least_loaded` then preferentially fills it), the reconciler plans `.create`
+for guests that are still running, and the observed report's full-list
+semantics confirm deletions that never happened.
 
 `load()` returns `.absent`, `.loaded`, or `.unreadable`. `.fresh` is reserved
 for a caller that independently corroborates emptiness:
 
 - **`.absent`** quarantines the host before registration, just like an unreadable
-  manifest (#1428). Its log telemetry carries `inventoryState=absent`, distinct
+  manifest. Its log telemetry carries `inventoryState=absent`, distinct
   from `inventoryState=unreadable`, and the condition reason identifies the
   missing path and any surviving inventory. The baseline report declares `inventoryComplete: false`;
   neither restarting nor changing `vmStoragePath` proves that guests are gone.
@@ -1298,7 +1244,7 @@ for a caller that independently corroborates emptiness:
   tombstone, since there is no backend to ask. It is re-persisted **verbatim**,
   so rolling forward again restores the routing field intact.
 
-### vsock context IDs (STR-72)
+### vsock context IDs
 
 A vsock CID is not a per-VM number. QEMU's `vhost-vsock-pci` programs it into
 the host kernel's `vhost_vsock` driver, which keeps **one flat 32-bit namespace
@@ -1308,9 +1254,9 @@ the wrong guest's control agent. `VsockCIDAllocator` (`StratoAgentCore`) hands
 them out instead, and every assignment is written to the VM manifest as
 `VMManifestEntry.vsockCID` so a restarted agent cannot re-issue a live VM's CID.
 Only QEMU VMs whose persisted `VMSpec.guestAgentEnabled` or `guestIdentityEnabled`
-is true claim a CID (`VMSpec.needsGuestVsock`);
-older or disabled typed manifests ignore stale values, while quarantined entries
-still reserve every salvageable CID because their full spec cannot be trusted.
+is true claim a CID (`VMSpec.needsGuestVsock`). Entries without either flag
+ignore a stored value, while quarantined entries still reserve every
+salvageable CID because their full spec cannot be trusted.
 Allocation is idempotent per VM (the re-create-an-orphan path runs the same code
 twice), released when the VM's manifest entry goes, and rolled back when a create
 fails — via a `VsockCIDLease`, so the "don't free a CID this create didn't take"
@@ -1328,10 +1274,8 @@ next VM exactly the CID most likely to still be targeted.
 Two boundaries worth knowing:
 
 - **The manifest is written after the driver succeeds**, so a crash in that
-  window leaves a guest whose CID nothing on disk records. That window is
-  pre-existing (the same crash loses the whole entry), and claiming the workload
-  before it exists would have the manifest reserve capacity and block re-creates
-  for a VM that may never have been created. It fails safe rather than silently:
+  window leaves a guest whose CID nothing on disk records (the same crash
+  loses the whole entry). It fails safe:
   the kernel refuses a duplicate CID (`EADDRINUSE`), so a later VM handed the
   orphaned CID fails to start rather than joining the surviving guest's channel.
 - **The allocator is authoritative only over VMs this agent created.** A CID
@@ -1354,7 +1298,7 @@ not a per-VM Unix socket. `HostPreflight` checks that character device on Linux
 and reports the `vhost_vsock` transport as unsupported, not failed, on other
 platforms.
 
-### VM guest control daemon (STR-77)
+### VM guest control daemon
 
 `sandbox-guest/init/Cargo.toml` produces two Linux executables from one Cargo
 package. `strato-sandbox-init` remains PID 1 for Firecracker sandboxes;
@@ -1365,7 +1309,7 @@ one portable test suite. The VM daemon adds no crate dependency.
 
 The VM daemon binds only AF_VSOCK port 1024 and rejects any peer CID other than
 `VMADDR_CID_HOST` (2). It never opens a guest network listener. `ping` and
-`get_status` use `/etc/machine-id` in the protocol's historical `sandbox_id`
+`get_status` use `/etc/machine-id` in the protocol's `sandbox_id`
 field and Linux's boot id as `nonce`; that nonce survives a service restart but
 changes when the VM reboots. Every response, including each exec-stream record,
 echoes it so the host bridge pins a session to one guest generation.
@@ -1377,9 +1321,9 @@ Exec runs as the service account (root in the packaged systemd unit), defaults t
 sessions use a dedicated process group; TTY sessions use a new session and
 controlling PTY. Closing the host connection before `exec_exit` kills that
 group. Unlike the sandbox init, the daemon owns and waits for each child itself
-because it is not PID 1. STR-80 packages it as
-`strato-guest-agent-<arch>.tar.gz` with a systemd unit and publishes
-`guest-agent-manifest.json`. The STR-82 node-agent bridge opens one AF_VSOCK
+because it is not PID 1. It is packaged as
+`strato-guest-agent-<arch>.tar.gz` with a systemd unit, alongside
+`guest-agent-manifest.json`. The node agent's bridge opens one AF_VSOCK
 connection per exec session, relays stdin/EOF/resize and output/exit records,
 and verifies every record against the boot nonce captured from `exec_started`.
 QEMU agents advertise `HypervisorSupport.supportsGuestExec` only when host
@@ -1395,7 +1339,7 @@ control plane acknowledges that its database result is durable. Agent or host
 restart recovery is outside this contract; no recorded exec state is written
 to the host filesystem.
 
-### VM guest identity daemon (STR-172)
+### VM guest identity daemon
 
 `strato-guest-identity` is a third executable from the same Cargo package. It
 gives a VM the standard SPIFFE Workload API at `/run/spire/sockets/agent.sock`
@@ -1415,8 +1359,9 @@ own MIME part, so a VM can have either daemon, both, or neither.
 into typed `ResolvedNetworkAttachment`s **before** the hypervisor driver
 runs, and tears them down after — drivers consume attachments
 (`.tap(interface:)` or `.userMode`) and never talk to the network service
-themselves. QEMU turns them into netdev arguments; Firecracker into
-`NetworkInterface.tap` calls (rejecting anything else).
+themselves. The libvirt driver turns `.tap` attachments into domain
+`<interface>` elements and Firecracker into `NetworkInterface.tap` calls; both
+reject user-mode attachments.
 
 Behind `NetworkServiceProtocol` sit the platform drivers:
 `NetworkServiceLinux` (OVN/OVS via SwiftOVN — chassis config, NB TLS,
@@ -1433,8 +1378,8 @@ per-network namespace (`strato-md-<network-uuid>`) that terminate them on this
 host, kept a pure plan (like `SandboxNetnsAttachmentPlan`) so the command
 sequence stays unit-testable, and executed by `NetworkServiceLinux`.
 
-Two services share it — instance metadata (wire v27, STR-49) and the network's
-DNS resolver (wire v37, STR-40) — and its input is the agent's own workload
+Two services share it — instance metadata and the network's DNS resolver —
+and its input is the agent's own workload
 specs (`NetworkSpec.metadataEnabled` / `.resolverEnabled`), not the `networks`
 list: it must exist on every chassis running a NIC on the network, including
 sited non-controller agents, which receive an empty `networks` list by design.
@@ -1442,44 +1387,37 @@ An `ip`-invoked `tc` ingress policer caps the packet rate guests may push at the
 interface, because what it protects is the hypervisor rather than the service.
 
 The resolver has the same two halves, but its second one lands in the **host**
-namespace on a port of its own (§Per-network resolver) — a resolver has to
-forward and a chassis namespace has no egress, which is
-[ADR 0008](../adr/0008-resolver-in-host-namespace.md). Metadata stays here
+namespace on a port of its own ([Per-network resolver](#per-network-resolver))
+— a resolver has to forward and a chassis namespace has no egress. Metadata stays here
 because source-IP attribution is its security model and it needs no egress at
 all.
 
 The `NetworkReconciler` converges both OVN `localport`s from
 `DesiredNetworkState`'s two flags on authoritative agents, and
 `serviceLocalPortProtection(for:)` shields each existing port from teardown when
-the sync has no opinion about *its* service (a pre-v27 control plane's silence
-must not delete live metadata ports; a pre-v37 one's silence about the resolver
-must not stop `metadataEnabled: false` from working, nor reap a resolver port it
-has never heard of).
+the sync has no opinion about *its* service: silence about one service never
+deletes the other's live port.
 
-The metadata listener is a helper process the agent forks per namespace
-(STR-56), because `setns(2)` is per-thread and does not compose with Swift
-concurrency — the cost ADR 0003 deferred. The resolver needed no such helper once
-it left the namespace: one CoreDNS serves every network on the host. See
-[ADR 0003](../adr/0003-imds-chassis-namespace.md),
-[ADR 0008](../adr/0008-resolver-in-host-namespace.md) and
+The metadata listener is a helper process the agent forks per namespace,
+because `setns(2)` is per-thread and does not compose with Swift concurrency.
+The resolver needs no such helper: one CoreDNS serves every network on the
+host. See
 [networking](./networking.md).
 
 ### Per-network resolver
 
-`StratoAgent/ResolverSupervisor.swift` runs **one** CoreDNS for the whole host,
-in the host network namespace, with one server block per resolver-enabled network
-this host has a NIC on, bound to that network's own address pair (STR-40). One
-process rather than one per network because the addresses are distinct — which is
-what moving out of the chassis namespace forced, and what
-[ADR 0008](../adr/0008-resolver-in-host-namespace.md) records. That a single
-CoreDNS will serve the same zone name from different bind addresses with
-different contents was verified empirically before the design relied on it.
+`StratoAgentCore/ResolverSupervisor.swift` runs **one** CoreDNS for the whole
+host, in the host network namespace, with one server block per resolver-enabled
+network this host has a NIC on, bound to that network's own address pair. One
+process serves every network because the bind addresses are distinct, and a
+single CoreDNS serves the same zone name from different bind addresses with
+different contents.
 
 `StratoAgentCore/ResolverHostPortPlan.swift` is the foot: pure `NetnsCommand`
 plans that attach the OVS internal port, assign the addresses, and install the
 per-network policy routing (`ip rule from <resolver-address> lookup 20000+index`)
-that gets replies back out the right port — the one job the namespace used to do
-for free. Rules are deleted before being added so a re-reconcile cannot stack
+that gets replies back out the right port. Rules are deleted before being
+added so a re-reconcile cannot stack
 duplicates, and torn down before the OVS detach so one never outlives its port.
 Forwarding is disabled on the interface for both families, `rp_filter` is loose,
 `arp_ignore`/`arp_announce` keep the host from answering ARP there for addresses
@@ -1494,7 +1432,7 @@ The supervisor takes its host effects through an injected `ResolverHosting`, the
 shape `MetadataServerSupervisor` uses for the same reason: adoption, the
 stop/reconcile race, and whether the failure counter actually escalates are
 lifecycle questions that cannot be asked of an actor that forks processes
-directly. `StratoAgent/ResolverProcessHost.swift` is the real one. It supervises
+directly. `StratoAgentRuntime/ResolverProcessHost.swift` is the real one. It supervises
 a single process, so a Corefile a new network makes CoreDNS refuse takes every
 network's resolver with it — bounded by OVN still answering A/AAAA/PTR first, and
 by the renderer refusing to emit a record it cannot render safely.
@@ -1544,19 +1482,15 @@ the whole site before enabling any network's resolver. See [dns](./dns.md).
 ### Instance metadata store (IMDS payload)
 
 `StratoAgentCore/MetadataStore.swift` holds what that service will serve:
-one `InstanceMetadata` per VM (wire v26, STR-52), written by the reconciler
+one `InstanceMetadata` per VM, written by the reconciler
 from each sync's `DesiredVMState.metadata` before it plans anything.
 Reads are answered entirely from here, with no control-plane round trip —
 the same fail-static posture as the rest of the reconciler, and deliberate,
 because a guest that cannot read its metadata may fail to boot.
 
-**That guarantee once held only for the life of the agent process.** The
-store is in memory while the VM manifest is durable, so a restarted agent
-re-adopted running VMs it could serve nothing for until the first sync
-landed, and indefinitely if the control plane was unreachable then — the same
-outage the design claims immunity to, arriving through the other door.
-STR-56 closes it from both ends, because the two halves answer different
-failures. `MetadataSnapshotStore` writes the records beside the VM manifest
+**The guarantee survives an agent restart.** A restarted agent re-adopts
+running VMs before its first sync lands, and the control plane may be
+unreachable then. `MetadataSnapshotStore` writes the records beside the VM manifest
 (`instance-metadata.json`, mode `0600` — it holds SSH keys and user data), so
 a restart keeps serving what the last sync said. And `origin()` reports
 whether anything is known at all, so a host with neither a sync nor a
@@ -1574,8 +1508,8 @@ retires any restored record the first authoritative sync does not name.
 Retired means **withdrawn, not deleted**: a tombstone stops the payload being
 served while keeping the generation that refuses a replay, where deleting
 outright would fix the disclosure and reopen the resurrection. This is the one
-place the store departs from STR-98's "omission is not an instruction" — that
-rule protects records a sync vouched for, and cannot be extended to records
+place the store departs from "omission is not an instruction" — that rule
+protects records a sync vouched for, and cannot be extended to records
 inherited from a file that no sync has.
 
 Three rules keep it honest, and each is a place the obvious implementation
@@ -1590,12 +1524,12 @@ would be wrong:
   so a VM whose create keeps failing holds it still while generations
   advance.
 - **Metadata is recorded outside the presence guard** that stops all
-  convergence on a host whose manifest is unreadable (STR-138). The store
+  convergence on a host whose manifest is unreadable. The store
   projects what the control plane said, not what the host holds, so a blind
   agent's guests keep getting current metadata.
 - **Withdrawal follows the VM off the host, and never further.** A desired
-  entry that wants the VM `.absent` drops the payload whatever the sender's
-  wire version, since an address outlives the VM it was allocated to and the
+  entry that wants the VM `.absent` drops the payload,
+  since an address outlives the VM it was allocated to and the
   IMDS identifies its caller by source address; a tombstoned teardown drops
   it only once the delete has actually converged, so a teardown the
   blast-radius guard refused keeps serving. The two therefore sit on opposite
@@ -1611,7 +1545,7 @@ would be wrong:
   withdrawals seal their generation, so only a strictly newer sync can serve
   the VM again, and withdrawn records are kept rather than deleted for
   exactly that guard. A VM the sync merely *omits* keeps its metadata
-  (STR-98: omission is not an instruction).
+  (omission is not an instruction).
 
 A nil `metadata` on a desired entry is authoritative and withdraws what we
 serve for that VM.
@@ -1619,7 +1553,7 @@ serve for that VM.
 ### Firecracker MMDS (a refreshed snapshot)
 
 Firecracker VMs use the same `MetadataStore` and EC2 renderer, but a different
-transport (STR-67). `FirecrackerService.createVM` opts each
+transport. `FirecrackerService.createVM` opts each
 `metadataEnabled` NIC into MMDS by its Firecracker interface id (`eth0`,
 `eth1`, ...), configures **MMDS v2**, and pushes the nested `/latest`
 document from the generation-guarded store before the VM boots. MMDS terminates
@@ -1655,13 +1589,13 @@ contract; the sandbox runtime never configures MMDS.
 
 ### Instance metadata server (the guest-facing listener)
 
-`StratoAgentCore/MetadataService/` is what guests actually talk to (STR-56):
+`StratoAgentCore/MetadataService/` is what guests actually talk to:
 an HTTP listener on `169.254.169.254:80` and `[fd00:ec2::254]:80`, one per
-network, answering from the store above. It changes nothing on the wire.
+network, answering from the store above.
 
-**One child process per namespace.** ADR 0003 puts each network's metadata
-interface in its own namespace and leaves this issue to decide how a listener
-gets in there. The agent starts `ip netns exec strato-md-<network>
+**One child process per namespace.** Each network's metadata interface lives
+in its own namespace.
+The agent starts `ip netns exec strato-md-<network>
 strato-agent metadata-server --network-id <uuid>` — the same binary under a
 hidden subcommand, so the updater still replaces one file — and the child is
 simply *in* the namespace and binds normally. The alternative, entering the
@@ -1700,14 +1634,12 @@ stale namespace and so starts an unwanted listener; the first sync stops it.
 **Session auth is mandatory for ordinary reads.** `PUT /latest/api/token` with an
 `X-aws-ec2-metadata-token-ttl-seconds` header (1..21600) mints an opaque
 bearer token; every ordinary read requires `X-aws-ec2-metadata-token`. There is
-no general unauthenticated mode — AWS shipped IMDSv1 optional and spent years
-unwinding it, and there was no compatibility debt here to justify repeating that. The
+no general unauthenticated mode. The
 barrier is the shape of the mint, not the name of the header: a request-forging
 bug inside a guest can reach a link-local URL but cannot make it a `PUT`
 carrying a custom header. `GET /latest/api/token` answers 405 and mints
 nothing. EC2's header spellings are used rather than Strato-prefixed ones so
-stock guest tooling can complete the handshake at all; see
-[ADR 0006](../adr/0006-imds-session-auth.md).
+stock guest tooling can complete the handshake at all.
 
 The one protocol adapter is the NoCloud document tree at
 `/latest/nocloud/<per-VM capability>/`. Stock NoCloud cannot perform the
@@ -1725,8 +1657,8 @@ vmId` from the served metadata's own `MetadataNIC` entries — the allocated v4
 and v6 addresses plus the EUI-64 link-local derived from the NIC's MAC, all
 three of which are inside OVN's `port_security` — so an authentication
 decision never depends on a second source of truth. An address claimed by two
-instances resolves to *neither*, loudly: that is ADR 0003's named silent
-failure, and it is reachable whenever a deleted VM's address is reallocated
+instances resolves to *neither*, loudly: it is reachable whenever a deleted
+VM's address is reallocated
 before its withdrawal lands. A token records the instance it was minted for
 and is refused when anyone else presents it, so stealing a neighbour's token
 buys nothing. Tokens are stored as SHA-256 digests, which is why no
@@ -1740,8 +1672,8 @@ missing, expired, or wrong-instance token; 404 for an unserved path, but only
 *after* authentication, so nothing that merely reaches the address can map the
 tree.
 
-**The kill switch is checked after identification and before the handshake**
-(STR-185). After, because there is no way to know whose switch to read until
+**The kill switch is checked after identification and before the handshake.**
+After, because there is no way to know whose switch to read until
 the caller has a name; before, because a switched-off instance must not be able
 to mint a session it could never spend. Its 404 is `.unknown`'s answer verbatim,
 so a guest cannot learn that it was singled out. Note what this is *not*: the
@@ -1765,8 +1697,8 @@ per-VM seed capability, the exact file names are `meta-data`, `user-data`, and
 `network-config` (404 when no NIC needs a network document). The ordinary
 IMDSv2 paths remain `/latest/meta-data`, `/latest/user-data`, and
 `/latest/network-config`. The
-no-trailing-slash metadata path matters: `/latest/meta-data/` remains the EC2
-index proved by STR-56. The EC2 projection below it exposes only values the
+no-trailing-slash metadata path matters: `/latest/meta-data/` is the EC2
+index. The EC2 projection below it exposes only values the
 shared `InstanceMetadata` can state truthfully: instance identity and hostname,
 SSH keys, per-NIC addresses and network identity, safe instance tags, and the
 instance-identity document under
@@ -1821,9 +1753,9 @@ The API socket client (`UnixSocketHTTPClient`) pairs responses to requests in
 pipeline order, so a round trip that times out has to take the whole channel
 with it — a request abandoned mid-queue would mis-pair everything behind it.
 What it must not take with it is the client: the next request **redials**
-(never replaying the failed one), because without that a single unanswered
-request left the agent unable to reach that microVM's API for the rest of its
-life, and a still-running sandbox could only be deleted (STR-194). An explicit
+(never replaying the failed one). Otherwise a single unanswered request would
+leave the agent unable to reach that microVM's API for the rest of its life.
+An explicit
 `disconnect()` revokes the redial — by then the socket path may belong to a
 different VM. The request deadline sits deliberately *above* Firecracker's own
 30s `RECV_TIMEOUT_SEC`, so a VMM whose vCPUs are slow to acknowledge a
@@ -1832,12 +1764,18 @@ an identical host-side ceiling.
 
 ## Tests
 
-`agent/Tests/StratoAgentTests/` (~68 files) mirrors the Core units:
-reconciliation (VM + sandbox), config/state/URL handling, message ordering,
-the storage backends, the manifest store, the updater and its gate, the
-full OCI suite, the sandbox suite (config drive, control protocol, jail,
-log assembly), and networking (attachments, reconciler, OVN bootstrap,
-DHCP, gateway planning).
+Tests live under `agent/Tests/`, one target per concern:
+
+| Target | Covers |
+|---|---|
+| `StratoAgentTests` | Core units: reconciliation (VM + sandbox), config/state/URL handling, message ordering, the manifest store, the updater and its gate, the OCI suite, the sandbox suite (config drive, control protocol, jail, log assembly), and networking (attachments, reconciler, OVN bootstrap, DHCP, gateway planning) |
+| `StratoAgentStorageTests` | storage backends |
+| `StratoAgentPlatformTests` | platform helpers |
+| `StratoAgentSPIFFETests` | SVIDs, TLS configuration, Workload API clients |
+| `StratoAgentRuntimeTests` | runtime integration |
+
+`StratoAgentTestSupport` and `StratoAgentSPIFFETestSupport` hold shared
+fixtures.
 
 ## Failure and shutdown boundaries
 
@@ -1867,13 +1805,11 @@ console session; the client must reconnect. The relay never drops bytes and
 continues the same stream.
 
 New network realization requires a valid control-plane-assigned unicast MAC.
-The agent no longer allocates random fallback addresses. Older manifests remain
-readable and live adoption preserves their existing identity. A legacy NIC with
-no MAC must receive one in desired state before network realization can proceed.
-The retired `enable_hvf` TOML key is rejected: macOS uses Apple Virtualization;
-Linux still supports `enable_kvm`.
+The agent never allocates a fallback address. A NIC with no MAC must receive
+one in desired state before network realization can proceed; live adoption
+preserves an existing identity.
 
-## Workload log pressure (issue #1366)
+## Workload log pressure
 
 The sandbox stdout/stderr handler writes synchronously to `BoundedLogQueue`,
 with the same 4 MiB byte budget, 4,096-entry ceiling, per-entry accounting, and
@@ -1885,7 +1821,7 @@ warning (at most once per 30 seconds), and are directly available in its
 snapshot. Disconnected/failed active sends also increment the same loss counter without
 per-line errors. Stop discards pending telemetry and cancels the pump. This policy
 applies only to sandbox workload log lines; interactive terminal/session bytes
-retain their separate lossless delivery and overflow contracts (STR-89).
+retain their separate lossless delivery and overflow contracts.
 
 ## Host memory density policy
 
@@ -1893,9 +1829,9 @@ The [opt-in bootstrap profile](../deployment/host-memory-profile.md) owns persis
 compressed swap, THP, and tenant-safe KSM settings. Runtime observation is read-only
 and profile failures fence all hypervisor placement, including KSM unmerge transitions.
 
-### Guest configuration convergence (STR-91)
+## Guest configuration convergence
 
-For running VM intent with STR-90 `guestConfig`, the VM planner appends
+For running VM intent with `guestConfig`, the VM planner appends
 `convergeGuestConfig` after power/network/edge realization and after orphan
 adoption. The normal per-VM lane and observed-generation/error verdict cover
 this step: a VM generation cannot succeed before guest read-back. Equal-generation
@@ -1909,17 +1845,16 @@ observation before retaining it, including matching each converged file digest
 to the locally computed SHA-256 of its desired UTF-8 bytes. Before sending intent,
 the ping must advertise `guest_config_convergence`; older guests remain a
 dependency wait until an
-explicit guest upgrade. The first-boot pin is v0.1.3, whose compatible artifacts
-and capability-bearing manifest must be published before rollout; existing VMs
+explicit guest upgrade. The first-boot pin is v0.1.3; existing VMs
 are not automatically updated. A guest-side busy pass is also a dependency wait;
 a reported guest failure or terminal guest-channel error is permanent for that generation.
-The control plane returns its durable terminal guest generation with desired state
-(wire v71); a restarted agent adopts the VM but refuses that guest step before
+The control plane returns its durable terminal guest generation with desired state;
+a restarted agent adopts the VM but refuses that guest step before
 opening the channel. A newer generation permits retry. Host step failures carry
 no guest failure attribution. Fixed host log
 categories prevent guest-controlled diagnostic text from entering node logs.
 The full report includes `guestConfigObservation` alongside the existing VM
-failure fields. STR-92 owns detailed observation persistence/API projection.
+failure fields.
 The dedicated exchange permits up to 4 MiB per line for worst-case escaped
 valid intent while every other guest-control client keeps the 1 MiB limit.
 

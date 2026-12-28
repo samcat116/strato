@@ -1,10 +1,10 @@
 # Distributed Storage
 
 > **Status: partially implemented.** Phases 1 to 3 below, volumes in an existing
-> Ceph cluster and live migration have shipped; [`storage.md`](./storage.md)
+> Ceph cluster and live migration have shipped; [`storage.md`](../../architecture/storage.md)
 > describes how they behave. Of phase 4, Strato can create a cluster (STR-157),
 > add the site's hosts and disks to it, give projects access (STR-158), replace
-> disks, take hosts out, and upgrade Ceph (STR-159). [Ceph Storage](/deployment/ceph)
+> disks, take hosts out, and upgrade Ceph (STR-159). [Ceph Storage](../../deployment/ceph.md)
 > is the operator's page.
 >
 > The choice of Ceph, and the reversal of the earlier ZFS + DRBD design, is
@@ -381,7 +381,7 @@ removes anything because it looks broken.
   The control plane passes that on. A change that moves data has no fixed time limit: its
   deadline moves for as long as the storage controller reports that it works on it.
 - **Upgrades** are the operator's decision, and not part of the agents'
-  [automatic updates](/architecture/agent-updates). An agent can go back to its last
+  [automatic updates](../../architecture/agent-updates.md). An agent can go back to its last
   version when an update fails, and Ceph can't. A new Ceph version can also need newer
   clients on the hosts. `ceph orch upgrade` does the staging, and needs a second manager to
   stand in. The image becomes the cluster's own once every daemon runs it. A host that goes
@@ -426,7 +426,7 @@ every project in the site, so a site can refuse writes while every project
 is under quota. Keep charging provisioned bytes — it is the predictable
 number for tenants — but treat cluster capacity as a separate admission
 check rather than assuming quota implies headroom. STR-163 built that check;
-see [Ceph pools: quota is not capacity](./storage.md#ceph-pools-quota-is-not-capacity).
+see [Ceph pools: quota is not capacity](../../architecture/storage.md#ceph-pools-quota-is-not-capacity).
 
 ## What the existing orchestration seams do now
 
@@ -580,7 +580,7 @@ clones. The deletion waits until the agent is upgraded or the clones are gone.
 `rbd snap rollback`. Unlike a snapshot or a clone it copies data, so it takes
 longer the larger the volume is, and the VM must be shut down. `local` pools
 support it too; the rules that both share are in
-[storage.md](storage.md#restoring-a-volume-from-a-snapshot). A rollback also
+[storage.md](../../architecture/storage.md#restoring-a-volume-from-a-snapshot). A rollback also
 takes back the size that the volume had, so the agent grows it again afterwards.
 A rollback that is cut short leaves a mix of old and restored data. The agent
 does it again, and keeps the VM off until it has finished.
@@ -590,7 +590,7 @@ does it again, and keeps the VM off until it has finished.
 last exported snapshot is copied. A new volume in any pool, also in another
 site or in a `local` pool, can be made from the copy. The rules that both pool
 modes share are in
-[storage.md](storage.md#exporting-a-snapshot-to-object-storage).
+[storage.md](../../architecture/storage.md#exporting-a-snapshot-to-object-storage).
 
 Full-VM **checkpoints** (`storage.md`, "Full-VM checkpoints") are a separate
 mechanism and stay QEMU-internal for now. They are pinned to the agent that
@@ -612,7 +612,7 @@ compute-side problem. [ADR 0015](../adr/0015-agents-migrate-vms-directly.md)
 records the design; in short:
 
 1. The scheduler picks a target agent in the site that reaches every pool the
-   VM uses, can run the VM's [CPU type](../guide/cpu-types.md) and has room.
+   VM uses, can run the VM's [CPU type](../../guide/cpu-types.md) and has room.
 2. The source agent connects to the target agent directly, over mTLS pinned to
    the identity the control plane named, and offers the VM.
 3. QEMU on the target opens the *same* RBD images with the target's own Ceph
