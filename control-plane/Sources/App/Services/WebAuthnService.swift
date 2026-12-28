@@ -18,6 +18,15 @@ struct WebAuthnService {
         self.webAuthnManager = WebAuthnManager(configuration: config)
     }
 
+    /// WebAuthn counters are unsigned, but the database column is a signed integer.
+    /// Reject unrepresentable values without wrapping or weakening the counter check.
+    static func storedSignCount(_ count: UInt32) throws -> Int32 {
+        guard let value = Int32(exactly: count) else {
+            throw Abort(.badRequest, reason: "Passkey signature counter is out of range")
+        }
+        return value
+    }
+
     // MARK: - Registration
 
     /// Builds the creation options for a registration ceremony.
@@ -96,7 +105,7 @@ struct WebAuthnService {
             userID: userID,
             credentialID: credentialIDData,
             publicKey: Data(credential.publicKey),
-            signCount: Int32(credential.signCount),
+            signCount: try Self.storedSignCount(credential.signCount),
             transports: Self.sanitizedTransports(transports),
             backupEligible: credential.backupEligible,
             backupState: credential.isBackedUp,
@@ -242,15 +251,18 @@ struct WebAuthnService {
         // Decode base64url challenge back to bytes
         let challengeBytes = try challenge.base64URLDecodedBytes()
 
+        guard let currentSignCount = UInt32(exactly: credential.signCount) else {
+            throw Abort(.internalServerError, reason: "Invalid stored passkey signature counter")
+        }
         let verification = try webAuthnManager.finishAuthentication(
             credential: authenticationCredential,
             expectedChallenge: challengeBytes,
             credentialPublicKey: Array(credential.publicKey),
-            credentialCurrentSignCount: UInt32(credential.signCount)
+            credentialCurrentSignCount: currentSignCount
         )
 
         // Update sign count.
-        credential.signCount = Int32(verification.newSignCount)
+        credential.signCount = try Self.storedSignCount(verification.newSignCount)
         // The backed-up flag is the one part of a credential record that
         // legitimately changes after registration: a passkey created on a device
         // can later be synced to a cloud keychain (or stop being synced), and the

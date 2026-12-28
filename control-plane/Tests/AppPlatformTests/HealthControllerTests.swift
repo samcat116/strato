@@ -1,3 +1,5 @@
+import Fluent
+import FluentPostgresDriver
 import Testing
 import Vapor
 import VaporTesting
@@ -68,6 +70,30 @@ struct HealthControllerTests {
     }
 
     // MARK: - Readiness Check Tests
+
+    @Test("A database failure exposes only a fixed readiness message")
+    func databaseFailureIsRedacted() async throws {
+        let app = try await Application.makeForTesting()
+        do {
+            try await configure(app)
+            let missing = "missing_\(UUID().uuidString)"
+            app.databases.use(
+                .postgres(configuration: PostgresTestDatabases.configuration(database: missing)),
+                as: DatabaseID(string: "unavailable"), isDefault: true)
+
+            try await app.test(.GET, "/health/ready") { res async throws in
+                #expect(res.status == .serviceUnavailable)
+                let health = try res.content.decode(HealthResponse.self)
+                let dbCheck = try #require(health.checks.first { $0.name == "database" })
+                #expect(dbCheck.status == "down")
+                #expect(dbCheck.error == "database unavailable")
+            }
+        } catch {
+            try await app.shutdownForTesting()
+            throw error
+        }
+        try await app.shutdownForTesting()
+    }
 
     @Test("Readiness endpoint returns healthy when database is available")
     func testReadinessHealthy() async throws {
@@ -150,6 +176,7 @@ struct HealthControllerTests {
 
             let sessionCheck = health.checks.first { $0.name == "session-store" }
             #expect(sessionCheck?.status == "down")
+            #expect(sessionCheck?.error == "session store unavailable")
             // Coordination is unaffected: the two stores are probed separately.
             #expect(health.checks.first { $0.name == "coordination" }?.status == "up")
         }
@@ -172,7 +199,9 @@ struct HealthControllerTests {
             #expect(res.status == .ok)
             let health = try res.content.decode(HealthResponse.self)
             #expect(health.status == "degraded")
-            #expect(health.checks.first { $0.name == "session-store" }?.status == "degraded")
+            let sessionCheck = health.checks.first { $0.name == "session-store" }
+            #expect(sessionCheck?.status == "degraded")
+            #expect(sessionCheck?.error == "session store unavailable")
         }
         try await app.shutdownForTesting()
     }

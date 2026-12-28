@@ -1,3 +1,8 @@
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import NIOPosix
 import Testing
 import Vapor
@@ -51,6 +56,25 @@ struct SSRFGuardTests {
                 }
             }
         }
+    }
+
+    @Test("NAT64 checks the translated destination and rejects local-use prefixes")
+    func nat64Destinations() throws {
+        // Classify the resolved bytes directly, independent of how URL.host
+        // or the system resolver handles brackets around IPv6 literals.
+        func isPublic(_ literal: String) throws -> Bool {
+            var address = in6_addr()
+            try #require(inet_pton(AF_INET6, literal, &address) == 1)
+            return SSRFGuard.ResolvedAddress.v6(address).isPubliclyRoutable
+        }
+
+        #expect(try !isPublic("64:ff9b::a9fe:a9fe"))
+        #expect(try !isPublic("64:ff9b::127.0.0.1"))
+        #expect(try !isPublic("64:ff9b::10.0.0.1"))
+        #expect(try isPublic("64:ff9b::93.184.216.34"))
+        #expect(try !isPublic("64:ff9b:1:a9fe:a9:fe00::"))
+        #expect(try !isPublic("64:ff9b:1:1234::1"))
+        #expect(try isPublic("2606:4700:4700::1111"))
     }
 
     /// A non-http(s) scheme (e.g. `file://`, `gopher://`) is rejected before any
