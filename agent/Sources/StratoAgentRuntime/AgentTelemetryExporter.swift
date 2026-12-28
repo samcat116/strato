@@ -4,8 +4,11 @@ import OTel
 import ServiceLifecycle
 import StratoAgentCore
 import StratoShared
-import SwiftFirecracker
 import Tracing
+
+#if os(Linux)
+import SwiftFirecracker
+#endif
 
 /// Sends what ``AgentTelemetry`` records to the collectors named in
 /// `[telemetry]`: metrics (STR-462) and traces (STR-463).
@@ -116,6 +119,7 @@ struct AgentTelemetryExporter: Sendable {
     }
 }
 
+#if os(Linux)
 extension AgentTelemetry {
     /// Observes every Firecracker API call of the clients it is given to.
     static let recordFirecrackerCall: FirecrackerAPICall.Observer = { call in
@@ -128,3 +132,4 @@ extension AgentTelemetry {
         recordBackendCall(.firecracker, operation: call.name, outcome: outcome, elapsed: call.elapsed)
     }
 }
+#endif

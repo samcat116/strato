@@ -212,8 +212,7 @@ extension Volume: ConvergenceObservable {}
 
 /// A control-plane projection failure cannot ride the agent-owned convergence
 /// columns: the agent is still reporting against its last successful sync and
-/// would clear them on its next heartbeat. VMs are currently the only resource
-/// family whose assembler can reject one entry independently.
+/// would clear them on its next heartbeat.
 protocol DesiredStateAssemblyFailureObservable: AnyObject {
     var desiredStateAssemblyError: String? { get set }
     var desiredStateAssemblyErrorGeneration: Int64? { get set }
@@ -221,6 +220,7 @@ protocol DesiredStateAssemblyFailureObservable: AnyObject {
 }
 
 extension VM: DesiredStateAssemblyFailureObservable {}
+extension Sandbox: DesiredStateAssemblyFailureObservable {}
 
 /// A resource whose `conditions` block and `isConverged` predicate are one
 /// derivation over one set of columns.
@@ -512,6 +512,9 @@ extension Sandbox: ConvergingResource {
         name = committed.name
         ttlSeconds = committed.ttlSeconds
         suspensionComputeReserved = committed.suspensionComputeReserved
+        desiredStateAssemblyError = committed.desiredStateAssemblyError
+        desiredStateAssemblyErrorGeneration = committed.desiredStateAssemblyErrorGeneration
+        desiredStateAssemblyErrorAt = committed.desiredStateAssemblyErrorAt
         suspensionStorageBytes = committed.suspensionStorageBytes
         suspensionStorageEstimateBytes = committed.suspensionStorageEstimateBytes
         suspensionAfterSnapshotId = committed.suspensionAfterSnapshotId

@@ -70,10 +70,8 @@ struct IAMDecisionLogController: RouteCollection {
 
     // MARK: - Handlers
 
-    /// `GET /api/iam/decision-logs?limit=100&before=<iso8601>`
-    /// — newest first. `before` is the `createdAt` of the oldest row of the
-    /// previous page, verbatim: responses encode dates as ISO8601, so the
-    /// cursor a caller reads back is the cursor it can pass in.
+    /// Use the last row's id for an exact continuation. The legacy timestamp
+    /// bound is still useful for querying a time range.
     func list(req: Request) async throws -> [DecisionLogDTO] {
         try await requireDecisionLogRead(req)
 
@@ -81,8 +79,22 @@ struct IAMDecisionLogController: RouteCollection {
 
         let query = IAMDecisionLog.query(on: req.db)
             .sort(\.$createdAt, .descending)
+            .sort(\.$id, .descending)
             .limit(limit)
-        if let before = try timestampQuery(req, "before") {
+        if let raw = req.query[String.self, at: "beforeId"] {
+            guard req.query[String.self, at: "before"] == nil, let id = UUID(uuidString: raw),
+                try await IAMDecisionLog.find(id, on: req.db) != nil
+            else {
+                throw Abort(.badRequest, reason: "Provide an existing beforeId without before")
+            }
+            // Compare both keys inside PostgreSQL to preserve the exact stored
+            // timestamp even when many decisions share a second.
+            query.filter(
+                .sql(
+                    embed: """
+                        (created_at, id) < (SELECT created_at, id FROM iam_decision_logs WHERE id = \(bind: id))
+                        """))
+        } else if let before = try timestampQuery(req, "before") {
             query.filter(\.$createdAt < before)
         }
 

@@ -46,7 +46,7 @@ public struct SandboxFileClient: Sendable {
         request.setValue(
             isArchive ? "application/x-tar" : "application/octet-stream", forHTTPHeaderField: "Content-Type")
         _ = try await send(request) { request, finish in
-            URLSession.shared.uploadTask(with: request, fromFile: file) { data, response, error in
+            try fileUploadTask(request, file: file) { data, response, error in
                 finish(Result { try Self.received(data ?? Data(), response, error) })
             }
         }
@@ -97,7 +97,7 @@ public struct SandboxFileClient: Sendable {
     private func send(
         _ request: URLRequest,
         start:
-            @Sendable (URLRequest, @escaping @Sendable (Result<(Data, HTTPURLResponse), any Error>) -> Void) ->
+            @Sendable (URLRequest, @escaping @Sendable (Result<(Data, HTTPURLResponse), any Error>) -> Void) throws ->
             URLSessionTask
     ) async throws -> (Data, HTTPURLResponse) {
         try await send(request, start: start, errorBody: { $0 })
@@ -108,7 +108,7 @@ public struct SandboxFileClient: Sendable {
     private func send<Body: Sendable>(
         _ request: URLRequest,
         start:
-            @Sendable (URLRequest, @escaping @Sendable (Result<(Body, HTTPURLResponse), any Error>) -> Void) ->
+            @Sendable (URLRequest, @escaping @Sendable (Result<(Body, HTTPURLResponse), any Error>) -> Void) throws ->
             URLSessionTask,
         errorBody: (Body) -> Data
     ) async throws -> (Body, HTTPURLResponse) {
@@ -119,7 +119,7 @@ public struct SandboxFileClient: Sendable {
         while true {
             var signed = request
             signed.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            let (body, response) = try await Self.run { start(signed, $0) }
+            let (body, response) = try await StartedTransfer.run { try start(signed, $0) }
             if (200..<300).contains(response.statusCode) { return (body, response) }
 
             let message = ErrorMappingMiddleware.message(from: errorBody(body))
@@ -141,21 +141,6 @@ public struct SandboxFileClient: Sendable {
         }
     }
 
-    private static func run<T: Sendable>(
-        _ start: (@escaping @Sendable (Result<T, any Error>) -> Void) -> URLSessionTask
-    ) async throws -> T {
-        let started = StartedTask()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                let task = start { continuation.resume(with: $0) }
-                task.resume()
-                started.set(task)
-            }
-        } onCancel: {
-            started.cancel()
-        }
-    }
-
     private static func received<T>(_ body: T?, _ response: URLResponse?, _ error: (any Error)?) throws -> (
         T, HTTPURLResponse
     ) {
@@ -168,22 +153,59 @@ public struct SandboxFileClient: Sendable {
 }
 
 /// Lets a cancelled task stop a transfer that may not have started yet.
-private final class StartedTask: @unchecked Sendable {
+final class StartedTransfer: @unchecked Sendable {
+    static func run<T: Sendable>(
+        _ start: (@escaping @Sendable (Result<T, any Error>) -> Void) throws -> URLSessionTask
+    ) async throws -> T {
+        let started = StartedTransfer()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                do {
+                    let task = try start { continuation.resume(with: $0) }
+                    task.resume()
+                    started.set(task)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        } onCancel: {
+            started.cancel()
+        }
+    }
+
     private let lock = NSLock()
     private var task: URLSessionTask?
     private var isCancelled = false
 
-    func set(_ task: URLSessionTask) {
+    private func set(_ task: URLSessionTask) {
         lock.withLock {
             self.task = task
             if isCancelled { task.cancel() }
         }
     }
 
-    func cancel() {
+    private func cancel() {
         lock.withLock {
             isCancelled = true
             task?.cancel()
         }
     }
+}
+
+/// Build a fresh stream for each retry. FoundationNetworking's asynchronous file
+/// reader can crash in curl_easy_pause when a server rejects an upload early.
+func fileUploadTask(
+    _ request: URLRequest, file: URL,
+    completion: @escaping @Sendable (Data?, URLResponse?, (any Error)?) -> Void
+) throws -> URLSessionTask {
+    #if canImport(FoundationNetworking)
+    guard let input = InputStream(url: file) else { throw CLIError.config("Cannot open upload file.") }
+    var streamed = request
+    // libcurl uses chunked transfer encoding for a body stream.
+    streamed.setValue(nil, forHTTPHeaderField: "Content-Length")
+    streamed.httpBodyStream = input
+    return URLSession.shared.dataTask(with: streamed, completionHandler: completion)
+    #else
+    return URLSession.shared.uploadTask(with: request, fromFile: file, completionHandler: completion)
+    #endif
 }

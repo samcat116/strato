@@ -144,8 +144,12 @@ extension Image {
         case .unspecified, .UNRECOGNIZED:
             return nil
         }
-        return ($artifacts.value ?? []).first { artifact in
-            artifact.kind == requiredKind
+        return usableArtifact(of: requiredKind)
+    }
+
+    func usableArtifact(of kind: ArtifactKind) -> ImageArtifact? {
+        ($artifacts.value ?? []).first { artifact in
+            artifact.kind == kind
                 && artifact.architecture == architecture
                 && artifact.isUsable
         }

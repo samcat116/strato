@@ -1,6 +1,7 @@
 import Fluent
 import Foundation
 import SPIREServerAPI
+import SQLKit
 import StratoShared
 import Testing
 import Vapor
@@ -1047,6 +1048,31 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         }
     }
 
+    @Test("A placement refuses a retiring agent without waiting on SPIRE")
+    func placementDuringDeregistration() async throws {
+        try await withTestApp { app in
+            let adminToken = try await makeAdmin(on: app.db)
+            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
+            let id = try await makeAgent(named: "node-a", on: app).requireID()
+            await fake.onNextDelete {
+                // Use another transaction while deregistration is inside SPIRE.
+                // A blocking placement would time out instead of returning 409.
+                try await app.db.transaction { db in
+                    let sql = try #require(db as? any SQLDatabase)
+                    try await sql.raw("SET LOCAL lock_timeout = '1s'").run()
+                    do {
+                        try await Agent.requirePlacementTarget(id.uuidString, on: db)
+                        Issue.record("Placement accepted a retiring agent")
+                    } catch let error as Abort {
+                        #expect(error.status == .conflict)
+                    }
+                }
+            }
+            #expect(try await Self.deregister(id, adminToken: adminToken, on: app) == .noContent)
+            #expect(await fake.deletedSPIFFEIDs.count == 2)
+        }
+    }
+
     @Test("Deregistration waits for an in-flight renewal and withdraws its credential")
     func deregisterSerializesWithRenewal() async throws {
         try await withTestApp { app in
@@ -1402,7 +1428,16 @@ actor FakeSPIREServerAPI: SPIREServerAPI {
         return entryResult
     }
 
+    private var nextDelete: (@Sendable () async throws -> Void)?
+
+    func onNextDelete(_ operation: @escaping @Sendable () async throws -> Void) {
+        nextDelete = operation
+    }
+
     func deleteEntries(spiffeID: String) async throws -> Int {
+        let operation = nextDelete
+        nextDelete = nil
+        try await operation?()
         if failDelete {
             throw SPIREServerAPIError.unreachable("fake: SPIRE server down")
         }

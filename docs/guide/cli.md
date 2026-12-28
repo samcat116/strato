@@ -1,0 +1,123 @@
+# Working with the Strato CLI
+
+[Install the CLI and sign in](./getting-started.md#install-the-cli). Use `strato --help` to find a command family and `strato vm create --help` to see its arguments. These examples use shell variables for IDs. Supply the IDs for your deployment.
+
+## Find resources and follow changes
+
+```bash
+strato org list
+strato project list
+strato site list --org "$ORG"
+strato network list --project "$PROJECT"
+strato image list --project "$PROJECT"
+strato volume pools --project "$PROJECT"
+```
+
+Inventory commands with `--limit` and `--offset` read the whole matching inventory by default. The limit caps the total returned. Lists reflect live data. If the total changes between offset pages or the same resource ID appears twice, the CLI stops before printing a partial inventory. Rerun the query after the changes settle. Use `-o json` to get one array for scripts. Log streams instead print one JSON object per line. Recent operation history has its own limit of 100 entries.
+
+VM and sandbox create commands wait by default. To continue immediately, use `--no-wait`. Save both IDs from the receipt. The resource ID names the new object and the operation ID tracks that particular change, including failures.
+
+```bash
+strato vm create worker --image "$IMAGE" --project "$PROJECT" --network "$NETWORK" \
+  --pool "$POOL" --cpu 2 --max-cpu 4 --no-wait -o json
+strato operation wait "$OPERATION" --timeout 300
+strato vm status "$VM"
+strato vm operations "$VM" --limit 10
+strato operation get "$OPERATION"
+```
+
+An accepted change can outlive a connection failure. If tracking fails, use the IDs printed on stderr with `strato operation get` or `strato operation wait`. Resubmitting the change can create a second operation. An explicit wait prints the terminal result, including any captured command output, and exits nonzero on failure.
+
+A timeout stops the client from waiting. The server can still finish the operation. If a timeout interrupts a token refresh and the next command cannot authenticate, run `strato login` again. For a move between hosts, check `strato vm migrations "$VM"` instead. To choose Ceph storage for migration or to work with disk images and snapshots, see [Storage from the CLI](./cli-storage.md).
+
+## Configure a VM
+
+Select exactly one of `--network`, `--network-name` or `--network-interfaces` when creating a VM. Use a JSON array for multiple interfaces, in slot order. For example, save this as `interfaces.json` in a project that has networks named `frontend` and `backend`.
+
+```json
+[
+  {"networkName": "frontend"},
+  {"networkName": "backend", "mtu": 1400}
+]
+```
+
+```bash
+strato vm create api --cpu 2 --max-cpu 4 --image "$IMAGE" --project "$PROJECT" \
+  --network-interfaces interfaces.json --user-data-file cloud-init.yaml
+strato vm interfaces list "$VM"
+strato vm update "$VM" --cpu 3 --description "API worker"
+strato vm logs "$VM" --since 30m --tail 50
+strato vm sessions list "$VM"
+```
+
+The interface file accepts one to eight interfaces and up to 64 KiB. The field for security groups is `securityGroupIds`. An unknown field stops the request and identifies the interface by its zero-based index. For x86 QEMU guests, pair `--no-metadata` with `--metadata-source iso` so bootstrapping can use the config drive.
+
+VM logs can include agent lifecycle events alongside guest console output. Use `strato vm update "$VM" --clear-balloon-target` to release a memory balloon target. Leave both balloon options out to keep it unchanged.
+
+An immediate VM update returns the VM. A live resize that starts an operation waits for completion by default. Use `--no-wait` to get the receipt immediately. The server checks whether the VM supports a requested resize. If placement failed, inspect the status and resolve the cause before running `strato vm retry-placement "$VM"`.
+
+Use `strato vm metadata "$VM" --file metadata.json` to replace the supplied fields. For example, `{"tags":{"role":"web"}}` replaces all tags and leaves SSH keys unchanged. An empty tags object clears the tags. An empty `sshAuthorizedKeys` array clears the authorized keys.
+
+## Run a networked sandbox
+
+```bash
+strato sandbox create job --image "$OCI_IMAGE" --project "$PROJECT" \
+  --network "$NETWORK" --security-group "$GROUP" --env MODE=check \
+  --workdir /work --entrypoint /bin/sh --start -- -c 'echo "$MODE"'
+strato sandbox status "$SANDBOX"
+strato sandbox operations "$SANDBOX"
+strato sandbox update "$SANDBOX" --ttl 1800
+strato sandbox logs "$SANDBOX" --follow --timestamps
+strato sandbox logs "$SANDBOX" --source exec --session "$SESSION" -o json
+```
+
+A new sandbox has no network interface unless you name a network. Repeat `--security-group`, `--entrypoint` or `--env` for multiple values. Arguments after `--` replace the image command. The TTL is an idle budget in seconds. Reading logs counts as activity. Exec logs require `sandbox:exec` and exclude terminal sessions.
+
+If an entire page has the same timestamp and the CLI cannot continue within it, the follower warns on stderr. The API cannot distinguish further entries at that exact timestamp.
+
+### Restore or export a sandbox snapshot
+
+```bash
+strato sandbox snapshot list "$SANDBOX"
+strato sandbox snapshot export "$SANDBOX" "$SNAPSHOT"
+strato sandbox snapshot download "$SANDBOX" "$SNAPSHOT" config --file config.img
+```
+
+Download requires export permission, a completed export and a new destination file. Artifact kinds are `config`, `memory`, `vmstate` and `rootfs`. Protect these files as guest data. The agent performs the upload during export. Check the export state and any error with `strato sandbox snapshot list`. A temporary hold can still block download after export. Wait for the hold to expire before retrying. The config drive is a binary image.
+
+`strato sandbox snapshot restore "$SANDBOX" "$SNAPSHOT"` rewinds the original sandbox **in place**, replacing its current state. Use `strato sandbox fork "$SANDBOX" "$SNAPSHOT"` to create a separate sandbox.
+
+## Administer resources
+
+Commands that accept a JSON request file name the request schema in `--help`. Use the exact field names in the [API reference](../api-reference.md). The CLI checks the document against the generated request type before sending it. The server still validates permissions, field combinations and resource state.
+
+For example, set `PROJECT` to a project UUID and create a security group.
+
+```bash
+printf '{"name":"web","projectId":"%s"}\n' "$PROJECT" > group.json
+strato security-group create --file group.json
+strato security-group list --project "$PROJECT"
+```
+
+Use the following commands to find the relevant scope and inspect existing settings before a change.
+
+| Task | Examples |
+| --- | --- |
+| Network access | `strato network acl "$NETWORK"`, `strato floating-ip pools`, `strato load-balancer list --project "$PROJECT"` |
+| Tenant resources | `strato org projects "$ORG"`, `strato folder list "$ORG"`, `strato group list "$ORG"`, `strato project members "$PROJECT"` |
+| Quotas | `strato quota project-list "$PROJECT"`, `strato quota usage "$QUOTA"` |
+| Roles and policy | `strato role list --owner-type project --owner "$PROJECT"`, `strato policy validate --file policy.json`, `strato iam actions` |
+| Identities and events | `strato service-account list "$PROJECT"`, `strato audit org "$ORG" --limit 20`, `strato webhook list "$ORG"` |
+| Infrastructure | `strato agent enrollments`, `strato site uplink "$SITE"`, `strato storage-device list --site "$SITE"`, `strato ceph get "$SITE"` |
+
+`strato org switch` changes the current organization on the server. Use `strato context set` to change local defaults. Organization member creation and updates require a `role` key. Supply a role UUID or use `{"role":null}` for bare membership. On update, null removes the existing role. To move a folder to the top level, use `{"newParentOuId":null}`.
+
+`site update` requires `--replace` because it replaces descriptive fields, labels and the network controller. Omitted values for those settings are cleared. To change only burstable settings, use [resource class configuration](./getting-started.md#edit-a-resource-class).
+
+When an agent removal or offline request reports `disconnectConfirmed: false`, the server saved the change but could not confirm the socket closed. Check agent state before taking further action.
+
+For `site uplink-update` and `site addresses-update`, include both address families in the request file. Use `--clear-ipv6` with an IPv4-only file to remove IPv6, or `--clear` alone to remove both. For `floating-ip pool-update`, include the gateway or explicitly pass `--clear-gateway`. See [networking](../architecture/networking.md) for replacement examples.
+
+Project-wide quotas accept `maxLoadBalancers`. Omit this field and `maxNetworks` for environment-specific quotas.
+
+Audit commands cap the end of the query at the client’s start time so events recorded by the search stay outside subsequent pages. Use `strato iam decisions --before` with an ISO 8601 timestamp for a strict time bound. For the next page, pass the last decision’s ID to `--before-id` instead. This keeps entries with identical timestamps and requires a control plane that supports the ID cursor.

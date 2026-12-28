@@ -288,6 +288,8 @@ public struct GuestExecSessionClient: Sendable {
                 socket = try await connector.connect(url: websocketURL, bearerToken: token)
             } catch is CancellationError {
                 throw CancellationError()
+            } catch let error as CLIError {
+                throw error
             } catch {
                 throw CLIError.network("Could not attach guest exec WebSocket: \(error)")
             }
@@ -526,6 +528,13 @@ struct WebSocketKitGuestExecConnector: GuestExecSocketConnecting {
 
         do {
             let attempt = GuestExecWebSocketConnectAttempt()
+            // A peer can close before WebSocketKit delivers either the upgrade
+            // callback or a failed future. Bound the handshake only, never the
+            // lifetime of an attached shell.
+            let timeout = group.next().scheduleTask(in: .seconds(10)) {
+                attempt.fail(with: CLIError.network("Guest exec WebSocket closed or stalled during upgrade."))
+            }
+            defer { timeout.cancel() }
             let socket = try await withTaskCancellationHandler {
                 try Task.checkCancellation()
                 return try await withCheckedThrowingContinuation { continuation in
@@ -540,6 +549,13 @@ struct WebSocketKitGuestExecConnector: GuestExecSocketConnecting {
                     }
                     future.whenFailure { error in
                         attempt.fail(with: error)
+                    }
+                    // HTTP 101 can succeed just before the channel closes.
+                    // Only the local handler installation remains at that point.
+                    future.whenSuccess {
+                        _ = future.eventLoop.scheduleTask(in: .seconds(1)) {
+                            attempt.fail(with: CLIError.network("Guest exec WebSocket closed during upgrade."))
+                        }
                     }
                 }
             } onCancel: {

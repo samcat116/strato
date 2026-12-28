@@ -12,6 +12,7 @@ struct SiteController: RouteCollection {
         sites.post(use: createSite)
         sites.get(":siteId", use: getSite)
         sites.put(":siteId", use: updateSite)
+        sites.put(":siteId", "burstable-policy", use: updateBurstablePolicy)
         sites.delete(":siteId", use: deleteSite)
         sites.get(":siteId", "uplink", use: getUplink)
         sites.put(":siteId", "uplink", use: updateUplink)
@@ -250,6 +251,48 @@ struct SiteController: RouteCollection {
             from: site, controller: nil, burstableBackends: [], at: try await ClusterClock.read(on: req.db))
     }
 
+    struct UpdateBurstablePolicy: Content {
+        let expectedRevision: Int64
+        let policy: WorkloadResourceClassPolicy
+    }
+
+    /// Operators edit individual settings from a snapshot. Lock and reload the
+    /// site before comparing revisions, then write just the policy column.
+    func updateBurstablePolicy(req: Request) async throws -> SiteResponse {
+        let siteID = try await req.authorizedSite(action: "site:manage").requireID()
+        let update = try req.content.decode(UpdateBurstablePolicy.self)
+        guard update.policy.kind == .burstable, update.expectedRevision > 0 else {
+            throw Abort(.badRequest, reason: "A burstable policy and a positive revision are required")
+        }
+        let site = try await req.db.transaction { db -> Site in
+            try await Site.lockMembership(siteID, for: .update, on: db)
+            guard let fresh = try await Site.find(siteID, on: db) else { throw Abort(.notFound) }
+            let old = try fresh.resourceClasses()[1]
+            guard old.revision == update.expectedRevision else {
+                throw Abort(.conflict, reason: "The burstable policy changed. Reload it and retry your edit.")
+            }
+            if old.policy != update.policy {
+                fresh.burstableResourceClass = try Self.replacementPolicy(update.policy, for: old, siteID: siteID)
+                try await fresh.save(on: db)
+            }
+            return fresh
+        }
+        return try SiteResponse(
+            from: site, controller: try await Self.controller(of: site, on: req.db),
+            burstableBackends: try await Self.burstableBackends(of: site, on: req.db),
+            at: try await ClusterClock.read(on: req.db))
+    }
+
+    private static func replacementPolicy(
+        _ policy: WorkloadResourceClassPolicy, for old: WorkloadResourceClassSnapshot, siteID: UUID
+    ) throws -> WorkloadResourceClassSnapshot {
+        guard old.revision < Int64.max else {
+            throw Abort(.conflict, reason: "Resource class revision exhausted")
+        }
+        return try WorkloadResourceClassSnapshot(
+            classID: UUID(protocolString: old.classID), siteID: siteID, revision: old.revision + 1, policy: policy)
+    }
+
     func updateSite(req: Request) async throws -> SiteResponse {
         let site = try await req.authorizedSite(action: "site:manage")
         let update = try req.content.decodeValidated(UpdateSiteRequest.self)
@@ -306,12 +349,7 @@ struct SiteController: RouteCollection {
             if let policy = update.burstableResourcePolicy {
                 let old = try fresh.resourceClasses()[1]
                 if old.policy != policy {
-                    guard old.revision < Int64.max else {
-                        throw Abort(.conflict, reason: "Resource class revision exhausted")
-                    }
-                    site.burstableResourceClass = try WorkloadResourceClassSnapshot(
-                        classID: UUID(protocolString: old.classID), siteID: siteID, revision: old.revision + 1,
-                        policy: policy)
+                    site.burstableResourceClass = try Self.replacementPolicy(policy, for: old, siteID: siteID)
                 }
             }
             try await site.save(on: db)
