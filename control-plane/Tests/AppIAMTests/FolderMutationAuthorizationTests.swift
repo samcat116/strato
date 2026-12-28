@@ -233,6 +233,44 @@ final class FolderMutationAuthorizationTests {
         }
     }
 
+    @Test("A move asks at every place the folder leaves, not only the nearest")
+    func moveDoesNotEscapeFurtherUp() async throws {
+        try await withApp { app in
+            let fixture = try await makeFixture(app, prefix: "fold-exit")
+            let builder = TestDataBuilder(db: app.db)
+            // Platform > Child > Inner > Leaf, with an admin of Inner and Sibling.
+            let inner = try await builder.createOU(
+                name: "Inner", description: "", organization: fixture.organization, parentOU: fixture.child)
+            let leaf = try await builder.createOU(
+                name: "Leaf", description: "", organization: fixture.organization, parentOU: inner)
+            let delegate = try await builder.createUser(username: "fold-exit", email: "fold-exit@example.com")
+            try await builder.addUserToOrganization(user: delegate, organization: fixture.organization, role: "member")
+            try await grantAdmin(delegate, on: inner, app)
+            try await grantAdmin(delegate, on: fixture.sibling, app)
+            let token = try await delegate.generateAPIKey(on: app.db)
+
+            let move = "\(try base(fixture))/\(try leaf.requireID())/move"
+            let toSibling = ["newParentOuId": try fixture.sibling.requireID().uuidString]
+            #expect(try await send(app, .POST, move, token: token, body: toSibling) == .forbidden)
+            try await grantAdmin(delegate, on: fixture.child, app)
+            #expect(try await send(app, .POST, move, token: token, body: toSibling) == .forbidden)
+            #expect(try await OrganizationalUnit.find(leaf.id, on: app.db)?.$parentOU.id == inner.id)
+
+            // Staying below Platform leaves nothing of it, so its admin isn't needed.
+            let toChild = ["newParentOuId": try fixture.child.requireID().uuidString]
+            #expect(try await send(app, .POST, move, token: token, body: toChild) == .ok)
+
+            // And the tree must still be the one that was asked about.
+            let child = IAMNode(type: .organizationalUnit, id: try fixture.child.requireID())
+            let outdated = FolderTreeService.Route(from: [child], to: [])
+            await #expect(throws: Abort.self) {
+                _ = try await FolderTreeService.move(
+                    folderID: leaf.requireID(), organizationID: fixture.organization.requireID(),
+                    under: fixture.sibling.requireID(), checked: outdated, on: app.db)
+            }
+        }
+    }
+
     @Test("A stranger can't tell which folder ids exist")
     func strangerLearnsNothing() async throws {
         try await withApp { app in

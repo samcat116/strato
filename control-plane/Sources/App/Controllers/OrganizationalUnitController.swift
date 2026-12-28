@@ -243,19 +243,26 @@ struct OrganizationalUnitController: RouteCollection {
         let ou = try await Self.requireFolder(
             ouID, organizationID: organizationID, allowing: "folder:update", on: req)
 
-        // A folder inherits grants and guardrails from where it sits. Taking it
-        // out changes the place it leaves, so a role on the folder alone is not
-        // enough: with only that, its admin could move it out from under a
-        // guardrail set above them.
-        try await OrganizationAccessService.requireFolderAction(
-            "folder:update", on: Self.node(ou.$parentOU.id, organizationID: organizationID), req: req)
-
         // Moving a folder under a parent places it there, so the destination is
         // asked the same question a create under it would be.
-        _ = try await Self.requireCreate(in: moveRequest.newParentOuId, organizationID: organizationID, on: req)
+        let destination = try await Self.requireCreate(
+            in: moveRequest.newParentOuId, organizationID: organizationID, on: req)
+
+        // A folder inherits grants and guardrails from every place above it. A
+        // role on the folder alone is therefore not enough to take it out: its
+        // admin could move it out from under a guardrail set above them. The
+        // same goes for each place it won't be below any longer.
+        let source = Self.node(ou.$parentOU.id, organizationID: organizationID)
+        let route = FolderTreeService.Route(
+            from: try await IAMResourceTree.ancestors(of: source, on: req.db),
+            to: try await IAMResourceTree.ancestors(of: destination, on: req.db))
+        for place in Set(route.left).union([source]) {
+            try await OrganizationAccessService.requireFolderAction("folder:update", on: place, req: req)
+        }
 
         let moved = try await FolderTreeService.move(
-            folderID: ouID, organizationID: organizationID, under: moveRequest.newParentOuId, on: req.db)
+            folderID: ouID, organizationID: organizationID, under: moveRequest.newParentOuId, checked: route,
+            on: req.db)
 
         // Get counts for response
         let childOuCount = try await OrganizationalUnit.query(on: req.db)
