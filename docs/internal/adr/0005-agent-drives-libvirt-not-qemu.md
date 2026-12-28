@@ -250,4 +250,4 @@ The separate native backend described above is now `apple_virtualization`,
 implemented with Virtualization.framework. QEMU remains libvirt-only on Linux.
 The native driver uses raw local disks, NAT, and ISO bootstrap, and cold-boots
 after its owning agent exits. Its supported subset and capability gates are
-documented in [the agent architecture](../architecture/agent.md#native-macos-driver).
+documented in [the agent architecture](../../architecture/agent.md#native-macos-driver).

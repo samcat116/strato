@@ -1,7 +1,7 @@
-# Kubernetes Troubleshooting Guide
+# Kubernetes troubleshooting
 
-This guide covers common issues when running Strato on Kubernetes via the
-Helm chart, whether in a local cluster or in production.
+Common problems when running Strato on Kubernetes with the Helm chart, in a
+local cluster or in production.
 
 ## Resource names
 
@@ -68,8 +68,8 @@ Common causes:
 - **Database not ready or credentials wrong** — check
   `kubectl logs strato-postgresql-0`. Database passwords are auto-generated
   on first install and stored in the `strato-strato-credentials` secret,
-  which is kept across `helm uninstall` precisely so a reinstall keeps
-  matching a retained PostgreSQL PVC. A mismatch means the secret was
+  which is kept across `helm uninstall` so that a reinstall still matches a
+  retained PostgreSQL PVC. A mismatch means the secret was
   deleted by hand while the PVC survived — delete the PVC too and reinstall.
 - **OOMKilled** — raise the top-level `resources.limits.memory` in your
   values file.
@@ -113,7 +113,7 @@ container runtime and stop Kubernetes from pulling:
 # minikube example
 eval $(minikube docker-env)
 docker build -t strato-control-plane:dev -f control-plane/Dockerfile .
-docker build -t strato-frontend:dev -f control-plane/web/Dockerfile .
+docker build -t strato-frontend:dev control-plane/web
 ```
 
 ```yaml
@@ -129,7 +129,7 @@ frontend:
     pullPolicy: Never
 ```
 
-## Code Changes Not Taking Effect
+## Code changes not taking effect
 
 There is no file-sync or hot-reload path into a cluster. Applying a source
 change means rebuilding the image and rolling the deployment:
@@ -149,9 +149,9 @@ Docker Compose stack; see [Local Development](/development/local-development).
 
 ### PostgreSQL pod stuck in ImagePullBackOff
 
-Charts from before December 2026 use `docker.io/bitnami/postgresql`, whose
-versioned tags Bitnami has removed. Update the chart: it moves an existing
-database to the official image. See
+A chart that uses `docker.io/bitnami/postgresql` can't pull it: Bitnami removed
+its versioned tags. Update the chart, which moves an existing database to the
+official image. See
 [Moving off the Bitnami PostgreSQL image](/deployment/kubernetes#moving-off-the-bitnami-postgresql-image).
 
 ## SPIRE issues
@@ -232,6 +232,5 @@ helm install strato .
 
 ## Getting help
 
-1. Check logs first: `kubectl logs -l app.kubernetes.io/component=control-plane -c strato-control-plane --tail=100`
-2. Check recent events: `kubectl get events --sort-by=.metadata.creationTimestamp | tail -20`
-3. [Strato issues](https://github.com/samcat116/strato/issues)
+Collect the output of [Quick diagnostics](#quick-diagnostics) and open a
+[Strato issue](https://github.com/samcat116/strato/issues).

@@ -1,11 +1,9 @@
 # End-to-end testing on a single host
 
-Most Swift package tests need no running services. Control-plane tests are the
-exception: they require PostgreSQL and clone a migrated template database per
-test, as described in [local development](./local-development.md). This page
-covers the full-system check: standing up a real control plane, attaching a
-real hypervisor agent, and booting a real VM — the only way to catch bugs that
-live in the seams between the control plane, the proxy, SPIRE, OVN, and QEMU.
+How to stand up a real control plane, attach a real hypervisor agent, and boot
+a real VM on one Linux host. This is the only check that catches bugs in the
+seams between the control plane, the proxy, SPIRE, OVN, and QEMU. For package
+tests, see [local development](./local-development.md).
 
 Two scripts do the work:
 
@@ -14,17 +12,17 @@ Two scripts do the work:
 | `deploy/compose/e2e-up.sh` | you | Stack, admin key, node enrollment, fixtures, smoke test |
 | `deploy/compose/e2e-agent.sh` | **root** | The node-side `spire-agent` + `strato-agent` |
 
-The split exists because the agent must run as root — the SPIRE workload entry
-`e2e-up.sh` provisions carries the default selector `unix:uid:0`, so a non-root
-agent never gets an SVID and the control plane refuses it. (The default comes
-from `SPIRE_AGENT_SELECTORS`; if your deployment overrides it, adjust to match.)
+The agent must run as root: the SPIRE workload entry that `e2e-up.sh`
+provisions carries the default selector `unix:uid:0`, so a non-root agent never
+gets an SVID and the control plane refuses it. The default comes from
+`SPIRE_AGENT_SELECTORS`; if your deployment overrides it, adjust to match.
 
 ## Prerequisites
 
 - Docker with the Compose plugin, and `deploy/compose/.env` (run `./setup.sh` once).
 - KVM (`/dev/kvm`), plus OVS and OVN running, for `network_mode = "ovn"`.
 - A readable x86_64 Ubuntu cloud image in QCOW2 format and a matching hypervisor
-  host; the setup script currently seeds images as `x86_64`. Use an image with
+  host; the setup script seeds images as `x86_64`. Use an image with
   serial console output and the virtio-balloon
   driver for the console and guest-boot checks below. Set `GUEST_IMAGE` to its
   absolute path before setup; without it, the script skips image seeding and
@@ -37,9 +35,9 @@ from `SPIRE_AGENT_SELECTORS`; if your deployment overrides it, adjust to match.)
   ```
 
 - `spire-agent` on the host, and an agent config at `/etc/strato/config.toml`.
-  The scripts only check that the file exists — a wrong `control_plane_url`
-  presents as an agent that starts cleanly and never registers, which is
-  exactly the failure this page exists to prevent. A minimal one:
+  The scripts only check that the file exists. With a wrong
+  `control_plane_url`, the agent starts cleanly and never registers. A minimal
+  one:
 
   ```toml
   control_plane_url = "wss://<host>:8443/agent/ws"
@@ -99,7 +97,7 @@ command line — `e2e-up.sh` prints the whole invocation with it already filled
 in, so copy that rather than typing it.
 
 When it finishes you get an org, project, site (with its network controller
-assigned), a network, a guest image, and a 16/16 smoke test.
+assigned), a network, a guest image, and a passing smoke test.
 
 Useful variants:
 
@@ -144,19 +142,23 @@ To wait for one, refetch the resource and read its `conditions`:
 - **failed** ⇔ `degraded.sinceGeneration == targetGeneration`
 
 Exactly one of the two ever holds: a failure recorded at the target generation
-makes `converged` false (STR-191). A `degraded` naming an *older* generation is
-a failure a newer mutation is already retrying, and it can stand alongside a
-converged resource — which is why the comparison is by generation, not presence.
-A failure leaves the conditions once the agent has applied the rollback, often
-within a second, so check for one with `GET /api/operations/{mutationId}`, which
-keeps it (STR-460).
+makes `converged` false. A `degraded` naming an *older* generation is a failure
+a newer mutation is already retrying, and it can stand alongside a converged
+resource, so compare by generation, not presence. A failure leaves the
+conditions once the agent has applied the rollback, often within a second, so
+check for one with `GET /api/operations/{mutationId}`, which keeps it.
 "Failed" here means an attempt was refused or failed, not necessarily that the
 agent stopped trying: a reported capacity or host-state block remains degraded
 while level-triggered syncs retry it, then clears to converged when the block
 lifts without requiring a new generation.
 
-Prefer that over `status` alone. VMs are still created in `Created` rather than
-running, so start them explicitly with `POST /api/vms/{id}/start`.
+Prefer that over `status` alone. VMs are created in `Created`, not running, so
+start them explicitly with `POST /api/vms/{id}/start`.
+
+**Delete** is the one mutation whose success is the resource's *absence*, so
+conditions cannot report it. Poll `GET /api/operations/{mutationId}` instead.
+Past its deadline a delete reads `pending`, not `failed`: a slow teardown is
+not a failed one.
 
 ### Full lifecycle acceptance
 
@@ -172,8 +174,7 @@ mutation evidence. The setup smoke test alone does not establish this lifecycle.
 
 ### Live vCPU shrink contract
 
-`deploy/compose/vcpu-shrink-test.sh` exercises STR-241 and STR-248 on the
-libvirt agent host. It starts a 2-vCPU VM, checks that API convergence agrees
+`deploy/compose/vcpu-shrink-test.sh` runs on the libvirt agent host. It starts a 2-vCPU VM, checks that API convergence agrees
 with `virsh vcpucount --live`, proves a running 2→1 request is rejected without
 changing either result, then stops and resizes the VM. Before restarting, it
 waits for the resize generation and verifies `virsh vcpucount --config` reports
@@ -193,8 +194,7 @@ returns `422` and tells the caller to stop, resize, and start the VM.
 
 ### Live QEMU memory growth contract
 
-`deploy/compose/memory-growth-test.sh` exercises STR-301 on the libvirt agent
-host. It starts a VM at 512 MiB with a 1 GiB ceiling, verifies the live
+`deploy/compose/memory-growth-test.sh` runs on the libvirt agent host. It starts a VM at 512 MiB with a 1 GiB ceiling, verifies the live
 virtio-mem device initially requests no headroom, grows the running VM to 1 GiB,
 then verifies both the live libvirt device and the API's observed generation:
 
@@ -207,7 +207,7 @@ sudo deploy/compose/memory-growth-test.sh \
 Run it as an account that can read `qemu:///system`; the script deletes its VM
 on exit.
 
-### Sandbox suspension (STR-312)
+### Sandbox suspension
 
 `deploy/compose/sandbox-suspend-test.py` exercises suspended sandboxes on a
 Firecracker agent host. It starts a sandbox whose main process fills an
@@ -236,7 +236,7 @@ sudo deploy/compose/sandbox-suspend-test.py \
   --project "$PROJECT_ID" --quota "$QUOTA_ID" \
   --strato "$PWD/cli/.build/debug/strato" \
   --restart-agent-command "systemctl restart strato-agent" \
-  --burst 10 --report /tmp/str312.json
+  --burst 10 --report /tmp/sandbox-suspend.json
 ```
 
 Run it as root on the agent host. It uses the CLI only for guest exec, and it
@@ -250,18 +250,18 @@ validation.
 
 ### QEMU block policy, TRIM, and multiqueue
 
-STR-269 needs a guest with the Strato guest agent plus `fio` and `fstrim`, and
-it needs host-side allocated-byte evidence for both local files and RBD. The
+This check needs a guest with the Strato guest agent plus `fio` and `fstrim`,
+and host-side allocated-byte evidence for both local files and RBD. The
 complete cold/hot/re-adoption check, TRIM commands, multiqueue proof, and
 cache-mode comparison matrix live in
-[QEMU block policy validation](../operations/qemu-block-policy-benchmark.md).
+[QEMU block policy validation](https://github.com/samcat116/strato/blob/main/docs/internal/validation/qemu-block-policy-benchmark.md).
 Keep the default `conservative` until that benchmark evidence has been
 captured and reviewed.
 
 ### Volume I/O-limit contract
 
-`deploy/compose/volume-io-limits-test.sh` exercises STR-270 on the libvirt
-agent host. It attaches a capped volume before boot, runs 60-second `fio`
+`deploy/compose/volume-io-limits-test.sh` runs on the libvirt agent host. It
+attaches a capped volume before boot, runs 60-second `fio`
 samples after a 10-second ramp, and requires the measured rate to stay within
 10% of each ceiling. It then raises and lowers both IOPS and bandwidth on the
 running VM, checking the API applied echo and libvirt's live and persistent
@@ -277,16 +277,9 @@ sudo deploy/compose/volume-io-limits-test.sh \
 ```
 
 The image must contain the Strato guest agent and `fio`, and the API key must
-include `vm:runCommand`. The script is deliberately a real-host test:
-it needs KVM and permission to inspect `qemu:///system` and restart the agent.
-It deletes its VM and data volume on exit.
-
-One carve-out keeps the older machinery:
-
-- **Delete** is the one mutation whose success is the resource's *absence*, so
-  conditions cannot report it. Poll the compatibility façade
-  `GET /api/operations/{mutationId}` instead. Past its deadline a delete reads
-  `pending`, not `failed` — a slow teardown is not a failed one.
+include `vm:runCommand`. The script needs KVM and permission to inspect
+`qemu:///system` and restart the agent. It deletes its VM and data volume on
+exit.
 
 ### Confirming the guest actually booted
 

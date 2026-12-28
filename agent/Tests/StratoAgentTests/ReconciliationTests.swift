@@ -224,6 +224,10 @@ struct ReconciliationTests {
             self.sizing = sizing
         }
 
+        func setPresence(_ id: String, _ value: VMPresence) {
+            presence[id] = value
+        }
+
         func adoptVM(_ item: ReconcileWorkItem) throws -> VMStatus {
             if let failWith, failOnStep == nil || failOnStep == .adopt { throw failWith }
             performed.append((.adopt, item.id))
@@ -1725,5 +1729,148 @@ struct ReconciliationTests {
         await reconciler.apply(Self.sync([Self.desiredSized(vmId, generation: 2, cpus: 6)]))
         let stillOnce = await actuator.performed
         #expect(stillOnce.count == 1)
+    }
+
+    // MARK: - Bug hunt: probes and outcomes (STR-477)
+
+    @Test(
+        "A VM whose status probe did not answer plans nothing and keeps its generation unapplied",
+        arguments: [DesiredVMStatus.running, .paused, .shutdown])
+    func unreadableStatusPlansNothing(desired: DesiredVMStatus) {
+        let vmId = UUID()
+        let plan = Reconciler.plan(
+            desired: [Self.desired(vmId, status: desired, generation: 3)],
+            present: [vmId.uuidString: .managed(.unknown)],
+            lastApplied: [vmId.uuidString: 2],
+            presentNetworks: [vmId.uuidString: [NetworkSpec(network: "a", networkId: UUID())]])
+        #expect(plan.items.isEmpty)
+        #expect(plan.unrecognized.isEmpty)
+    }
+
+    @Test("A delete does not wait for a status probe to answer")
+    func unreadableStatusStillDeletes() {
+        let wanted = UUID()
+        let tombstoned = UUID()
+        let plan = Reconciler.plan(
+            desired: [Self.desired(wanted, status: .absent, generation: 3)],
+            present: [wanted.uuidString: .managed(.unknown), tombstoned.uuidString: .managed(.unknown)],
+            lastApplied: [:],
+            tombstones: [DesiredWorkloadTombstone(kind: .vm, workloadId: tombstoned, generation: 4)])
+        #expect(Set(plan.items.map(\.id)) == [wanted.uuidString, tombstoned.uuidString])
+        #expect(plan.items.allSatisfy { $0.steps == [.delete] })
+    }
+
+    @Test("A running VM behind a slow hypervisor is not booted, and converges once its status is read")
+    func unreadableStatusDoesNotBootARunningVM() async {
+        let vmId = UUID()
+        let key = vmId.uuidString
+        let actuator = MockActuator(presence: [key: .managed(.unknown)])
+        let reconciler = makeReconciler(actuator)
+        let message = Self.sync([Self.desired(vmId, status: .running, generation: 5)])
+
+        await reconciler.apply(message)
+        #expect(await actuator.performed.isEmpty)
+        #expect(await reconciler.observedGeneration(for: key) == 0)
+        #expect(await reconciler.lastError(for: key) == nil)
+
+        await actuator.setPresence(key, .managed(.running))
+        await reconciler.apply(message)
+        #expect(await actuator.performed.isEmpty)
+        #expect(await reconciler.observedGeneration(for: key) == 5)
+    }
+
+    @Test("A failure at the applied generation clears once the VM is observed converged, without waiting out backoff")
+    func selfHealedFailureClears() async {
+        let vmId = UUID()
+        let key = vmId.uuidString
+        let clock = TestClock()
+        let actuator = MockActuator(presence: [key: .managed(.running)])
+        let reconciler = makeReconciler(actuator, now: clock.now)
+        let message = Self.sync([Self.desired(vmId, status: .running, generation: 4)])
+
+        await reconciler.apply(message)
+        #expect(await reconciler.observedGeneration(for: key) == 4)
+
+        // The guest powers off, and the one boot that drift plans fails.
+        await actuator.setPresence(key, .managed(.shutdown))
+        await actuator.setFailure(HypervisorServiceError.timeout("boot"))
+        await reconciler.apply(message)
+        _ = await actuator.waitForReports(2)
+        #expect(await reconciler.failedGeneration(for: key) == 4)
+        #expect(await reconciler.observedGeneration(for: key) == 4)
+
+        // It comes back by itself. Nothing is left to do, and the report must
+        // stop saying both "converged at 4" and "failed at 4".
+        await actuator.setFailure(nil)
+        await actuator.setPresence(key, .managed(.running))
+        await reconciler.apply(message)
+        #expect(await reconciler.failedGeneration(for: key) == nil)
+        #expect(await reconciler.lastError(for: key) == nil)
+        #expect(await reconciler.observedGeneration(for: key) == 4)
+        #expect(await actuator.performed.isEmpty)
+        #expect(await actuator.reportCount == 3)
+
+        // Settled: later syncs plan nothing for it.
+        await reconciler.apply(message)
+        #expect(await actuator.reportCount == 3)
+    }
+
+    @Test("A permanent failure is not lifted by observing the VM")
+    func permanentFailureSurvivesObservation() async {
+        let vmId = UUID()
+        let key = vmId.uuidString
+        let actuator = MockActuator(presence: [key: .managed(.running)])
+        let reconciler = makeReconciler(actuator)
+        let message = Self.sync([Self.desired(vmId, status: .running, generation: 4)])
+        await reconciler.apply(message)
+
+        await actuator.setPresence(key, .managed(.shutdown))
+        await actuator.setFailure(ConvergenceError.unsupported("this host cannot start it"))
+        await reconciler.apply(message)
+        _ = await actuator.waitForReports(2)
+
+        await actuator.setFailure(nil)
+        await actuator.setPresence(key, .managed(.running))
+        await reconciler.apply(message)
+        #expect(await reconciler.failedGeneration(for: key) == 4)
+        #expect(await reconciler.failureClassification(for: key) == .permanent)
+    }
+
+    @Test(
+        "A step cut short by agent shutdown records no outcome and sends no report",
+        arguments: [ReconcileStep.boot, .convergeGuestConfig])
+    func shutdownIsNotAVerdict(step: ReconcileStep) async {
+        let vmId = UUID()
+        let key = vmId.uuidString
+        let actuator = MockActuator(presence: [key: .managed(.shutdown)])
+        await actuator.setFailure(ConvergenceInterrupted(), onStep: step)
+        let reconciler = makeReconciler(actuator)
+        let message = Self.sync([
+            DesiredVMState(
+                vmId: vmId, hypervisorType: .qemu, spec: Self.spec(), desiredStatus: .running,
+                generation: 7,
+                guestConfig: GuestConfig(packages: [GuestPackage(name: "curl", state: .present)]))
+        ])
+
+        await reconciler.apply(message)
+        var waited = 0
+        while await !reconciler.inFlightWorkloads(kind: .vm).isEmpty, waited < 5000 {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+            waited += 5
+        }
+        #expect(await reconciler.inFlightWorkloads(kind: .vm).isEmpty)
+        let facts = await reconciler.facts(for: key)
+        #expect(facts.lastError == nil)
+        #expect(facts.failedGeneration == nil)
+        #expect(facts.guestConfigFailedGeneration == nil)
+        #expect(facts.observedGeneration == 0)
+        #expect(await actuator.reportCount == 0)
+        #expect(await reconciler.failedConvergences(kind: .vm).isEmpty)
+
+        // Nothing was decided, so the same generation is simply planned again.
+        await actuator.setFailure(nil)
+        await reconciler.apply(message)
+        _ = await actuator.waitForReports(1)
+        #expect(await reconciler.observedGeneration(for: key) == 7)
     }
 }

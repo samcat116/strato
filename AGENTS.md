@@ -12,7 +12,8 @@ Independent Swift packages: `control-plane/`, `agent/`, `shared/`, `cli/`,
 `clients/swift/` (generated client), and `vendor/SwiftFirecracker/` (vendored).
 Each uses `Sources/` and `Tests/`. Next.js UI: `control-plane/web/src/`;
 browser tests: `control-plane/web/e2e/`; Rust guests: `sandbox-guest/`;
-deployment assets: `deploy/`; documentation: `docs/`.
+deployment assets: `deploy/`; published documentation: `docs/`;
+ADRs, proposals and audits (unpublished): `docs/internal/`.
 
 ## Build, test, and development
 
@@ -23,7 +24,8 @@ fixtures, solver-dependent tests, and full-stack setup.
 - `swift test --package-path shared --filter <SuiteName>`: run focused Swift tests.
 - In `control-plane/web/`, use Bun: `bun install`, `bun run dev`,
   `bun run lint`, `bun run test`, `bun run test:e2e`, `bun run build`.
-- In `docs/`: `npm ci`, `npm run docs:build` build/check VitePress.
+- In `docs/`: `npm ci`, `npm run docs:build` builds VitePress; `npm run docs:check`
+  verifies links and anchors.
 
 Use Swift Testing (`@Test`, `#expect`), scenario names, and `*Tests.swift` files;
 frontend tests use Vitest (`*.test.ts[x]`) and Playwright.
@@ -52,7 +54,7 @@ include screenshots for UI changes. Consult [code review](docs/development/code-
 - Claude cloud session: [tools and prebuilt build cache](docs/agents/cloud-sessions.md);
   read before the first Swift build.
 - Kubernetes: [deployment](docs/deployment/kubernetes.md).
-- Tickets: [tracker](docs/agents/issue-tracker.md), [triage labels](docs/agents/triage-labels.md).
+- Triage: [labels](docs/agents/triage-labels.md).
 
 ## Cross-cutting invariants
 

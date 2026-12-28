@@ -52,6 +52,33 @@ struct DomainDiskInventoryTests {
         }
     }
 
+    @Test("The cloud-init seed does not stand in the way of calling a volume detached")
+    func seedIsNotAnUnidentifiedDisk() throws {
+        let seedPath = "/var/lib/strato/vms/vm-1/cloud-init.iso"
+        // What `DomainXMLBuilder` writes for a VM with a seed: the boot volume
+        // with its serial, then the seed as a read-only virtio disk without one.
+        let xml = """
+            <domain><devices>
+            <disk type='file' device='disk'><driver name='qemu' type='qcow2'/>
+              <source file='/volumes/boot.qcow2'/><target dev='vda' bus='virtio'/>
+              <serial>vol-\(Self.dataVolumeId)</serial></disk>
+            <disk type='file' device='disk'><driver name='qemu' type='raw'/>
+              <source file='\(seedPath)'/><target dev='vdb' bus='virtio'/><readonly/></disk>
+            <disk type='file' device='cdrom'><target dev='sda' bus='sata'/></disk>
+            </devices></domain>
+            """
+        let disks = try DomainDiskInventory.disks(inDomainXML: xml)
+        #expect(DomainDiskInventory.unidentifiedDisks(in: disks, seedPath: seedPath).isEmpty)
+
+        // Anything else without a serial still cannot be vouched for: a
+        // writable disk at the seed's path, or a read-only one somewhere else.
+        let writable = try DomainDiskInventory.disks(inDomainXML: xml.replacingOccurrences(of: "<readonly/>", with: ""))
+        #expect(DomainDiskInventory.unidentifiedDisks(in: writable, seedPath: seedPath).map(\.target) == ["vdb"])
+        #expect(
+            DomainDiskInventory.unidentifiedDisks(in: disks, seedPath: "/var/lib/strato/vms/vm-2/cloud-init.iso")
+                .map(\.target) == ["vdb"])
+    }
+
     static let dataVolumeId = "6b1c0a5e-7d2f-4a83-9e10-5c4b3a2d1f00"
 
     static let runningDomain = """

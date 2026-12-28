@@ -54,6 +54,9 @@ public final class TarArchiveReader {
     }
 
     private static let blockSize = 1024 * 1024
+    /// The ids an entry may be owned by. The last 32-bit value is not one: it
+    /// is how `chown` is told to leave an id as it is.
+    static let ownerIDs = 0...Int(UInt32.max) - 1
     /// Sanity cap on PAX/GNU metadata entry sizes — a hostile layer must not
     /// make the reader buffer gigabytes of "metadata".
     private static let maxMetadataSize: Int64 = 1024 * 1024
@@ -142,13 +145,22 @@ public final class TarArchiveReader {
                 contentRemaining = type == .file ? size : 0
                 pendingSkip = UInt64(Self.paddedSize(size))
 
+                // Both sources of an owner are the archive's own. One the
+                // kernel has no id for cannot be applied, and is refused here
+                // rather than wherever it is first converted (STR-484).
+                let uid = uidOverride ?? header.uid
+                let gid = gidOverride ?? header.gid
+                guard Self.ownerIDs.contains(uid), Self.ownerIDs.contains(gid) else {
+                    throw TarError.malformed("entry '\(name)' declares an out-of-range owner of \(uid):\(gid)")
+                }
+
                 return TarEntry(
                     name: name,
                     type: type,
                     size: size,
                     mode: UInt16(header.mode & 0o7777),
-                    uid: uidOverride ?? header.uid,
-                    gid: gidOverride ?? header.gid,
+                    uid: uid,
+                    gid: gid,
                     linkName: linkNameOverride ?? header.linkName,
                     modificationTime: header.modificationTime
                 )

@@ -48,8 +48,7 @@ features:
 - **Developing Strato:** [Developer guide](/development/overview) maps the
   packages, local checks, and architecture references.
 
-The [documentation map](/documentation) also indexes specialized runbooks
-and proposals.
+The [documentation map](/documentation) lists every page.
 
 ## Quick Start
 
@@ -78,15 +77,13 @@ Strato uses a distributed **Control Plane** and **Agent** architecture:
 
 | Feature | Linux | macOS |
 |---------|-------|-------|
-| VM Management | ✅ Full | ❌ No hypervisor driver |
-| Hardware Acceleration | ✅ KVM | ❌ Not available |
-| Networking | ✅ OVN/OVS | ⚠️ Development tooling only |
-| Hypervisor deployment | Linux hosts meeting backend prerequisites | Development only |
+| VM management | ✅ QEMU/KVM through libvirt | ⚠️ Apple Virtualization, development only |
+| Sandboxes | ✅ Firecracker | ❌ |
+| Networking | ✅ OVN/OVS | ⚠️ NAT only |
 
 ## Learn More
 
 - [Architecture Overview](/architecture/overview)
 - [Local Development](/development/local-development)
 - [Deployment Guide](/deployment/overview)
-- [Logging & Log Visibility](/deployment/logging)
-- [Observability: Metrics & Alerts](/deployment/observability)
+- [API Reference](/api-reference)

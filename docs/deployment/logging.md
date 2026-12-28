@@ -1,9 +1,7 @@
 # Logging & Log Visibility
 
-Operational notes on getting control-plane and agent logs to disk/console reliably,
-plus the HTTP request log. Motivated by the 2026-06-12 end-to-end test, where
-control-plane logs never reached disk because stdout was block-buffered under
-`nohup`, and the real cause of a failure was invisible until far too late.
+Where control-plane and agent logs go, the agent's JSON record format, the
+shared metadata keys, and the control plane's HTTP request log.
 
 ## Where logs go
 
@@ -47,8 +45,6 @@ affected part and reports each byte limit.
 {"label":"strato-agent","level":"ERROR","message":"VM start failed","metadata":{"error.message":"permission denied","error.type":"POSIXError","service.name":"strato-agent","service.version":"1.2.3","strato.vm.id":"..."},"source":"StratoAgent","timestamp":"2026-08-30T20:14:23.418Z","truncated":false}
 ```
 
-The contract is designed for both humans and line-oriented ingestion:
-
 - JSON encoding deterministically sorts object keys and escapes quotes,
   backslashes, newlines, carriage returns, NULs, and other control characters.
   User-supplied text cannot create a second record.
@@ -62,8 +58,8 @@ The contract is designed for both humans and line-oriented ingestion:
 - The handler constructs the complete record before taking a process-wide write
   lock. Concurrent loggers therefore write whole records without interleaving.
 
-The total ceiling is intentionally below journald's usual 48 KiB `LineMax`, so
-systemd does not split a valid application record before Alloy sees it.
+The total ceiling is below journald's default 48 KiB `LineMax`, so systemd does
+not split a record before Alloy sees it.
 
 ## Metadata taxonomy
 
@@ -103,10 +99,10 @@ version, and build revision; its resolved registration name is attached as
 minimal relay format, and its parent republishes those lines through the agent
 handler with the parent's base metadata.
 
-### Legacy-key transition
+### Key aliases
 
-Producers must emit canonical keys now. Through **2026-12-01**, the agent handler
-translates only these proven spelling aliases:
+Producers must emit canonical keys. The agent handler also translates these
+spellings:
 
 - `requestID`, `requestId`, `request_id`, `request-id` → `strato.request.id`
 - `vmID`, `vmId`, `vm_id` → `strato.vm.id`
@@ -115,37 +111,25 @@ translates only these proven spelling aliases:
 
 Translation emits only the canonical key. If a layer supplies both spellings,
 the canonical value wins deterministically; later SwiftLog metadata layers still
-override earlier layers. Agent and session variants are not aliases because the
-old names mixed database IDs, operator names, SPIFFE identities, and different
-session kinds.
+override earlier layers. Agent and session keys have no aliases.
 
-Vapor continues to attach `request-id` to control-plane request loggers during
-the same transition, and always-on middleware mirrors its value to
-`strato.request.id`. After the date above, delete the handler alias table and
-have the middleware remove Vapor's provider-owned key after copying it; the
-canonical request key remains.
+Vapor attaches `request-id` to control-plane request loggers, and always-on
+middleware mirrors its value to `strato.request.id`.
 
-## Deployment ingestion compatibility
+## Capturing logs
 
-The repository-controlled paths preserve the record boundary and payload:
+Every supported path keeps one record per line:
 
 - The systemd agent unit captures stderr in journald. Alloy's
   `loki.source.journal` selects the unit and forwards journald's `MESSAGE`
-  unchanged; it does not parse or rewrite the old flat format. The new JSON
-  object therefore reaches Loki as one parseable line while the existing
-  `agent=<agent name>` stream label remains unchanged.
-- Docker and Kubernetes capture stderr one line at a time. The compose stack has
-  no application-log parser, and the Helm workload runs the control-plane binary
-  directly, so neither path depends on the agent's former rendering.
-- The control-plane ConsoleKit rendering is intentionally unchanged. Existing
-  Loki/Grafana extraction such as the documented `trace_id` derived-field regex
-  remains compatible, while the same canonical metadata is available to the
-  optional OTLP log sink.
-
-Handler contract tests decode every emitted record as JSON and cover control
-character escaping, typed errors, deterministic metadata, fractional UTC
-timestamps, byte ceilings, truncation signals, alias precedence, and concurrent
-write serialization.
+  unchanged, so each JSON object reaches Loki as one parseable line under the
+  `agent=<agent name>` stream label.
+- Docker and Kubernetes capture stderr one line at a time. Neither the Compose
+  stack nor the Helm chart parses application logs.
+- The control plane's console lines carry the same canonical metadata as its
+  optional OTLP log sink, including the `trace_id` that the
+  [Grafana derived field](/deployment/observability#correlating-traces-with-logs)
+  extracts.
 
 ### Production: run under a supervisor that captures stdout/stderr
 
@@ -158,9 +142,6 @@ streams to a durable, queryable sink:
 - **Kubernetes**: the container runtime captures stdout/stderr to the node log
   and `kubectl logs` / your log shipper picks it up. The Helm chart runs the
   binary directly as the container entrypoint, so this works out of the box.
-
-No application change is needed for this path — a console/journal sink is
-line-oriented, so logs appear promptly.
 
 ### Development: line-buffer when redirecting to a file
 
@@ -217,5 +198,4 @@ ID so production failures remain visible without logging error descriptions.
 `GET /health/live` and `GET /health/ready` include an `identity` object
 (`instanceId`, `startedAt`, `version`, `gitSHA`, `environment`). `instanceId` is
 unique per process boot, so two control planes answering the same port are
-immediately distinguishable — the signal that was missing when a stale duplicate
-silently intercepted port 8080. See `BuildInfo.swift`.
+immediately distinguishable. See `BuildInfo.swift`.

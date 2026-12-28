@@ -104,6 +104,22 @@ public enum DomainDiskInventory {
             queueCount: queueCount,
             fallbackReason: reasons.joined(separator: "; "))
     }
+    /// The disks that could be a volume this build cannot name: no serial, and
+    /// not media that is known to be something else.
+    ///
+    /// A detach that does not find its volume may call it detached only when
+    /// this is empty. Two kinds of disk are left out. A cdrom is never a
+    /// volume. Neither is the cloud-init seed, which `DomainXMLBuilder` writes
+    /// as a read-only virtio *disk* with no serial, so a rule that only knew
+    /// about cdroms refused every retried detach on a VM that has a seed
+    /// (STR-491). The seed is matched by its exact path as well as by being
+    /// read-only, so a legacy read-only volume with no serial still counts.
+    public static func unidentifiedDisks(in disks: [DomainDisk], seedPath: String) -> [DomainDisk] {
+        disks.filter { disk in
+            guard disk.serial == nil, disk.device != "cdrom" else { return false }
+            return !(disk.readonly && disk.sourceFile == seedPath)
+        }
+    }
 
     /// Every `<devices><disk>` in a domain document, in document order.
     ///

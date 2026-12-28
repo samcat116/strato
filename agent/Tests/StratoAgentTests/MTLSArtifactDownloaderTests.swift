@@ -99,6 +99,10 @@ struct MTLSArtifactDownloaderTests {
     ) -> MTLSArtifactDownloader {
         MTLSArtifactDownloader(
             tlsConfigurationProvider: tlsConfiguration,
+            // The origin here speaks plain HTTP and has no identity to check;
+            // the pin is covered where there is a handshake, in
+            // `SPIFFEUpdateBridgeTests`.
+            verifyServer: { $0.eventLoop.makeSucceededVoidFuture() },
             logger: Logger(label: "test"),
             timeouts: Self.testTimeouts
         )

@@ -40,7 +40,7 @@ The Swift compile checks are named `*-build`, so a green check is not read as
 test evidence.
 
 What runs automatically before merge. The first five are
-[Dagger checks](../development/dagger-ci.md), which run on every trail:
+[Dagger checks](../../development/dagger-ci.md), which run on every trail:
 
 | Check | Trigger | What it proves |
 | --- | --- | --- |

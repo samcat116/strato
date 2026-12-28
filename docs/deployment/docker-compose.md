@@ -1,28 +1,19 @@
 # Docker Compose Deployment
 
-The supported way to run Strato on a single host without Kubernetes lives in
-[`deploy/compose/`](https://github.com/samcat116/strato/tree/main/deploy/compose).
-It is secure by default: `setup.sh` generates strong random secrets locally,
-nothing insecure ships in the config, and authentication is always enforced.
+[`deploy/compose/`](https://github.com/samcat116/strato/tree/main/deploy/compose)
+is the supported way to run Strato on one host without Kubernetes. This page
+covers installing it, seeding and recovering administrators, its services and
+secrets, the `.env` settings, and upgrades.
+
+`setup.sh` generates strong random secrets locally, nothing insecure ships in
+the configuration, and authentication is always enforced.
 
 ::: tip Looking for local development?
-This stack is a deployment, not a dev environment. For developing from
-source, see [Local Development](/development/local-development).
+This stack is a deployment, not a development environment. To develop from
+source, see [Local Development](../development/local-development.md).
 :::
 
 ## Install
-
-The host running the control-plane container must have working NTP or another
-time-synchronization service. Strato measures each replica against PostgreSQL,
-warns beyond 1 second, and refuses destructive maintenance beyond 30 seconds;
-alert on `control_plane_clock_offset_seconds`.
-
-Tagged releases provide a version-pinned `strato-<version>-compose.tar.gz`
-archive containing this entire directory. It replaces the retired standalone
-`docker-compose.release.yml` and `nginx.conf` release assets, which did not
-form a complete current deployment. Download and extract the archive when
-installing a release without cloning the repository; then run the same setup
-commands below from the extracted directory.
 
 ```bash
 git clone https://github.com/samcat116/strato.git
@@ -31,19 +22,25 @@ cd strato/deploy/compose
 docker compose up -d
 ```
 
-Open `http://localhost` and register — the first user becomes the system
+Open `http://localhost` and register. The first user becomes the system
 administrator.
 
-To keep anyone else from signing themselves up afterwards, set
-`SELF_REGISTRATION_ENABLED=false` in `.env` (it can be set before first run
-too — the first account is always creatable). See
-[Self-registration](/deployment/overview#self-registration).
+- **Without cloning:** each tagged release has a version-pinned
+  `strato-<version>-compose.tar.gz` archive of this directory. Extract it and
+  run the same commands there.
+- **Time synchronization:** the host needs NTP or an equivalent. Strato
+  measures each replica against PostgreSQL, warns beyond 1 second, and refuses
+  destructive maintenance beyond 30 seconds. Alert on
+  `control_plane_clock_offset_seconds`.
+- **Closing sign-up:** set `SELF_REGISTRATION_ENABLED=false` in `.env` to keep
+  others from creating accounts. The first account can always be created. See
+  [Self-registration](./overview.md#self-registration).
 
 ### Seeding the first administrator from the command line
 
-`bootstrap` seeds an admin user, an organization, a project, and an
-admin-scoped API key on an empty deployment. Give it `--admin-email` and the
-seeded account belongs to *you*: it prints a one-time claim link you open in a
+The `bootstrap` command seeds an admin user, an organization, a project, and an
+admin-scoped API key on an empty deployment. With `--admin-email` the seeded
+account is yours: the command prints a one-time claim link that you open in a
 browser to register your passkey.
 
 ```bash
@@ -51,15 +48,13 @@ docker compose run --rm bootstrap bootstrap \
   --admin-email you@example.com --env production
 ```
 
-Use this instead of browser registration whenever you are installing from a
-terminal. Bootstrapping without `--admin-email` seeds a headless account that
-has no passkey and cannot sign in, *and* consumes the
-first-user-becomes-admin slot — so a person registering in the browser
-afterwards gets no privileges, and the deployment's admin surfaces are
-reachable only through the API key.
+Use this instead of browser registration whenever you install from a terminal.
 
-For CI and IaC, where nobody is going to open a link, the headless shape is
-still the right one:
+Without `--admin-email`, `bootstrap` seeds a headless account that has no
+passkey and cannot sign in. That is the right shape for CI and IaC, but it also
+takes the first-user-becomes-admin slot: a person who registers in the browser
+afterwards gets no privileges, and the admin surfaces are reachable only
+through the API key.
 
 ```bash
 docker compose run --rm bootstrap        # human-readable
@@ -67,18 +62,16 @@ docker compose run --rm bootstrap        # human-readable
 docker compose run --rm -e LOG_LEVEL=warning bootstrap bootstrap --quiet --env production
 ```
 
-`--quiet` prints one secret per line: the API key, then the claim URL if one
-was minted.
+| Flag | Effect |
+|---|---|
+| `--admin-email <email>` | Seed an account for a person and print a claim link |
+| `--quiet` | Print one secret per line: the API key, then the claim URL if one was minted |
+| `--no-api-key` | Skip the API key. Only with `--admin-email`; without it the seeded admin would have no way in |
 
-On the `--admin-email` path the passkey is your credential, so the API key is
-an extra long-lived admin secret you may not want in scrollback — add
-`--no-api-key` to skip it. (It is refused without `--admin-email`, which would
-leave the seeded admin with no way in at all.)
-
-The command hard-refuses when any user already exists, and the key is printed
-exactly once. The claim link is single-use and valid for seven days; its origin
-comes from `WEBAUTHN_RELYING_PARTY_ORIGIN` and must match the URL you browse
-to, or the passkey ceremony fails.
+The command refuses when any user already exists, and prints the key exactly
+once. The claim link is single-use and valid for seven days. Its origin comes
+from `WEBAUTHN_RELYING_PARTY_ORIGIN` and must match the URL you browse to, or
+the passkey ceremony fails.
 
 ### Recovering a deployment with no reachable administrator
 
@@ -95,10 +88,14 @@ docker compose run --rm bootstrap grant-platform-admin \
   --email bootstrap@localhost.invalid --claim --env production
 ```
 
-To list organizations that have no administrator binding (a failed
-organization create could leave one before STR-374), run the read-only
-`find-ownerless-organizations` command the same way. It grants nothing:
-assign an administrator explicitly, or delete the organization.
+`--claim` is refused for an account that already has a passkey, a disabled
+account, and one provisioned by OIDC or SCIM. The command works on a populated
+deployment, writes an `iam.platform_admin_granted` audit event, and is guarded
+only by shell access to the control plane.
+
+To list organizations that have no administrator binding, run the read-only
+`find-ownerless-organizations` command the same way. It grants nothing: assign
+an administrator explicitly, or delete the organization.
 
 ```bash
 docker compose run --rm bootstrap find-ownerless-organizations --env production
@@ -114,32 +111,22 @@ docker compose run --rm bootstrap reparent-folder \
   --folder <folder-id> --root --env production
 ```
 
-The `bootstrap` service is just a one-shot control-plane container with the
-same environment, so it is the right place to run any `App` subcommand. Prefer
-it over `docker compose exec control-plane`, which would boot a second full
-Vapor app — migrations, lifecycle handlers and all — inside the container that
-is serving traffic. (If you do use `exec`, the binary is `./App`: the image's
-`ENTRYPOINT` is what normally supplies it, and `exec` bypasses that.)
+The `bootstrap` service is a one-shot control-plane container with the same
+environment, so it is the place to run any `App` subcommand. It runs the
+migration phase against the same database as the running control plane, which
+is safe: a Postgres advisory lock serializes that phase, so the one-shot
+container waits for a migration in flight and then finds nothing to do.
 
-Either way you get a second process running the migration phase against the
-same database as the running control plane. That is safe: the phase is
-serialized fleet-wide by a Postgres advisory lock, so the one-shot container
-waits if a migration is in flight and then finds nothing to do (STR-183).
+Prefer it over `docker compose exec control-plane`, which boots a second full
+app inside the container that is serving traffic. If you do use `exec`, the
+binary is `./App`.
 
-`--claim` is refused for an account that already has a passkey — an unclaimed
-invite blocks passkey enrollment, so minting one would take away the sign-in it
-was meant to restore — and likewise for a disabled account or one provisioned
-by OIDC/SCIM, where the link would be dead on arrival. The command runs on a
-populated deployment (unlike `bootstrap`), writes an
-`iam.platform_admin_granted` audit event, and its only guard is shell access to
-the control plane, which is the same trust level a direct database write
-already needed.
+On Kubernetes, run the same subcommands in a control-plane pod:
 
-This recovery path is currently documented for Docker Compose only; on
-Kubernetes, find a control-plane pod with
-`kubectl get pods -l app.kubernetes.io/component=control-plane` and run the same
-subcommand in it
-(`kubectl exec <pod> -c strato-control-plane -- ./App grant-platform-admin …`).
+```bash
+kubectl get pods -l app.kubernetes.io/component=control-plane
+kubectl exec <pod> -c strato-control-plane -- ./App grant-platform-admin …
+```
 
 ### With a real hostname
 
@@ -147,11 +134,12 @@ subcommand in it
 ./setup.sh --hostname strato.example.com
 ```
 
-WebAuthn (passkey login) requires HTTPS for any hostname other than
-`localhost`. Terminate TLS in front of the `proxy` service — either extend
-`nginx.conf` with a TLS listener, or put Caddy/Traefik/a cloud load balancer
-in front. The generated `.env` sets
-`WEBAUTHN_RELYING_PARTY_ORIGIN=https://strato.example.com` accordingly.
+WebAuthn (passkey sign-in) requires HTTPS for any hostname other than
+`localhost`. Terminate TLS in front of the `proxy` service: extend `nginx.conf`
+with a TLS listener, or put Caddy, Traefik, or a cloud load balancer in front.
+The generated `.env` sets
+`WEBAUTHN_RELYING_PARTY_ORIGIN=https://strato.example.com` to match. See
+[WebAuthn hostname requirements](./overview.md#webauthn-hostname-requirements).
 
 ### Options
 
@@ -159,39 +147,41 @@ in front. The generated `.env` sets
 ./setup.sh --hostname localhost --port 8888   # non-standard port
 ```
 
-`setup.sh` is idempotent — it never overwrites an existing `.env`. To change
-non-secret settings later (hostname, version pin, log level), edit `.env`
-directly and run `docker compose up -d`.
+`setup.sh` never overwrites an existing `.env`; it only appends secrets that a
+newer version needs. To change other settings later (hostname, version pin, log
+level), edit `.env` and run `docker compose up -d`.
 
 ## What runs
 
 | Service | Purpose | Notes |
 |---|---|---|
-| `db` | PostgreSQL 16 | Control-plane DB (durable truth, including authorization data) |
+| `db` | PostgreSQL 16 | The control plane's database: all durable state, including authorization data |
 | `valkey` | Coordination + sessions | Required by the control plane (agent presence, sweep locks, scheduler reservations); password-protected. Backs both stores by default — see [Splitting session storage](#splitting-session-storage) |
 | `control-plane` | API + core | Runs DB migrations automatically at startup |
-| `key-service` | OpenBao | Creates and keeps the keys that sign VM and sandbox certificates. Its volume and `KEY_SERVICE_UNSEAL_KEY` [need a backup](/deployment/key-service#back-up) |
+| `key-service` | OpenBao | Creates and keeps the keys that sign VM and sandbox certificates. Its volume and `KEY_SERVICE_UNSEAL_KEY` [need a backup](./key-service.md#back-up) |
 | `frontend` | Web UI | Next.js |
 | `proxy` | nginx | Browser-facing entry point |
 | `envoy` | Agent mTLS front | Terminates agent mTLS on `:8443`; reaches the control plane over loopback |
 | `control-plane-netns` | Shared network namespace | Runs nothing but `sleep`; `control-plane`, `envoy`, `key-service` and `spire-api-bridge` live in its network namespace (see [Restarts and health](#restarts-and-health)) |
 | `spire-server`, `spire-bootstrap`, `spire-agent-cp`, `spire-api-bridge`, `spire-bundle-refresher` | SPIRE stack | Issues the X.509 SVIDs agents authenticate with; `spire-bootstrap` is one-shot, `spire-agent-cp` attests again on every start, `spire-api-bridge` shares the control plane's network namespace |
-| `prometheus`, `loki` | Host telemetry, control plane metrics and [alerts](/deployment/observability#alerts); VM logs | Agents reach them only through Envoy's `/ingest/*` routes; no published ports |
+| `prometheus`, `loki` | Host telemetry, control plane metrics and [alerts](./observability.md#alerts); VM logs | Agents reach them only through Envoy's `/ingest/*` routes; no published ports |
 | `image-storage-init` | One-shot volume chown | Makes the image volume writable by the control plane's non-root user; runs on every `up` |
 | `dns`, `dns-exporter`, `dns-zones-init` | DNS for outside clients | Off unless the `dns` profile is on — see [Resolving names from outside](#resolving-names-from-outside) |
 | `bootstrap` | First-administrator seeding | Profile-gated; never started by `docker compose up` — see [above](#seeding-the-first-administrator-from-the-command-line) |
 
-The one-shot services showing `Exited (0)` in `docker compose ps` is
-expected.
+One-shot services show `Exited (0)` in `docker compose ps`; that is expected.
 
-Three host ports are published: the proxy on `${HTTP_PORT:-80}`, the Envoy
-agent-mTLS listener on `${AGENT_MTLS_PORT:-8443}` (published on the
-`control-plane-netns` service, whose network namespace Envoy shares), and the
-SPIRE node API on `${SPIRE_NODE_PORT:-8085}`. `setup.sh` also writes the matching
-`SPIRE_SERVER_PUBLIC_ADDRESS`; if you edit one later, update both. `:8443` and `:8085` must be
-reachable from your hypervisor nodes, and TLS must **not** be terminated in
-front of `:8443` — agent mTLS is end-to-end. Everything else stays on the
-internal network.
+Three host ports are published. Everything else stays on the internal network.
+
+| Port | Variable | Service | Reachable from |
+|---|---|---|---|
+| `80` | `HTTP_PORT` | `proxy` (web UI and API) | Browsers, the CLI |
+| `8443` | `AGENT_MTLS_PORT` | Envoy agent mTLS, published on `control-plane-netns` | Hypervisor nodes |
+| `8085` | `SPIRE_NODE_PORT` | SPIRE node API | Hypervisor nodes |
+
+Do **not** terminate TLS in front of `:8443`: agent mTLS is end-to-end.
+`setup.sh` writes `SPIRE_SERVER_PUBLIC_ADDRESS` to match `SPIRE_NODE_PORT`; if
+you edit one, update both.
 
 ## Secrets
 
@@ -203,145 +193,137 @@ internal network.
 - `STRATO_SECRET_ENCRYPTION_KEY` — encrypts stored secrets (OIDC client
   secrets, SSF stream auth tokens, registry pull secrets, webhook signing
   secrets) at rest in the database. Do not lose it: stored values are
-  unreadable without the primary or a configured previous key.
-  Deployments whose `.env` predates this key can add it at any time
-  (`openssl rand -hex 32`); existing plaintext secrets are encrypted
-  automatically at the next startup.
-- `STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS` — comma-separated decrypt-only keys
-  used temporarily while rotating the primary. It is empty normally.
+  unreadable without the primary or a configured previous key. If `.env` has
+  none, add one (`openssl rand -hex 32`); plaintext secrets are encrypted at
+  the next startup.
+- `STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS` — comma-separated decrypt-only keys,
+  used only while rotating the primary. Normally empty.
 - `KEY_SERVICE_UNSEAL_KEY`, `KEY_SERVICE_SECRET`,
   `KEY_SERVICE_OPERATOR_PASSWORD` — for the
-  [key service](/deployment/key-service). Do not change or lose the unseal key:
+  [key service](./key-service.md). Do not change or lose the unseal key:
   without it, every certificate authority in the key service and its backups is
-  gone. On an install whose `.env` predates these, run `./setup.sh` again before
-  the next `docker compose up -d`. It adds them and leaves the rest alone.
+  gone. If `.env` lacks these, run `./setup.sh` again; it adds them and leaves
+  the rest alone.
 - `DNS_EXPORT_TOKEN` — lets the outside DNS exporter read the zones it serves.
   Only used with the `dns` profile.
 
+The values never leave the host, so there is nothing to rotate before
+production use.
+
 ### Rotating the stored-secret encryption key
 
-First upgrade the control plane to a version that supports previous keys and
-let that deployment finish before changing key configuration. Existing v1
-ciphertext stays v1 during this compatibility rollout, so an older replica is
-never handed a v2 value it cannot parse. Do not create or rotate recoverable
-secrets until every replica is running the upgraded version; a newly initialized
-database has no v1 rows to hold the compatibility gate closed.
-
-Then rotate in three configuration rollouts. This staging order ensures that
-every running replica can read both keys before any replica writes with the new
-primary:
+Rotate in three configuration rollouts, so that every running replica can read
+both keys before any replica writes with the new one. Do not create or rotate
+stored secrets while replicas of different versions are running.
 
 1. Back up `.env` and the database. Generate the future primary with
-   `openssl rand -hex 32`, put that new key in
-   `STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS`, and leave
+   `openssl rand -hex 32` and put it in
+   `STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS`. Leave
    `STRATO_SECRET_ENCRYPTION_KEY` set to the old primary. Run
    `docker compose up -d` and wait for every control-plane replica to restart.
-   This distributes the future key as decrypt-only before it can be used for
-   writes.
-2. Swap the values: set `STRATO_SECRET_ENCRYPTION_KEY` to the new key and set
+2. Swap the values: set `STRATO_SECRET_ENCRYPTION_KEY` to the new key and
    `STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS` to the old key. Run
-   `docker compose up -d` again. In the control-plane logs, verify all four
+   `docker compose up -d` again. In the control-plane logs, verify that all four
    `Stored secret sealing summary` entries report `unopenable=0`. Restart once
-   more with both keys present and verify every table reports both
-   `rewrapped=0` and `unopenable=0`; this is the completion gate.
-3. Clear `STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS`, run
-   `docker compose up -d` again, and verify the same zero/zero summaries.
+   more with both keys present and verify that every table reports both
+   `rewrapped=0` and `unopenable=0`. This is the completion gate.
+3. Clear `STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS`, run `docker compose up -d`
+   again, and verify the same zero/zero summaries.
 
-Never promote a new primary until every replica has first received it as a
-previous key, and never replace the primary without retaining the old value as
-a previous key during the promotion rollout.
-If a configured keyring cannot open some rows, `/health/ready` remains HTTP 200
-but reports `secrets-encryption` as degraded and
-`strato_secrets_encryption_unopenable` reports per-table counts. If ciphertext
-exists and no primary key is configured, startup fails and names the affected
-tables instead of writing new plaintext beside it.
+Never promote a new primary until every replica has received it as a previous
+key, and never replace the primary without keeping the old value as a previous
+key during the promotion rollout.
 
-There is nothing to rotate before production use; the values never leave the
-host.
+If the configured keys cannot open some rows, `/health/ready` stays HTTP 200
+but reports `secrets-encryption` as degraded, and
+`strato_secrets_encryption_unopenable` reports the count per table. If
+ciphertext exists and no primary key is configured, startup fails and names the
+affected tables.
 
 ### Other `.env` settings
 
-`setup.sh` also writes non-secret settings derived from your hostname, and
-`docker-compose.yml` honors a few more that `setup.sh` does not write —
-add those to `.env` (or an override file) to change them:
+`setup.sh` also writes non-secret settings derived from your hostname.
+`docker-compose.yml` reads more that `setup.sh` does not write; add those to
+`.env` to change them.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `SANDBOX_PREVIEW_ORIGIN` | `http://*.localhost` on localhost, else empty | Where browsers see what listens on ports inside sandboxes. See [Sandbox previews](./sandbox-previews.md). |
 | `HTTP_TLS_ENABLED` | from origin scheme | Secure session cookie + HSTS. `setup.sh` sets `true` for HTTPS origins; leave `false` for plaintext `http://` or the browser drops the cookie. |
-| `RATE_LIMIT_TRUSTED_PROXY_HOPS` | `1` (http) / `2` (https) | Trusted proxies in front of the control plane, for reading the real client IP — see [Rate limiting](/deployment/rate-limiting). |
+| `RATE_LIMIT_TRUSTED_PROXY_HOPS` | `1` (http) / `2` (https) | Trusted proxies in front of the control plane, for reading the real client IP — see [Rate limiting](./rate-limiting.md). |
 | `CONTROL_PLANE_URL` | the browser origin | Published proxy origin; used as the `BASE_URL` default. |
 | `BASE_URL` | `CONTROL_PLANE_URL` | Public origin for OIDC redirect URIs; OIDC login refuses to start without it in production. |
-| `STRATO_GRAVATAR_ENABLED` | `true` | Frontend Gravatar profile pictures; `false` avoids third-party requests (not written by `setup.sh`). |
-| `IMAGE_STORAGE_BACKEND` / `IMAGE_S3_*` | `filesystem` | Keep image bytes in an S3-compatible bucket instead of the `image_storage` volume (not written by `setup.sh`); see [Storage](/architecture/storage). |
-| `DATABASE_TLS` | `disable` | Postgres TLS mode — set `require` if you point the stack at an external database (not written by `setup.sh`). |
+| `SELF_REGISTRATION_ENABLED` | `true` | Whether anyone can create an account from the sign-in screen. See [Self-registration](./overview.md#self-registration). |
+| `STRATO_VERSION` | `main` | Image tag of the control plane and frontend. See [Version pinning](#version-pinning). |
+| `LOG_LEVEL` | `info` | Control-plane log level. |
+| `DEFAULT_VM_CPU_TYPE` | `x86-64-v3` | [CPU type](../guide/cpu-types.md) of new x86 VMs that name none: `x86-64-v2`, `x86-64-v3`, `x86-64-v4` or `host`. |
+| `STRATO_GRAVATAR_ENABLED` | `true` | Gravatar profile pictures in the web UI; `false` avoids third-party requests. |
+| `IMAGE_STORAGE_BACKEND` / `IMAGE_S3_*` | `filesystem` | Keep image bytes in an S3-compatible bucket instead of the `image_storage` volume; see [Storage](../architecture/storage.md). |
+| `DATABASE_TLS` | `disable` | Postgres TLS mode. Set `require` if you point the stack at an external database. |
 | `DATABASE_POOL_SIZE` | `16` | Postgres connections one control-plane replica may open, from 1 through 10000. Divided across event loops (one per CPU), rounded up, with at least two per loop; replicas × this value must stay under Postgres's `max_connections`. |
 | `DATABASE_LOCK_TIMEOUT_MS` | `5000` | Maximum lock wait per statement. Must be positive, at most 2147483647 ms, and shorter than `DATABASE_STATEMENT_TIMEOUT_MS`; disabled on the pinned migration session and restored afterward. |
 | `DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS` | `60000` | Terminates sessions idle inside a transaction. Positive milliseconds up to 2147483647; disabled during migrations. Connection loss is never automatically retried. |
 | `DATABASE_STATEMENT_TIMEOUT_MS` | `300000` | Maximum duration of any control-plane Postgres statement, in milliseconds. Must be an integer from 1 through 2147483647; invalid values stop startup instead of leaving queries unbounded. |
 | `DATABASE_MIGRATION_STATEMENT_TIMEOUT_MS` | `300000` | Timeout used only while SchemaMigrator owns its pinned connection; the serving value is restored afterward. Uses the same validation range. |
+| `COORDINATION_STORE_DEADLINE_MS` | `2000` | Deadline for one call to the coordination store, in milliseconds, after which the caller fails open. |
 | `WEBHOOK_DELIVERY_ENABLED` | `true` | Arm user-managed webhook delivery. Disabling it leaves pending outbox rows durable until delivery is re-enabled. |
 | `WEBHOOK_DELIVERY_INTERVAL_SECONDS` | `15` | Delay after no due, unleased work is claimable or a sweep error occurs. It is not a throughput limit while a healthy due backlog remains. |
 | `WEBHOOK_DELIVERY_PASS_BUDGET_SECONDS` | `30` | Soft wall-clock budget for one replica's drain pass, checked between claimed batches. Must be from 1 through 3600. |
 | `WEBHOOK_AUTO_DISABLE_DAYS` | `3` | Continuous delivery-failure window before a subscription is automatically disabled. |
-| `OTEL_METRICS_ENABLED` | `true` | Export the control plane's own metrics, which also feed the [alerts](/deployment/observability#alerts). |
+| `OTEL_METRICS_ENABLED` | `true` | Export the control plane's own metrics, which also feed the [alerts](./observability.md#alerts). |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://proxy:4318` | Where they go. The default reaches the bundled Prometheus. For a collector of your own, use an address that the control-plane container can reach. |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | Set `grpc` if `OTEL_EXPORTER_OTLP_ENDPOINT` is a gRPC collector, usually on port 4317. |
 
-PostgreSQL transaction recovery is opt-in on workload creation, IPAM attachment,
-network mutations, and load-balancer mutations. A
-confirmed `40001`, `40P01`, or `55P03` abort retries the complete transaction up
-to three times with jittered backoff after rollback. Unique violations retry
-only for explicitly named allocation/default-group race indexes.
-Exhausted attempts and confirmed aborts on other API paths return `503` with
-`Retry-After: 1`. On routes that support `Idempotency-Key`, reuse the same key
-when retrying a mutation; the header does not provide replay protection on
-other routes.
-Cancellation, connection loss, and unknown commit outcomes are never replayed
-automatically. Already-closed pinned connections fail immediately rather than
-posting another statement or rollback through the legacy SQL bridge.
-Audit and webhook outbox rows roll back with failed attempts;
-agent dispatch and webhook delivery remain outside the retry boundary.
+### Transaction retries
 
-SCIM external-ID upsert separately retries only its own named unique INSERT
-race, with at most three attempts and a reread/update of the winning row.
-Lookup/update errors and unrelated INSERT errors propagate immediately;
-exhaustion preserves the original PostgreSQL error. Inside an outer transaction,
-the insert error propagates to that transaction's owner without local replay.
+Workload creation, IPAM attachment, network mutations, and load-balancer
+mutations retry a PostgreSQL transaction that was aborted with `40001`,
+`40P01`, or `55P03`: the whole transaction, up to three times, with jittered
+backoff after rollback.
 
-`strato_database_transaction_aborts_total` reports SQLSTATE class and retry or
-exhaustion outcome. Advisory waits of at least one second also produce a
-namespace-scoped warning and `strato_advisory_lock_slow_waits_total`, including
-failed acquisitions. This does not define or enforce a global order for row
-locks; the debug advisory-lock ledger retains its existing advisory ordering.
+- Unique violations retry only for the allocation and default-group indexes
+  that are known to race.
+- When attempts are exhausted, and for such aborts on other API paths, the
+  response is `503` with `Retry-After: 1`. On routes that support
+  `Idempotency-Key`, reuse the same key when you retry a mutation; other routes
+  have no replay protection.
+- Cancellation, connection loss, and unknown commit outcomes are never replayed.
+- Audit and webhook outbox rows roll back with a failed attempt. Agent dispatch
+  and webhook delivery are outside the retry boundary.
+- SCIM external-ID upsert retries only its own unique-insert race, at most
+  three times, then updates the winning row. Other errors propagate
+  immediately.
 
-The webhook outbox has a fixed pending ceiling of 10,000 rows per subscription.
-When enqueueing would overflow it, the same transaction moves the oldest
-unclaimed overflow rows into visible `dropped` delivery history. This is a
-safety invariant rather than an operator-tunable setting.
+`strato_database_transaction_aborts_total` reports the SQLSTATE class and
+whether the transaction was retried or exhausted. An advisory-lock wait of one
+second or more logs a warning and counts in
+`strato_advisory_lock_slow_waits_total`.
+
+### Webhook outbox ceiling
+
+Each subscription may have at most 10,000 pending deliveries. An enqueue that
+would exceed that moves the oldest unclaimed rows into `dropped` delivery
+history in the same transaction. The ceiling is fixed.
 
 ## Splitting session storage
 
 The single `valkey` service backs two stores with opposite failure contracts:
 
 - **Coordination** (agent presence, sweep locks, scheduler reservations,
-  rate-limit counters) is *fail-open*. Losing it degrades
-  convergence, never correctness — agents keep converging via their
-  unconditional desired-state refetch, and `/health/ready` grades it `degraded`
-  while still serving traffic.
-- **Session storage** cannot fail open at all. Losing it logs every signed-in
-  user out at once, and since passkeys are the only interactive authentication,
-  everyone re-authenticates with a security key. `/health/ready` grades it fatal.
+  rate-limit counters) is *fail-open*. Losing it slows convergence but never
+  breaks correctness, and `/health/ready` reports `degraded` while still
+  serving.
+- **Session storage** cannot fail open. Losing it signs every user out at once,
+  and everyone signs in again with a passkey.
 
-Sharing one instance means the store that is *allowed* to fail takes down the one
-that must not. To separate them, set the `SESSION_VALKEY_*` variables on the
-`control-plane` service (a commented block in `docker-compose.yml` shows both
-forms). Leave them unset and sessions follow the coordination endpoint, which is
-the default and needs no change on upgrade.
+On a shared instance, the store that is allowed to fail takes down the one that
+must not. To separate them, set the `SESSION_VALKEY_*` variables on the
+`control-plane` service; a commented block in `docker-compose.yml` shows both
+forms. With its own endpoint, `/health/ready` grades session storage fatal (see
+[Readiness semantics](./health-checks.md#readiness-semantics)).
 
-These variables are **all-or-nothing**: `SESSION_VALKEY_HOST` does *not* inherit
-`VALKEY_PORT` or `VALKEY_PASSWORD`, so a partially-set group can never produce a
-half-merged endpoint. Set every field the session endpoint needs.
+The variables are **all-or-nothing**: `SESSION_VALKEY_HOST` does not inherit
+`VALKEY_PORT` or `VALKEY_PASSWORD`. Set every field the session endpoint needs.
 
 | Variable | Default |
 |---|---|
@@ -350,10 +332,10 @@ half-merged endpoint. Set every field the session endpoint needs.
 | `SESSION_VALKEY_PASSWORD` | none |
 | `SESSION_VALKEY_DATABASE` | `0` |
 
-The cheapest useful split is one server, two keyspaces — point
+The cheapest useful split is one server with two keyspaces: point
 `SESSION_VALKEY_HOST` at the same `valkey` service with
-`SESSION_VALKEY_DATABASE=1`. A coordination `FLUSHDB` then no longer logs
-everyone out, at no extra infrastructure. A second instance buys full isolation.
+`SESSION_VALKEY_DATABASE=1`. A coordination `FLUSHDB` then no longer signs
+everyone out. A second instance gives full isolation.
 
 ## Resolving names from outside
 
@@ -370,7 +352,7 @@ COMPOSE_PROFILES=dns
 DNS_LISTEN_ADDRESSES=192.0.2.10
 # The networks that may ask. Everyone else is refused.
 DNS_ALLOWED_CLIENTS=192.0.2.0/24 2001:db8:14::/64
-# Only if .env was written before this setting existed: openssl rand -hex 32
+# Only if .env has none: openssl rand -hex 32
 DNS_EXPORT_TOKEN=...
 ```
 
@@ -393,25 +375,23 @@ plane is down, CoreDNS keeps answering from the last zone files.
 - To keep a copy of the zones on another DNS server, list its IP addresses in
   `DNS_TRANSFER_TO`. It may then copy whole zones and is told of changes.
 - Clients normally keep their own DNS server, which forwards these zones here. See
-  [Resolving names from outside](/deployment/outside-dns) for how to set that up.
+  [Resolving names from outside](./outside-dns.md) for how to set that up.
 
 ## Version pinning
 
-The compose file uses the published images
+The Compose file uses the published images
 (`ghcr.io/samcat116/strato-control-plane`, `ghcr.io/samcat116/strato-frontend`).
-The default tag is `main`, which is rebuilt on every main-branch merge. For a
-reproducible deployment, pin an immutable per-commit build in `.env`:
+The default tag is `main`, which is rebuilt on every merge to the main branch.
+For a reproducible deployment, pin a release tag or an immutable per-commit
+build in `.env`:
 
 ```bash
-STRATO_VERSION=main-abc123def456
+STRATO_VERSION=v0.1.5              # a tagged release
+STRATO_VERSION=main-abc123def456   # one main-branch build
 ```
 
-Once versioned releases are published, a release tag (e.g. `v0.5.0`) works the
-same way.
-
-To build from source instead (for example before a release is published), put
-the `build:` settings in an untracked `docker-compose.override.yml`. Keep the
-published-image defaults in the tracked Compose file unchanged.
+To build from source instead, put the `build:` settings in an untracked
+`docker-compose.override.yml`. Do not edit the tracked Compose file.
 
 ## Operations
 
@@ -425,33 +405,30 @@ docker compose down                # stop (data persists)
 docker compose down -v             # stop and WIPE all data
 ```
 
-`redeploy.sh` stops the old control plane before it starts the new one. That
-order is a correctness requirement when crossing STR-275. Old one-argument and current two-argument advisory locks occupy
-disjoint PostgreSQL keyspaces, so never run a second blue/green Compose project
-against the same database during that upgrade. `redeploy.sh` stops the old
-control-plane process and closes its database sessions before starting the new
-one; rollback through the helper has the same non-overlapping boundary.
+`redeploy.sh` stops the old control plane, and so closes its database sessions,
+before it starts the new one. Two control-plane versions must never serve the
+same database together, so do not run a second Compose project against it
+either. `--build` builds from source (with the override above) and `--no-pull`
+redeploys the image that is already present.
 
-`smoke-test.sh` exercises the stack *through* the proxy (health, auth
-rejection, image full and ranged downloads with strict header checks, the
-Envoy mTLS listener). It needs a write-scoped API key, and is worth running
-after every deploy: some bugs only manifest between the control plane and a
-strict proxy, invisible to unit tests and direct-to-container curl.
+`smoke-test.sh` exercises the stack *through* the proxy: health, auth rejection,
+full and ranged image downloads with strict header checks, and the Envoy mTLS
+listener. It needs a write-scoped API key. Run it after every deploy; some
+faults appear only between the control plane and a strict proxy.
 
 ::: tip Envoy v1.39.0 or newer
 The agent mTLS listener prefers `X25519MLKEM768`, a hybrid post-quantum key
-exchange that keeps recorded handshakes confidential against a future
-quantum attacker. It requires **Envoy v1.39.0 or newer**, which
-`docker-compose.yml` pins — a `docker compose pull` picks it up.
+exchange that keeps recorded handshakes confidential against a future quantum
+attacker. It requires **Envoy v1.39.0 or newer**, which `docker-compose.yml`
+pins.
 
-If you pinned an older Envoy in a `docker-compose.override.yml`, the proxy
-will fail to start with `Failed to initialize ECDH curves`. Either drop the
-override or remove `X25519MLKEM768` from `ecdh_curves` in
-`spiffe/envoy.yaml`. Agents need no change: swift-nio-ssl offers the group
-by default from 2.37.1 and older agents fall back to X25519, so the control
-plane and agents can be upgraded in either order.
+With an older Envoy pinned in a `docker-compose.override.yml`, the proxy fails
+to start with `Failed to initialize ECDH curves`. Drop the override, or remove
+`X25519MLKEM768` from `ecdh_curves` in `spiffe/envoy.yaml`. Agents need no
+change: they offer the group and fall back to X25519 when the listener lacks
+it.
 
-[Observability](/deployment/observability#envoy-and-post-quantum-key-exchange)
+[Observability](./observability.md#envoy-and-post-quantum-key-exchange)
 shows how to see which connections use it, and
 [Post-quantum key exchange on the other connections](#post-quantum-key-exchange-on-the-other-connections)
 covers the parts of a deployment you run yourself.
@@ -477,16 +454,13 @@ its container shows the reason.
 
 On `down` and on `up -d` upgrades the control plane drains in-flight requests
 and agent WebSockets within `stop_grace_period` (60s). See
-[Health checks & controlled deploys](/deployment/health-checks).
+[Health checks & controlled deploys](./health-checks.md).
 
-::: warning Upgrading a stack without `control-plane-netns`
-The agent port moved from `control-plane` to `control-plane-netns`. If your
-`docker-compose.override.yml` sets `ports:` or `networks:` on `control-plane`,
-move them to `control-plane-netns`, or Compose refuses to start. Then run
-`docker compose up -d` or `./redeploy.sh`; agents reconnect on their own.
-
-To go back to an older compose file, add `--remove-orphans` to
-`docker compose up -d`. Otherwise `control-plane-netns` keeps the agent port.
+::: warning Overrides belong on `control-plane-netns`
+The agent port is published on `control-plane-netns`. A
+`docker-compose.override.yml` that sets `ports:` or `networks:` on
+`control-plane` makes Compose refuse to start; set them on
+`control-plane-netns` instead.
 :::
 
 ### Upgrading SPIRE
@@ -525,7 +499,7 @@ restart if the pull also changed the control plane.
    docker compose up -d
    ```
 
-4. [Upgrade `spire-agent` on each node](/deployment/agents#upgrading-spire-agent).
+4. [Upgrade `spire-agent` on each node](./agents.md#upgrading-spire-agent).
 
 A plain `docker compose up -d` without step 2 takes the server to the pinned
 version in one jump. SPIRE does not support that, but going from 1.9.6 to 1.16.1
@@ -544,7 +518,7 @@ SPIRE_VERSION=1.9.6 docker compose up -d
 Set `SPIRE_VERSION` in `.env` to stay on that version. A node whose certificate
 was renewed after the backup may be refused, because the restored server doesn't
 know the new certificate. Certificates last an hour and are renewed halfway
-through. [Renew that node's credentials](/deployment/agents#a-node-that-was-offline-too-long).
+through. [Renew that node's credentials](./agents.md#a-node-that-was-offline-too-long).
 Nodes that already run the newer `spire-agent` keep working with the older server.
 
 ## Post-quantum key exchange on the other connections
@@ -559,7 +533,7 @@ depend on software you choose:
   nginx built with OpenSSL 3.5 or newer, use `X25519MLKEM768` by default. If you
   set the groups yourself (`curves` in Caddy, `ssl_ecdh_curve` in nginx),
   include it first. On Kubernetes see
-  [the Gateway section](/deployment/kubernetes#post-quantum-key-exchange-at-the-gateway).
+  [the Gateway section](./kubernetes.md#post-quantum-key-exchange-at-the-gateway).
 - **The control plane to an external Postgres.** The control plane offers the
   hybrid group, but Postgres does not accept it by default. It needs
   PostgreSQL 18 or newer built with OpenSSL 3.5 or newer, and this in
@@ -585,11 +559,14 @@ its port.
 
 ## Adding hypervisors
 
-See [Deploying agents](/deployment/agents). The control plane hands agents
-the URL from `EXTERNAL_HOSTNAME` in `.env`, so make sure it is reachable from
-your hypervisor hosts.
+See [Deploying agents](./agents.md). The control plane hands agents the address
+in `EXTERNAL_HOSTNAME` from `.env`, so it must be reachable from your
+hypervisor hosts.
 
 ### Observed inventory safety
+
+The control plane refuses an agent's inventory report that would mark too many
+placed resources as gone at once. These `.env` settings tune that guard:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -597,10 +574,11 @@ your hypervisor hosts.
 | `OBSERVED_INVENTORY_PERCENT_OF_PLACED` | `25` | Percentage limit (0–100); both limits must be exceeded to refuse an established report. |
 | `OBSERVED_INVENTORY_ALLOW_BULK_LOSS` | `false` | Deliberate operator override after verifying loss or a bulk drain. Restore to false afterward. |
 
-A first destructive inventory after registration is refused regardless of the
-limits, unless the agent confirms each missing resource as a deletion it was asked
-for, or the explicit override is enabled. An agent restarted during a delete can
-therefore show a refusal until its first desired-state sync. Refused inventories appear on
-the agent's workload-safety card and suppress placements. Recover the host's
-inventory before overriding: an empty report is not proof that guests or their
-storage are gone. See [control-plane architecture](../architecture/control-plane.md#observed-inventory-blast-radius-guard-1428).
+The first destructive report after an agent registers is refused regardless of
+the limits, unless the agent confirms each missing resource as a deletion it
+was asked for, or the override is on. An agent restarted during a delete can
+therefore show a refusal until its first desired-state sync. A refused report
+appears on the agent's workload-safety card and suppresses placements on it.
+Recover the host's inventory before you override: an empty report is not proof
+that guests or their storage are gone. See
+[control-plane architecture](../architecture/control-plane.md#observed-inventory-blast-radius-guard).

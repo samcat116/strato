@@ -6,8 +6,8 @@ certificate, renews it, and serves it inside the guest on the standard SPIFFE
 Workload API socket.
 
 This page is for turning it on, watching it, and dealing with an incident. The
-[design](/architecture/guest-identity#certificates) explains how it works, and
-[Key Service](/deployment/key-service) covers the server that holds the signing
+[architecture page](../architecture/guest-identity.md) explains how it works, and
+[Key Service](./key-service.md) covers the server that holds the signing
 keys.
 
 ::: info What has been tested
@@ -29,7 +29,7 @@ a guest with certificates, and ARM64 hosts.
 
 The API returns the name as `certificateSpiffeId` on the VM or sandbox. It is not
 the same as `spiffeId`, which is in the platform's domain and names the guest in
-[IAM](/deployment/iam) and in its JWTs.
+[IAM](./iam.md) and in its JWTs.
 
 Strato doesn't set `SPIFFE_ENDPOINT_SOCKET`. Clients that need it must be given
 it, for a sandbox in the workload's environment:
@@ -39,7 +39,7 @@ SPIFFE_ENDPOINT_SOCKET=unix:///run/spire/sockets/agent.sock
 ```
 
 The socket serves X.509 certificates and bundles. It doesn't serve JWTs: a VM
-gets those from the [metadata service](/guide/instance-metadata), and turning
+gets those from the [metadata service](../guide/instance-metadata.md), and turning
 certificates off doesn't stop them.
 
 ### What it lets code in the guest do
@@ -55,7 +55,7 @@ certificates off doesn't stop them.
 
 ## Before you turn it on
 
-**In the control plane:** a running [key service](/deployment/key-service). An
+**In the control plane:** a running [key service](./key-service.md). An
 organization's signing key is created the first time that certificates are turned
 on for one of its guests, so take a backup right after that. A guest whose
 project belongs to no organization can't have certificates.
@@ -77,11 +77,10 @@ project belongs to no organization can't have certificates.
 | VM | QEMU, Linux on x86_64 or ARM64, cloud-init, systemd, Python 3, and HTTPS access to `github.com` at first boot |
 | Sandbox | The guest image of release v0.1.3 or newer, on the host when the sandbox is created |
 
-You don't need the installer's `--enable-guest-identity` flag, and should leave
-it off. It is for an older experiment with SPIRE's delegated identity API, which
-only `strato-agent spiffe-delegated-probe` uses. It lets the agent read every
-identity on its host and has no part in what this page describes. To turn it off
-on a host that has it, run the installer again without it.
+Leave the installer's `--enable-guest-identity` flag off. It enables SPIRE's
+delegated identity API, which only `strato-agent spiffe-delegated-probe` uses and
+which lets the agent read every identity on its host. Guest certificates don't
+need it. To turn it off on a host that has it, run the installer again without it.
 
 ## Turn it on
 
@@ -194,7 +193,7 @@ default at least 24 minutes are left for a VM, and 6 for a sandbox.
 `sandbox`) and `outcome`. `issued` counts successes. The others are reasons for a
 refusal, listed [below](#why-the-control-plane-refuses). Each host also reports how
 its guests' certificates are doing. The
-[runbook](/deployment/observability#guest-certificates-are-failing) uses both to tell
+[runbook](./observability.md#guest-certificates-are-failing) uses both to tell
 a failure of the key service, one organization's key, one host and one guest apart.
 
 **Audit events:** `identity.guest_svid_minted` and `identity.guest_svid_refused`,
@@ -202,7 +201,7 @@ with the agent, the name and the reason, but never the key or the certificate. A
 renewal that ends like the last one isn't recorded. Other events tell when
 certificates were turned on or off, when a move or a deletion ended them, and when an
 organization got a new key: see the
-[audit log](/deployment/audit-logging#guest-identity). To see those of one guest:
+[audit log](./audit-logging.md#guest-identity). To see those of one guest:
 
 ```bash
 curl -G https://strato.example.com/api/audit-events \
@@ -281,14 +280,14 @@ metric, since they say nothing about a guest:
 
 | Reason | What to do |
 | --- | --- |
-| `signer_unavailable` | Check the [key service](/deployment/key-service#when-it-is-down). If it is up and only one organization is affected, that [organization's key](#after-an-organization-gets-a-new-key) is probably gone |
+| `signer_unavailable` | Check the [key service](./key-service.md#when-it-is-down). If it is up and only one organization is affected, that [organization's key](#after-an-organization-gets-a-new-key) is probably gone |
 | `issuance_disabled` | Certificates are off for this guest |
 | `identity_revoked` | Its registration was deleted, which is [permanent](#one-guest-is-compromised) |
 | `not_placed_here`, `stale_placement` | Normal for a moment during a move. If it goes on, a host is still running a guest that lives elsewhere now |
 | `not_running` | Normal while a guest stops |
 | `organization_mismatch` | The project moved to another organization. Turn certificates off and on again |
 | `guest_not_found` | The guest was deleted |
-| `no_client_certificate`, `unauthenticated`, `unknown_agent` | The agent couldn't prove who it is, or it is forced offline or deregistered. Check its [enrollment](/deployment/agents) and SPIRE agent. If you don't know the caller, treat it as an attack |
+| `no_client_certificate`, `unauthenticated`, `unknown_agent` | The agent couldn't prove who it is, or it is forced offline or deregistered. Check its [enrollment](./agents.md) and SPIRE agent. If you don't know the caller, treat it as an attack |
 | `rate_limited` | One agent asks far too often |
 | `invalid_request` | The agent and the control plane are too far apart in version |
 
@@ -357,7 +356,7 @@ The host holds the keys of every guest on it.
 
 Whoever has the key can make a certificate for any name in the organization. The
 only remedy is a new key, which interrupts mutual TLS in the whole organization.
-Sign in to the key service [as `operator`](/deployment/key-service#sign-in) and
+Sign in to the key service [as `operator`](./key-service.md#sign-in) and
 delete the old one:
 
 ```bash
@@ -372,7 +371,7 @@ backup of the key service. Older backups contain the compromised key.
 ### After an organization gets a new key
 
 This applies after a compromise, and also when the key service's data was
-[lost](/deployment/key-service#if-the-data-is-lost).
+[lost](./key-service.md#if-the-data-is-lost).
 
 1. Turn certificates off and on again for one guest of the organization. This
    creates the new key. Until then, renewals fail.

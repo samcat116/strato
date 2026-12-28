@@ -1,22 +1,17 @@
 # Getting Started
 
-This guide takes you from nothing to a running Strato install with a
-hypervisor enrolled and your first VM booted. Both deployment paths generate
-secrets on first install. A working browser
-login is the first checkpoint; running workloads also requires a Linux agent,
-compatible images, and networking. For production, follow the deployment
-guide for TLS, durable storage, identity endpoints, and upgrades; the commands
-below are an initial setup, not a production acceptance test.
-
-(For hacking on Strato itself, see
-[Local Development](/development/local-development) instead.)
+This guide installs Strato, signs you in, enrolls a hypervisor, and boots a
+first VM. Both install paths generate their own secrets. The commands are an
+initial setup: for production TLS, durable storage, and upgrades, follow the
+[deployment guides](../deployment/overview.md). To work on Strato itself, see
+[local development](../development/local-development.md).
 
 ## Choose a path
 
 | | Best for | Details |
 |---|---|---|
-| **Docker Compose** | A single host, trying Strato out | [Docker Compose guide](/deployment/docker-compose) |
-| **Kubernetes (Helm)** | Clusters, HA control plane | [Kubernetes guide](/deployment/kubernetes) |
+| **Docker Compose** | A single host, trying Strato out | [Docker Compose guide](../deployment/docker-compose.md) |
+| **Kubernetes (Helm)** | Clusters, HA control plane | [Kubernetes guide](../deployment/kubernetes.md) |
 
 ## Prerequisites
 
@@ -27,35 +22,26 @@ below are an initial setup, not a production acceptance test.
 
 ### Hypervisor hosts (agents)
 
-VMs run on agents, which can be the same machine as the control plane or
-separate hosts.
+VMs and sandboxes run on agents: Linux hosts with KVM. An agent can share a
+machine with the control plane or run on separate hosts. Each host needs:
 
-#### Linux (production)
+- The KVM kernel module (`/dev/kvm` access).
+- Outbound connectivity to the control plane. Agents dial out; the hypervisor
+  needs no inbound ports.
+- libvirt 11.5 or later for QEMU VMs, and 11.6 or later for QEMU VMs on Ceph
+  RBD volumes.
 
-- KVM kernel module (`/dev/kvm` access)
-- Outbound connectivity to the control plane — agents dial out; no inbound
-  ports are needed on the hypervisor
+The [enrollment install script](#add-a-hypervisor) installs the rest: QEMU,
+libvirt, the Ceph RBD client tools, the OVN/OVS chassis packages, and swtpm and
+OVMF for Secure Boot and TPM guests. Hypervisors run only the OVN chassis side;
+the per-site OVN central services run separately (see `deploy/ovn-central/`).
 
-The enrollment install script (below) installs everything else the agent
-needs: QEMU (`qemu-system-x86`, `qemu-utils`), the client-only Ceph RBD tools
-(`ceph-common`), libvirt (11.5+),
-OVN/OVS chassis packages (`ovn-host`, `openvswitch-switch`), and
-swtpm/OVMF for Windows guests. Hypervisors run only the OVN chassis side;
-the per-site NB/SB/northd central runs separately (see
-`deploy/ovn-central/`).
-
-Libvirt 11.5 is the local-disk QEMU floor. QEMU with project-namespaced RBD
-needs libvirt 11.6+; Firecracker clients that map RBD through krbd do not need
-libvirt.
-
-#### macOS (control-plane and client development only)
-
-- macOS 15.0 or later
-- QEMU utilities: `brew install qemu`
-- Xcode Command Line Tools
-
-The agent has no macOS hypervisor driver and cannot host VMs or sandboxes.
-Use macOS for control-plane, CLI, and simulation-mode development only.
+::: info macOS
+A Mac can build and run the control plane, CLI, and web UI. The agent's
+Apple Virtualization backend runs same-architecture Linux VMs for development
+only, without OVN networking or sandboxes; see
+[macOS native agent](../development/local-development.md#macos-native-agent).
+:::
 
 ## Installation
 
@@ -73,7 +59,7 @@ Visit `http://localhost`. Database migrations run automatically.
 For a real hostname, run `./setup.sh --hostname strato.example.com` instead
 and terminate TLS in front of the proxy — WebAuthn requires HTTPS for
 anything other than `localhost`. See the
-[Docker Compose guide](/deployment/docker-compose).
+[Docker Compose guide](../deployment/docker-compose.md).
 
 ### Kubernetes (Helm)
 
@@ -90,33 +76,37 @@ helm install strato . \
 kubectl port-forward service/strato-strato-control-plane-frontend 8080:3000
 ```
 
-The chart defaults to local image names; the overrides above select published
-images. Pin matching immutable tags for reproducible deployments. The frontend
-port-forward provides browser access only: external agents still need the
-separate mTLS and SPIRE routes described in the Kubernetes guide.
+Visit `http://localhost:8080`. Use this exact hostname and port: it is the
+chart's default WebAuthn origin.
 
-Visit `http://localhost:8080` (use this exact hostname and port for the default
-WebAuthn origin). Credentials are auto-generated into the
-`strato-strato-credentials` secret and reused across upgrades. For production
-values (Gateway exposure, TLS, WebAuthn hostname), see the
-[Kubernetes guide](/deployment/kubernetes).
+- The chart defaults to local image names; the overrides select the published
+  images. Pin matching immutable tags for reproducible deployments.
+- Credentials are generated into the `strato-strato-credentials` secret and
+  reused across upgrades.
+- The port-forward gives browser access only. External agents need the mTLS
+  and SPIRE routes described in the
+  [Kubernetes guide](../deployment/kubernetes.md), which also covers Gateway
+  exposure, TLS, and the WebAuthn hostname.
 
 ## First login
 
-1. Click **Register** and enter a username, email, and display name
-2. Click **Create Passkey** and follow your browser's prompts (Touch ID,
-   security key, etc.)
-3. **The first registered user automatically becomes the system
-   administrator** — register yourself before exposing the URL to others, or
-   turn off [self-registration](/deployment/overview#self-registration)
-   altogether and create the rest of your users by invitation
-4. Complete onboarding to create your organization
+1. On the sign-in page, click **Create the first one**, enter a username,
+   email, and display name, and click **Continue**.
+2. Click **Create Passkey** and follow your browser's prompts (Touch ID, a
+   security key, and so on).
+3. Complete onboarding to create your organization. It gets a first project
+   named **Default Project**.
+
+::: warning The first account is the system administrator
+Register yourself before exposing the URL to others. To create the rest of
+your users by invitation, turn off
+[self-registration](../deployment/overview.md#self-registration).
+:::
 
 ## Install the CLI
 
-`strato` is a single binary that drives the same API the UI uses — VMs,
-sandboxes, volumes, images, networks, projects, and quotas from a terminal.
-It is optional; everything in this guide can also be done in the browser.
+`strato` is a single binary that drives the same API as the UI. It is
+optional: everything in this guide can also be done in the browser.
 
 ### Homebrew (recommended on macOS)
 
@@ -124,19 +114,14 @@ It is optional; everything in this guide can also be done in the browser.
 brew install stratocloud/strato/strato
 ```
 
-The formula installs the released binary — nothing is compiled — and
-`brew upgrade` picks up each new stable release. macOS builds are Apple
-Silicon only.
-
-The same tap works under Homebrew on Linux (x86_64 and arm64), with one
-caveat: only the Swift runtime is statically linked, so the binaries still
-link the host's glibc and are built on current Ubuntu (24.04 for arm64). A
-distribution older than that will not run them, even though Homebrew itself
-supports it.
+The formula installs the released binary, and `brew upgrade` picks up each
+stable release. macOS builds are Apple Silicon only. The tap also works under
+Homebrew on Linux (x86_64 and arm64); those binaries link the host's glibc and
+are built on current Ubuntu, so older distributions cannot run them.
 
 ### Direct download
 
-Every release also publishes a CLI-only tarball per platform
+Every release publishes a CLI-only tarball per platform
 (`strato-cli-macos-arm64`, `strato-cli-linux-x86_64`,
 `strato-cli-linux-arm64`), each with a `.sha256` sidecar:
 
@@ -149,7 +134,7 @@ tar xzf strato-cli-macos-arm64.tar.gz
 sudo install strato /usr/local/bin/strato
 ```
 
-(On Linux, `sha256sum -c` instead of `shasum -a 256 -c`.)
+On Linux, use `sha256sum -c` instead of `shasum -a 256 -c`.
 
 ### Sign in
 
@@ -158,10 +143,11 @@ strato login --server https://strato.example.com
 strato vm list
 ```
 
-`login` opens your browser to approve the device code and stores the token
-per context, so `strato context` can switch between control planes.
+`login` opens your browser to approve the sign-in and stores the token per
+context; `strato context use` switches between control planes.
 
-See [CLI workflows](./cli.md) for VM and sandbox setup, diagnostics and administration, and [storage from the CLI](./cli-storage.md) for images, volumes and snapshots.
+See [CLI workflows](./cli.md) for VM and sandbox setup, diagnostics and administration,
+and [storage from the CLI](./cli-storage.md) for images, volumes and snapshots.
 
 ### List resources
 
@@ -195,10 +181,10 @@ Configuration requires a control plane with the conditional burstable policy end
 If another operator edits the policy after the CLI reads it, the server returns HTTP 409.
 List the classes again and review the current settings before retrying.
 
-### Work with sandboxes
+### Work with a sandbox
 
-For a running sandbox, execute a script-grade command or open a fresh
-interactive shell:
+Run a command in a running sandbox, open an interactive shell, or read what its
+main process wrote:
 
 ```bash
 strato sandbox exec --env MODE=check --workdir /workspace <sandbox-id> -- make test
@@ -209,7 +195,7 @@ strato sandbox logs --follow <sandbox-id>
 `exec` keeps stdout and stderr separate, forwards redirected stdin, and exits
 with the command's status. `attach` requires a local terminal and starts a new
 PTY shell; it does not reconnect to the sandbox's main process or an earlier
-session. `logs` prints what the main process wrote.
+session.
 
 Snapshots keep a sandbox's memory and disk as they are now:
 
@@ -264,16 +250,14 @@ curl --fail -H "Authorization: Bearer $STRATO_API_KEY" "$files?path=/workspace/d
 The files belong to the user that the sandbox's image runs as, and that user's
 permissions apply. A suspended sandbox is woken by the first request, which
 answers `503` until the sandbox runs; `--retry` waits for it. Limits and errors
-are described in [File transfer](/architecture/sandboxes#file-transfer).
+are described in [File transfer](../architecture/sandboxes.md#file-transfer).
 
 Unpack what a sandbox sends into a new directory, because `tar` may follow links
 that an earlier archive left there. `strato sandbox cp` takes care of that.
 
 ## Add a hypervisor
 
-VMs run on agents — Linux hosts with KVM.
-
-1. Go to **Agents → Add Agent** and name the host
+1. Go to **Agents → Add Agent** and name the host.
 2. Run the generated bootstrap command on the hypervisor host:
 
    ```bash
@@ -281,54 +265,51 @@ VMs run on agents — Linux hosts with KVM.
      | sudo bash -s -- 'enroll_v1_...'
    ```
 
-That one command installs the agent and its host dependencies, attests the
-host to SPIRE, and starts it under systemd. From then on the agent
-authenticates with its automatically rotating SVID, so restarts reconnect on
-their own. See [Deploying agents](/deployment/agents) for details, including
-running the agent in Docker.
+The command installs the agent and its host dependencies, attests the host to
+SPIRE, and starts `strato-agent.service`. The agent then authenticates with an
+automatically rotating SVID, so restarts reconnect on their own. See
+[Deploying agents](../deployment/agents.md) for details, including running the
+agent in Docker.
 
 ## Create your first VM
 
-Before opening the form, check these prerequisites:
+Check these first:
 
-- Confirm the **project** in the header switcher. Organization onboarding
-  creates a **Default Project**, which the UI selects when there is no saved
-  selection. Switch to another project or create one if needed.
-- In **Images**, import or upload an image and wait for **ready** status.
-  Its architecture and hypervisor artifacts must match an online agent;
-  see [images and storage](/architecture/storage).
-- Confirm the agent is online, has sufficient capacity, and advertises the
-  required backend. Installation of OVN chassis packages alone does not set
-  up a site network; follow [agent networking](/deployment/agents) and the
-  [networking architecture](/architecture/networking).
-- Create a network in the selected project if it has none, then choose a
-  project network for each VM interface. Projects do not receive an automatic
-  network; reachability also depends on the host/site configuration.
+- **Project.** Confirm the project in the header switcher. A new organization
+  has one, **Default Project**.
+- **Image.** In **Images**, import or upload an image and wait for **ready**
+  status. Its architecture and hypervisor artifacts must match an online
+  agent; see [images and storage](../architecture/storage.md).
+- **Agent.** Confirm the agent is online, has capacity, and advertises the
+  required hypervisor. Installing the OVN chassis packages does not set up a
+  site network; follow [Deploying agents](../deployment/agents.md) and the
+  [networking architecture](../architecture/networking.md).
+- **Network.** Create a network in the project if it has none. Projects get no
+  automatic network, and reachability also depends on the site configuration.
 
 Then:
 
-1. Navigate to the VMs page and click **Create VM**.
-2. Select the ready image and configure name, CPU, memory, disk, and network
-   interfaces. Keep the default resource class for initial setup.
-3. Optionally paste an SSH public key and **cloud-init user data**.
-4. Click **Create** and wait for the UI to finish tracking convergence.
-   Acceptance by the API does not yet mean the workload is ready.
-5. Use **Start** if the VM is stopped and wait for running status. Open the
-   serial console; a graphics console must be enabled at creation and needs
-   a compatible guest image.
+1. On the **VMs** page, click **Create VM**.
+2. Select the ready image and set the name, CPU, memory, disk, and network
+   interfaces. Keep the default resource class.
+3. Optionally add an SSH public key, and
+   [cloud-init user data](#cloud-init-user-data) on the **Guest Setup** tab.
+4. Click **Create VM** and wait for the UI to report convergence. The API
+   accepting the request does not mean the guest has booted.
+5. Start the VM if it is stopped, wait for running status, and open its
+   **Console** tab. The **Display** tab needs a
+   [graphics console](./graphics-console.md), which is chosen at creation.
 
-If an image is absent from the selector, check its ready status and project
-visibility. If placement or boot fails, inspect the displayed error and agent
-logs before retrying; use the [user guide](/guide/user-guide) for the next checks.
+If an image is missing from the selector, check its status and project
+visibility. If placement or boot fails, read the displayed error and the
+[logs](#viewing-logs) before retrying.
 
 ### Cloud-init user data
 
-The optional user-data field is passed to the guest verbatim and runs at
-first boot, so you can install packages, write files, create users, or run
-arbitrary scripts. Any format cloud-init understands is accepted — a
-`#cloud-config` document, a `#!` shell script, `#include` URL lists, a
-`## template: jinja` template, or a complete MIME multipart document you
-composed yourself:
+User data is passed to the guest verbatim and runs at first boot. Any format
+cloud-init understands is accepted: a `#cloud-config` document, a `#!` shell
+script, an `#include` URL list, a `## template: jinja` template, or a complete
+MIME multipart document.
 
 ```yaml
 #cloud-config
@@ -342,15 +323,13 @@ runcmd:
 ```
 
 Your user data is combined with Strato's own provisioning (serial-console
-setup, console password, the SSH key from the form); on conflicting
-cloud-config keys your values win. Supplying a full MIME multipart document
-instead replaces Strato's provisioning entirely — cloud-init then processes
-exactly what you wrote, and console/SSH setup is up to you.
+setup, console password, the SSH key from the form). On conflicting
+cloud-config keys your values win. A full MIME multipart document replaces
+Strato's provisioning entirely, so console and SSH setup are then up to you.
 
-New x86_64 QEMU VMs read this configuration from the instance metadata service
-by default. ARM64 QEMU and Firecracker VMs default to ISO. See
-[Instance metadata and bootstrap](/guide/instance-metadata) for the
-compatibility option and the replacement workflow for an existing VM.
+x86_64 QEMU VMs read this configuration from the instance metadata service by
+default; other VMs read it from a seed ISO. See
+[Instance metadata and VM bootstrap](./instance-metadata.md).
 
 ## Viewing logs
 
@@ -364,13 +343,13 @@ kubectl logs -f -l app.kubernetes.io/component=control-plane \
 kubectl get pods
 ```
 
-See [Logging & Log Visibility](/deployment/logging) for VM console logs and
-agent journal ingestion.
+See [Logging](../deployment/logging.md) for VM console logs and agent journal
+ingestion.
 
 ## Next steps
 
-- [Graphics consoles](/guide/graphics-console) and
-  [Windows guests](/guide/windows-guests)
-- [Architecture Overview](/architecture/overview)
-- [Deployment guides](/deployment/overview)
-- [Local Development](/development/local-development)
+- [User guide](./user-guide.md)
+- [Graphics consoles](./graphics-console.md), [CPU types](./cpu-types.md), and
+  [Windows guests](./windows-guests.md)
+- [Architecture overview](../architecture/overview.md)
+- [Deployment guides](../deployment/overview.md)

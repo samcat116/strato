@@ -1,8 +1,8 @@
 # Domain context
 
-Ubiquitous language for Strato's control plane. Terms here are the names we
-use in code, tests, docs, and review. Architecture-level maps live in
-`docs/architecture/`; this file pins the vocabulary those maps assume.
+Glossary of the terms Strato uses in code, tests, docs, and review.
+Architecture maps live in `docs/architecture/` and decisions in
+`docs/internal/adr/`; this file pins the vocabulary they assume.
 
 ## Tenancy
 
@@ -54,9 +54,8 @@ use in code, tests, docs, and review. Architecture-level maps live in
 
 - **Convergence deadline** — how long an accepted mutation has before it is
   declared timed out, stamped as `max(existing, now + budget(kind))` so a short
-  mutation can never shorten a long one's runway. It replaced the operation
-  row's `created_at` plus its per-kind budget; the budget figures themselves
-  survive as `OperationResourceKind.completionBudgetSeconds(for:)`.
+  mutation can never shorten a long one's runway. The per-kind budgets are
+  `OperationResourceKind.completionBudgetSeconds(for:)`.
 
 - **Resolve-after-failure** — realigning a resource with reality once a
   mutation failed: escalate a still-transitional (or never-created) resource to
@@ -76,8 +75,8 @@ use in code, tests, docs, and review. Architecture-level maps live in
   id, and name snapshot), the mutation kind, the **target generation**, and
   the org/project it happened in. Written in the mutation's own transaction,
   never updated, never swept, no retention — the immutability enforced by a
-  trigger, not just by convention. It is the durable attribution record, and
-  since STR-152 the only one. A delete's completion and any mutation's failure
+  trigger, not just by convention. It is the only durable attribution record.
+  A delete's completion and any mutation's failure
   append a second row, the outcome, because the resource can't report the first
   and soon forgets the second.
 
@@ -94,12 +93,9 @@ use in code, tests, docs, and review. Architecture-level maps live in
 
 - **Creator reference** — `created_by_id` (`images.uploaded_by_id`): the
   convenience join a list view renders, *attribution rather than ownership*.
-  Nullable and `ON DELETE SET NULL` everywhere (STR-297) — deleting a user
-  nulls the reference and must never delete or block the resource it points
-  at, because half the schema once said otherwise: a CASCADE here silently
-  destroyed volumes, snapshots and images, and the reconciler then tombstoned
-  the surviving bytes as strays. Durable attribution is the resource event,
-  never this column. Two checked exceptions in `UserController.delete`, both
+  Nullable and `ON DELETE SET NULL` everywhere — deleting a user nulls the
+  reference and must never delete or block the resource it points at. Durable
+  attribution is the resource event, never this column. Two checked exceptions in `UserController.delete`, both
   `409`s naming a remedy: a SCIM token (its FK stays RESTRICT — a credential
   the creator is accountable for) and a volume still attached to a VM.
 
@@ -177,11 +173,20 @@ use in code, tests, docs, and review. Architecture-level maps live in
   backstop that reaps them, so no participant has to invent its own retry.
 
 - **Unrecognized / held workload** — a workload an agent holds that its last
-  sync did not list (STR-98). Omission is not destructive: the agent *holds*
+  sync did not list. Omission is not destructive: the agent *holds*
   it and reports it, and the control plane records one
   `AgentWorkloadClaim` disposition — `held` when a row exists (the omitting
   sync is what is wrong, never the workload; the claim stays as evidence an
   operator or the re-point endpoint acts on), or `tombstoned` when none does.
+
+- **Tombstone** — the explicit teardown authorization for a workload the
+  control plane has no row for: a `tombstoned` claim becomes a
+  `DesiredWorkloadTombstone` in the next sync, carrying a generation that
+  must outrank whatever the agent last applied. Only a tombstone (or an
+  ordinary `.absent` entry) tears down; a blast-radius guard bounds how much
+  of a host one sync's tombstones may remove.
+
+## Live migration
 
 - **Live migration** — moving a *running* VM from its **source** agent to a
   **target** agent of the same site, recorded as one `vm_migrations` row. It is
@@ -193,19 +198,12 @@ use in code, tests, docs, and review. Architecture-level maps live in
   guest and sent all of it. From then until the target answers, only the target
   can say where the guest runs, and the source keeps its copy paused.
 
-- **Tombstone** — the explicit teardown authorization for a workload the
-  control plane has no row for: a `tombstoned` claim becomes a
-  `DesiredWorkloadTombstone` in the next sync, carrying a generation that
-  must outrank whatever the agent last applied. Only a tombstone (or an
-  ordinary `.absent` entry) tears down; a blast-radius guard bounds how much
-  of a host one sync's tombstones may remove.
-
 ## Cross-replica coordination
 
 - **Replica** — one control-plane process. Each generates a fresh `replicaID`
   at startup; an agent's WebSocket lives on exactly one replica at a time.
 - **Doorbell** — a contentless "this agent's desired state changed" broadcast on
-  the one fleet-wide `agent:doorbell` channel (STR-146). Every replica hears it
+  the one fleet-wide `agent:doorbell` channel. Every replica hears it
   and asks itself whether it can act — it holds that agent's parked poll, or its
   socket — and at most one can. A latency optimization only: the agent's own
   unconditional re-fetch is the backstop, so a lost doorbell is always safe, and
@@ -246,9 +244,10 @@ use in code, tests, docs, and review. Architecture-level maps live in
 
 ## Snapshots
 
-- **Volume snapshot** — a **disk-only** point-in-time copy of one volume, an
-  external qcow2 overlay backed by the volume. Owned by the storage layer, taken
-  only on a *detached* volume, and unrelated to guest memory.
+- **Volume snapshot** — a **disk-only** point-in-time copy of one volume: an
+  independent qcow2 copy on a local pool, which needs a *detached* volume, or
+  an RBD snapshot on a Ceph pool, which may be taken while the volume is
+  attached. Owned by the storage layer and unrelated to guest memory.
 
 - **Checkpoint** (a.k.a. **VM snapshot**) — guest **RAM + device state + disks**
   captured together, so a restore brings the machine back mid-process. Stored as
@@ -261,8 +260,8 @@ use in code, tests, docs, and review. Architecture-level maps live in
   "checkpoint" when you mean memory is included.
 
 - **Snapshot artifact** — the umbrella noun for all three families (volume
-  snapshot, VM checkpoint, sandbox snapshot) as *desired state* (ADR 0001
-  stage 8, STR-150). An artifact is a durable noun with an identity, a parent,
+  snapshot, VM checkpoint, sandbox snapshot) as *desired state* (ADR 0001).
+  An artifact is a durable noun with an identity, a parent,
   and a host, which an agent enumerates, diffs and converges on. Capture and
   delete are desired state, and each family is a `ConvergingResource` and
   `FinalizableResource`. Restore is represented by an **edge nonce**.
@@ -306,7 +305,7 @@ use in code, tests, docs, and review. Architecture-level maps live in
 ## Identity
 
 - **Instance identity** — the SPIFFE ID a VM is registered under,
-  `spiffe://<trust-domain>/vm/<vm-id>` with the id lowercased (STR-55). One
+  `spiffe://<trust-domain>/vm/<vm-id>` with the id lowercased. One
   `workload_registrations` row per VM (`kind = workload`, linked by `vm_id`),
   written in the VM's create transaction and cascade-deleted with it, and
   published to the guest through the instance metadata service. The row stores no
@@ -316,14 +315,14 @@ use in code, tests, docs, and review. Architecture-level maps live in
   bindings authenticates and authorizes nothing, which is why every VM has one
   rather than it being opt-in. Revocable only by deleting the row, and that is
   one-way: nothing re-creates it. A **sandbox** has the same, under
-  `spiffe://<trust-domain>/sandbox/<sandbox-id>` and linked by `sandbox_id`
-  (STR-166), and a **fork** is a new principal with its own (STR-173). Sandboxes
+  `spiffe://<trust-domain>/sandbox/<sandbox-id>` and linked by `sandbox_id`,
+  and a **fork** is a new principal with its own. Sandboxes
   have no metadata service, so theirs is published only on the API.
 
 - **Trust domain** — the authority half of a SPIFFE ID. The **platform** trust
   domain (`SPIRE_TRUST_DOMAIN`, default `strato.local`) owns the control plane,
   every agent and every guest's registration. A guest's URI there is written
-  once and never moves. Guest *certificates* (STR-167) use a second name in the
+  once and never moves. Guest *certificates* use a second name in the
   **organization's** trust domain, `org-<16 hex digits>.<platform domain>`
   (`org_trust_domains`), whose root only that organization's guests chain to.
 
@@ -370,9 +369,9 @@ use in code, tests, docs, and review. Architecture-level maps live in
   space, indistinguishable from what a network's own subnet is drawn from, so a
   tenant subnet overlapping it would inherit the service carve-outs — ACLs no
   security-group rule can override — pointed at tenant addresses. A subnet an
-  operator types is rejected; a generated one is nudged clear. Networks that
-  predate the reservation are named in a warning at every control-plane
-  startup until an operator renumbers them.
+  operator types is rejected; a generated one is nudged clear. A network whose
+  subnet overlaps the range is named in a warning at every control-plane
+  startup until an operator renumbers it.
 
 - **Resolver** — the DNS server a network's guests are pointed at, answering on
   a link-local pair of the network's own derived from its `resolver_index`. One
@@ -406,12 +405,9 @@ use in code, tests, docs, and review. Architecture-level maps live in
   guest at the resolver that answers `alpha.corp.internal` still leaves `alpha`
   unresolvable until this is set.
 
-  It **follows the primary zone while the operator has not claimed it** (STR-201)
-  — promotion sets it, re-pointing or renaming the zone moves it, demotion
-  clears it — and stops following the moment someone sets a value of their own.
-  `primaryDNSZone` already means "the zone this network's VMs register into", and
-  "and resolve through" is the same intent; making the operator say it twice is
-  what left a correctly realized zone inert.
+  It **follows the primary zone while the operator has not claimed it** —
+  promotion sets it, re-pointing or renaming the zone moves it, demotion clears
+  it — and stops following the moment someone sets a value of their own.
 
 - **Site type** — how a site's hosts reach the outside network: **LAN**, **BGP**
   or **peered**. On a LAN site the provider bridge holds a network card and OVN
@@ -421,28 +417,30 @@ use in code, tests, docs, and review. Architecture-level maps live in
   routes to a virtual address that its hosts share. Decided in ADR 0017.
 
 - **Uplink switch** — the one external logical switch of a site, which every
-  project router with external access joins through its own uplink address.
-  Decided in ADR 0017; today each project router has a switch of its own.
+  project router with external access joins through its own uplink address
+  (ADR 0017). At a site with no range of uplink addresses, the one project with
+  external access has an external switch of its own instead.
 
 - **Gateway host** — a host that may carry a project's outbound traffic when the
   VM has no floating IP. Each project has up to three in priority order, with one
-  active at a time (ADR 0017, STR-438). At a site with two, the network
+  active at a time (ADR 0017). At a site with two, the network
   controller's agent chooses the active one instead of OVN.
 
 - **Advertiser router** — an OVN router tied to one host of a routed site, with
   no address and no traffic. OVN uses it to write the addresses that live on that
   host to the kernel table FRR announces from (ADR 0017).
 
-- **Fleet run**: a confirmed immutable VM target list and argv, with a durable
+## Workloads
+
+- **Fleet run** — a confirmed immutable VM target list and argv, with a durable
   parent record aggregating individually authorized recorded command operations.
   Skipped targets and partial failure are normal collected outcomes.
 
-### Workload resource class
-
-A site-scoped admitted CPU/memory policy. `guaranteed` is the immutable default
-with 1:1 physical accounting; `burstable` is explicit and requires verified
-backend reclaim, fair-share, containment, and readback. Catalog revisions do
-not reprice existing grants. `admittedReservation` persists the physical
-commitment, including growth admitted under a different revision. Ratio bounds
-are policy ceilings, not recommendations for safe overcommit. See
-[the class contract](docs/architecture/resource-classes-contract.md).
+- **Workload resource class** — a site-scoped admitted CPU/memory policy.
+  `guaranteed` is the immutable default with 1:1 physical accounting;
+  `burstable` is explicit and requires verified backend reclaim, fair-share,
+  containment, and readback. Catalog revisions do not reprice existing grants.
+  `admittedReservation` persists the physical commitment, including growth
+  admitted under a different revision. Ratio bounds are policy ceilings, not
+  recommendations for safe overcommit. See
+  [the class contract](docs/architecture/resource-classes-contract.md).

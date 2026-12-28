@@ -98,18 +98,36 @@ extension Agent {
         return try await svidManager.getTLSConfiguration()
     }
 
-    /// Downloader for control-plane artifacts (images, typed artifacts,
-    /// control-plane-hosted update binaries), authenticating with the agent's
-    /// SVID over mTLS.
-    func makeMTLSArtifactDownloader() -> MTLSArtifactDownloader {
-        MTLSArtifactDownloader(
+    /// The client for every HTTP request to the control plane (artifacts,
+    /// update binaries it hosts, the desired-state poll, guest identities),
+    /// authenticating with the agent's SVID over mTLS and accepting only the
+    /// pinned control-plane identity as the server, like the WebSocket does
+    /// (#552, STR-485).
+    func makeMTLSArtifactDownloader(
+        timeouts: MTLSArtifactDownloader.Timeouts = .production
+    ) -> MTLSArtifactDownloader {
+        let logger = logger
+        let controlPlane = configuration.spiffeConfig?.resolvedControlPlaneSPIFFEID
+        return MTLSArtifactDownloader(
             tlsConfigurationProvider: { [weak self] in
                 guard let self else {
                     throw AgentError.spiffeConfigurationError("agent is shutting down")
                 }
                 return try await self.currentSVIDTLSConfiguration()
             },
-            logger: logger
+            verifyServer: { channel in
+                // Without a SPIFFE section there is no identity to hold the
+                // server to, and so no server to accept.
+                guard let controlPlane else {
+                    return channel.close().flatMapThrowing {
+                        throw AgentError.spiffeConfigurationError("no control-plane SPIFFE ID is configured")
+                    }
+                }
+                return SPIFFETLSConfig.requirePeer(
+                    controlPlane, on: channel, peerDescription: "control plane", logger: logger)
+            },
+            logger: logger,
+            timeouts: timeouts
         )
     }
 
@@ -577,16 +595,7 @@ extension Agent {
         // The downloader is built per poller rather than per request, but it
         // still resolves the TLS configuration on every call, so a rotated SVID
         // is picked up by the next poll without restarting anything.
-        let downloader = MTLSArtifactDownloader(
-            tlsConfigurationProvider: { [weak self] in
-                guard let self else {
-                    throw AgentError.spiffeConfigurationError("agent is shutting down")
-                }
-                return try await self.currentSVIDTLSConfiguration()
-            },
-            logger: logger,
-            timeouts: .longPoll
-        )
+        let downloader = makeMTLSArtifactDownloader(timeouts: .longPoll)
 
         let poller = DesiredStatePoller(
             fetch: { ifNoneMatch in

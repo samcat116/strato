@@ -2,25 +2,23 @@
 
 Strato's interactive login is WebAuthn passkeys. Registration and login fail
 when the relying-party configuration does not match the origin the browser
-actually visits, so almost every WebAuthn problem is an origin mismatch.
+actually visits, so almost every WebAuthn problem is an origin mismatch. This
+page covers the configuration for each deployment path and how to diagnose a
+mismatch.
 
 ## How it's configured
 
-The control plane reads three environment variables (defaults in
-parentheses):
+The control plane reads three environment variables:
 
-- `WEBAUTHN_RELYING_PARTY_ID` (`localhost`) — the domain only, no scheme or
-  port.
-- `WEBAUTHN_RELYING_PARTY_NAME` (`Strato`) — display name shown by the
-  browser.
-- `WEBAUTHN_RELYING_PARTY_ORIGIN` (`http://localhost:8080`) — the **exact**
-  origin in the browser's address bar: scheme + host + port (port only if
-  non-standard).
+| Variable | Default | Meaning |
+|---|---|---|
+| `WEBAUTHN_RELYING_PARTY_ID` | `localhost` | The domain only, no scheme or port |
+| `WEBAUTHN_RELYING_PARTY_NAME` | `Strato` | Display name shown by the browser |
+| `WEBAUTHN_RELYING_PARTY_ORIGIN` | `http://localhost:8080` | The **exact** origin in the browser's address bar: scheme, host, and port (port only if non-standard) |
 
-Browsers additionally require a secure context: HTTPS everywhere, with plain
-HTTP allowed only for `localhost`. There is no way to use WebAuthn on
-`http://<some-ip>` or `http://<hostname>` — put TLS in front or use
-`localhost`.
+Browsers also require a secure context: HTTPS, with plain HTTP allowed only
+for `localhost`. WebAuthn cannot work on `http://<some-ip>` or
+`http://<hostname>` — put TLS in front or use `localhost`.
 
 | Access method | RELYING_PARTY_ID | RELYING_PARTY_ORIGIN |
 |---------------|------------------|----------------------|
