@@ -48,10 +48,10 @@ regenerates seed media. To change it, replace the VM.
    replacement and its data have been verified.
 
 IMDS metadata can change while a VM is running, but cloud-init does not
-continuously reapply it. A guest sees updated tags and SSH keys the next time
-its datasource runs, such as after a reboot or an explicit cloud-init clean and
-rerun. A changed hostname reaches the guest when Strato next starts the VM, not
-when the guest restarts itself. Use a guest agent when an update must take
+continuously reapply it. A guest sees updated annotations (published as
+instance tags) and SSH keys the next time its datasource runs, such as after a
+reboot or an explicit cloud-init clean and rerun. A changed hostname reaches the
+guest when Strato next starts the VM, not when the guest restarts itself. Use a guest agent when an update must take
 effect immediately.
 
 ## Repair a VM that lost network settings

@@ -292,7 +292,7 @@ struct ProjectMemberController: RouteCollection {
 
         try await RoleBindingService.insertExclusiveGrant(
             principalType: .user, principalID: userID, roleID: role.id, node: node,
-            createdBy: req.auth.get(User.self)?.id, authorization: req.iamCache, on: req.db)
+            createdBy: req.actingUserID, authorization: req.iamCache, on: req.db)
         if crossOrg {
             await CrossOrgBindingGate.recordCrossOrgEvent(
                 .crossOrgGrant, principalType: .user, principalID: userID,
@@ -322,7 +322,7 @@ struct ProjectMemberController: RouteCollection {
             roleLabel: role.displayName, node: node)
         try await RoleBindingService.replaceExclusiveGrant(
             principalType: .user, principalID: userID, roleID: role.id, node: node,
-            createdBy: req.auth.get(User.self)?.id, authorization: req.iamCache, on: req.db)
+            createdBy: req.actingUserID, authorization: req.iamCache, on: req.db)
         if crossOrg {
             await CrossOrgBindingGate.recordCrossOrgEvent(
                 .crossOrgGrant, principalType: .user, principalID: userID,
@@ -359,7 +359,7 @@ struct ProjectMemberController: RouteCollection {
             roleLabel: role.displayName, node: node)
         try await RoleBindingService.insertExclusiveGrant(
             principalType: .group, principalID: body.groupID, roleID: role.id, node: node,
-            createdBy: req.auth.get(User.self)?.id, authorization: req.iamCache, on: req.db)
+            createdBy: req.actingUserID, authorization: req.iamCache, on: req.db)
         if crossOrg {
             await CrossOrgBindingGate.recordCrossOrgEvent(
                 .crossOrgGrant, principalType: .group, principalID: body.groupID,

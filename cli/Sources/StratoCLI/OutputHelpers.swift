@@ -37,6 +37,25 @@ func formatByteCount(_ bytes: Int64) -> String {
     return formatter.string(fromByteCount: bytes)
 }
 
+/// Use the owning workload for a restore or interface change and the
+/// snapshot itself for a capture, export or deletion.
+struct MutationOptions: ParsableArguments {
+    @OptionGroup var global: GlobalOptions
+    @Flag(name: .long, help: "Return immediately instead of waiting.") var noWait = false
+
+    func perform(
+        _ request: (any APIProtocol) async throws -> (mutation: String, resource: String?, message: String)
+    ) async throws {
+        try await runHandlingCLIErrors {
+            let client = try CLIEnvironment.resolve(global).makeClient()
+            let result = try await request(client)
+            try await handleMutation(
+                .init(id: result.mutation), client: client, noWait: noWait, format: global.output,
+                successMessage: result.message, resourceID: result.resource)
+        }
+    }
+}
+
 /// Handles a 202 mutation response: waits for the mutation to finish (default)
 /// or prints its id and returns (`--no-wait`). A failed mutation throws
 /// `CLIError.operationFailed`, which exits nonzero.

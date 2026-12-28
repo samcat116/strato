@@ -98,10 +98,11 @@ struct VMFleetRunController: RouteCollection {
             query = query.filter(\.$id ~~ permittedIDs)
         }
         if let environment = selector.environment { query = query.filter(\.$environment == environment) }
-        // Apply the tag in SQL, before the target limit; metadata is never an IAM claim.
+        // A `tag:` selector matches annotations, which is what VM tags became.
+        // Apply it in SQL, before the target limit; an annotation is never an IAM claim.
         if let (key, value) = selector.tag {
             let tagJSON = String(decoding: try JSONEncoder().encode([key: value]), as: UTF8.self)
-            query = query.filter(.sql(embed: "tags @> \(bind: tagJSON)::jsonb"))
+            query = query.filter(.sql(embed: "annotations @> \(bind: tagJSON)::jsonb"))
         }
         let vms = hasReadableExplicitTargets ? try await query.sort(\.$id).limit(Self.maxTargets + 1).all() : []
         guard vms.count <= Self.maxTargets else {
@@ -183,9 +184,11 @@ struct VMFleetRunController: RouteCollection {
                     audits.append(
                         GuestExecutionAuditContext(
                             resourceID: execution.vmID,
-                            organizationID: execution.organizationID, userID: execution.actorID,
+                            organizationID: execution.organizationID,
+                            userID: execution.actorType == .user ? execution.actorID : nil,
                             username: execution.actorUsername, apiKeyID: execution.apiKeyID,
                             sourceIP: execution.sourceIP, adminBypass: execution.adminBypass,
+                            actorMetadata: await execution.auditActorMetadata(on: db),
                             correlationID: try execution.requireID().uuidString, argv: current.command))
                     current.entries[index].operationID = try execution.requireID()
                     current.entries[index].state = "queued"

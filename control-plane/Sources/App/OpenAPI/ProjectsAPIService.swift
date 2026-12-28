@@ -88,6 +88,11 @@ struct ProjectsAPIService: APIProtocol {
                 organizationID: destination.rootOrganizationID, on: req)
         }
 
+        try Validate.labels(
+            update.labels?.additionalProperties, annotations: update.annotations?.additionalProperties)
+        let labels = try await req.authorizedLabelChange(
+            update.labels?.additionalProperties, of: project, at: IAMNode(type: .project, id: projectID))
+
         // Metadata and parentage are one edit operation. Keep every validation,
         // save, and quota reservation update on the same connection so a
         // refused destination cannot leave the metadata half-applied.
@@ -116,6 +121,8 @@ struct ProjectsAPIService: APIProtocol {
             if let description = update.description {
                 project.description = description
             }
+            if let labels { project.labels = labels }
+            if let annotations = update.annotations { project.annotations = annotations.additionalProperties }
 
             if let requestedEnvironments = update.environments {
                 let environments = try Self.normalizedEnvironments(requestedEnvironments)
@@ -337,8 +344,8 @@ struct ProjectsAPIService: APIProtocol {
                 reason: "Cannot specify organizationalUnitId when creating project directly in organization")
         }
 
-        try await Self.requireProjectCreate(
-            in: IAMNode(type: .organization, id: organizationID), on: req)
+        let container = IAMNode(type: .organization, id: organizationID)
+        try await Self.requireProjectCreate(in: container, on: req)
 
         let name = try Validate.name(create.name)
         try await Self.validateNameUniqueness(
@@ -352,8 +359,7 @@ struct ProjectsAPIService: APIProtocol {
         let project = try await Self.createProject(
             create,
             name: name,
-            organizationID: organizationID,
-            ouID: nil,
+            in: container,
             on: req
         )
         return .ok(.init(body: .json(try .init(project: project, vmCount: 0))))
@@ -411,8 +417,8 @@ struct ProjectsAPIService: APIProtocol {
             throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
         }
 
-        try await Self.requireProjectCreate(
-            in: IAMNode(type: .organizationalUnit, id: ouID), on: req)
+        let container = IAMNode(type: .organizationalUnit, id: ouID)
+        try await Self.requireProjectCreate(in: container, on: req)
 
         let name = try Validate.name(create.name)
         try await Self.validateNameUniqueness(
@@ -426,8 +432,7 @@ struct ProjectsAPIService: APIProtocol {
         let project = try await Self.createProject(
             create,
             name: name,
-            organizationID: nil,
-            ouID: ouID,
+            in: container,
             on: req
         )
         return .ok(.init(body: .json(try .init(project: project, vmCount: 0))))
@@ -909,8 +914,7 @@ struct ProjectsAPIService: APIProtocol {
     private static func createProject(
         _ create: Components.Schemas.CreateProjectRequest,
         name: String,
-        organizationID: UUID?,
-        ouID: UUID?,
+        in container: IAMNode,
         on req: Request
     ) async throws -> Project {
         let environments = try Self.normalizedEnvironments(
@@ -922,16 +926,23 @@ struct ProjectsAPIService: APIProtocol {
             throw Abort(.badRequest, reason: "Default environment must be in the environments list")
         }
 
+        try Validate.labels(
+            create.labels?.additionalProperties, annotations: create.annotations?.additionalProperties)
+        let labels = try await req.authorizedInitialLabels(
+            create.labels?.additionalProperties, in: container)
+
         let project = Project(
             // Already normalized by the caller, which had to normalize before
             // its uniqueness query — see `validateNameUniqueness`.
             name: name,
             description: create.description,
-            organizationID: organizationID,
-            organizationalUnitID: ouID,
+            organizationID: container.type == .organization ? container.id : nil,
+            organizationalUnitID: container.type == .organizationalUnit ? container.id : nil,
             path: "",  // Filled in after save: the path embeds the generated id.
             defaultEnvironment: defaultEnvironment,
-            environments: environments
+            environments: environments,
+            labels: labels,
+            annotations: create.annotations?.additionalProperties ?? [:]
         )
 
         try project.validate()
@@ -939,7 +950,7 @@ struct ProjectsAPIService: APIProtocol {
         // Persist the project (two saves, for the path) and the creator's
         // explicit admin binding in one transaction, so a member-created project
         // always has an administrator besides org admins.
-        let creatorID = req.auth.get(User.self)?.id
+        let creatorID = req.actingUserID
         try await req.db.transaction { transaction in
             try await project.save(on: transaction)
             project.path = try await project.buildPath(on: transaction)

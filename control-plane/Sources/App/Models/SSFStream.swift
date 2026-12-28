@@ -108,7 +108,7 @@ final class SSFStream: Model, @unchecked Sendable {
         deliveryMethod: SSFDeliveryMethod,
         eventsRequested: [String] = [],
         enabled: Bool = true,
-        createdByID: UUID
+        createdByID: UUID?
     ) {
         self.id = id
         self.$organization.id = organizationID

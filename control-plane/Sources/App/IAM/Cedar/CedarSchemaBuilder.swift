@@ -105,6 +105,8 @@ enum CedarSchemaBuilder {
         // never a container — there is no "list the users under this org"
         // check, so no container type belongs here.
         case "user": return [.user]
+        // Labels sit on the same nodes that policy does (STR-465).
+        case "label": return CedarEntityType.nodeTypes.filter { $0 != .user && $0 != .platform }
         // Policy is written *on* tree nodes. `User` is excluded: it is a node
         // type only so `user:*` has somewhere to land, and it inherits
         // nothing, so a binding or guardrail attached to a user record could

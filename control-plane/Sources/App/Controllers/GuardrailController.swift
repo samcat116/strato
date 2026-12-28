@@ -224,7 +224,7 @@ struct GuardrailController: RouteCollection {
 
     /// POST /api/iam/guardrails
     func create(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let payload = try req.content.decodeValidated(CreateGuardrailRequest.self)
         let node = try IAMNode(resourceType: payload.nodeType, resourceId: payload.nodeId)
         guard try await req.can("iam:setPolicy", on: node) else {
@@ -256,7 +256,7 @@ struct GuardrailController: RouteCollection {
                     node: node,
                     cedarText: cedarText,
                     enabled: payload.enabled ?? true,
-                    createdBy: user.id,
+                    createdBy: req.actingUserID,
                     engine: req.application.cedarEngine,
                     on: db
                 )
@@ -270,12 +270,12 @@ struct GuardrailController: RouteCollection {
                     principalMatch: principalMatch,
                     resourceMatch: resourceMatch,
                     enabled: payload.enabled ?? true,
-                    createdBy: user.id,
+                    createdBy: req.actingUserID,
                     on: db
                 )
             }
             try await PolicySetVersionService.bump(
-                reason: "guardrail created: \(payload.name)", changedBy: user.id, on: db)
+                reason: "guardrail created: \(payload.name)", changedBy: req.actingUserID, on: db)
             return guardrail
         }
         await req.application.announcePolicySetChange()
@@ -291,7 +291,7 @@ struct GuardrailController: RouteCollection {
 
     /// PATCH /api/iam/guardrails/:guardrailID
     func update(req: Request) async throws -> GuardrailWriteResponse {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let existing = try await find(req)
         try await requireRuleAdministration(on: nodeOf(existing), write: true, req: req)
 
@@ -322,7 +322,7 @@ struct GuardrailController: RouteCollection {
                 on: db
             )
             try await PolicySetVersionService.bump(
-                reason: "guardrail updated: \(name)", changedBy: user.id, on: db)
+                reason: "guardrail updated: \(name)", changedBy: req.actingUserID, on: db)
             return updated
         }
         await req.application.announcePolicySetChange()
@@ -335,7 +335,7 @@ struct GuardrailController: RouteCollection {
 
     /// DELETE /api/iam/guardrails/:guardrailID
     func delete(req: Request) async throws -> HTTPStatus {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let guardrail = try await find(req)
         try await requireRuleAdministration(on: nodeOf(guardrail), write: true, req: req)
 
@@ -346,7 +346,7 @@ struct GuardrailController: RouteCollection {
         try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
             try await Guardrail.query(on: db).filter(\.$id == id).delete()
             try await PolicySetVersionService.bump(
-                reason: "guardrail deleted: \(name)", changedBy: user.id, on: db)
+                reason: "guardrail deleted: \(name)", changedBy: req.actingUserID, on: db)
         }
         await req.application.announcePolicySetChange()
 

@@ -29,7 +29,8 @@ extension SandboxController {
     /// the microVM, captures memory + vmstate, copies the rootfs, then
     /// resumes — or stays stopped when `stop` is true (checkpoint-and-stop).
     func createSnapshot(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:snapshot")
         let sandboxID = try sandbox.requireID()
         // The body is optional, but a body that *is* sent must decode:
@@ -75,7 +76,6 @@ extension SandboxController {
             ? request.name!.trimmingCharacters(in: .whitespacesAndNewlines)
             : "snapshot-\(Int(Date().timeIntervalSince1970))"
 
-        let userID = try user.requireID()
         let snapshot = SandboxSnapshot(
             id: UUID(), name: name,
             sandboxID: sandboxID,
@@ -84,7 +84,7 @@ extension SandboxController {
             agentId: agentId,
             captureMode: stopAfterSnapshot ? .stop : .resume,
             expiresAt: nil,
-            createdByID: userID)
+            createdByID: req.actingUserID)
         // Admission estimate: the memory file dominates and is bounded by
         // guest RAM. Replaced by the agent's actual sizes once its observed
         // report carries them.
@@ -101,7 +101,7 @@ extension SandboxController {
         let memory = snapshot.size ?? sandbox.memory
         let accepted = try await req.db.transaction { db -> ResourceMutation.Accepted in
             try await IdempotencyService.reserve(
-                req.idempotencyContext, actor: .user(userID), on: db)
+                req.idempotencyContext, actor: actor, on: db)
             // Snapshot storage draws from the shared storage quota pool
             // (issue #415 enforcement points).
             guard try await sandbox.lockAndRefresh(on: db), sandbox.desiredStatus != .absent else {
@@ -154,7 +154,7 @@ extension SandboxController {
                 from: acceptedAt)
             try await snapshot.save(on: db)
             return try await SnapshotArtifactMutation.recordCapture(
-                snapshot, actor: .user(userID), idempotencyContext: req.idempotencyContext, on: db)
+                snapshot, actor: actor, idempotencyContext: req.idempotencyContext, on: db)
         }
 
         let snapshotID = try snapshot.requireID()
@@ -199,7 +199,8 @@ extension SandboxController {
     /// observed report stops listing the artifact, and `SandboxSnapshot.reap`
     /// removes the exported copy and the role bindings at that point.
     func deleteSnapshot(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
         let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
         let snapshotID = try snapshot.requireID()
@@ -220,7 +221,7 @@ extension SandboxController {
         }
 
         let accepted = try await SnapshotArtifactMutation.delete(
-            snapshot, actor: .user(try user.requireID()),
+            snapshot, actor: actor,
             idempotencyContext: req.idempotencyContext,
             idempotencyResponseBody: { @Sendable snapshot, accepted, _ in
                 try AcceptedMutation(SandboxSnapshotResponse(from: snapshot), accepted).encodedBody()
@@ -244,7 +245,8 @@ extension SandboxController {
     /// (v1 pins restore placement to the snapshot's agent; the sandbox's
     /// IPAM allocations were never released, so its addresses still hold).
     func restoreSnapshot(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
         let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
         let snapshotID = try snapshot.requireID()
@@ -316,9 +318,8 @@ extension SandboxController {
             }
         }
 
-        let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
-            .restore, on: sandbox, actor: .user(userID), dispatch: .stateSync,
+            .restore, on: sandbox, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
             try await Self.lockSnapshotLineage([snapshotID], on: db)

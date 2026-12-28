@@ -78,7 +78,8 @@ user. Local users sign in with their passkeys.
 ::: warning SCIM accounts without a recorded organization
 A SCIM-provisioned account whose `users.scim_organization_id` is empty has no
 verified owner. OIDC sign-in is blocked for it, and SCIM cannot update,
-deactivate, or delete it. To restore it, verify the original organization and
+deactivate, or delete it. These writes return HTTP 409 and log the user and
+requesting organization IDs. The account remains unchanged. To restore it, verify the original organization and
 any stored provider and subject against your provisioning records, then set
 `users.scim_organization_id` to that organization's UUID. Do not infer
 ownership from memberships, current organization, or external IDs. Revoking

@@ -402,8 +402,8 @@ extension AgentService {
         try await withCheckedThrowingContinuation { continuation in
             enqueueInventoryOperation(for: agentKey) {
                 do {
-                    let agent = try await self.endQueuedConnection(
-                        session: session, for: agentKey, clearingPresence: clearingPresence)
+                    let agent = try await self.endQueuedInventorySession(
+                        session: session, for: agentKey, reason: clearingPresence ? .unregister : .closed)
                     continuation.resume(returning: agent)
                 } catch {
                     continuation.resume(throwing: error)
@@ -412,15 +412,21 @@ extension AgentService {
         }
     }
 
-    private func endQueuedConnection(
-        session: UUID, for agentKey: String, clearingPresence: Bool
+    enum InventorySessionEnd { case unregister, closed, revoked }
+
+    /// Called on the inventory queue. Revocation alone rotates the fence and
+    /// invalidates admission. Only a connection close also changes presence.
+    func endQueuedInventorySession(
+        session: UUID, for agentKey: String, reason: InventorySessionEnd
     ) async throws -> Agent? {
         if observedInventorySessions[agentKey] == session {
             observedInventorySessions.removeValue(forKey: agentKey)
             acceptedInventorySections.removeValue(forKey: agentKey)
-            presenceRefreshedAt.removeValue(forKey: agentKey)
-            routeRefreshedAt.removeValue(forKey: agentKey)
-            await app.replicaBridge.clearRoute(agentKey: agentKey)
+            if reason != .revoked {
+                presenceRefreshedAt.removeValue(forKey: agentKey)
+                routeRefreshedAt.removeValue(forKey: agentKey)
+                await app.replicaBridge.clearRoute(agentKey: agentKey)
+            }
         }
         guard let id = await agentId(forKey: agentKey), let agentID = UUID(uuidString: id) else { return nil }
         return try await InventorySessionFence.withLock(agentID: agentID, on: app.db, logger: app.logger) { db in
@@ -428,14 +434,14 @@ extension AgentService {
             // between this check and the write below.
             guard try await InventorySessionFence.current(agentID: agentID, on: db) == session else { return nil }
             let agent = try await db.transaction { tx -> Agent? in
-                guard let agent = try await Agent.find(agentID, on: tx) else { return nil }
                 try await InventorySessionFence.replace(UUID(), agentID: agentID, on: tx)
                 try await ResourceAdmissionService.invalidateSession(agentID: agentID, on: tx)
+                guard reason != .revoked, let agent = try await Agent.find(agentID, on: tx) else { return nil }
                 agent.status = .offline
                 try await agent.save(on: tx)
                 return agent
             }
-            if clearingPresence { await self.app.coordination.clearAgentPresence(agentKey: agentKey) }
+            if reason == .unregister { await self.app.coordination.clearAgentPresence(agentKey: agentKey) }
             return agent
         }
     }

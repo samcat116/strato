@@ -38,7 +38,7 @@ struct FRRPeeringTests {
     @Test("A host's config has its sessions, the shared address and only single addresses to announce")
     func rendering() throws {
         let text = FRRConfigRenderer.render(
-            try config(site(hosts: 3), on: 1), version: FRRVersion(major: 10, minor: 5))
+            try config(site(hosts: 3), on: 1), version: "10.5")
         let expected = """
             interface eth0
              vrrp 10 version 3
@@ -95,7 +95,8 @@ struct FRRPeeringTests {
 
         // The reflectors' config doesn't change with the size, so their sessions
         // stay up while the other hosts drop theirs.
-        let text = FRRConfigRenderer.render(try config(small, on: 1), version: .minimum)
+        let minimum = try #require(DependencyVersionPolicy.frr.minimum)
+        let text = FRRConfigRenderer.render(try config(small, on: 1), version: minimum)
         #expect(text.contains("  neighbor 192.168.50.18 route-reflector-client\n"))
     }
 

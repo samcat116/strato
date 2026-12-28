@@ -30,6 +30,18 @@ extension APIResultCommand {
 
 /// Use a vertical table for details and a compact set of identifying fields for collections.
 func resourceTable(_ value: some Encodable, columns: [String]? = nil) throws -> TextTable {
+    // Preserve the API envelopes in JSON. Tables show one row per item and
+    // leave full policy documents to the detail commands.
+    switch value {
+    case let list as Components.Schemas.IAMRoleListResponse:
+        return try resourceTable(list.roles, columns: ["id", "name", "ownerType", "ownerId", "managed"])
+    case let list as Components.Schemas.IAMPolicyListResponse:
+        return try resourceTable(list.policies, columns: ["id", "name", "effect", "enabled", "ownerType", "ownerId"])
+    case let list as Components.Schemas.IAMGuardrailListResponse:
+        return try resourceTable(list.guardrails, columns: ["id", "name", "effect", "shape", "enabled"])
+    default:
+        break
+    }
     let json = try JSONSerialization.jsonObject(with: Data(renderJSONLine(value).utf8), options: .fragmentsAllowed)
     func cell(_ value: Any?) throws -> String {
         guard let value, !(value is NSNull) else { return "" }
@@ -41,8 +53,8 @@ func resourceTable(_ value: some Encodable, columns: [String]? = nil) throws -> 
     if let rows = json as? [[String: Any]] {
         let keys = Set(rows.flatMap { $0.keys })
         let preferred = [
-            "id", "name", "kind", "type", "status", "address", "ipAddress", "userId", "role",
-            "eventType", "resourceId", "createdAt", "error",
+            "id", "name", "kind", "type", "status", "address", "ipAddress", "userId", "userID", "role",
+            "eventType", "resourceId", "resourceID", "createdAt", "error",
         ].filter(keys.contains)
         let headers = columns ?? (preferred + keys.subtracting(preferred).sorted().prefix(max(0, 6 - preferred.count)))
         var table = TextTable(headers: headers.isEmpty ? ["No results"] : headers)
@@ -56,7 +68,9 @@ func resourceTable(_ value: some Encodable, columns: [String]? = nil) throws -> 
 }
 
 /// Decode a request document into the operation's actual generated schema before sending.
-func requestDocument<T: Codable>(_ file: String, requiredNullableIDs: [String] = []) throws -> T {
+func requestDocument<T: Codable>(
+    _ file: String, requiredNullableIDs: [String] = [], optionalNullableIDs: [String] = []
+) throws -> T {
     let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: file))
     defer { try? handle.close() }
     let maximum = 8 * 1024 * 1024
@@ -74,7 +88,7 @@ func requestDocument<T: Codable>(_ file: String, requiredNullableIDs: [String] =
         guard let encoded = try JSONSerialization.jsonObject(with: Data(renderJSONLine(result).utf8)) as? [String: Any]
         else { throw CLIError.config("Expected a JSON object for \(T.self).") }
 
-        for key in requiredNullableIDs {
+        for key in requiredNullableIDs + optionalNullableIDs.filter({ original[$0] != nil }) {
             guard let value = original[key] else {
                 throw CLIError.config("Missing required field '\(key)'. Supply a UUID or explicit null.")
             }

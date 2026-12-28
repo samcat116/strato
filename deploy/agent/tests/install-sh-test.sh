@@ -629,6 +629,7 @@ earlier_alloy() {
 }
 printf '[spiffe]\nenabled = true\n' > "$AGENT_TOML"
 earlier_alloy
+echo 'local.file_match "logs" { path_targets = [{"__path__" = "/var/log/*.log"}] }' >> "$WORK_DIR/earlier.alloy"
 cp "$WORK_DIR/earlier.alloy" "$WORK_DIR/earlier.copy"
 check "not with --no-telemetry" 0 "$(receivers "$WORK_DIR/earlier.alloy" 0)"
 check "added once to an earlier installer's file" 1 "$(receivers "$WORK_DIR/earlier.alloy" 1)"

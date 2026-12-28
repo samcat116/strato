@@ -156,33 +156,15 @@ extension UplinkLink {
     public var peer: String { neighbor?.description ?? interface }
 }
 
-/// An FRR release, as far as Strato has to tell them apart.
-public struct FRRVersion: Sendable, Comparable, CustomStringConvertible {
-    public let major: Int
-    public let minor: Int
-
-    /// The first release with `redistribute table-direct`.
-    public static let minimum = FRRVersion(major: 10, minor: 0)
-    static let linkLocalCapability = FRRVersion(major: 10, minor: 4)
-
-    public init(major: Int, minor: Int) {
-        self.major = major
-        self.minor = minor
-    }
+extension SoftwareVersion {
+    fileprivate static let linkLocalCapability: SoftwareVersion = "10.4"
 
     /// Reads the `frr version 10.5.1` line at the top of a running config.
     public init?(runningConfig: String) {
         let prefix = "frr version "
         guard let line = runningConfig.split(separator: "\n").first(where: { $0.hasPrefix(prefix) }) else { return nil }
-        let parts = line.dropFirst(prefix.count).split(separator: ".")
-        guard parts.count >= 2, let major = Int(parts[0]), let minor = Int(parts[1].prefix(while: \.isNumber)) else {
-            return nil
-        }
-        self.init(major: major, minor: minor)
+        self.init(parsing: String(line.dropFirst(prefix.count)))
     }
-
-    public static func < (lhs: Self, rhs: Self) -> Bool { (lhs.major, lhs.minor) < (rhs.major, rhs.minor) }
-    public var description: String { "\(major).\(minor)" }
 }
 
 /// Writes FRR's config file.
@@ -197,7 +179,7 @@ public enum FRRConfigRenderer {
     static let filter6 = "STRATO-OUT6"
     private static let localRoutes = "STRATO-LOCAL"
 
-    public static func render(_ config: FRRConfig, version: FRRVersion) -> String {
+    public static func render(_ config: FRRConfig, version: SoftwareVersion) -> String {
         if let peering = config.peering { return render(config, peering) }
         var lines = preamble
         if config.pools.isEmpty && config.pools6.isEmpty { lines.insert(withoutPools, at: 1) }
@@ -277,7 +259,7 @@ public enum FRRConfigRenderer {
             + (config.loopback6.map { [" ipv6 address \($0)/128"] } ?? []) + ["exit"]
     }
 
-    private static func neighbor(_ link: UplinkLink, version: FRRVersion) -> [String] {
+    private static func neighbor(_ link: UplinkLink, version: SoftwareVersion) -> [String] {
         let peer = link.peer
         var lines: [String]
         switch link.neighbor {

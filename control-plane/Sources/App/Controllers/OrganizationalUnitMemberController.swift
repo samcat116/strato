@@ -218,7 +218,7 @@ struct OrganizationalUnitMemberController: RouteCollection {
 
         try await RoleBindingService.insertExclusiveGrant(
             principalType: .user, principalID: userID, roleID: role.id, node: node,
-            createdBy: req.auth.get(User.self)?.id, on: req.db)
+            createdBy: req.actingUserID, on: req.db)
         if crossOrg {
             await CrossOrgBindingGate.recordCrossOrgEvent(
                 .crossOrgGrant, principalType: .user, principalID: userID,
@@ -266,7 +266,7 @@ struct OrganizationalUnitMemberController: RouteCollection {
 
         try await RoleBindingService.replaceExclusiveGrant(
             principalType: .user, principalID: userID, roleID: role.id, node: node,
-            createdBy: req.auth.get(User.self)?.id, on: req.db)
+            createdBy: req.actingUserID, on: req.db)
         if crossOrg {
             await CrossOrgBindingGate.recordCrossOrgEvent(
                 .crossOrgGrant, principalType: .user, principalID: userID,
@@ -323,7 +323,7 @@ struct OrganizationalUnitMemberController: RouteCollection {
 
         try await RoleBindingService.insertExclusiveGrant(
             principalType: .group, principalID: body.groupID, roleID: role.id, node: node,
-            createdBy: req.auth.get(User.self)?.id, on: req.db)
+            createdBy: req.actingUserID, on: req.db)
         if crossOrg {
             await CrossOrgBindingGate.recordCrossOrgEvent(
                 .crossOrgGrant, principalType: .group, principalID: body.groupID,

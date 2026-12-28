@@ -16,7 +16,7 @@ struct FRRSetupTests {
     }
 
     private func text(_ config: FRRConfig) -> String {
-        FRRConfigRenderer.render(config, version: FRRVersion(major: 10, minor: 5))
+        FRRConfigRenderer.render(config, version: "10.5")
     }
 
     private func run(_ host: FakeFRR, _ config: FRRConfig?) async throws -> FRRSetup.Outcome {

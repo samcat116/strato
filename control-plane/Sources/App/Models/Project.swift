@@ -35,6 +35,13 @@ final class Project: Model, @unchecked Sendable {
     @Field(key: "environments")
     var environments: [String]
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -55,7 +62,9 @@ final class Project: Model, @unchecked Sendable {
         organizationalUnitID: UUID? = nil,
         path: String,
         defaultEnvironment: String = "development",
-        environments: [String] = ["development", "staging", "production"]
+        environments: [String] = ["development", "staging", "production"],
+        labels: [String: String] = [:],
+        annotations: [String: String] = [:]
     ) {
         self.id = id
         self.name = name
@@ -65,6 +74,8 @@ final class Project: Model, @unchecked Sendable {
         self.path = path
         self.defaultEnvironment = defaultEnvironment
         self.environments = environments
+        self.labels = labels
+        self.annotations = annotations
     }
 }
 
@@ -193,6 +204,7 @@ extension Project {
         try Validate.list(environments, "environments", max: Self.maxEnvironments)
         environments = try environments.map { try Validate.name($0, "environments") }
         defaultEnvironment = try Validate.name(defaultEnvironment, "defaultEnvironment")
+        try Validate.labels(labels, annotations: annotations)
 
         // Ensure project belongs to either org or OU, but not both
         if self.$organization.id != nil && self.$organizationalUnit.id != nil {
@@ -226,6 +238,8 @@ struct ProjectResponse: Content {
     let path: String
     let defaultEnvironment: String
     let environments: [String]
+    let labels: [String: String]
+    let annotations: [String: String]
     let createdAt: Date?
     let vmCount: Int?
     let quotas: [ResourceQuotaResponse]?
@@ -239,6 +253,8 @@ struct ProjectResponse: Content {
         self.path = project.path
         self.defaultEnvironment = project.defaultEnvironment
         self.environments = project.environments
+        self.labels = project.labels
+        self.annotations = project.annotations
         self.createdAt = project.createdAt
         self.vmCount = vmCount
         self.quotas = quotas

@@ -66,6 +66,7 @@ swift test  --package-path agent
 
 swift build --package-path cli
 swift test  --package-path cli
+bash cli/Tests/Integration/run.sh cli/.build/debug/strato
 
 swift test  --package-path shared
 ```

@@ -489,7 +489,7 @@ paths:
       operationId: patchVMMetadata
       summary: Update mutable instance metadata
       description: >-
-        Replaces the VM's tags and/or SSH authorized-key list, advances its
+        Replaces the VM's annotations and/or SSH authorized-key list, advances its
         desired-state generation in the same transaction, and nudges the placed
         agent so the new metadata document is served promptly. The metadata
         changes without rebooting the VM, but cloud-init does not re-read and
@@ -2496,11 +2496,18 @@ paths:
       operationId: deleteVolume
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - name: lostAgentId
+          in: query
+          schema: { type: string, format: uuid }
+          description: >-
+            Abandon the sole local replica of a detached data volume on this
+            permanently lost, force-offline agent. Requires agent:manage in
+            addition to volume:delete. No physical erasure is confirmed.
       summary: Delete a volume
       description: >-
         The volume is marked absent. A never-placed volume needs no agent
         confirmation. For a placed volume, its row survives until its agents
-        confirm removal. A client follows the
+        confirm removal, unless explicitly abandoned with lostAgentId. A client follows the
         delete through `GET /api/operations/{operationID}` with the returned
         `mutationId`, because a volume that is deleted and one that never
         existed both answer `404`.
@@ -11908,7 +11915,7 @@ components:
         selector:
           type: string
           maxLength: 8192
-          description: "Intersect project=<uuid>,environment=<name>,tag:<key>=<value>; or ids=<uuid;uuid>. Environment/tag filters require a project. At most 100 targets."
+          description: "Intersect project=<uuid>,environment=<name>,tag:<key>=<value>; or ids=<uuid;uuid>. `tag:` matches annotations. Environment/tag filters require a project. At most 100 targets."
         command:
           type: array
           minItems: 1
@@ -12248,6 +12255,10 @@ components:
             strict uniqueness and answers `409` on a collision.
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         imageId:
           type: string
           format: uuid
@@ -12463,6 +12474,10 @@ components:
             records, so this is the only way its name in DNS changes.
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         cpu:
           type: integer
           description: >-
@@ -12508,20 +12523,20 @@ components:
       type: object
       description: >-
         Mutable guest-visible metadata. Omitted properties are unchanged; `{}`
-        clears all tags and `[]` clears all authorized keys.
+        clears all annotations and `[]` clears all authorized keys.
       properties:
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         tags:
+          deprecated: true
           type: object
           maxProperties: 64
           additionalProperties:
             type: string
             maxLength: 4096
           description: >-
-            Free-form operator tags published to the guest. Keys are non-empty,
-            single-line, and at most 128 characters. Tags are ordinary metadata
-            and are never authorization claims. The EC2-compatible renderer
-            exposes only keys that are safe as one EC2 tag path segment; other
-            keys remain in Strato's shared metadata document.
+            The former name of `annotations`. Send one or the other; a request
+            with both is refused.
         sshAuthorizedKeys:
           type: array
           maxItems: 64
@@ -12664,11 +12679,16 @@ components:
           description: >-
             Where this VM reads its first-boot guest configuration. Fixed at
             creation; VMs created before STR-64 report `iso`.
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         tags:
+          deprecated: true
           type: object
           additionalProperties:
             type: string
-          description: Free-form operator tags published through instance metadata.
+          description: The former name of `annotations`, with the same content.
         sshAuthorizedKeys:
           type: array
           items:
@@ -16185,6 +16205,35 @@ components:
         refreshTokenExpiresAt:
           type: string
           format: date-time
+    ResourceLabels:
+      type: object
+      maxProperties: 64
+      additionalProperties:
+        type: string
+        maxLength: 4096
+      description: >-
+        Key/value labels for access decisions. A resource has only the labels
+        set on it; nothing is inherited. Keys are non-empty, single-line, and at
+        most 128 characters. In an update, omit this to keep the labels and send
+        `{}` to remove them all. Changing labels takes `label:manage` on the
+        resource, and setting some on a new resource takes it on the project,
+        folder or organization the resource goes into. The `admin` role has it
+        and `editor` doesn't. Without it, the whole request is refused.
+    ResourceAnnotations:
+      type: object
+      maxProperties: 64
+      additionalProperties:
+        type: string
+        maxLength: 4096
+      description: >-
+        Free-form key/value notes. They never affect access, so changing them
+        takes only the permission to update the resource. Nothing is inherited.
+        Keys are non-empty, single-line, and at most 128 characters. In an
+        update, omit this to keep the annotations and send `{}` to remove them
+        all. A VM's annotations are published to its guest as instance tags; the
+        EC2-compatible renderer exposes only keys that are safe as one EC2 tag
+        path segment, and the other keys remain in Strato's own metadata
+        document.
     OrganizationDetail:
       type: object
       description: An organization, optionally annotated with the caller's role in it.
@@ -16197,6 +16246,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         createdAt:
           type: string
           format: date-time
@@ -16218,6 +16271,10 @@ components:
         description:
           type: string
           description: Optional; defaults to an empty string when omitted.
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
 
     UpdateOrganizationRequest:
       type: object
@@ -16227,6 +16284,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
 
     OrganizationInvitation:
       type: object
@@ -16312,6 +16373,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         organizationId:
           type: string
           format: uuid
@@ -16343,6 +16408,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         parentOuId:
           type: string
           format: uuid
@@ -16357,6 +16426,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
 
     MoveFolderRequest:
       type: object
@@ -17206,6 +17279,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         organizationId:
           type: string
           format: uuid
@@ -17253,6 +17330,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         organizationalUnitId:
           type: string
           format: uuid
@@ -17281,6 +17362,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         defaultEnvironment:
           type: string
         environments:
@@ -21744,6 +21829,11 @@ components:
         subject:
           type: string
           description: The principal the check was made for.
+        subjectName:
+          type: string
+          description: >-
+            The name of the service account, VM, sandbox or workload in
+            `subject`. Absent for a person and for a machine that is gone.
         action:
           type: string
           description: The canonical action Cedar evaluated.

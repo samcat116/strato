@@ -110,7 +110,6 @@ enum CrossOrgBindingGate {
         node: IAMNode,
         req: Request
     ) async {
-        let actor = req.auth.get(User.self)
         var metadata: [String: String] = [
             "principalType": principalType.rawValue,
             "principalId": principalID.uuidString,
@@ -121,8 +120,8 @@ enum CrossOrgBindingGate {
         await req.audit.record(
             AuditRecord(
                 eventType: type.rawValue,
-                userID: actor?.id,
-                username: actor?.username,
+                userID: req.actingUserID,
+                username: req.auditUsername,
                 apiKeyID: req.apiKey?.id,
                 organizationID: try? await rootOrganizationID(of: node, on: req.db),
                 method: req.method.rawValue,
@@ -131,7 +130,7 @@ enum CrossOrgBindingGate {
                 resourceID: node.id.uuidString,
                 action: type == .crossOrgGrant ? "iam:grantExternal" : nil,
                 sourceIP: req.auditClientIP,
-                metadata: metadata
+                metadata: metadata.merging(await req.auditActorMetadata()) { $1 }
             ))
     }
 }

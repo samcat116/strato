@@ -1,5 +1,6 @@
 import Fluent
 import NIOConcurrencyHelpers
+import SQLKit
 import Vapor
 import StratoShared
 
@@ -121,7 +122,8 @@ struct VolumeController: RouteCollection {
     /// POST /api/volumes
     @Sendable
     func createVolume(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let request = try req.content.decodeValidated(CreateVolumeRequest.self)
 
         let project = try await req.authorizedProjectForCreate(
@@ -298,7 +300,7 @@ struct VolumeController: RouteCollection {
             format: format,
             volumeType: volumeType,
             status: .creating,
-            createdByID: user.id!,
+            createdByID: req.actingUserID,
             poolID: pool.id,
             sourceImageID: request.sourceImageId,
             blockMode: request.blockMode ?? .conservative
@@ -311,7 +313,6 @@ struct VolumeController: RouteCollection {
         volume.sourceSnapshotID = sourceSnapshot?.id
 
         let app = req.application
-        let userID = try user.requireID()
         // Bind to a `let` so the `@Sendable` dispatch closure captures an
         // immutable copy rather than the mutable `sourceImage` var.
         let poolID = try pool.requireID()
@@ -334,7 +335,7 @@ struct VolumeController: RouteCollection {
         do {
             accepted = try await req.db.transaction { db -> ResourceMutation.Accepted in
                 try await IdempotencyService.reserve(
-                    req.idempotencyContext, actor: .user(userID), on: db)
+                    req.idempotencyContext, actor: actor, on: db)
 
                 // Claim idempotency before touching the coordination store. A
                 // concurrent retry then waits for this transaction and replays
@@ -393,12 +394,12 @@ struct VolumeController: RouteCollection {
                 }
                 let event = try await ResourceEvent.record(
                     .create, resourceKind: .volume, resourceID: volumeID,
-                    actor: .user(userID), on: db)
+                    actor: actor, on: db)
                 let accepted = ResourceMutation.Accepted(
                     mutationID: try event.requireID(), targetGeneration: volume.generation)
                 try await IdempotencyService.complete(
                     req.idempotencyContext,
-                    actor: .user(userID),
+                    actor: actor,
                     resourceKind: .volume,
                     resourceID: volumeID,
                     accepted: accepted,
@@ -551,7 +552,8 @@ struct VolumeController: RouteCollection {
     /// DELETE /api/volumes/:volumeId
     @Sendable
     func deleteVolume(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:delete")
 
         // Only an attached volume is undeletable. Every other state is fair
@@ -573,10 +575,19 @@ struct VolumeController: RouteCollection {
         // and role bindings are cleaned up by `Volume.reap` at that point, not
         // here — the row has to outlive this request.
         let volumeID = try volume.requireID()
-        let userID = try user.requireID()
         let app = req.application
         let volumePool = try await VolumeService.pool(of: volume, on: req.db)
         let isCeph = volumePool?.mode == .ceph
+        let lostAgentID: UUID?
+        if let raw = req.query[String.self, at: "lostAgentId"] {
+            guard let id = UUID(uuidString: raw) else { throw Abort(.badRequest, reason: "Invalid lostAgentId") }
+            guard let agent = try await Agent.find(id, on: req.db) else { throw Abort(.notFound) }
+            try await req.requireAgentAction("agent:manage", on: agent)
+            guard !isCeph else { throw Abort(.conflict, reason: "Cannot abandon shared Ceph storage") }
+            lostAgentID = id
+        } else {
+            lostAgentID = nil
+        }
         // A never-assigned disk cannot have reached an agent. Its deletion
         // uses direct resolution, with the placement recheck under the row lock.
         let neverPlaced =
@@ -593,7 +604,7 @@ struct VolumeController: RouteCollection {
             ? volume.reconcilerAgentId.map { [$0] } ?? []
             : try await VolumeService.agentIDsWithPhysicalReplicas(of: volume, on: req.db)
         let strategy: ResourceMutation.Dispatch =
-            !physicalAgentIDs.isEmpty
+            lostAgentID == nil && !physicalAgentIDs.isEmpty
             ? .stateSync
             : .directResolution { @Sendable db in
                 // The initial lookup happens outside ResourceMutation's row
@@ -603,7 +614,7 @@ struct VolumeController: RouteCollection {
                     isCeph
                     ? volume.reconcilerAgentId.map { [$0] } ?? []
                     : try await VolumeService.agentIDsWithPhysicalReplicas(of: volume, on: db)
-                if !racedAgentIDs.isEmpty {
+                if racedAgentIDs.contains(where: { $0 != lostAgentID?.uuidString }) {
                     for agentID in racedAgentIDs {
                         await app.agentService.syncDesiredState(agentId: agentID)
                     }
@@ -629,8 +640,20 @@ struct VolumeController: RouteCollection {
             }
 
         let accepted = try await req.resourceMutation.accept(
-            .delete, on: volume, actor: .user(userID), dispatch: strategy,
+            .delete, on: volume, actor: actor, dispatch: strategy,
             on: req.db, app: app,
+            beforeResourceLock: { db in
+                // Serialize with resume and take the agent lock before the volume lock.
+                guard let lostAgentID else { return }
+                guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+                guard
+                    try await sql.raw(
+                        "SELECT id FROM agents WHERE id = \(bind: lostAgentID) AND administratively_offline FOR UPDATE"
+                    ).first() != nil
+                else {
+                    throw Abort(.conflict, reason: "Force the lost host offline before abandoning its local storage.")
+                }
+            },
             idempotencyResponseBody: { @Sendable volume, accepted, db in
                 try await AcceptedMutation(
                     VolumeService.response(for: volume, on: db), accepted
@@ -651,7 +674,17 @@ struct VolumeController: RouteCollection {
             // the healthy/provisioning set used by generic placement. Stamp
             // before the mark, and never re-stamp a terminating volume: doing
             // so would resurrect a token its participants already cleared.
-            if !volume.isTerminating {
+            if let lostAgentID {
+                guard volume.volumeType == .data, volume.reconcilerAgentId == nil, volume.attachedAgentId == nil,
+                    try await VolumeService.pool(of: volume, on: db)?.mode != .ceph,
+                    try await VolumeService.agentIDsWithPhysicalReplicas(of: volume, on: db) == [lostAgentID.uuidString]
+                else {
+                    throw Abort(.conflict, reason: "Expected a detached local disk held only by the named lost host.")
+                }
+                // Persist the waiver even for a pending delete. Keep the replica
+                // until reap so deregistration cannot race ahead of cleanup.
+                volume.finalizers.removeAll { $0 == ResourceFinalizer.agentAbsent.rawValue }
+            } else if !volume.isTerminating {
                 let teardownAgentIDs =
                     isCeph
                     ? volume.reconcilerAgentId.map { [$0] } ?? []
@@ -663,6 +696,14 @@ struct VolumeController: RouteCollection {
             volume.setDesiredStatus(.absent)
         }
 
+        if let lostAgentID {
+            req.logger.warning(
+                "Abandoned local volume on lost host without confirming physical deletion",
+                metadata: [
+                    "volumeId": .string(volumeID.uuidString), "agentId": .string(lostAgentID.uuidString),
+                    "actorId": .string(actor.id?.uuidString ?? ""),
+                ])
+        }
         req.logger.info(
             "Volume deletion requested",
             metadata: ["volumeId": .string(volumeID.uuidString)])
@@ -680,7 +721,8 @@ struct VolumeController: RouteCollection {
     /// Body: { "vmId": UUID, "deviceName"?: string, "bootOrder"?: int, "readonly"?: bool }
     @Sendable
     func attachVolume(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:attach")
         let request = try req.content.decode(AttachVolumeRequest.self)
 
@@ -755,7 +797,6 @@ struct VolumeController: RouteCollection {
             return name
         }
 
-        let userID = try user.requireID()
         let readonly = request.readonly ?? false
         let blockMode = request.blockMode
         let bootOrder = request.bootOrder
@@ -765,7 +806,7 @@ struct VolumeController: RouteCollection {
         let attachmentPoolMode = poolForAttachment.mode
         let previousReconciler = volume.reconcilerAgentId
         let accepted = try await req.resourceMutation.accept(
-            .attach, on: volume, actor: .user(userID), dispatch: .stateSync,
+            .attach, on: volume, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable tx in
             // A cloned or image-backed volume is materialized at the source's
@@ -898,7 +939,8 @@ struct VolumeController: RouteCollection {
     /// POST /api/volumes/:volumeId/detach
     @Sendable
     func detachVolume(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:detach")
 
         guard volume.volumeType == .data else {
@@ -925,9 +967,8 @@ struct VolumeController: RouteCollection {
             )
         }
 
-        let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
-            .detach, on: volume, actor: .user(userID), dispatch: .stateSync,
+            .detach, on: volume, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
             // Every attachment column at once, through the one function that
@@ -958,7 +999,8 @@ struct VolumeController: RouteCollection {
     /// Body: { "sizeGB": int }
     @Sendable
     func resizeVolume(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:update")
         let request = try req.content.decode(ResizeVolumeRequest.self)
 
@@ -1004,11 +1046,10 @@ struct VolumeController: RouteCollection {
             on: req.db, logger: req.logger)
 
         let previousSize = volume.size
-        let userID = try user.requireID()
         let project = try await volume.project(on: req.db)
         let environment = volume.environment
         let accepted = try await req.resourceMutation.accept(
-            .resize, on: volume, actor: .user(userID), dispatch: .stateSync,
+            .resize, on: volume, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
             // Re-check against the row under the lock, not the one the request
@@ -1084,7 +1125,8 @@ struct VolumeController: RouteCollection {
     /// from libvirt.
     @Sendable
     func setIOLimits(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:update")
         let request = try req.content.decode(SetVolumeIOLimitsRequest.self)
 
@@ -1112,9 +1154,8 @@ struct VolumeController: RouteCollection {
             }
         }
 
-        let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
-            .throttle, on: volume, actor: .user(userID), dispatch: .stateSync,
+            .throttle, on: volume, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
             // The holder can change while this request waits for the volume's
@@ -1221,7 +1262,8 @@ struct VolumeController: RouteCollection {
     /// and nothing has to be restored afterwards on a failure path.
     @Sendable
     func createSnapshot(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:snapshot")
         let request = try req.content.decodeValidated(CreateSnapshotRequest.self)
 
@@ -1254,7 +1296,6 @@ struct VolumeController: RouteCollection {
         try await CephCapacityAdmission.requireHeadroom(
             in: pool, for: "a new snapshot", on: req.db, logger: req.logger)
 
-        let userID = try user.requireID()
         let snapshot = VolumeSnapshot(
             name: request.name,
             description: request.description ?? "",
@@ -1264,7 +1305,7 @@ struct VolumeController: RouteCollection {
             size: volume.size,
             agentId: agentId,
             expiresAt: nil,
-            createdByID: userID
+            createdByID: req.actingUserID
         )
 
         let project = try await volume.project(on: req.db)
@@ -1275,7 +1316,7 @@ struct VolumeController: RouteCollection {
         // the way, so the pool has to be able to absorb it fully grown.
         let accepted = try await req.db.transaction { db -> ResourceMutation.Accepted in
             try await IdempotencyService.reserve(
-                req.idempotencyContext, actor: .user(userID), on: db)
+                req.idempotencyContext, actor: actor, on: db)
             try await QuotaEnforcementService.reserveSnapshotStorage(
                 for: project, environment: volume.environment, size: volume.size, on: db)
             let acceptedAt = try await ClusterClock.read(on: db)
@@ -1289,7 +1330,7 @@ struct VolumeController: RouteCollection {
                 from: acceptedAt)
             try await snapshot.save(on: db)
             return try await SnapshotArtifactMutation.recordCapture(
-                snapshot, actor: .user(userID), idempotencyContext: req.idempotencyContext, on: db)
+                snapshot, actor: actor, idempotencyContext: req.idempotencyContext, on: db)
         }
 
         try SnapshotArtifactMutation.dispatchCapture(snapshot, app: req.application)
@@ -1314,7 +1355,8 @@ struct VolumeController: RouteCollection {
     /// Body: { "name": string, "description"?: string }
     @Sendable
     func cloneVolume(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let sourceVolume = try await fetchVolumeWithAction(req: req, action: "volume:clone")
         let request = try req.content.decodeValidated(CloneVolumeRequest.self)
 
@@ -1358,7 +1400,7 @@ struct VolumeController: RouteCollection {
             // canonical boot volume and attach it as disk0.
             volumeType: .data,
             status: .creating,
-            createdByID: user.id!,
+            createdByID: req.actingUserID,
             poolID: sourceVolume.$pool.id,
             sourceVolumeID: sourceVolume.id,
             blockMode: sourceVolume.blockMode
@@ -1369,7 +1411,6 @@ struct VolumeController: RouteCollection {
             newVolume.reconcilerAgentId = sourceAgentIds.first
         }
 
-        let userID = try user.requireID()
         let sourceProject = try await sourceVolume.project(on: req.db)
         let localPlacementAgents =
             sourceIsCeph ? [] : await req.application.agentService.getAgentList()
@@ -1381,7 +1422,7 @@ struct VolumeController: RouteCollection {
         do {
             accepted = try await req.db.transaction { db -> ResourceMutation.Accepted in
                 try await IdempotencyService.reserve(
-                    req.idempotencyContext, actor: .user(userID), on: db)
+                    req.idempotencyContext, actor: actor, on: db)
 
                 let reservedLocalAgentID: String?
                 if sourceIsCeph {
@@ -1421,12 +1462,12 @@ struct VolumeController: RouteCollection {
                 }
                 let event = try await ResourceEvent.record(
                     .create, resourceKind: .volume, resourceID: newVolumeID,
-                    actor: .user(userID), on: db)
+                    actor: actor, on: db)
                 let accepted = ResourceMutation.Accepted(
                     mutationID: try event.requireID(), targetGeneration: newVolume.generation)
                 try await IdempotencyService.complete(
                     req.idempotencyContext,
-                    actor: .user(userID),
+                    actor: actor,
                     resourceKind: .volume,
                     resourceID: newVolumeID,
                     accepted: accepted,
@@ -1529,7 +1570,8 @@ struct VolumeController: RouteCollection {
     /// observed report stops listing the artifact (STR-150).
     @Sendable
     func deleteSnapshot(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:read")
 
         let snapshot = try await fetchSnapshot(req: req, of: volume)
@@ -1542,7 +1584,7 @@ struct VolumeController: RouteCollection {
         }
 
         let accepted = try await SnapshotArtifactMutation.delete(
-            snapshot, actor: .user(try user.requireID()),
+            snapshot, actor: actor,
             idempotencyContext: req.idempotencyContext,
             idempotencyResponseBody: { @Sendable snapshot, accepted, _ in
                 try AcceptedMutation(SnapshotResponse(from: snapshot), accepted).encodedBody()
@@ -1570,7 +1612,8 @@ struct VolumeController: RouteCollection {
     /// on the snapshot, which only supplies it.
     @Sendable
     func restoreSnapshot(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:restore")
         let snapshot = try await fetchSnapshot(req: req, of: volume)
         let volumeID = try volume.requireID()
@@ -1600,7 +1643,7 @@ struct VolumeController: RouteCollection {
 
         let isLocal = pool?.mode != .ceph
         let accepted = try await req.resourceMutation.accept(
-            .restore, on: volume, actor: .user(try user.requireID()), dispatch: .stateSync,
+            .restore, on: volume, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
             // Everything here can change until the volume's row is locked.
@@ -1675,7 +1718,8 @@ struct VolumeController: RouteCollection {
     /// charged to its project and leaves its host.
     @Sendable
     func exportSnapshot(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
+        let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:export")
         let snapshot = try await fetchSnapshot(req: req, of: volume)
         let snapshotID = try snapshot.requireID()
@@ -1700,7 +1744,7 @@ struct VolumeController: RouteCollection {
 
         let project = try await volume.project(on: req.db)
         let accepted = try await req.resourceMutation.accept(
-            .snapshotExport, on: snapshot, actor: .user(try user.requireID()), dispatch: .stateSync,
+            .snapshotExport, on: snapshot, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
             guard snapshot.desiredStatus == .present, snapshot.isPresentOnAgent else {

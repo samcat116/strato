@@ -73,7 +73,7 @@ final class VMMutableMetadataTests {
             organizationScope: .organization(organizationID))
     }
 
-    @Test("PATCH persists tags and keys with one generation bump and rings the placed agent")
+    @Test("PATCH persists annotations and keys with one generation bump and rings the placed agent")
     func patchConvergesMutableMetadata() async throws {
         try await withApp { app, project, token, store in
             let organizationID = try #require(await project.getRootOrganizationId(on: app.db))
@@ -96,7 +96,7 @@ final class VMMutableMetadataTests {
             }
 
             let request = PatchVMMetadataRequest(
-                tags: ["environment": "production", "owner": "platform"],
+                annotations: ["environment": "production", "owner": "platform"],
                 sshAuthorizedKeys: [Self.secondKey])
             try await app.test(.PATCH, "/api/vms/\(vmID)") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
@@ -104,21 +104,21 @@ final class VMMutableMetadataTests {
             } afterResponse: { response in
                 #expect(response.status == .ok)
                 let body = try response.content.decode(VMDetailResponse.self)
-                #expect(body.tags == request.tags)
+                #expect(body.annotations == request.annotations)
                 #expect(body.sshAuthorizedKeys == [Self.secondKey])
                 #expect(body.conditions.targetGeneration == startingGeneration + 1)
             }
 
             let updated = try #require(await VM.find(vmID, on: app.db))
             #expect(updated.generation == startingGeneration + 1)
-            #expect(updated.tags == request.tags)
+            #expect(updated.annotations == request.annotations)
             #expect(updated.sshAuthorizedKeys == [Self.secondKey])
             #expect(updated.sshPublicKey == Self.secondKey)
 
             let sync = try await app.desiredStateAssembler.assemble(agentId: agentID)
             let desired = try #require(sync.vms.values.first { $0.vmID == vmID.uuidString })
             #expect(desired.generation == startingGeneration + 1)
-            #expect(desired.metadata.tags.values == request.tags)
+            #expect(desired.metadata.tags.values == request.annotations)
             #expect(desired.metadata.sshAuthorizedKeys.values == [Self.secondKey])
             #expect(desired.spec.sshAuthorizedKeys.values == [Self.secondKey])
 
@@ -138,7 +138,7 @@ final class VMMutableMetadataTests {
             let vm = try await TestDataBuilder(db: app.db).createVM(
                 name: "clearable-vm", project: project)
             vm.hypervisorId = agentID
-            vm.tags = ["role": "api"]
+            vm.annotations = ["role": "api"]
             vm.setSSHAuthorizedKeys([Self.firstKey])
             try await vm.save(on: app.db)
             let vmID = try vm.requireID()
@@ -151,7 +151,7 @@ final class VMMutableMetadataTests {
 
             try await app.test(.PATCH, "/api/vms/\(vmID)") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(PatchVMMetadataRequest(tags: nil, sshAuthorizedKeys: nil))
+                try req.content.encode(PatchVMMetadataRequest(annotations: nil, sshAuthorizedKeys: nil))
             } afterResponse: { response in
                 #expect(response.status == .ok)
             }
@@ -160,17 +160,17 @@ final class VMMutableMetadataTests {
 
             try await app.test(.PATCH, "/api/vms/\(vmID)") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(PatchVMMetadataRequest(tags: [:], sshAuthorizedKeys: []))
+                try req.content.encode(PatchVMMetadataRequest(annotations: [:], sshAuthorizedKeys: []))
             } afterResponse: { response in
                 #expect(response.status == .ok)
                 let body = try response.content.decode(VMDetailResponse.self)
-                #expect(body.tags.isEmpty)
+                #expect(body.annotations.isEmpty)
                 #expect(body.sshAuthorizedKeys.isEmpty)
             }
 
             let cleared = try #require(await VM.find(vmID, on: app.db))
             #expect(cleared.generation == startingGeneration + 1)
-            #expect(cleared.tags.isEmpty)
+            #expect(cleared.annotations.isEmpty)
             #expect(cleared.sshAuthorizedKeys.isEmpty)
             #expect(cleared.sshPublicKey == nil)
             #expect(await collector.waitFor(count: 1).count == 1)
@@ -189,7 +189,7 @@ final class VMMutableMetadataTests {
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 try req.content.encode(
                     PatchVMMetadataRequest(
-                        tags: ["safe": "unchanged"],
+                        annotations: ["safe": "unchanged"],
                         sshAuthorizedKeys: ["not an ssh key"]))
             } afterResponse: { response in
                 #expect(response.status == .badRequest)
@@ -197,7 +197,7 @@ final class VMMutableMetadataTests {
 
             let unchanged = try #require(await VM.find(vmID, on: app.db))
             #expect(unchanged.generation == startingGeneration)
-            #expect(unchanged.tags.isEmpty)
+            #expect(unchanged.annotations.isEmpty)
             #expect(unchanged.sshAuthorizedKeys.isEmpty)
         }
     }

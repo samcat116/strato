@@ -131,7 +131,7 @@ struct NetworkController: RouteCollection {
     /// POST /api/networks
     @Sendable
     func createNetwork(req: Request) async throws -> NetworkResponse {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let request = try req.content.decodeValidated(CreateNetworkRequest.self)
 
         let project = try await req.authorizedProjectForCreate(
@@ -198,7 +198,7 @@ struct NetworkController: RouteCollection {
             subnet6: addressing6?.subnet6,
             gateway6: addressing6?.gateway6,
             projectID: projectId,
-            createdByID: user.id!,
+            createdByID: req.actingUserID,
             dhcpEnabled: request.dhcpEnabled ?? true,
             dnsServers: dnsServers,
             domainName: try Self.validatedDomainName(request.domainName),
@@ -698,7 +698,7 @@ struct NetworkController: RouteCollection {
     /// for their own project, but not for the site (#1947).
     @Sendable
     func setAnnouncement(req: Request) async throws -> NetworkResponse {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let existing = try await fetchNetworkWithAction(req: req, action: "network:announce")
         let networkID = try existing.requireID()
         guard try await req.can("network:announce", on: IAMNode(type: .site, id: existing.$site.id)) else {
@@ -716,8 +716,8 @@ struct NetworkController: RouteCollection {
             await req.audit.record(
                 AuditRecord(
                     eventType: event.rawValue,
-                    userID: user.id,
-                    username: user.username,
+                    userID: req.actingUserID,
+                    username: req.auditUsername,
                     apiKeyID: req.apiKey?.id,
                     organizationID: try? await CrossOrgBindingGate.rootOrganizationID(
                         of: IAMNode(type: .network, id: networkID), on: req.db),
@@ -731,7 +731,7 @@ struct NetworkController: RouteCollection {
                         "network": network.name, "projectId": network.$project.id.uuidString,
                         "subnets": [network.subnet, network.subnet6].compactMap { $0 }.joined(separator: ", "),
                         "siteId": network.$site.id.uuidString,
-                    ]))
+                    ].merging(await req.auditActorMetadata()) { $1 }))
             req.logger.info(
                 "Announcement of a network changed",
                 metadata: [

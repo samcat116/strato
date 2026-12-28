@@ -465,12 +465,14 @@ struct AgentWebSocketController: RouteCollection {
                 try await req.guestExecSessionManager.handleAgentMessage(envelope, fromAgentKey: agentKey)
 
             case .guestExecClosed:
-                let message = try envelope.decode(as: GuestExecClosedMessage.self)
-                if !(await req.vmCommandExecutionService.handleClosed(
-                    sessionId: message.sessionID, fromAgentKey: agentKey,
-                    reason: message.optionalReason))
-                {
-                    try await req.guestExecSessionManager.handleAgentMessage(envelope, fromAgentKey: agentKey)
+                try await withBackgroundSpan("guest exec closed") {
+                    let message = try envelope.decode(as: GuestExecClosedMessage.self)
+                    if !(await req.vmCommandExecutionService.handleClosed(
+                        sessionId: message.sessionID, fromAgentKey: agentKey,
+                        reason: message.optionalReason))
+                    {
+                        try await req.guestExecSessionManager.handleAgentMessage(envelope, fromAgentKey: agentKey)
+                    }
                 }
 
             case .sandboxStreamOpened:

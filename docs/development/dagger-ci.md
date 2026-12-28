@@ -64,7 +64,7 @@ the SDK release.
 | `agent-protocol` | Protobuf schema lint, breaking changes against the frozen v1 baseline and against `main`, generation drift, independent peers, and focused compatibility tests |
 | `api-types` | Regenerate OpenAPI TypeScript and compare with checked-in output |
 | `openapi` | Redocly OpenAPI lint |
-| `agent-build`, `cli-build`, `client-build`, `control-plane-build` | Swift 6.4 Linux production compilation |
+| `agent-build`, `cli-build`, `client-build`, `control-plane-build` | Swift 6.4 Linux production compilation. The CLI check also runs the Python loopback integration suites. |
 | `swift-format` | Strict formatting of every first-party source and test folder |
 | `docs` | VitePress build and internal page links |
 | `WorkspaceSDK.generate.stale` | Generated Dagger module files match `dagger generate` |

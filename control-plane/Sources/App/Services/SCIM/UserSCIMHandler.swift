@@ -111,9 +111,21 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
                 .filter(\.$user.$id == uuid)
                 .filter(\.$organization.$id == organizationID)
                 .with(\.$user)
-                .first(),
-            !membership.user.isSystemAdmin, membership.user.isProvisionedBySCIM(in: organizationID)
+                .first(), !membership.user.isSystemAdmin
         else {
+            throw SCIMServerError.notFound(resourceType: "User", id: id)
+        }
+        let user = membership.user
+        if user.source == .scim, user.scimProvisioned, user.scimOrganizationID == nil {
+            db.logger.warning(
+                "SCIM write blocked because the provisioning organization is unverified",
+                metadata: ["userId": .string(uuid.uuidString), "organizationId": .string(organizationID.uuidString)])
+            throw SCIMServerError.conflict(
+                detail:
+                    "This account has no verified provisioning organization. An administrator must verify ownership before SCIM can modify it."
+            )
+        }
+        guard user.isProvisionedBySCIM(in: organizationID) else {
             throw SCIMServerError.notFound(resourceType: "User", id: id)
         }
         return membership

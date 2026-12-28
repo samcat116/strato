@@ -597,14 +597,14 @@ final class GuestExecTests {
             try await user.save(on: app.db)
             let builder = TestDataBuilder(db: app.db)
             let vm = try await builder.createVM(name: "fleet-running", project: project)
-            vm.tags = ["role": "worker"]
+            vm.annotations = ["role": "worker"]
             vm.environment = "production"
             vm.guestAgentEnabled = true
             _ = try await self.registerAgent(app: app, vm: vm, supportsVMGuestExec: true)
             vm.setStatus(.running)
             try await vm.save(on: app.db)
             let stopped = try await builder.createVM(name: "fleet-stopped", project: project)
-            stopped.tags = ["role": "worker"]
+            stopped.annotations = ["role": "worker"]
             stopped.environment = "production"
             try await stopped.save(on: app.db)
             _ = try await builder.createVM(name: "fleet-unmatched", project: project)
@@ -1697,7 +1697,7 @@ final class GuestExecTests {
             let key = agentKey("missing-revoked-agent")
             let identity = try #require(AgentIdentity(key: key))
             let recorded = VMCommandExecution(
-                vmID: vmID, actorID: userID, agentKey: key, deadline: Date().addingTimeInterval(300))
+                vmID: vmID, actor: .user(userID), agentKey: key, deadline: Date().addingTimeInterval(300))
             try await recorded.create(command: ["true"], on: app.db)
             let recordedID = try recorded.requireID()
             let originalDeadline = try #require(try await VMCommandExecution.find(recordedID, on: app.db)).deadline
@@ -1751,7 +1751,8 @@ final class GuestExecTests {
             let vmID = try vm.requireID()
             let sql = try #require(app.db as? any SQLDatabase)
             let run = VMCommandExecution(
-                vmID: vmID, actorID: try user.requireID(), agentKey: "test", deadline: Date().addingTimeInterval(300))
+                vmID: vmID, actor: try .user(user.requireID()), agentKey: "test",
+                deadline: Date().addingTimeInterval(300))
             try await run.create(command: ["true"], on: app.db)
             var ids: [UUID] = []
             for _ in 0..<GuestExecLimits.maxSessionsPerVM - 1 {

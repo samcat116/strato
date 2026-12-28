@@ -308,7 +308,8 @@ private func launchAgent(options: AgentOptions) async throws {
         metadataHopLimit: config.metadataHopLimit,
         liveMigrationEnabled: config.liveMigration ?? true,
         liveMigrationEndpoint: try config.liveMigrationEndpoint.map { try PeerEndpoint(parsing: $0) },
-        managesFRR: config.manageFRR ?? true
+        managesFRR: config.manageFRR ?? true,
+        exportsTraces: config.telemetry?.tracesURL != nil
     )
 
     // Before the agent, so that everything it builds records into the backend.
