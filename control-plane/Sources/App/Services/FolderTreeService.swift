@@ -161,6 +161,9 @@ enum FolderTreeService {
             else {
                 throw Abort(.notFound, reason: "Folder not found")
             }
+            let placement = try await Self.placement(
+                of: folderID, under: newParentID, organizationID: organizationID, on: db)
+            // After the checks that say what is wrong with the move itself.
             if let checked {
                 func chain(from parentID: UUID?) async throws -> [IAMNode] {
                     try await IAMResourceTree.ancestors(
@@ -173,8 +176,6 @@ enum FolderTreeService {
                     throw Abort(.conflict, reason: "The folders above changed in the meantime. Reload and try again.")
                 }
             }
-            let placement = try await Self.placement(
-                of: folderID, under: newParentID, organizationID: organizationID, on: db)
 
             // The whole subtree moves with the folder, so its deepest member
             // has to fit too (STR-373). Checked before anything is written.
