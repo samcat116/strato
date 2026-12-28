@@ -4,6 +4,7 @@ import NIOPosix
 import StratoAgentCore
 import StratoShared
 import SwiftOVN
+import Synchronization
 import Testing
 
 @testable import StratoAgentRuntime
@@ -77,10 +78,10 @@ final class OVNGatewayHostsTests {
     }
 
     /// Settings under which the chassis `ovn-<name>` of each host can be a gateway.
-    private func site(_ names: String...) -> DesiredSiteUplink {
+    private func site(_ names: String..., type: SiteUplinkType = .lan) -> DesiredSiteUplink {
         let hosts = names.map { SiteUplinkHost(agentId: UUID(), name: $0, chassisName: "ovn-\($0)") }
         return DesiredSiteUplink(
-            type: .lan, gatewayCIDR: "203.0.113.1/24", addressPools: [],
+            type: type, gatewayCIDR: "203.0.113.1/24", asNumber: type == .bgp ? 64512 : nil, addressPools: [],
             gatewayHosts: hosts.map { SiteUplinkGatewayHost(agentId: UUID(uuidString: $0.agentID)!, name: $0.name) },
             // A host that isn't a gateway, and one whose name in OVN isn't known.
             hosts: hosts + [
@@ -142,14 +143,15 @@ final class OVNGatewayHostsTests {
 
     /// An agent on the host `ovn-nc`, at a site where `ovn-b` is the other one.
     private func withTwoHosts(
+        type: SiteUplinkType = .lan, hasUpstreamSession: @escaping @Sendable () async -> Bool? = { nil },
         _ body: (NetworkServiceLinux, OVNManager) async throws -> Void
     ) async throws {
         try await withNorthbound { northbound in
-            let agent = try await northbound.agent()
+            let agent = try await northbound.agent(hasUpstreamSession: hasUpstreamSession)
             try await agent.ensureRouter(router)
             try await agent.ensureExternalSwitch(for: router, physnet: "physnet-strato")
             try await agent.ensureGatewayPort(for: router, mac: "0a:00:00:00:00:01", cidrs: ["203.0.113.17/24"])
-            await agent.setSiteUplink(site("nc", "b"))
+            await agent.setSiteUplink(site("nc", "b", type: type))
             try await agent.ensureGatewayChassis(for: router, networkController: "ovn-nc")
             try await body(agent, try await northbound.manager())
         }
@@ -191,6 +193,55 @@ final class OVNGatewayHostsTests {
             let cutOff = try await check([], after: 5, inUse: [router.externalRouterPortName])
             let gone = try await check([], after: 6, inUse: [])
             #expect([before, cutOff, gone] == [["ovn-b"], ["ovn-b"], ["ovn-nc"]])
+        }
+    }
+
+    /// STR-446: what an upstream router says about the network controller's host.
+    private final class Upstream: Sendable {
+        private let state = Mutex<Bool?>(true)
+        var isUp: Bool? {
+            get { state.withLock { $0 } }
+            set { state.withLock { $0 = newValue } }
+        }
+    }
+
+    @Test("A network controller that BGP cuts off doesn't take the gateway over, and gives it back if it did")
+    func cutOffNetworkController() async throws {
+        let upstream = Upstream()
+        try await withTwoHosts(type: .bgp, hasUpstreamSession: { upstream.isUp }) { agent, manager in
+            let start = ContinuousClock.now
+            func check(_ up: Set<String>, after seconds: Int, upstream isUp: Bool?) async throws -> [String] {
+                upstream.isUp = isUp
+                try await agent.checkGateways(
+                    networkController: "ovn-nc", up: up, at: start + .seconds(seconds), inUse: { _ in [] })
+                return try await order(manager).chassis
+            }
+            let before = try await check(["ovn-b"], after: 0, upstream: true)
+            let cutOff = try await check([], after: 5, upstream: false)
+            #expect([before, cutOff] == [["ovn-b"], ["ovn-b"]])
+            // The other host is really gone, or FRR doesn't say.
+            let gone = try await check([], after: 6, upstream: true)
+            let silent = try await check([], after: 7, upstream: nil)
+            #expect([gone, silent] == [["ovn-nc"], ["ovn-nc"]])
+            // The session took longer to end than the tunnel.
+            let late = try await check([], after: 8, upstream: false)
+            #expect(late == ["ovn-b"])
+        }
+    }
+
+    @Test("A host of a BGP site without a session can't be a gateway")
+    func hostWithoutSession() async throws {
+        let upstream = Upstream()
+        for (type, expected) in [(SiteUplinkType.bgp, false), (.lan, true), (.peered, true)] {
+            let agent = NetworkServiceLinux(hasUpstreamSession: { upstream.isUp }, logger: .init(label: "test"))
+            await agent.setSiteUplink(site("nc", "b", type: type))
+            await agent.setHostUplinkStatus(.ready)
+            upstream.isUp = true
+            #expect(await agent.uplinkReady() == true)
+            upstream.isUp = nil
+            #expect(await agent.uplinkReady() == true)
+            upstream.isUp = false
+            #expect(await agent.uplinkReady() == expected)
         }
     }
 
@@ -333,6 +384,7 @@ final class OVNGatewayHostsTests {
 
 extension NetworkServiceLinux {
     fileprivate func setSiteUplink(_ settings: DesiredSiteUplink?) { siteUplink = settings }
+    fileprivate func setHostUplinkStatus(_ status: HostUplinkStatus) { hostUplinkStatus = status }
     fileprivate func setTopologyEpoch(_ epoch: UInt64) { topologyEpoch = epoch }
     fileprivate func setUplinkPortNames(_ names: [UUID: String]) { uplinkPortNames = names }
 }

@@ -165,6 +165,9 @@ extension Agent {
         loops.dependencyObservation.start { [weak self] in
             await self?.runDependencyObservationLoop()
         }
+        loops.upstreamWatch.start { [weak self] in
+            await self?.runUpstreamWatch()
+        }
     }
 
     #if os(Linux)
@@ -295,6 +298,25 @@ extension Agent {
             await dependencyManager.refresh()
             await refreshUplinkFacts()
             await refreshNetworkPorts()
+        }
+    }
+
+    /// At a BGP site a host can lose its sessions and keep its tunnels, and then
+    /// only the control plane can move its gateways. Projects have no way out until
+    /// it knows, so this doesn't wait for the next round and the next heartbeat.
+    func runUpstreamWatch() async {
+        while !Task.isCancelled, !shutdownRequested {
+            do {
+                try await Task.sleep(for: .seconds(3))
+            } catch {
+                return
+            }
+            guard isAtBGPSite == true, uplinkReady == true, let networkService,
+                await networkService.uplinkReady() == false, !shutdownRequested
+            else { continue }
+            uplinkReady = false
+            logger.warning("This host has no working uplink anymore; telling the control plane")
+            await sendHeartbeat()
         }
     }
 

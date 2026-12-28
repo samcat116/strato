@@ -225,6 +225,8 @@ struct AgentBackgroundLoops: Sendable {
     /// Retries a network service that failed to connect.
     let networkReconnect: AgentLoopService
     let dependencyObservation: AgentLoopService
+    /// Tells the control plane at once when a host of a BGP site loses its routers.
+    let upstreamWatch: AgentLoopService
     let resourceTelemetry: AgentLoopService
 
     init(logger: Logger) {
@@ -234,6 +236,7 @@ struct AgentBackgroundLoops: Sendable {
         controlPlaneReconnect = AgentLoopService("control-plane-reconnect", logger: logger)
         networkReconnect = AgentLoopService("network-reconnect", logger: logger)
         dependencyObservation = AgentLoopService("dependency-observation", logger: logger)
+        upstreamWatch = AgentLoopService("upstream-watch", logger: logger)
         resourceTelemetry = AgentLoopService("resource-telemetry", logger: logger)
     }
 
@@ -241,7 +244,7 @@ struct AgentBackgroundLoops: Sendable {
     /// incoming work stops first.
     var services: [AgentLoopService] {
         [
-            resourceTelemetry, dependencyObservation, networkReconnect, controlPlaneReconnect,
+            resourceTelemetry, dependencyObservation, upstreamWatch, networkReconnect, controlPlaneReconnect,
             lifecyclePumps, sandboxPumps, inboundMessages,
         ]
     }

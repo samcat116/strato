@@ -25,8 +25,18 @@ extension NetworkServiceLinux {
         {
             return .failed(problem)
         }
+        if status == .ready, await isCutOffFromUpstream() {
+            return .failed("This host has no BGP session with an upstream router")
+        }
         #endif
         return status
+    }
+
+    /// At a BGP site a host without a session has no way out and nobody knows the
+    /// way to it, whatever its links and tunnels do (STR-446).
+    func isCutOffFromUpstream() async -> Bool {
+        guard siteUplink?.uplinkType == .bgp else { return false }
+        return await hasUpstreamSession() == false
     }
 
     func uplinkReady() async -> Bool? {
