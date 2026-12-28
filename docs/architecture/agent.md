@@ -403,7 +403,8 @@ Three consequences follow:
   resolves exactly that disk on a domain the agent keeps no model of (STR-129).
   `hasLiveSession` returns true for *any* domain here for a related reason: its
   false branch means "recording the attachment realizes it", which is true of a
-  respawn-from-configuration path and false of this one.
+  respawn-from-configuration path and false of this one. A lookup that fails is
+  thrown instead of answered, for the same reason (STR-489).
 - **Whole-document edits are narrow.** Capacity widening and disk boot-order
   reconciliation both edit libvirt's inactive XML rather than rebuilding a VM
   from a spec that does not describe all of its realized hardware. See below.
@@ -966,6 +967,10 @@ failed resize is re-planned by the next sync rather than looking applied.
   Entries older than the last applied generation are dropped (replays can't
   roll state back); equal generations still re-plan (drift correction);
   present-but-unlisted workloads are **held**, not deleted (below).
+  A managed VM or sandbox whose status probe did not answer (`.unknown`) gets
+  no item and its generation stays unapplied, so a slow hypervisor cannot plan
+  a boot for a guest that is already running; only a delete is still planned
+  for it (STR-486).
   A stopped QEMU vCPU shrink is ordered before `.boot`; if changing the
   persistent definition fails, the item does not advance `lastApplied` and the
   VM does not start from the stale definition. More generally, a failing item
@@ -986,7 +991,11 @@ failed resize is re-planned by the next sync rather than looking applied.
   have satisfied it (below), while `blocked` records the reason and also
   retries every sync — the precondition it names clears without anyone
   minting a new generation (STR-199). `.adopt` executes first and then
-  re-plans from the adopted workload's actual status.
+  re-plans from the adopted workload's actual status. A transient or blocked
+  failure at the applied generation is cleared by an empty-step item once the
+  workload is observed converged, so a report never says converged and failed
+  at one generation (STR-487). A step cut short by the agent stopping
+  (`ConvergenceInterrupted`) records no failure and sends no report (STR-488).
 
 ### Retrying dependency waits (STR-385)
 

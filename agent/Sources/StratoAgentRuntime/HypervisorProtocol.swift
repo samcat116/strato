@@ -337,7 +337,11 @@ public protocol HypervisorService: Actor, Sendable {
     /// whether an attachment needs a QMP round trip or is already realized by
     /// having been recorded, since the spawn path rebuilds a VM's disk set from
     /// the recorded volumes.
-    func hasLiveSession(vmId: String) async -> Bool
+    ///
+    /// Throws when the backend cannot tell (STR-489). False is a promise that
+    /// recording is enough, so a lookup that failed must not be read as one:
+    /// the volume would report attached and never reach the guest.
+    func hasLiveSession(vmId: String) async throws -> Bool
 
     /// Whether this backend has any guest-observation channel at all.
     ///

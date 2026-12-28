@@ -1709,8 +1709,21 @@ actor LibvirtService: HypervisorService {
     /// alternative — recording the attachment and waiting for a boot to realize
     /// it — converges the volume, shows it attached in the UI, and leaves the
     /// guest without it forever.
-    func hasLiveSession(vmId: String) async -> Bool {
-        (try? await domain(vmId)) != nil
+    ///
+    /// Only libvirt saying it has no such domain is a false (STR-489). A
+    /// timeout or a lost connection is thrown, because false here means "the
+    /// record is the realization" and nothing would ever plug the disk in.
+    func hasLiveSession(vmId: String) async throws -> Bool {
+        do {
+            _ = try await domain(vmId)
+            return true
+        } catch let error where LibvirtFailure.isDomainMissing(error) {
+            return false
+        } catch let error as HypervisorServiceError {
+            throw error
+        } catch {
+            throw LibvirtFailure.hypervisorError(error, vmId: vmId, operation: "lookup")
+        }
     }
 
     // MARK: - Disk hot-plug
@@ -2047,6 +2060,8 @@ actor LibvirtService: HypervisorService {
     /// Detach from each definition independently, then prove the disk is gone.
     /// A successful hot-unplug request can precede the guest releasing it.
     func detachDisk(vmId: String, volumeId: String, deviceName: String) async throws {
+        let seedPath = VMDirectoryLayout.cloudInitISO(
+            vmDirectory: VMDirectoryLayout.directory(vmStoragePath: vmStoragePath, vmId: vmId))
         try await perform("detach-disk", vmId: vmId) {
             let dom = try await domain(vmId)
             let isLive = LibvirtDomain.holdsResources(rawState: try await state(of: dom, vmId: vmId))
@@ -2061,9 +2076,10 @@ actor LibvirtService: HypervisorService {
                     : try await inactiveDomainXML(dom, vmId: vmId)
                 let disks = try DomainDiskInventory.disks(inDomainXML: xml)
                 guard let disk = DomainDiskInventory.disk(forVolume: volumeId, in: disks) else {
-                    // Seed media is not a volume. Unidentified writable disks,
-                    // however, cannot prove that this volume is absent.
-                    let anonymous = disks.filter { $0.serial == nil && $0.device != "cdrom" }
+                    // Seed media is not a volume. Any other disk with no
+                    // identity, however, cannot prove that this volume is
+                    // absent.
+                    let anonymous = DomainDiskInventory.unidentifiedDisks(in: disks, seedPath: seedPath)
                     guard anonymous.isEmpty else {
                         throw HypervisorServiceError.diskError(
                             "Cannot prove volume \(volumeId) is detached: VM \(vmId) has disks without serial identities"

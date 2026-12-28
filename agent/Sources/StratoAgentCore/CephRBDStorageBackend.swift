@@ -1473,14 +1473,37 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         result.terminationStatus == 16
     }
 
+    /// Whether `rbd` said the image or snapshot it was asked about is absent.
+    ///
     /// `rbd` prints "error opening image" for a refused credential too, so only
-    /// the errno text says that something is absent.
-    private nonisolated static func isNotFound(_ result: ProcessResult) -> Bool {
+    /// the errno text says that something is absent. That text is not enough on
+    /// its own either (STR-490): a client that never reached the image prints
+    /// the same ENOENT about its keyring, its configuration or the pool, and a
+    /// failure can carry a second errno beside it. Either one is a probe that
+    /// failed. Reading it as absence drops a volume from the observed list and
+    /// confirms a delete whose data is still in the cluster.
+    nonisolated static func isNotFound(_ result: ProcessResult) -> Bool {
         let output = result.combinedOutput.lowercased()
-        return output.contains("no such file or directory")
-            || output.contains("no such file")
-            || output.contains("does not exist")
+        guard
+            output.contains("no such file or directory")
+                || output.contains("no such file")
+                || output.contains("does not exist")
+        else { return false }
+        guard !clientFailureMarkers.contains(where: { output.contains($0) }) else { return false }
+        return !output.matches(of: /\((\d+)\)/).contains { $0.output.1 != "2" }
     }
+
+    /// Text `rbd` and librados print when the client itself could not get as
+    /// far as the image: no cluster connection, no usable credential, no pool.
+    private nonisolated static let clientFailureMarkers = [
+        "couldn't connect to the cluster",
+        "error connecting to the cluster",
+        "keyring",
+        "error opening pool",
+        "error opening default pool",
+        "error reading config",
+        "error parsing config",
+    ]
 
     private nonisolated static func isAlreadyProtected(_ result: ProcessResult) -> Bool {
         result.combinedOutput.lowercased().contains("already protected")

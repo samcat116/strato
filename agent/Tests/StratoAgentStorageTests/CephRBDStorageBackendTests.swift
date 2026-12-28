@@ -420,6 +420,32 @@ private struct CephStaticImageSource: ImageSource {
 
 @Suite("Ceph RBD storage backend")
 struct CephRBDStorageBackendTests {
+
+    @Test(
+        "Only an absent image or snapshot reads as not found",
+        arguments: [
+            ("rbd: error opening image vol-1: (2) No such file or directory", true),
+            ("rbd: error opening image: No such file or directory", true),
+            ("failed to remove snapshot: No such file or directory", true),
+            ("rbd: rename error: (2) No such file or directory", true),
+            // A refused credential, or a blocklisted client.
+            ("rbd: error opening image vol-1: (1) Operation not permitted", false),
+            ("rbd: error opening image vol-1: (13) Permission denied", false),
+            ("rbd: error opening image vol-1: (108) Cannot send after transport endpoint shutdown", false),
+            // ENOENT about the client, not about the image.
+            (
+                "unable to find a keyring on /etc/ceph/ceph.client.strato.keyring: (2) No such file or directory\n"
+                    + "rbd: couldn't connect to the cluster!", false
+            ),
+            ("rbd: error opening pool 'volumes': (2) No such file or directory", false),
+            // Two errnos: the second one is the failure.
+            ("rbd: (2) No such file or directory\nrbd: (1) Operation not permitted", false),
+        ] as [(String, Bool)])
+    func notFoundMeansTheImageIsAbsent(output: String, isAbsent: Bool) {
+        let result = ProcessResult(
+            terminationStatus: 2, standardOutput: Data(), standardError: Data(output.utf8))
+        #expect(CephRBDStorageBackend.isNotFound(result) == isAbsent)
+    }
     private static let clusterId = UUID(uuidString: "11111111-2222-4333-8444-555555555555")!
     private static let credentialId = UUID(uuidString: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")!
     private static let fsid = "12345678-1234-4234-8234-123456789abc"
