@@ -388,7 +388,9 @@ struct GuestExecWebSocketController: RouteCollection {
                 eventContinuation.yield(.terminate(reason))
             }
 
-            let access = req.watchAccess(resource.iamAction, on: IAMNode(type: resource.nodeType, id: resourceId)) {
+            let stopWatchingAccess = req.watchAccess(
+                resource.iamAction, on: IAMNode(type: resource.nodeType, id: resourceId)
+            ) {
                 manager.requestTermination(
                     sessionId: sessionId, reason: "You no longer have access to this \(resource.displayName)")
             }
@@ -430,7 +432,7 @@ struct GuestExecWebSocketController: RouteCollection {
             }
 
             ws.onClose.whenComplete { result in
-                access.cancel()
+                stopWatchingAccess()
                 switch result {
                 case .success:
                     req.logger.info(

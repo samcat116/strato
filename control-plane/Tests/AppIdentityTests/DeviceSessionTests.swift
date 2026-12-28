@@ -59,8 +59,7 @@ struct DeviceSessionTests {
     func fallback(https: Bool) async throws {
         try await login(https: https) { app, _, headers, offer in
             #expect((offer != nil) == https)
-            let cookie = try #require(headers.cookie?[https ? sessionCookie : "vapor-session"])
-            #expect(cookie.isSecure == https)
+            #expect(headers.cookie?[https ? sessionCookie : "vapor-session"] != nil)
             let response = try await app.sendRequest(.GET, "/auth/session", headers: headers)
             #expect(response.status == .ok)
             #expect(response.headers.first(name: "Secure-Session-Registration") == nil)

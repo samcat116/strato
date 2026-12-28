@@ -97,6 +97,26 @@ struct BackgroundTaskRegistryTests {
         #expect(ranToCompletion.withLockedValue { $0 })
     }
 
+    @Test("drain cancels a watch at once, and one that starts later never runs")
+    func drainCancelsWatches() async {
+        let registry = BackgroundTaskRegistry()
+        let ends = NIOLockedValueBox(0)
+        let watch: @Sendable () async -> Void = {
+            do { try await Task.sleep(for: .seconds(60)) } catch { ends.withLockedValue { $0 += 1 } }
+        }
+        let stop = registry.watch(watch)
+        _ = registry.watch(watch)
+        stop()
+
+        let duration = await ContinuousClock().measure { await registry.drain(timeout: .seconds(30)) }
+        #expect(ends.withLockedValue { $0 } == 2)
+        #expect(duration < .seconds(20))
+
+        _ = registry.watch(watch)
+        await registry.drain(timeout: .seconds(30))
+        #expect(ends.withLockedValue { $0 } == 3)
+    }
+
     @Test("liveDB yields the database normally and nil inside a cancelled task")
     func liveDBReflectsCancellation() async throws {
         try await withTestApp { app in

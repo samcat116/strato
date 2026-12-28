@@ -62,11 +62,12 @@ struct SandboxPortController: RouteCollection {
                 await stream.close()
             }
             defer { departure.cancel() }
-            let access = req.watchAccess("sandbox:exec", on: IAMNode(type: .sandbox, id: target.sandboxID)) {
+            let stopWatchingAccess = req.watchAccess("sandbox:exec", on: IAMNode(type: .sandbox, id: target.sandboxID))
+            {
                 await client.fail(SandboxStreamError(.failed, "You no longer have access to this sandbox"))
                 await stream.close()
             }
-            defer { access.cancel() }
+            defer { stopWatchingAccess() }
             do {
                 try await client.start()
                 try await stream.relay(with: client)

@@ -73,7 +73,9 @@ struct RequestSignIn: Hashable, Sendable {
     func lapse(of action: String, on node: IAMNode, path: String, app: Application) async throws {
         while true {
             try await Task.sleep(for: app.openSessionCheckInterval)
-            if let isAllowed = try? await allows(action, on: node, path: path, app: app), !isAllowed { return }
+            let isAllowed = try? await allows(action, on: node, path: path, app: app)
+            try Task.checkCancellation()
+            if isAllowed == false { return }
         }
     }
 }
@@ -99,17 +101,20 @@ extension Request {
     }
 
     /// Runs `end` when whoever opened something with this request may no longer
-    /// use it. Cancel the task when it is closed.
+    /// use it. Call the returned closure when it is closed.
     func watchAccess(
         _ action: String, on node: IAMNode, end: @escaping @Sendable () async -> Void
-    ) -> Task<Void, any Error> {
+    ) -> @Sendable () -> Void {
         let signIn = signIn
         let path = url.path
         let app = application
-        return Task {
+        // Tracked, because the database goes away with the application.
+        return app.backgroundTasks.watch {
             // A sign-in that can't be looked up can't be revoked: keep nothing
             // open on it.
-            if let signIn { try await signIn.lapse(of: action, on: node, path: path, app: app) }
+            if let signIn {
+                do { try await signIn.lapse(of: action, on: node, path: path, app: app) } catch { return }
+            }
             await end()
         }
     }
