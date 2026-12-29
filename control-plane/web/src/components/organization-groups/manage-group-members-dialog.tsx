@@ -22,7 +22,7 @@ import {
 import { toast } from "sonner";
 import type { Group } from "@/types/api";
 import { GroupMachines } from "./group-machines";
-import { isRemovable, managerNote, sourceNote } from "./group-manager";
+import { managerNote, sourceNote } from "./group-manager";
 
 interface ManageGroupMembersDialogProps {
   orgId: string;
@@ -97,9 +97,7 @@ function MembersManager({
   const toReview = members.filter((member) => sourceNote(group, member)).length;
 
   const selectedAdds = candidates.filter((c) => adding.includes(c.id)).map((c) => c.id);
-  const selectedRemovals = members.filter(
-    (m) => removing.includes(m.id) && isRemovable(group, m)
-  );
+  const selectedRemovals = members.filter((m) => removing.includes(m.id) && !m.managed);
 
   const handleAdd = async () => {
     if (!selectedAdds.length) return;
@@ -219,7 +217,7 @@ function MembersManager({
               {members.map((member) => {
                 const label = member.displayName || member.username;
                 const isPending = pendingId === member.id;
-                const canRemove = canManage && isRemovable(group, member);
+                const canRemove = canManage && !member.managed;
                 const note = sourceNote(group, member);
                 return (
                   <li
