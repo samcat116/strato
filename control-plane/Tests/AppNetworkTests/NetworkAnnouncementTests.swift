@@ -94,6 +94,7 @@ struct NetworkAnnouncementTests {
     /// A BGP site with a range of uplink addresses for both families.
     private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
         try await withTestApp { app in
+            app.acceptsOlderRules = true
             let builder = TestDataBuilder(db: app.db)
             let admin = try await builder.createUser(
                 username: "announce-admin", email: "announce@example.com", isSystemAdmin: true)
