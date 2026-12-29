@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { CopyButton } from "@/components/ui/copy-button";
+import { oidcGivesAccess } from "./oidc-access-fields";
 import { OIDCProviderDialog } from "./oidc-provider-dialog";
 import {
   useOIDCProviders,
@@ -17,9 +18,13 @@ import {
   useTestOIDCProvider,
   oidcProviderErrorMessage,
 } from "@/lib/hooks/use-oidc-providers";
+import { usePermissions } from "@/lib/hooks/use-permissions";
 import { confirmAction } from "@/providers/confirmation-provider";
 import { toast } from "sonner";
 import type { OIDCProvider } from "@/types/api";
+
+const LOCKED =
+  "This provider gives people roles or groups, so changing it needs permission to manage access";
 
 interface OIDCProvidersSectionProps {
   orgId: string;
@@ -30,6 +35,16 @@ export function OIDCProvidersSection({
   orgId,
   canManage,
 }: OIDCProvidersSectionProps) {
+  // Choosing who gets a role or a group at sign-in is a permission of its own,
+  // and so is every setting of a provider that gives one.
+  const { permissions } = usePermissions([
+    {
+      key: "set_policy",
+      action: "iam:setPolicy",
+      node: { type: "organization", id: orgId },
+    },
+  ]);
+  const canSetAccess = permissions.set_policy ?? false;
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<OIDCProvider | null>(null);
   const { data: providers = [], isLoading } = useOIDCProviders(orgId);
@@ -138,90 +153,101 @@ export function OIDCProvidersSection({
           }
           hasActions={canManage}
         >
-          {providers.map((provider) => (
-            <TableRow key={provider.id}>
-              <TableCell>
-                <span className="font-medium text-foreground">
-                  {provider.name}
-                </span>
-              </TableCell>
-              <TableCell>
-                <div className="flex items-center gap-1">
-                  <span className="text-foreground/80 font-mono text-sm max-w-48 truncate">
-                    {provider.id}
+          {providers.map((provider) => {
+            const locked = !canSetAccess && oidcGivesAccess(provider);
+            return (
+              <TableRow key={provider.id}>
+                <TableCell>
+                  <span className="font-medium text-foreground">
+                    {provider.name}
                   </span>
-                  <CopyButton
-                    value={provider.id}
-                    label={`Copy ${provider.name} provider ID`}
-                    toastMessage="Provider ID copied to clipboard"
-                  />
-                </div>
-              </TableCell>
-              <TableCell className="text-foreground/80 font-mono text-sm max-w-48 truncate">
-                {provider.clientID}
-              </TableCell>
-              <TableCell>
-                {provider.discoveryURL ? (
-                  <Badge className="bg-info/10 text-info border-transparent">
-                    Discovery
-                  </Badge>
-                ) : (
-                  <Badge className="bg-muted text-foreground/80 border-transparent">
-                    Manual endpoints
-                  </Badge>
-                )}
-              </TableCell>
-              <TableCell>
-                {provider.enabled ? (
-                  <Badge className="bg-success/10 text-success border-transparent">
-                    Enabled
-                  </Badge>
-                ) : (
-                  <Badge className="bg-muted text-foreground/80 border-transparent">
-                    Disabled
-                  </Badge>
-                )}
-              </TableCell>
-              {canManage && (
-                <TableCell className="text-right">
-                  <div className="flex items-center justify-end gap-1">
-                    <RowAction
-                      icon={FlaskConical}
-                      label={`Test ${provider.name} configuration`}
-                      title="Test configuration"
-                      onClick={() => handleTest(provider)}
-                      busy={testPendingId === provider.id}
-                    />
-                    <RowAction
-                      icon={Power}
-                      label={
-                        provider.enabled
-                          ? `Disable ${provider.name}`
-                          : `Enable ${provider.name}`
-                      }
-                      title={provider.enabled ? "Disable" : "Enable"}
-                      onClick={() => handleToggleEnabled(provider)}
-                      busy={togglePendingId === provider.id}
-                    />
-                    <RowAction
-                      icon={Pencil}
-                      label={`Edit ${provider.name}`}
-                      title="Edit"
-                      onClick={() => openEdit(provider)}
-                    />
-                    <RowAction
-                      icon={Trash2}
-                      label={`Delete ${provider.name}`}
-                      title="Delete"
-                      onClick={() => handleDelete(provider)}
-                      busy={deleteProvider.isPending && deleteProvider.variables === provider.id}
-                      destructive
+                </TableCell>
+                <TableCell>
+                  <div className="flex items-center gap-1">
+                    <span className="text-foreground/80 font-mono text-sm max-w-48 truncate">
+                      {provider.id}
+                    </span>
+                    <CopyButton
+                      value={provider.id}
+                      label={`Copy ${provider.name} provider ID`}
+                      toastMessage="Provider ID copied to clipboard"
                     />
                   </div>
                 </TableCell>
-              )}
-            </TableRow>
-          ))}
+                <TableCell className="text-foreground/80 font-mono text-sm max-w-48 truncate">
+                  {provider.clientID}
+                </TableCell>
+                <TableCell>
+                  {provider.discoveryURL ? (
+                    <Badge className="bg-info/10 text-info border-transparent">
+                      Discovery
+                    </Badge>
+                  ) : (
+                    <Badge className="bg-muted text-foreground/80 border-transparent">
+                      Manual endpoints
+                    </Badge>
+                  )}
+                </TableCell>
+                <TableCell>
+                  {provider.enabled ? (
+                    <Badge className="bg-success/10 text-success border-transparent">
+                      Enabled
+                    </Badge>
+                  ) : (
+                    <Badge className="bg-muted text-foreground/80 border-transparent">
+                      Disabled
+                    </Badge>
+                  )}
+                </TableCell>
+                {canManage && (
+                  <TableCell className="text-right">
+                    <div className="flex items-center justify-end gap-1">
+                      <RowAction
+                        icon={FlaskConical}
+                        label={`Test ${provider.name} configuration`}
+                        title="Test configuration"
+                        onClick={() => handleTest(provider)}
+                        busy={testPendingId === provider.id}
+                      />
+                      <RowAction
+                        icon={Power}
+                        label={
+                          provider.enabled
+                            ? `Disable ${provider.name}`
+                            : `Enable ${provider.name}`
+                        }
+                        title={
+                          locked
+                            ? LOCKED
+                            : provider.enabled
+                              ? "Disable"
+                              : "Enable"
+                        }
+                        disabled={locked}
+                        onClick={() => handleToggleEnabled(provider)}
+                        busy={togglePendingId === provider.id}
+                      />
+                      <RowAction
+                        icon={Pencil}
+                        label={`Edit ${provider.name}`}
+                        title={locked ? LOCKED : "Edit"}
+                        disabled={locked}
+                        onClick={() => openEdit(provider)}
+                      />
+                      <RowAction
+                        icon={Trash2}
+                        label={`Delete ${provider.name}`}
+                        title="Delete"
+                        onClick={() => handleDelete(provider)}
+                        busy={deleteProvider.isPending && deleteProvider.variables === provider.id}
+                        destructive
+                      />
+                    </div>
+                  </TableCell>
+                )}
+              </TableRow>
+            );
+          })}
         </ResourceTable>
       </CardContent>
 
@@ -231,6 +257,7 @@ export function OIDCProvidersSection({
           open={dialogOpen}
           onOpenChange={setDialogOpen}
           provider={editTarget}
+          canSetAccess={canSetAccess}
         />
       )}
     </Card>
