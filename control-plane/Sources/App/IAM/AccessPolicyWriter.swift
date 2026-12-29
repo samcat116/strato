@@ -60,10 +60,13 @@ struct AccessPolicyWriter {
         }
         if draft.customRoleID == nil {
             try requireReach(of: draft)
-        } else if !added.isEmpty {
+        } else if !added.isEmpty || draft.condition != nil {
+            // A condition compiles from the listed permissions, and there are none.
             throw Abort(
                 .conflict,
-                reason: "This policy takes its permissions from a role. List its permissions before adding places")
+                reason:
+                    "This policy takes its permissions from a role. List its permissions before adding \(added.isEmpty ? "a condition" : "places")"
+            )
         }
 
         let external = try await requireNames(of: draft, replacing: before, organizationID: root.id)
