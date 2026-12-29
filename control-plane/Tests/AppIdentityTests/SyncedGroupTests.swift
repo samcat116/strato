@@ -84,7 +84,8 @@ struct SyncedGroupTests {
     }
 
     private func withFixture(synced: Bool = false, _ test: (Fixture) async throws -> Void) async throws {
-        try await withTestApp { app in
+        // Enough connections for a test that holds a lock while others wait for it.
+        try await withTestApp(maxConnectionsPerEventLoop: 4) { app in
             let builder = TestDataBuilder(db: app.db)
             let organization = try await builder.createOrganization(name: "Org")
             let admin = try await builder.createUser(username: "admin", email: "admin@example.com")
