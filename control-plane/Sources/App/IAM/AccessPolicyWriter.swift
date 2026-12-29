@@ -32,6 +32,11 @@ struct AccessPolicyWriter {
         /// Members of the organization whom this change names for the first time.
         /// Someone who leaves meanwhile would need another permission.
         let newMembers: [UUID]
+        /// The label keys to lock along with it, by place.
+        let labelLocks: [IAMNode: Set<String>]
+
+        /// The keys that saving it locks somewhere.
+        var lockedLabelKeys: [String] { labelLocks.values.reduce(into: Set()) { $0.formUnion($1) }.sorted() }
     }
 
     // MARK: - Checks
@@ -90,7 +95,9 @@ struct AccessPolicyWriter {
         try await requireAdministratorOnlyActions(of: draft, replacing: before, added: added)
         if draft.effect == .block { try await requireWayBack(from: draft, chains: resolutions.mapValues(\.chain)) }
         try await requireCondition(of: draft)
-        return Checked(draft: draft, organizationID: root.id, external: external, newMembers: newMembers)
+        let labelLocks = try await labelLocks(for: draft, replacing: before, chains: resolutions.mapValues(\.chain))
+        return Checked(
+            draft: draft, organizationID: root.id, external: external, newMembers: newMembers, labelLocks: labelLocks)
     }
 
     /// A policy that makes people system admins (#2008).
@@ -329,6 +336,37 @@ struct AccessPolicyWriter {
         }
     }
 
+    /// The label keys to lock with a policy, by place, after asking whether the
+    /// author may.
+    private func labelLocks(
+        for draft: AccessPolicyDraft, replacing before: AccessPolicyDraft?, chains: [IAMNode: [IAMNode]]
+    ) async throws -> [IAMNode: Set<String>] {
+        let places = draft.names.places.filter { $0.type == .organization || $0.type == .organizationalUnit }
+        guard draft.lockLabelKeys?.isEmpty != false || !places.isEmpty else {
+            throw Abort(
+                .badRequest,
+                reason:
+                    "A label key can be locked at an organization or a folder, and this policy applies to neither")
+        }
+        var locks: [IAMNode: Set<String>] = [:]
+        for place in places {
+            let read = before.flatMap { $0.names.places.contains(place) ? $0.labelKeysToLock(at: place) : nil } ?? []
+            let keys = draft.lockLabelKeys.map { Set($0) } ?? draft.labelKeysToLock(at: place).subtracting(read)
+            guard !keys.isEmpty else { continue }
+            let locked = try await LabelKeyLocks.along(chains[place] ?? [], keys: keys, on: req.db).map(\.key)
+            let open = keys.subtracting(locked)
+            if !open.isEmpty { locks[place] = open }
+        }
+        guard try await req.canFilter(IAMRoleRegistry.labelAction, on: Array(locks.keys)).count == locks.count else {
+            throw Abort(
+                .forbidden,
+                reason:
+                    "This policy depends on labels, and locking them takes '\(IAMRoleRegistry.labelAction)' where it applies. Ask somebody who has it\(set == nil ? ", or send an empty 'lockLabelKeys' to leave them open to change by the admins below" : " to apply the files")."
+            )
+        }
+        return locks
+    }
+
     // MARK: - Writes
 
     /// One write of a policy that passed its checks.
@@ -362,18 +400,21 @@ struct AccessPolicyWriter {
         }
     }
 
-    func create(_ draft: AccessPolicyDraft) async throws -> UUID {
+    /// - Returns: the new policy's ID, and the label keys that were locked with it.
+    func create(_ draft: AccessPolicyDraft) async throws -> (id: UUID, lockedLabelKeys: [String]) {
         let checked = try await check(draft)
         let id = UUID()
         try await save(
             [.create(id, checked)], in: checked.organizationID, reason: "policy saved: \(checked.draft.name)")
-        return id
+        return (id, checked.lockedLabelKeys)
     }
 
-    func update(_ current: Current, to draft: AccessPolicyDraft) async throws {
+    /// - Returns: the label keys that were locked with the change.
+    func update(_ current: Current, to draft: AccessPolicyDraft) async throws -> [String] {
         let checked = try await check(draft, replacing: current)
         try await save(
             [.update(current, checked)], in: checked.organizationID, reason: "policy saved: \(checked.draft.name)")
+        return checked.lockedLabelKeys
     }
 
     func delete(_ current: Current) async throws {
@@ -424,6 +465,9 @@ struct AccessPolicyWriter {
         }
         let newMembers = Set(changes.flatMap { $0.checked?.newMembers ?? [] })
         let newPlaces = names.reduce(into: Set<IAMNode>()) { $0.formUnion($1.1.places.subtracting($1.0.places)) }
+        let labelLocks = changes.reduce(into: [IAMNode: Set<String>]()) {
+            $0.merge($1.checked?.labelLocks ?? [:]) { $0.union($1) }
+        }
         // What is above each place, as the checks saw it.
         let places = changes.reduce(into: Set<IAMNode>()) { places, change in
             places.formUnion(change.replaced?.names.places ?? [])
@@ -462,6 +506,10 @@ struct AccessPolicyWriter {
             try await precondition(db)
             if let organizationID {
                 try await Self.keepMembers(newMembers, of: organizationID, on: db)
+            }
+            // Before the policies' own rows, which a deletion of a place takes last.
+            for (place, keys) in labelLocks.sorted(by: { $0.key.id.uuidString < $1.key.id.uuidString }) {
+                _ = try await LabelKeyLocks.lock(keys, at: place, createdBy: author, on: db)
             }
             let hadAdmin = try await Self.hasAdministrator(organizationID, on: db)
             for change in deletions + writes {
