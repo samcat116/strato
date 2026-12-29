@@ -234,7 +234,7 @@ struct SyncedGroupTests {
             let alice = fixture.people["alice"]!
             alice.linkToOIDCProvider(try provider.requireID(), subject: "alice")
             try await alice.save(on: fixture.app.db)
-            for source: UserGroup.Source in scimFirst ? [.scim, .signIn, .scim] : [.signIn, .scim, .signIn] {
+            for source: App.UserGroup.Source in scimFirst ? [.scim, .signIn, .scim] : [.signIn, .scim, .signIn] {
                 try await fixture.group.addMember(alice.requireID(), source: source, on: fixture.app.db)
             }
             provider.enabled = false
