@@ -138,7 +138,8 @@ struct SyncedGroupTests {
                     context: context)
             }
 
-            let project = try await fixture.builder.createProject(name: "Home", organization: fixture.organization)
+            let project = try await fixture.builder.createProject(
+                name: "Home", description: "", organization: fixture.organization)
             let account = ServiceAccount(name: "deployer", projectID: try project.requireID())
             try await account.save(on: fixture.app.db)
             let machine = try #require(
