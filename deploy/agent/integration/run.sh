@@ -91,8 +91,8 @@ boot_host() {
   # a deployment target.
   docker run -d --name "$name" --hostname "$name" --network "$network" \
     --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp "$host_image" >/dev/null
-  local i
-  for i in $(seq 1 60); do
+  local _attempt
+  for _attempt in $(seq 1 60); do
     if docker exec "$name" systemctl is-active --quiet multi-user.target; then break; fi
     sleep 1
   done
@@ -103,7 +103,7 @@ boot_host() {
   # Route that loopback endpoint to this job's same-network control plane.
   docker exec "$name" systemd-run --quiet --unit=installer-test-api /usr/bin/socat \
     TCP-LISTEN:18080,bind=127.0.0.1,reuseaddr,fork TCP:control-plane:8080
-  for i in $(seq 1 30); do
+  for _attempt in $(seq 1 30); do
     if docker exec "$name" curl -fsS --max-time 3 http://127.0.0.1:18080/health/ready >/dev/null 2>&1; then
       return 0
     fi
@@ -168,8 +168,8 @@ services_healthy() {
 }
 
 wait_healthy() {
-  local not_before="$1" i entry id heartbeat heartbeat_epoch
-  for i in $(seq 1 90); do
+  local not_before="$1" _attempt entry id heartbeat heartbeat_epoch
+  for _attempt in $(seq 1 90); do
     if entry="$(agent_online 2>/dev/null)" && [[ -n "$entry" ]] &&
        read -r id heartbeat <<<"$entry" &&
        heartbeat_epoch="$(date -d "$heartbeat" +%s)" &&
@@ -198,7 +198,7 @@ docker exec -i "$node" bash -s <<'NODE'
 set -euo pipefail
 install -d /etc/alloy /var/lib/alloy
 install -m 0755 /usr/local/lib/strato/alloy /usr/local/bin/alloy
-printf 'logging { level = "info" }\n' > /etc/alloy/config.alloy
+printf 'logging {\n  level = "info"\n}\n' > /etc/alloy/config.alloy
 cat > /etc/systemd/system/alloy.service <<'UNIT'
 [Unit]
 Description=Operator Alloy
