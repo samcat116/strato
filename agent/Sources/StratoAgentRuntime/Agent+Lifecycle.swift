@@ -676,6 +676,8 @@ extension Agent {
         await liveMigrations?.stop()
         await objectStorage?.stop()
         objectStorage = nil
+        await bucketCredentials?.stop()
+        bucketCredentials = nil
 
         // Before anything else that can block: the listeners are separate
         // processes, and one left running would keep answering guests with

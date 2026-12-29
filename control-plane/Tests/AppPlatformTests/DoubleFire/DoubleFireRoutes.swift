@@ -452,9 +452,29 @@ extension DoubleFireRequest {
             "PUT /api/sites/{emptySite}/object-storage",
             #"{"endpoint":"https://s3.example.com","accessKey":"admin","secretKey":"secret"}"#),
         .init(
-            "DELETE /api/sites/{externalSite}/object-storage", before: "DELETE FROM object_storage_accounts"),
+            "DELETE /api/sites/{externalSite}/object-storage",
+            before:
+                "DELETE FROM object_storage_keys; DELETE FROM object_storage_buckets; DELETE FROM object_storage_accounts"
+        ),
         .init("PUT /api/projects/{project}/object-storage/{externalSite}", #"{"reservedGB":7}"#),
-        .init("DELETE /api/projects/{project}/object-storage/{externalSite}"),
+        .init(
+            "DELETE /api/projects/{project}/object-storage/{externalSite}",
+            before: "DELETE FROM object_storage_keys; DELETE FROM object_storage_buckets"),
+        .init(
+            "POST /api/buckets",
+            #"{"name":"fresh","projectId":"{project}","siteId":"{externalSite}","publicRead":true}"#),
+        .init("PUT /api/buckets/{bucket}", #"{"versioning":true,"expirationDays":7,"labels":{"tier":"prod"}}"#),
+        .init("DELETE /api/buckets/{bucket}"),
+        .init("POST /api/buckets/{bucket}/empty"),
+        .init(
+            "POST /api/projects/{project}/object-storage/{externalSite}/keys",
+            #"{"name":"fresh","access":"readWrite","bucketIds":["{bucket}"]}"#),
+        .init("DELETE /api/projects/{project}/object-storage/{externalSite}/keys/{storageKey}"),
+        .init(
+            "POST /api/projects/{project}/object-storage/{externalSite}/keys/{storageKey}/rotate",
+            #"{"overlapHours":1}"#),
+        .init("PUT /api/vms/{runningVM}/buckets/{bucket}", #"{"access":"readWrite"}"#),
+        .init("DELETE /api/vms/{stoppedVM}/buckets/{bucket}"),
         .init(
             "PUT /api/sites/{cephSite}/ceph-cluster/storage-controller",
             #"{"storageControllerAgentId":"{cephMonitorHost}"}"#),

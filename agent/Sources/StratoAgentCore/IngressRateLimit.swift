@@ -11,11 +11,27 @@ public struct IngressRateLimit: Sendable, Equatable {
     public let commands: [NetnsCommand]
 
     /// Nil when `ratePPS` is zero, which means no limit. `namespace` is the one
-    /// that holds `device`, or nil for the host's own.
-    public init?(device: String, namespace: String? = nil, ratePPS: Int, tcBinaryPath: String) {
+    /// that holds `device`, or nil for the host's own. Connections to
+    /// `unlimitedTCPPort` don't count. `startingOver` removes what is there first,
+    /// which it takes to go from a port to another one or to none.
+    public init?(
+        device: String, namespace: String? = nil, ratePPS: Int, unlimitedTCPPort: Int? = nil,
+        startingOver: Bool = false, tcBinaryPath: String
+    ) {
         guard ratePPS > 0 else { return nil }
         let scope = namespace.map { ["-n", $0] } ?? []
-        commands = [
+        let reset = NetnsCommand(
+            tcBinaryPath, scope + ["qdisc", "del", "dev", device, "ingress"],
+            tolerated: ["Invalid handle", "Cannot find specified qdisc", "No such file or directory"])
+        let pass = unlimitedTCPPort.map {
+            NetnsCommand(
+                tcBinaryPath,
+                scope + [
+                    "filter", "add", "dev", device, "parent", "ffff:", "prio", "1", "protocol", "ip",
+                    "flower", "ip_proto", "tcp", "dst_port", String($0), "action", "pass",
+                ])
+        }
+        let limit = [
             // Two texts for "it is already there": the newer comes from the kernel.
             NetnsCommand(
                 tcBinaryPath, scope + ["qdisc", "add", "dev", device, "handle", "ffff:", "ingress"],
@@ -26,7 +42,7 @@ public struct IngressRateLimit: Sendable, Equatable {
                 tcBinaryPath,
                 scope + [
                     "filter", "replace", "dev", device, "parent", "ffff:",
-                    "handle", "0x1", "prio", "1", "protocol", "all", "matchall",
+                    "handle", "0x1", "prio", pass == nil ? "1" : "2", "protocol", "all", "matchall",
                     "action", "police",
                     "pkts_rate", String(ratePPS),
                     // A quarter-second of headroom, floored so a very low
@@ -36,6 +52,7 @@ public struct IngressRateLimit: Sendable, Equatable {
                     "conform-exceed", "drop",
                 ]),
         ]
+        commands = (startingOver ? [reset] : []) + [limit[0]] + (pass.map { [$0] } ?? []) + [limit[1]]
     }
 
     private struct QdiscJSON: Decodable {
