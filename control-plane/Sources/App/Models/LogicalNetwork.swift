@@ -137,6 +137,11 @@ final class LogicalNetwork: Model, @unchecked Sendable {
     @OptionalField(key: "resolver_index")
     var resolverIndex: Int?
 
+    /// Whether guests reach the site's S3 gateway at the resolver's address, also
+    /// without external access. See `PrivateObjectStorage`.
+    @Field(key: "private_object_storage")
+    var privateObjectStorage: Bool
+
     /// Monotonic counter bumped whenever a change alters how agents realize the
     /// network fabric, including L3, DHCP, DNS, metadata, resolver, and
     /// switch-level network ACL state. Sent to agents as the
@@ -226,6 +231,7 @@ final class LogicalNetwork: Model, @unchecked Sendable {
         metadataEnabled: Bool = true,
         resolverEnabled: Bool = true,
         resolverIndex: Int? = nil,
+        privateObjectStorage: Bool = false,
         generation: Int64 = 1,
         siteID: UUID
     ) {
@@ -246,6 +252,7 @@ final class LogicalNetwork: Model, @unchecked Sendable {
         self.metadataEnabled = metadataEnabled
         self.resolverEnabled = resolverEnabled
         self.resolverIndex = resolverIndex
+        self.privateObjectStorage = privateObjectStorage
         self.generation = generation
         self.observedGeneration = 0
         self.convergencePhase = nil
@@ -358,6 +365,9 @@ struct CreateNetworkRequest: Content, ValidatedRequestBody {
     /// zones attached to it in full and forwarding the rest through the
     /// hypervisor's egress. Defaults true — an opt-out, like `metadataEnabled`.
     let resolverEnabled: Bool?
+    /// Let guests reach the site's S3 gateway at their resolver's address. Needs
+    /// the resolver. Defaults false on creation.
+    var privateObjectStorage: Bool? = nil
     /// Site to pin the network to; its VMs then only place on that site's
     /// agents, where the shared OVN deployment spans it across nodes.
     let siteId: UUID
@@ -431,6 +441,9 @@ struct UpdateNetworkRequest: Content, ValidatedRequestBody, Sendable {
     /// start or stop its CoreDNS. Guests pick the change up at their next DHCP
     /// lease, not immediately.
     let resolverEnabled: Bool?
+    /// Let guests reach the site's S3 gateway at their resolver's address. Needs
+    /// the resolver. Defaults false on creation.
+    var privateObjectStorage: Bool? = nil
     /// The zone this network's VMs auto-register into. Must already be
     /// attached to the network. Send `clearPrimaryDnsZone: true` to unset it —
     /// a JSON `null` is indistinguishable from an omitted field here.
@@ -502,6 +515,10 @@ struct NetworkResponse: Content {
     /// them because these are what an operator compares against a guest's
     /// `resolv.conf`.
     let resolverAddresses: [String]?
+    /// Whether guests reach the site's S3 gateway at the resolver's IPv4 address.
+    let privateObjectStorage: Bool
+    /// Why they don't although this is on, or nil when they do.
+    let privateObjectStorageWarning: String?
     let siteId: UUID
     /// The zone this network's VMs auto-register into, if any (issue #770).
     let primaryDnsZoneId: UUID?
@@ -532,7 +549,7 @@ struct NetworkResponse: Content {
 
     init(
         from network: LogicalNetwork, attachedInterfaceCount: Int, zoneResolutionWarning: String?,
-        uplink: SiteUplinkAddressService.Index
+        uplink: SiteUplinkAddressService.Index, objectStorage: PrivateObjectStorage.Index
     ) {
         self.id = network.id
         self.name = network.name
@@ -555,6 +572,8 @@ struct NetworkResponse: Content {
                 NetworkResolverEndpoint.addressV6(forIndex: $0),
             ]
         }
+        self.privateObjectStorage = network.privateObjectStorage
+        self.privateObjectStorageWarning = objectStorage.warning(for: network)
         self.siteId = network.$site.id
         self.primaryDnsZoneId = network.$primaryDNSZone.id
         self.zoneResolutionWarning = zoneResolutionWarning

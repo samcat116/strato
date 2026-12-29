@@ -40,8 +40,8 @@ enum ResourceBindingCleanup {
         .virtualMachine: [.vmSnapshot],
         .sandbox: [.sandboxSnapshot],
         .project: [
-            .image, .network, .securityGroup, .floatingIP, .loadBalancer, .dnsZone, .volume, .volumeSnapshot,
-            .serviceAccount,
+            .image, .network, .securityGroup, .floatingIP, .loadBalancer, .bucket, .dnsZone, .volume,
+            .volumeSnapshot, .serviceAccount,
         ],
         .dnsZone: [.dnsRecord],
         // A folder cascades its subtree: nested folders, and the projects of
@@ -212,6 +212,9 @@ enum ResourceBindingCleanup {
             .filter(\.$project.$id ~~ projectIDs).all(\.$id)
         try await RoleBindingService.revokeAll(
             nodeType: .loadBalancer, nodeIDs: loadBalancerIDs, on: db)
+
+        let bucketIDs = try await ObjectStorageBucket.query(on: db).filter(\.$project.$id ~~ projectIDs).all(\.$id)
+        try await RoleBindingService.revokeAll(nodeType: .bucket, nodeIDs: bucketIDs, on: db)
 
         // `volume_snapshots` carries its own (denormalized) `project_id`, so it
         // cascades directly rather than through its volume.

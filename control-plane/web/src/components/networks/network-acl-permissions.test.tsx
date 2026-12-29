@@ -37,6 +37,7 @@ const network: Network = {
   dnsServers: [],
   metadataEnabled: true,
   resolverEnabled: true,
+  privateObjectStorage: false,
   externalAccess: false,
   siteId: "site-1",
   conditions: { converged: true, targetGeneration: 1, observedGeneration: 1 },

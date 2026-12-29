@@ -2,6 +2,7 @@ import { flattenFolders } from "@/components/folders/folder-tree";
 import { agentsApi } from "@/lib/api/agents";
 import { imagesApi } from "@/lib/api/images";
 import { networksApi } from "@/lib/api/networks";
+import { bucketsApi } from "@/lib/api/object-storage";
 import {
   dnsApi,
   floatingIPsApi,
@@ -28,6 +29,7 @@ export const NODE_TYPE_LABELS: Record<IAMNodeType, string> = {
   network: "Network",
   floating_ip: "Floating IP",
   load_balancer: "Load balancer",
+  bucket: "Bucket",
   security_group: "Security group",
   dns_zone: "DNS zone",
   dns_record: "DNS record",
@@ -119,6 +121,7 @@ const projectListers: Partial<Record<IAMNodeType, NodeLister>> = {
   floating_ip: ({ projectId }, signal) => floatingIPsApi.list(projectId, signal),
   load_balancer: ({ projectId }, signal) =>
     loadBalancersApi.list(projectId, signal),
+  bucket: ({ projectId }, signal) => bucketsApi.list(projectId, signal),
   security_group: ({ projectId }, signal) =>
     securityGroupsApi.list(projectId, signal),
   dns_zone: ({ projectId }, signal) => dnsApi.listZones(projectId, signal),
