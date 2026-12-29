@@ -91,18 +91,15 @@ struct IdempotencyMiddleware: AsyncMiddleware {
             throw Abort(.internalServerError, reason: "The idempotency record is incomplete")
         }
         let responseStatus = HTTPStatus(statusCode: responseStatusCode)
-        let accepted: ResourceMutation.Accepted?
-        if responseStatus == .accepted {
-            guard let mutationID = claim.mutationID,
+        // Only a mutation that is still converging has these.
+        let accepted: ResourceMutation.Accepted? =
+            if responseStatus == .accepted, let mutationID = claim.mutationID,
                 let targetGeneration = claim.targetGeneration
-            else {
-                throw Abort(.internalServerError, reason: "The idempotency record is incomplete")
+            {
+                .init(mutationID: mutationID, targetGeneration: targetGeneration)
+            } else {
+                nil
             }
-            accepted = ResourceMutation.Accepted(
-                mutationID: mutationID, targetGeneration: targetGeneration)
-        } else {
-            accepted = nil
-        }
 
         switch kind {
         case .virtualMachine:
@@ -195,6 +192,24 @@ struct IdempotencyMiddleware: AsyncMiddleware {
             return try AcceptedMutation(
                 SandboxSnapshotResponse(from: snapshot), accepted
             ).acceptedResponse()
+
+        case .floatingIP:
+            guard let floatingIP = try await FloatingIP.find(resourceID, on: request.db) else {
+                return try cachedResponse(from: claim)
+            }
+            try await request.authorize(
+                "floatingip:read", on: IAMNode(type: .floatingIP, id: resourceID))
+            return try await FloatingIPController.detailResponse(for: floatingIP, on: request.db)
+                .encodeResponse(status: responseStatus, for: request)
+
+        case .vmCommand:
+            guard let execution = try await VMCommandExecution.find(resourceID, on: request.db) else {
+                return try cachedResponse(from: claim)
+            }
+            try await OperationController.authorizeCommandExecution(
+                execution, for: context.actor, req: request)
+            return try await execution.operationResponse(on: request.db)
+                .encodeResponse(status: responseStatus, for: request)
         }
     }
 

@@ -32,7 +32,7 @@ Content-Type: application/json
 
 ## Supported routes
 
-These 37 operations are the ones that carry the OpenAPI `IdempotencyKey`
+These 39 operations are the ones that carry the OpenAPI `IdempotencyKey`
 parameter.
 
 | Method | Route | Claim path |
@@ -50,6 +50,7 @@ parameter.
 | POST | `/api/vms/{vmID}/restart` | ResourceMutation.accept |
 | POST | `/api/vms/{vmID}/pause` | ResourceMutation.accept |
 | POST | `/api/vms/{vmID}/resume` | ResourceMutation.accept |
+| POST | `/api/vms/{vmID}/actions/run` | Controller reservation, before the command limits |
 | POST | `/api/vms/{vmID}/snapshots` | Snapshot capture transaction |
 | DELETE | `/api/vms/{vmID}/snapshots/{snapshotID}` | SnapshotArtifactMutation → ResourceMutation |
 | POST | `/api/vms/{vmID}/snapshots/{snapshotID}/restore` | ResourceMutation.accept |
@@ -74,6 +75,10 @@ parameter.
 | DELETE | `/api/volumes/{volumeId}/snapshots/{snapshotId}` | SnapshotArtifactMutation → ResourceMutation |
 | POST | `/api/volumes/{volumeId}/snapshots/{snapshotId}/restore` | ResourceMutation.accept |
 | POST | `/api/volumes/{volumeId}/snapshots/{snapshotId}/export` | SnapshotArtifactMutation → ResourceMutation |
+| POST | `/api/floating-ips` | Controller reservation, before the address is chosen |
+
+A replayed command answers with the command's current state, output included. The
+claim itself never holds output, so output is gone once its own record is.
 
 ## Requests without a key
 
@@ -114,9 +119,8 @@ Set `DOUBLE_FIRE_REPORT=1` as well to print the replies and changed tables of ea
 ## Unsupported routes
 
 Every other mutation route is unsupported, with no exemptions. That includes
-floating-IP allocation, network mutations, VM metadata PATCH, sandbox and volume
-metadata PUT, VM recorded commands, VM and sandbox exec, console, session and
-API-key minting, identity and IAM mutations, generated project handlers, SCIM,
+network mutations, VM metadata PATCH, sandbox and volume metadata PUT, VM fleet
+runs, VM and sandbox exec, console, session and API-key minting, identity and IAM mutations, generated project handlers, SCIM,
 SSF, agent control and artifact uploads.
 
 - Sandbox exec stays unsupported although its suspended-wake branch uses
