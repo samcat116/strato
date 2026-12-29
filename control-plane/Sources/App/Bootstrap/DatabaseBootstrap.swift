@@ -363,5 +363,6 @@ extension Application {
         migrations.add(AddLabelsToNetworkResources())
         migrations.add(RecordLabelChanges())
         migrations.add(CreateLabelKeyLocks())
+        migrations.add(LockPoliciesLosingNames())
     }
 }
