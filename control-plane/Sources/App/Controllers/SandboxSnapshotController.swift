@@ -77,7 +77,9 @@ extension SandboxController {
             : "snapshot-\(Int(Date().timeIntervalSince1970))"
 
         let labels = try await req.authorizedCopyLabels(
-            request.labels, of: sandbox, in: IAMNode(type: .project, id: sandbox.$project.id))
+            request.labels, of: sandbox, from: sandbox.$project.id,
+            in: IAMNode(type: .project, id: sandbox.$project.id), creatingWith: "sandbox:snapshot",
+            on: IAMNode(type: .sandbox, id: sandbox.requireID()))
 
         let snapshot = SandboxSnapshot(
             id: UUID(), name: name,
@@ -88,7 +90,7 @@ extension SandboxController {
             captureMode: stopAfterSnapshot ? .stop : .resume,
             expiresAt: nil,
             createdByID: req.actingUserID)
-        snapshot.startAsCopy(of: sandbox, labels: labels, annotations: request.annotations)
+        snapshot.annotations = request.annotations ?? sandbox.annotations
         // Admission estimate: the memory file dominates and is bounded by
         // guest RAM. Replaced by the agent's actual sizes once its observed
         // report carries them.
@@ -156,7 +158,7 @@ extension SandboxController {
             snapshot.extendConvergenceDeadline(
                 by: OperationResourceKind.sandboxSnapshot.completionBudgetSeconds(for: .create),
                 from: acceptedAt)
-            try await snapshot.save(on: db)
+            try await snapshot.save(labelsBy: actor, authorized: labels, on: db)
             return try await SnapshotArtifactMutation.recordCapture(
                 snapshot, actor: actor, idempotencyContext: req.idempotencyContext, on: db)
         }
@@ -187,6 +189,7 @@ extension SandboxController {
 
         let snapshots = try await SandboxSnapshot.query(on: req.db)
             .filter(\.$sandbox.$id == sandboxID)
+            .filter(req.metadataFilters())
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
             .all()

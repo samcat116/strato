@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { MetadataFields, useMetadataDraft } from "@/components/metadata";
 import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
@@ -41,6 +42,7 @@ export function FolderFormDialog({
   const [name, setName] = useState(initial.name);
   const [description, setDescription] = useState(initial.description);
   const [parentId, setParentId] = useState(initialParentId);
+  const metadata = useMetadataDraft();
 
   const values = { name: name.trim(), description: description.trim() };
   const changes = changedFields(initial, values);
@@ -59,10 +61,10 @@ export function FolderFormDialog({
       submitLabel={folder ? "Save Changes" : "Create Folder"}
       pendingLabel={folder ? "Saving…" : "Creating…"}
       disabled={!values.name || unchanged}
-      onSubmit={() =>
+      onSubmit={async () =>
         folder
           ? update.mutateAsync({ folderId: folder.id, data: changes })
-          : create.mutateAsync({ ...values, parentOuId: parentId || null })
+          : create.mutateAsync({ ...values, parentOuId: parentId || null, ...metadata.changes() })
       }
       successMessage={
         folder ? `Updated "${values.name}"` : `Created "${values.name}"`
@@ -97,6 +99,17 @@ export function FolderFormDialog({
           currentParentId={initialParentId}
           value={parentId}
           onChange={setParentId}
+        />
+      )}
+      {!folder && (
+        <MetadataFields
+          draft={metadata}
+          node={
+            parentId
+              ? { type: "organizational_unit", id: parentId }
+              : { type: "organization", id: organizationId }
+          }
+          place={{ type: "organization", id: organizationId, folderId: parentId || undefined }}
         />
       )}
     </FormDialog>

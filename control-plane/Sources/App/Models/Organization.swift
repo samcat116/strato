@@ -169,17 +169,19 @@ struct OrganizationMemberResponse: Content {
 extension Project {
     /// Every project of an organization, given the ids of its folders: those
     /// hanging directly off the organization plus those inside any folder.
-    static func all(inOrganization organizationID: UUID, folders folderIDs: [UUID], on db: Database) async throws
-        -> [Project]
-    {
-        try await all(inOrganizations: [organizationID], folders: folderIDs, on: db)
+    static func all(
+        inOrganization organizationID: UUID, folders folderIDs: [UUID], matching filters: [MetadataFilter] = [],
+        on db: Database
+    ) async throws -> [Project] {
+        try await all(inOrganizations: [organizationID], folders: folderIDs, matching: filters, on: db)
     }
 
     /// Every project rooted in any of `organizationIDs`, including projects
     /// nested in `folderIDs`, in the name order promised by the list APIs.
-    static func all(inOrganizations organizationIDs: [UUID], folders folderIDs: [UUID], on db: Database) async throws
-        -> [Project]
-    {
+    static func all(
+        inOrganizations organizationIDs: [UUID], folders folderIDs: [UUID], matching filters: [MetadataFilter] = [],
+        on db: Database
+    ) async throws -> [Project] {
         let projects = try await Project.query(on: db)
             .group(.or) { anyProject in
                 if !organizationIDs.isEmpty {
@@ -189,14 +191,17 @@ extension Project {
                     anyProject.filter(\.$organizationalUnit.$id ~~ folderIDs)
                 }
             }
+            .filter(filters)
             .all()
         return inListOrder(projects)
     }
 
     /// The projects named by `ids`, or every project when `ids` is nil, in the
     /// name order promised by the list APIs.
-    static func all(ids: [UUID]?, on db: Database) async throws -> [Project] {
-        let query = Project.query(on: db)
+    static func all(
+        ids: [UUID]?, matching filters: [MetadataFilter] = [], on db: Database
+    ) async throws -> [Project] {
+        let query = try Project.query(on: db).filter(filters)
         if let ids {
             query.filter(\.$id ~~ ids)
         }

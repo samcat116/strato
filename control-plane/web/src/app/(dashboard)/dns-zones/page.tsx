@@ -11,7 +11,7 @@ import { ProjectRequiredState } from "@/components/ui/project-required-state";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import {
   ResourceListControls,
-  useResourceList,
+  useLabeledResourceList,
 } from "@/components/ui/resource-list-controls";
 import type { DNSZone } from "@/lib/api/platform-services";
 import { usePermissions } from "@/lib/hooks";
@@ -44,7 +44,7 @@ export default function DNSZonesPage() {
         ]
       : []
   );
-  const list = useResourceList(zones, searchText);
+  const list = useLabeledResourceList(zones, searchText);
 
   return (
     <PageShell>
@@ -81,6 +81,7 @@ export default function DNSZonesPage() {
               <ResourceListControls label="DNS zones" {...list.controls} />
               <DNSZoneTable
                 zones={list.pageItems}
+                allItems={list.filteredItems}
                 isLoading={isLoading || projectsLoading}
                 onEdit={setForm}
                 onDeleted={() => void invalidate()}

@@ -1,5 +1,6 @@
 "use client";
 
+import { LabelBadges, metadataTargets, useLabelSelection } from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { formatDateTime, formatRelative } from "@/lib/format-time";
 
@@ -59,10 +60,12 @@ function AgentProblem({ agent }: { agent: Agent }) {
 
 interface AgentTableProps {
   agents: Agent[];
+  /** The whole filtered list, when `agents` is one page of it. */
+  allItems?: Agent[];
   isLoading?: boolean;
 }
 
-export function AgentTable({ agents, isLoading }: AgentTableProps) {
+export function AgentTable({ agents, allItems, isLoading }: AgentTableProps) {
   const { organizations } = useOrganization();
   const { permissions } = usePermissions(
     agents.filter(agent => agent.isOnline && agent.updateAvailable).map(agent => ({
@@ -85,8 +88,11 @@ export function AgentTable({ agents, isLoading }: AgentTableProps) {
     return "—";
   };
 
+  const selection = useLabelSelection(agents, metadataTargets.agent, allItems);
+
   return (
     <ResourceTable
+      selection={selection.table}
       columns={[
         "Name",
         "Status",
@@ -102,6 +108,7 @@ export function AgentTable({ agents, isLoading }: AgentTableProps) {
     >
       {agents.map((agent) => (
         <TableRow key={agent.id}>
+          {selection.cell(agent)}
           <TableCell>
             <Link href={`/agents/${agent.id}`} className="font-medium text-foreground hover:text-info">{agent.name}</Link>
             {agent.hostname !== agent.name && (
@@ -123,6 +130,7 @@ export function AgentTable({ agents, isLoading }: AgentTableProps) {
                 </Badge>
               )}
             </p>
+            <LabelBadges labels={agent.labels} />
           </TableCell>
           <TableCell>
             <AgentStatusBadge status={agent.status} />

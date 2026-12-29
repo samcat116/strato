@@ -40,6 +40,7 @@ struct OrganizationalUnitController: RouteCollection {
         let ous = try await OrganizationalUnit.query(on: req.db)
             .filter(\.$organization.$id, .equal, organizationID)
             .filter(\.$parentOU.$id == nil)  // Only top-level OUs
+            .filter(req.metadataFilters())
             .sort(\.$name)
             .all()
 
@@ -89,12 +90,14 @@ struct OrganizationalUnitController: RouteCollection {
 
         let container = try await Self.requireCreate(
             in: createRequest.parentOuId, organizationID: organizationID, on: req)
-        let labels = try await req.authorizedInitialLabels(createRequest.labels, in: container)
+        let labels = try await req.authorizedInitialLabels(
+            createRequest.labels, in: container, creatingWith: "folder:create")
 
         let ou = try await FolderTreeService.create(
             name: createRequest.name, description: createRequest.description,
             labels: labels, annotations: createRequest.annotations ?? [:],
-            organizationID: organizationID, parentID: createRequest.parentOuId, on: req.db)
+            organizationID: organizationID, parentID: createRequest.parentOuId,
+            actor: req.requireMutationActor(), on: req.db)
         return OrganizationalUnitResponse(from: ou, childOuCount: 0, projectCount: 0)
     }
 
@@ -134,10 +137,9 @@ struct OrganizationalUnitController: RouteCollection {
         if let description = updateRequest.description {
             ou.description = description
         }
-        if let labels { ou.labels = labels }
         if let annotations = updateRequest.annotations { ou.annotations = annotations }
 
-        try await ou.save(on: req.db)
+        try await ou.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
 
         // Get counts for response
         let childOuCount = try await OrganizationalUnit.query(on: req.db)
@@ -250,9 +252,12 @@ struct OrganizationalUnitController: RouteCollection {
             try await OrganizationAccessService.requireFolderAction("folder:update", on: place, req: req)
         }
 
+        let labels = try await req.requireLabelLocksAllowMove(
+            of: IAMNode(type: .organizationalUnit, id: ouID), from: route.from, to: route.to)
+
         let moved = try await FolderTreeService.move(
             folderID: ouID, organizationID: organizationID, under: moveRequest.newParentOuId, checked: route,
-            on: req.db)
+            labels: labels, on: req.db)
 
         // Get counts for response
         let childOuCount = try await OrganizationalUnit.query(on: req.db)
@@ -289,6 +294,7 @@ struct OrganizationalUnitController: RouteCollection {
         // Get sub-OUs
         let subOUs = try await OrganizationalUnit.query(on: req.db)
             .filter(\.$parentOU.$id, .equal, ouID)
+            .filter(req.metadataFilters())
             .sort(\.$name)
             .all()
 
@@ -302,12 +308,14 @@ struct OrganizationalUnitController: RouteCollection {
         let createRequest = try req.content.decodeValidated(CreateOrganizationalUnitRequest.self)
 
         let container = try await Self.requireCreate(in: parentOUID, organizationID: organizationID, on: req)
-        let labels = try await req.authorizedInitialLabels(createRequest.labels, in: container)
+        let labels = try await req.authorizedInitialLabels(
+            createRequest.labels, in: container, creatingWith: "folder:create")
 
         let ou = try await FolderTreeService.create(
             name: createRequest.name, description: createRequest.description,
             labels: labels, annotations: createRequest.annotations ?? [:],
-            organizationID: organizationID, parentID: parentOUID, on: req.db)
+            organizationID: organizationID, parentID: parentOUID,
+            actor: req.requireMutationActor(), on: req.db)
         return OrganizationalUnitResponse(from: ou, childOuCount: 0, projectCount: 0)
     }
 

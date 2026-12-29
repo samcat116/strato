@@ -5,7 +5,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
+import { ResourceListControls, useLabeledResourceList } from "@/components/ui/resource-list-controls";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { SandboxTable, CreateSandboxDialog } from "@/components/sandboxes";
 import { useSandboxes, useInvalidateSandboxes, usePermissions } from "@/lib/hooks";
@@ -29,7 +29,7 @@ export default function SandboxesPage() {
     if (!currentProject) return sandboxes;
     return sandboxes.filter((s) => s.projectId === currentProject.id);
   }, [sandboxes, currentProject]);
-  const list = useResourceList(scopedSandboxes, (sandbox) => `${sandbox.name} ${sandbox.image} ${sandbox.environment} ${sandbox.status}`);
+  const list = useLabeledResourceList(scopedSandboxes, (sandbox) => `${sandbox.name} ${sandbox.image} ${sandbox.environment} ${sandbox.status}`);
 
   return (
     <PageShell>
@@ -63,6 +63,7 @@ export default function SandboxesPage() {
           <ResourceListControls label="sandboxes" {...list.controls} />
           <SandboxTable
             sandboxes={list.pageItems}
+            allItems={list.filteredItems}
             isLoading={isLoading}
             onRefresh={invalidateSandboxes}
           />

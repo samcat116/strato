@@ -48,7 +48,8 @@ extension AgentCommand {
         static let configuration = CommandConfiguration(commandName: "update", abstract: "Update agent properties.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Agent id.") var agent: String
-        @Option(name: .long, help: "UpdateAgentRequest JSON file. Optional fields include autoUpdate.")
+        @Option(
+            name: .long, help: "UpdateAgentRequest JSON file. Optional fields include autoUpdate, labels, annotations.")
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await client.updateAgentProperties(path: .init(agentId: agent), body: .json(requestDocument(file))).ok

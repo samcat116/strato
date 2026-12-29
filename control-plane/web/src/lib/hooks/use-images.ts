@@ -1,9 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { imagesApi } from "@/lib/api/images";
+import { imagesApi, type ImageUploadFields } from "@/lib/api/images";
 import type {
   ArtifactKind,
   CreateImageRequest,
-  ImageUploadForm,
   UpdateImageRequest,
 } from "@/types/api";
 
@@ -61,7 +60,7 @@ export function useUploadImage(projectId: string) {
       onProgress,
     }: {
       file: File;
-      metadata: Omit<ImageUploadForm, "file" | "name"> & { name: string };
+      metadata: ImageUploadFields;
       onProgress?: (progress: number) => void;
     }) => imagesApi.upload(projectId, file, metadata, onProgress),
     onSuccess: () => {
