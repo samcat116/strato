@@ -171,6 +171,9 @@ struct AccessPolicyController: RouteCollection {
         try Validate.list(who, "who", max: AccessPolicyDraft.maximumPairs)
         try Validate.list(except, "except", max: AccessPolicyDraft.maximumPairs)
         try Validate.list(places, "where", max: AccessPolicyDraft.maximumPairs)
+        if places?.contains(where: { $0.type == .platform && $0.id != IAMNode.platform.id }) == true {
+            throw Abort(.badRequest, reason: "The installation has the ID \(IAMNode.platform.id)")
+        }
         try Validate.text(when, "when")
     }
 
