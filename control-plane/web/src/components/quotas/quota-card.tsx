@@ -23,6 +23,8 @@ export function QuotaCard({
   const { limits, usage, utilization } = quota;
   // The API can omit an unlimited optional limit or encode it as null.
   const maxVolumes = limits.maxVolumes ?? null;
+  const maxObjectStorage = limits.maxObjectStorageGB ?? null;
+  const reservedObjectStorage = usage.reservedObjectStorageGB ?? 0;
 
   return (
     <div className="rounded-lg border border-border bg-muted/50 p-4 space-y-3">
@@ -117,6 +119,16 @@ export function QuotaCard({
             used={usage.volumeCount ?? 0}
             limit={maxVolumes}
             percent={utilization.volumePercent ?? 0}
+          />
+        )}
+        {maxObjectStorage !== null && (
+          <UsageBar
+            label="Object storage (reserved)"
+            used={reservedObjectStorage}
+            limit={maxObjectStorage}
+            unit="GiB"
+            decimals={1}
+            percent={(reservedObjectStorage / maxObjectStorage) * 100}
           />
         )}
       </div>

@@ -58,6 +58,9 @@ struct ObjectStorageGatewayController: RouteCollection {
             gateway.generation += 1
             // The last look was at the old settings.
             gateway.observedAt = nil
+            // The projects' data stays where it is, so with any the address may
+            // change but not the cluster.
+            if try await gateway.isUnused(on: db) { gateway.clusterID = nil }
             gateway.release = nil
             gateway.lastError = nil
             let last = gateway.$managingAgent.id
@@ -72,10 +75,18 @@ struct ObjectStorageGatewayController: RouteCollection {
 
     func delete(req: Request) async throws -> HTTPStatus {
         let siteID = try await req.authorizedSite(action: "site:manage").requireID()
-        let agent = try await req.db.transaction { db in
+        let abandonsAccounts = try req.query.get(Bool?.self, at: "abandonAccounts") ?? false
+        let agent = try await DatabaseTransactionRetry.run(on: req.db) { db in
             guard let id = try await Self.gateway(of: siteID, on: db)?.requireID(),
-                let gateway = try await ObjectStorageAuthority.locked(id, on: db)
+                let gateway = try await abandonsAccounts
+                    ? ObjectStorageAccounts.abandonAll(on: id, in: db) : ObjectStorageAuthority.locked(id, on: db)
             else { throw Self.missing }
+            guard try await gateway.isUnused(on: db) else {
+                throw Abort(
+                    .conflict,
+                    reason: "Projects have object storage on this gateway. Delete it first, or set 'abandonAccounts' "
+                        + "to leave it on the gateway without Strato")
+            }
             let secretID = gateway.$secretKey.id
             try await gateway.delete(on: db)
             try await StoredSecret.query(on: db).filter(\.$id == secretID).delete()
