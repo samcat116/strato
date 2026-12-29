@@ -21,9 +21,8 @@ jobs:
     name: Build Swift Release Binaries
     # Both legs run on GitHub-hosted runners, inside the official Swift image.
     # Mind the memory before moving one to a smaller machine: the optimizer
-    # takes the control plane's App module as a whole, about 7 GB with four
-    # compiler threads, and Swift Build starts one thread for every core that it
-    # sees, whatever `-j` says.
+    # takes the control plane's App module as a whole, about 7 GB in one
+    # process. Fewer compiler threads or a lower `-j` don't reduce that.
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     container: swift:6.4.0-noble
     # Backstop for a hung build: a cold release build is the slow case.
