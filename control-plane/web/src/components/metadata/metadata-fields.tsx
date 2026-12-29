@@ -328,8 +328,8 @@ function OwnLabelFields({
 }
 
 /**
- * Labels first, then annotations, for a form. Whoever may not change labels
- * sees them without being able to edit them.
+ * Labels first, then annotations, for a form. Whoever may not change one of the
+ * two sees it without being able to edit it.
  */
 export function MetadataFields({
   draft,
@@ -337,6 +337,8 @@ export function MetadataFields({
   place = node,
   labels,
   labelsNote,
+  annotations,
+  mayAnnotate = true,
   note,
   mayLabel = false,
   columns = false,
@@ -349,6 +351,9 @@ export function MetadataFields({
   /** The labels it has now. */
   labels?: Record<string, string>;
   labelsNote?: string;
+  /** The annotations it has now, for whoever may only change its labels. */
+  annotations?: Record<string, string>;
+  mayAnnotate?: boolean;
   /** The same for the annotations. */
   note?: string;
   /** For what nobody grants permission on yet, such as a new organization. */
@@ -408,13 +413,17 @@ export function MetadataFields({
           {hasLabels && refusal && <p className="text-xs text-muted-foreground">{refusal}</p>}
         </div>
       )}
-      <MetadataEntriesEditor
-        kind="annotations"
-        entries={draft.entries.annotations}
-        onChange={(entries) => draft.setEntries("annotations", entries)}
-        suggestions={suggestions}
-        note={note}
-      />
+      {mayAnnotate ? (
+        <MetadataEntriesEditor
+          kind="annotations"
+          entries={draft.entries.annotations}
+          onChange={(entries) => draft.setEntries("annotations", entries)}
+          suggestions={suggestions}
+          note={note}
+        />
+      ) : (
+        <MetadataPairs kind="annotations" pairs={annotations} note={note} />
+      )}
     </div>
   );
 }

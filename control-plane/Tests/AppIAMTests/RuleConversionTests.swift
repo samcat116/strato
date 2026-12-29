@@ -267,6 +267,41 @@ struct RuleConversionTests {
         }
     }
 
+    @Test("A custom role stays as long as another rule asks who has it")
+    func rolesThatOthersAskAbout() async throws {
+        try await withFixture { fixture in
+            let asked = try await fixture.role("on-duty", ["vm:read"])
+            let held = try await fixture.role("on-call", ["vm:read"], heldBy: ["night"])
+            let field = { (id: UUID) in "context.grants[\"\(RoleDescriptor.grantsUsersField(id))\"]" }
+            // Everyone else keeps their hands off. This one becomes a block, the
+            // other stays because it allows everyone.
+            try await fixture.guardrail(
+                "duty-only", [],
+                cedarText: """
+                    forbid (principal is User, action == Action::"vm:delete", resource in \(fixture.project))
+                    unless { principal in \(field(asked)) };
+                    """)
+            try await fixture.policy(
+                "call-reads", .permit,
+                """
+                permit (principal, action == Action::"vm:read", resource in \(fixture.project))
+                when { principal is User && principal in \(field(held)) };
+                """)
+            let before = try await fixture.access()
+            let lines = try await fixture.convert(apply: true)
+            for rule in ["duty-only", "call-reads"] {
+                #expect(
+                    lines.contains { $0.contains("BY HAND: The Cedar text of '\(rule)' asks who has it") }, "\(lines)")
+            }
+            #expect(try await fixture.access() == before)
+            let roles = try await IAMRoleDefinition.query(on: fixture.app.db).filter(\.$managed == false).all()
+            #expect(Set(roles.map(\.name)) == ["on-duty", "on-call"])
+
+            // Also when nothing but the block that it became still asks.
+            #expect(try await fixture.convert(apply: true).contains { $0.contains("'duty-only' asks who has it") })
+        }
+    }
+
     @Test("A rule that is switched off stays, and so does everything when an answer would change")
     func stops() async throws {
         try await withFixture { fixture in

@@ -49,6 +49,8 @@ enum RuleConversion {
 
     static func plan(on db: any Database) async throws -> [Item] {
         var items: [Item] = []
+        // The Cedar text of what stays or becomes a policy.
+        var texts: [(name: String, text: String)] = []
         for role in try await IAMRoleDefinition.query(on: db).filter(\.$managed == false).sort(\.$name).all() {
             let rule = Rule(kind: .role, id: try role.requireID(), name: role.name)
             items.append(try await item(rule) { try await outcome(of: role, id: rule.id, on: db) })
@@ -56,6 +58,7 @@ enum RuleConversion {
         for guardrail in try await Guardrail.query(on: db).filter(\.$policyID == nil).sort(\.$name).all() {
             let rule = Rule(kind: .guardrail, id: try guardrail.requireID(), name: guardrail.name)
             items.append(try await item(rule) { try await outcome(of: guardrail, on: db) })
+            if guardrail.authored, let text = guardrail.cedarText { texts.append((guardrail.name, text)) }
         }
         for policy in try await IAMPolicy.query(on: db).sort(\.$name).all() {
             let rule = Rule(kind: .policy, id: try policy.requireID(), name: policy.name)
@@ -66,8 +69,44 @@ enum RuleConversion {
                         ofText: policy.cedarText, name: policy.name, description: policy.description,
                         createdBy: policy.createdBy, on: db)
                 })
+            texts.append((policy.name, policy.cedarText))
         }
-        return items
+        for policy in try await AccessPolicy.query(on: db).filter(\.$condition != nil).sort(\.$name).all() {
+            texts.append((policy.name, whole(condition: policy.condition ?? "true")))
+        }
+        return items.map { keepingRole($0, askedAboutIn: texts) }
+    }
+
+    private static func whole(condition: String) -> String {
+        "permit (principal, action, resource) when {\n\(condition)\n};"
+    }
+
+    /// A Cedar text can ask who has a role (`context.grants`). Without the role it
+    /// wouldn't be valid, and a rule that isn't valid stops working, also one that
+    /// blocks.
+    private static func keepingRole(_ item: Item, askedAboutIn texts: [(name: String, text: String)]) -> Item {
+        var texts = texts
+        switch item.outcome {
+        case .copied(_, _, let condition):
+            if let condition { texts.append((item.rule.name, whole(condition: condition))) }
+        case .nothing where item.rule.kind == .role: break
+        default: return item
+        }
+        let id = item.rule.id
+        let fields = [
+            RoleDescriptor.grantsUsersField(id), RoleDescriptor.grantsGroupsField(id),
+            RoleDescriptor.grantsServiceAccountsField(id), RoleDescriptor.grantsWorkloadsField(id),
+        ]
+        let asking = texts.first { _, text in
+            // The parsed text has no comments, and spells every name out.
+            let parsed = (try? CedarPolicy.Policy(text, id: "text").toJSON()) ?? text
+            return fields.contains(where: parsed.contains)
+        }
+        guard let asking else { return item }
+        return Item(
+            rule: item.rule,
+            outcome: .byHand(
+                "The Cedar text of '\(asking.name)' asks who has it. Change that text first, and run this again"))
     }
 
     private static func item(_ rule: Rule, _ outcome: () async throws -> Outcome) async throws -> Item {

@@ -644,6 +644,11 @@ struct AccessPolicyEndpointTests {
             for change: [String: Any] in [
                 ["permissions": ["editor"]], ["until": tomorrow], ["when": "true"],
                 ["who": [Self.ref("group", fixture.group.id)]],
+                [
+                    "where": [
+                        Self.ref("organization", fixture.organization.id).merging(["labels": [["key": "team"]]]) { $1 }
+                    ]
+                ],
             ] {
                 let refused = try await fixture.send(
                     .PATCH, "/\(policy.id)", change.merging(["revision": policy.revision]) { $1 })

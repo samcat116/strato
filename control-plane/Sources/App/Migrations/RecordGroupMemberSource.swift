@@ -1,7 +1,8 @@
 import Fluent
 import SQLKit
 
-/// Who put a person in a group (#2003): somebody by hand, SCIM or sign-in.
+/// Who put a person in a group (#2003): somebody by hand, SCIM, sign-in, or
+/// both of these.
 ///
 /// Null means that nobody wrote it down: the row is from before this change, or
 /// from a server that isn't updated yet. SCIM and sign-in fill it in when they
@@ -12,7 +13,7 @@ struct RecordGroupMemberSource: AsyncMigration {
         try await sql.raw(
             """
             ALTER TABLE user_groups ADD COLUMN source text
-            CONSTRAINT ck_user_groups_source CHECK (source IN ('manual', 'scim', 'sign_in'))
+            CONSTRAINT ck_user_groups_source CHECK (source IN ('manual', 'scim', 'sign_in', 'scim_and_sign_in'))
             """
         ).run()
     }
