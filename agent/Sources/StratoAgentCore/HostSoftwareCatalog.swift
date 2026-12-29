@@ -113,6 +113,8 @@ public enum HostSoftwareCatalog {
         /// not a separate software pin, determines the artifact.
         let agentReleaseAssets: [AgentReleaseAsset]
         let binaries: [String]
+        /// The binaries do the same job, so a host needs only one of them.
+        let anyBinarySuffices: Bool
         let services: [String]
         /// Absolute host paths with a known location.
         let configuration: [String]
@@ -128,7 +130,8 @@ public enum HostSoftwareCatalog {
             _ id: String, software: String, platforms: [String] = ["linux"],
             installWhen: InstallWhen, provisioning: Provisioning, ownership: Ownership,
             packages: [Package] = [], release: Release? = nil, agentReleaseAssets: [AgentReleaseAsset] = [],
-            binaries: [String] = [], services: [String] = [], configuration: [String] = [],
+            binaries: [String] = [], anyBinarySuffices: Bool = false, services: [String] = [],
+            configuration: [String] = [],
             configurationKeys: [String] = [], settings: [Setting] = [],
             check: String, minimum: SoftwareVersion? = nil,
             knownProblems: [DependencyVersionPolicy.KnownProblem] = [],
@@ -143,6 +146,7 @@ public enum HostSoftwareCatalog {
             self.release = release
             self.agentReleaseAssets = agentReleaseAssets
             self.binaries = binaries
+            self.anyBinarySuffices = anyBinarySuffices
             self.services = services
             self.configuration = configuration
             self.configurationKeys = configurationKeys
@@ -202,6 +206,14 @@ public enum HostSoftwareCatalog {
         check:
             "OVNOVSNodeDependencyModule: host component version, active supervisor and functional OVN database connection",
         minimum: minimumOVN)
+
+    static let ovs = Entry(
+        "ovs", software: "Open vSwitch", installWhen: .ovn, provisioning: .apt, ownership: .sharedHost,
+        packages: [.init("openvswitch-switch"), .init("openvswitch-common")],
+        binaries: ["ovs-vswitchd", "ovs-vsctl"],
+        services: ["openvswitch-switch.service", "ovs-vswitchd.service"],
+        configuration: ["/run/openvswitch/db.sock"],
+        check: "OVNOVSNodeDependencyModule: active supervisor, version and reachable OVSDB")
 
     static let ovnCentral = Entry(
         "ovn-central", software: "The site's central OVN service", installWhen: .external, provisioning: .external,
@@ -368,7 +380,7 @@ public enum HostSoftwareCatalog {
             check: "HostPreflight: executable swtpm; libvirt supervises the per-guest TPM"),
         .init(
             "seed-iso", software: "Cloud-init seed ISO", installWhen: .base, provisioning: .apt, ownership: .sharedHost,
-            packages: [.init("genisoimage")], binaries: ["genisoimage", "mkisofs"],
+            packages: [.init("genisoimage")], binaries: ["genisoimage", "mkisofs"], anyBinarySuffices: true,
             check: "Installer preflight: an executable ISO generator for cloud-init"),
         .init(
             "ceph-client", software: "Ceph client", installWhen: .base, provisioning: .apt, ownership: .sharedHost,
@@ -391,13 +403,7 @@ public enum HostSoftwareCatalog {
             packages: [.init("socat"), .init("ca-certificates")], binaries: ["socat"],
             check: "Installer package presence; no independent ongoing module"),
         ovnHost,
-        .init(
-            "ovs", software: "Open vSwitch", installWhen: .ovn, provisioning: .apt, ownership: .sharedHost,
-            packages: [.init("openvswitch-switch"), .init("openvswitch-common")],
-            binaries: ["ovs-vswitchd", "ovs-vsctl"],
-            services: ["openvswitch-switch.service", "ovs-vswitchd.service"],
-            configuration: ["/run/openvswitch/db.sock"],
-            check: "OVNOVSNodeDependencyModule: active supervisor, version and reachable OVSDB"),
+        ovs,
         ovnCentral, frr,
         .init(
             "network-tools", software: "Resolver and routed uplink tools", installWhen: .ovn, provisioning: .apt,

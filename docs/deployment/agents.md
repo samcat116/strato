@@ -578,7 +578,8 @@ For a release without a manifest it falls back to the
 
 1. downloads the artifact into a staging workspace next to its own binary,
 2. verifies the SHA-256 checksum and extracts the `strato-agent` member,
-3. runs the staged binary's `--version` as a sanity probe,
+3. runs the staged binary's `--version` as a sanity probe, and has it check
+   that this host has what the new version needs,
 4. preserves the current binary as `strato-agent.prev`, atomically renames
    the new one over its own executable path,
 5. shuts down cleanly and exits with code 75 so systemd
@@ -594,7 +595,13 @@ Watch progress on the agent's page or with `GET /api/agents/<agent-id>`:
 | `updateFailureReason` | A terminal failure |
 
 A failure before the final rename (download error, checksum mismatch, failed
-probe) leaves the running binary untouched. To roll back a crash-looping update
+probe, host not ready) leaves the running binary untouched. If the new version
+needs something that the host doesn't have, such as a newer Open vSwitch, the
+Agents page names it. Install it, then click **Update** again. To check a host
+for the version that it runs now, use
+`strato-agent check-host --config-file /etc/strato/config.toml`.
+
+To roll back a crash-looping update
 by hand: `mv /usr/local/bin/strato-agent.prev /usr/local/bin/strato-agent`.
 
 A manual update and the

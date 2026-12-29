@@ -496,6 +496,16 @@ extension Agent {
         updateFailureReason = nil
     }
 
+    /// Tells one assignment, or one retry of it, from the next in the messages
+    /// with the agent (`DesiredAgentUpdate.assigned_at_ms`). Not the clock of the
+    /// health budget: that one stops and restarts without anybody asking for
+    /// another try.
+    var updateAssignedAtMs: Int64? {
+        guard updateDesiredVersion != nil, let baseline = updateHealthBaseline else { return nil }
+        let requested = baseline.requestedAgainAt ?? baseline.assignedAt
+        return Int64((requested.timeIntervalSince1970 * 1000).rounded(.down))
+    }
+
     /// Clears every update-assignment field: the version, who assigned it, any
     /// pinned artifact, the health-budget clock, and the reported
     /// blocker/failure. Used when the assignment converges, when its target
@@ -1053,6 +1063,8 @@ struct AgentUpdateHealthBaseline: Codable, Sendable {
     let assignedAt: Date
     let capabilities: [String]
     let inventoryHealthy: Bool
+    /// When somebody asked for another try of the same assignment.
+    var requestedAgainAt: Date?
 }
 
 extension Agent {

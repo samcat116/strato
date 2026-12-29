@@ -404,6 +404,7 @@ public struct OVNOVSNodeDependencyModule: NodeDependencyModule {
             compatibility: .compatible, functionalState: health.state,
             reason: health.reason
         )
+        .judged(by: .ovs, version: ovsRunning ?? ovs)
         .judged(by: .ovnHost, version: ovnRunning ?? ovn)
         .judged(by: .ovnCentral, version: central)
         .reportingRunningVersion(daemonVersion, comparisons: comparisons)

@@ -104,13 +104,49 @@ compile-only PR check does not establish that these probes passed.
 3. Verify the artifact's SHA-256 before touching anything.
 4. Extract (tarball) or use directly (bare binary), `chmod 0755`, and probe
    the staged binary (`--version` must exit 0).
-5. Hard-link the current binary to `<binary>.prev`, then atomically rename
+5. Have the staged agent [check the host](#host-check-before-the-swap).
+6. Hard-link the current binary to `<binary>.prev`, then atomically rename
    the staged binary into place.
-6. The caller stops the agent cleanly and exits with code 75
+7. The caller stops the agent cleanly and exits with code 75
    (`EX_TEMPFAIL`). The systemd unit that `install.sh` writes uses
    `Restart=on-failure`, so the supervisor starts the new build.
 
-Any failure before the final rename leaves the running binary untouched.
+Any failure before the final rename leaves the running binary untouched. It is
+reported as `updateFailureReason` and halts a rollout at that agent. The agent
+doesn't try the same artifact again by itself, only when somebody assigns the
+update again. The time of the assignment (`assignedAtMs`) travels with the
+desired update and with the agent's report about it, so both sides can tell a
+retry from the attempt before it.
+
+### Host check before the swap
+
+A new version can need more from its host than the one it replaces, such as a
+newer Open vSwitch. What an agent needs is listed in the agent itself
+(`HostSoftwareCatalog`), so only the new version knows. The running agent
+therefore asks the staged binary:
+
+1. `strato-agent update-contract` prints what the staged version can do for the
+   one it replaces. Versions from before this command exit with 64 and are
+   installed without a host check, so an operator can still go back to one.
+2. `strato-agent check-host`, with the options of the running agent, compares
+   the staged version's list with the host. It prints what is missing or below
+   its minimum version as JSON, and changes nothing.
+
+The check looks at what the host uses: the programs for OVN only with OVN
+networking, FRR only where it connects the host to its site, and optional
+software such as Firecracker only for its version and only if it is installed. A
+version that can't be read is no problem, because the agent reports it after the
+update as well. A config that the staged version can't load is one.
+
+A problem that the running agent has too doesn't hold the update back, since the
+update doesn't make it worse and may fix it. Anything else is checked once more
+after a few seconds, in case a service was just restarting, and then fails the
+update with a reason that names each missing program or version.
+
+Both formats are contracts between versions: fields may be added, never renamed
+or removed. A new minimum version belongs in the catalog, where this check finds
+it. The first update to a version with this check is still done by an agent
+without it.
 
 Running VMs survive the restart: QEMU VMs expose a deterministic per-VM QMP
 socket and Firecracker VMs a deterministic API socket, both of which the new

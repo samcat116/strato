@@ -970,6 +970,13 @@ extension Strato_Agent_V1_DesiredAgentUpdate {
             if let newValue { tarballMember = newValue } else { clearTarballMember() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAssignedAtMs: Int64? {
+        get { hasAssignedAtMs ? assignedAtMs : nil }
+        set {
+            if let newValue { assignedAtMs = newValue } else { clearAssignedAtMs() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredCephCredentialRevocation {
@@ -6287,6 +6294,13 @@ extension Strato_Agent_V1_ObservedAgentUpdateStatus {
         get { hasReason ? reason : nil }
         set {
             if let newValue { reason = newValue } else { clearReason() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAssignedAtMs: Int64? {
+        get { hasAssignedAtMs ? assignedAtMs : nil }
+        set {
+            if let newValue { assignedAtMs = newValue } else { clearAssignedAtMs() }
         }
     }
 }
