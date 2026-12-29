@@ -90,6 +90,8 @@ struct PolicyFileSet {
         let writes: [AccessPolicyWriter.Change]
         /// The policies the set has now.
         let members: Set<UUID>
+        /// Who the policies that the plan reads name, and where.
+        let names: [UUID: AccessPolicyStore.Names]
     }
 
     private struct Step {
@@ -108,12 +110,14 @@ struct PolicyFileSet {
         let prepared = try await prepare(files)
         guard prepared.plan.fingerprint == fingerprint else { throw Self.outdated }
         guard !prepared.writes.isEmpty else { return prepared.plan }
-        let (set, organizationID, members) = (name, organizationID, prepared.members)
+        let (set, organizationID, members, names) = (name, organizationID, prepared.members, prepared.names)
         try await writer.save(prepared.writes, in: organizationID, reason: "policy files applied: \(set)") { db in
             // Each policy that changes is checked against its revision. This is for
             // one that joined or left the set.
             let now = try await Self.members(of: set, in: organizationID, on: db)
             guard Set(now.compactMap(\.id)) == members else { throw Self.outdated }
+            // Someone who leaves is taken out of a policy without a new revision.
+            guard try await AccessPolicyStore.names(of: names.keys, on: db) == names else { throw Self.outdated }
         }
         return prepared.plan
     }
@@ -158,7 +162,7 @@ struct PolicyFileSet {
         var problems: [String] = []
         for draft in drafts {
             guard let existing = current[draft.name] else {
-                let checked = try await blaming(draft.name) { try await writer.check(draft) }
+                let checked = try await blaming(draft.name) { try await check(draft) }
                 steps.append(Step(name: draft.name, kind: .add, before: nil, after: checked.draft))
                 writes.append(.create(UUID(), checked))
                 continue
@@ -174,7 +178,7 @@ struct PolicyFileSet {
                 continue
             }
             let replaced = before.effect == draft.effect ? existing : nil
-            let checked = try await blaming(draft.name) { try await writer.check(draft, replacing: replaced) }
+            let checked = try await blaming(draft.name) { try await check(draft, replacing: replaced) }
             steps.append(
                 Step(name: draft.name, kind: isMember ? .change : .takeOver, before: before, after: checked.draft))
             if let replaced {
@@ -199,7 +203,20 @@ struct PolicyFileSet {
             plan: try await describe(
                 steps, same: same,
                 fingerprint: fingerprint(drafts, current: Array(current.values))),
-            writes: writes, members: Set(members.compactMap(\.id)))
+            writes: writes, members: Set(members.compactMap(\.id)),
+            names: current.values.reduce(into: [:]) { $0[$1.id] = $1.names })
+    }
+
+    /// A place gives a policy its organization, and a file can name a place by an
+    /// ID from another one.
+    private func check(
+        _ draft: AccessPolicyDraft, replacing current: AccessPolicyWriter.Current? = nil
+    ) async throws -> AccessPolicyWriter.Checked {
+        let checked = try await writer.check(draft, replacing: current)
+        guard checked.organizationID == organizationID else {
+            throw Abort(.badRequest, reason: "It names a place in another organization than the one of this set")
+        }
+        return checked
     }
 
     /// Adds the name of the file to what is wrong with it.
@@ -297,11 +314,10 @@ struct PolicyFileSet {
             [
                 draft.name, draft.description ?? "", draft.effect.rawValue, "\(draft.everyone)",
                 draft.condition ?? "", draft.endsAt.map { "\(Int($0.timeIntervalSince1970))" } ?? "",
-            ] + draft.permissions.sorted() + [""] + draft.names.who.map(\.subject).sorted() + [""]
-                + draft.names.except.map(\.subject).sorted() + [""]
-                + draft.names.places.map { "\($0.type.rawValue):\($0.id)" }.sorted()
+            ] + draft.permissions.sorted() + [""] + Self.parts(of: draft.names)
         }
-        let policies = current.map { [$0.id.uuidString, "\($0.revision)"] }
+        // With the names, which change without a new revision when someone leaves.
+        let policies = current.map { [$0.id.uuidString, "\($0.revision)"] + Self.parts(of: $0.names) }
         var hash = SHA256()
         // JSON, so that no value can pass for two.
         for part in [[name, organizationID.uuidString]]
@@ -310,6 +326,11 @@ struct PolicyFileSet {
             hash.update(data: (try? JSONEncoder().encode(part)) ?? Data())
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func parts(of names: AccessPolicyStore.Names) -> [String] {
+        names.who.map(\.subject).sorted() + [""] + names.except.map(\.subject).sorted() + [""]
+            + names.places.map { "\($0.type.rawValue):\($0.id)" }.sorted()
     }
 
     private func describe(
@@ -373,10 +394,14 @@ struct PolicyFileSet {
             var conditional = false
         }
         var reaches: [Key: Reach] = [:]
-        func add(_ draft: AccessPolicyDraft?, _ sides: [WritableKeyPath<Reach, Set<String>>], new: Bool = true) {
+        func add(
+            _ draft: AccessPolicyDraft?, _ sides: [WritableKeyPath<Reach, Set<String>>], new: Bool = true,
+            onlyFor excepted: IAMPrincipal? = nil
+        ) {
             guard let draft, draft.endsAt.map({ $0 > Date() }) ?? true else { return }
             let actions = IAMRoleRegistry.allActions.filter(draft.entries.covers)
-            let principals: [IAMPrincipal?] = draft.everyone ? [nil] : draft.names.who.map { $0 }
+            let principals: [IAMPrincipal?] =
+                excepted.map { [$0] } ?? (draft.everyone ? [nil] : draft.names.who.map { $0 })
             for principal in principals {
                 for place in draft.names.places {
                     let key = Key(effect: draft.effect, principal: principal, place: place)
@@ -389,6 +414,13 @@ struct PolicyFileSet {
         for step in steps {
             add(step.before, [\.before])
             add(step.after, [\.after])
+        }
+        for step in steps where step.before?.effect == .block && step.after?.effect == .block {
+            // Whom a block leaves out before or after, but not both times: it starts
+            // or stops holding for them, whatever it does for the others.
+            let (old, new) = (step.before?.names.except ?? [], step.after?.names.except ?? [])
+            for principal in old.subtracting(new) { add(step.after, [\.after], onlyFor: principal) }
+            for principal in new.subtracting(old) { add(step.before, [\.before], onlyFor: principal) }
         }
         // What stays gives the same as before, also where another policy changes.
         for draft in same { add(draft, [\.before, \.after], new: false) }
