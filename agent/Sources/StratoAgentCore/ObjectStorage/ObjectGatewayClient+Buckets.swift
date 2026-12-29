@@ -41,7 +41,16 @@ extension ObjectGatewayClient {
     }
 
     func deleteManager(of account: DesiredObjectAccount) async throws {
-        let response = try await admin("DELETE", "/user", ["uid": Self.managerID(of: account)])
+        struct User: Decodable { let account_id: String? }
+        let id = Self.managerID(of: account)
+        let found = try await admin("GET", "/user", ["uid": id])
+        if Self.errorCode(found) == "NoSuchUser" { return }
+        guard found.status == 200, let user = try? JSONDecoder().decode(User.self, from: found.body) else {
+            throw refusal(found, to: "show a user")
+        }
+        // Somebody else's, which doesn't keep the account from going.
+        guard user.account_id == account.accountID else { return }
+        let response = try await admin("DELETE", "/user", ["uid": id])
         guard response.status == 200 || Self.errorCode(response) == "NoSuchUser" else {
             throw refusal(response, to: "delete a user")
         }
@@ -138,6 +147,10 @@ extension ObjectGatewayClient {
         // The gateway refuses a public policy while the block is on. The other
         // way round, the block goes first, as it alone closes the bucket.
         if currentBlock?.contains(block(!bucket.publicRead)) != true {
+            // A policy that isn't Strato's must not become effective in between.
+            if bucket.publicRead, let currentPolicy, currentPolicy != policy {
+                try await configure(bucket, "policy", nil, as: manager)
+            }
             try await configure(bucket, "publicAccessBlock", block(!bucket.publicRead), as: manager)
         }
         if bucket.publicRead {
@@ -147,8 +160,8 @@ extension ObjectGatewayClient {
         }
     }
 
-    /// The rule's name has its settings, so that a rule that is right stays: the
-    /// gateway starts over with a bucket whose rules are set again.
+    /// A rule that is right stays: the gateway starts over with a bucket whose
+    /// rules are set again.
     private func setExpiration(of bucket: DesiredObjectBucket, as manager: S3Credentials) async throws {
         let days = bucket.hasExpirationDays ? bucket.expirationDays : nil
         let noncurrentDays = bucket.hasNoncurrentExpirationDays ? bucket.noncurrentExpirationDays : nil
@@ -157,10 +170,10 @@ extension ObjectGatewayClient {
             if current != nil { try await configure(bucket, "lifecycle", nil, as: manager) }
             return
         }
-        let id = "<ID>strato-\(days ?? 0)-\(noncurrentDays ?? 0)</ID>"
-        if let current, current.contains(id), current.ranges(of: "<Rule>").count == 1 { return }
+        if let current, Self.isOnlyRule(in: current, days: days, noncurrentDays: noncurrentDays) { return }
         let rule = [
-            id, "<Filter><Prefix></Prefix></Filter><Status>Enabled</Status>",
+            "<ID>\(Self.ruleID(days, noncurrentDays))</ID>",
+            "<Filter><Prefix></Prefix></Filter><Status>Enabled</Status>",
             days.map { "<Expiration><Days>\($0)</Days></Expiration>" },
             noncurrentDays.map {
                 "<NoncurrentVersionExpiration><NoncurrentDays>\($0)</NoncurrentDays></NoncurrentVersionExpiration>"
@@ -168,6 +181,20 @@ extension ObjectGatewayClient {
         ].compactMap { $0 }.joined()
         try await configure(
             bucket, "lifecycle", "<LifecycleConfiguration><Rule>\(rule)</Rule></LifecycleConfiguration>", as: manager)
+    }
+
+    private static func ruleID(_ days: Int32?, _ noncurrentDays: Int32?) -> String {
+        "strato-\(days ?? 0)-\(noncurrentDays ?? 0)"
+    }
+
+    /// Whether a bucket's rules are the one that Strato sets, for all objects.
+    /// Gateways write the same rule in different ways, but with the same values.
+    static func isOnlyRule(in lifecycle: String, days: Int32?, noncurrentDays: Int32?) -> Bool {
+        var expected = ["Rule/ID": ruleID(days, noncurrentDays), "Rule/Status": "Enabled"]
+        expected["Rule/Expiration/Days"] = days.map { "\($0)" }
+        expected["Rule/NoncurrentVersionExpiration/NoncurrentDays"] = noncurrentDays.map { "\($0)" }
+        let values = XMLValues(Data(lifecycle.utf8))?.values ?? []
+        return values.count == expected.count && values.allSatisfy { expected[$0.path] == $0.text }
     }
 
     /// Nil if the bucket has no such setting.
@@ -198,13 +225,20 @@ extension ObjectGatewayClient {
         fileprivate var markers: [String: String] = [:]
         /// Objects that the gateway didn't delete, which object lock protects.
         fileprivate(set) var kept = 0
+        /// Whether it has been through all versions of objects.
+        fileprivate var isAtUploads = false
     }
 
-    /// Deletes up to a thousand versions of objects. Returns nil when it has been
-    /// through the whole bucket.
+    /// Deletes up to a thousand versions of objects, or some unfinished uploads
+    /// after those. Returns nil when it has been through the whole bucket.
     func deletePage(
         of bucket: DesiredObjectBucket, from progress: EmptyingProgress, as manager: S3Credentials
     ) async throws -> EmptyingProgress? {
+        if progress.isAtUploads {
+            guard try await abortUploads(to: bucket, as: manager) else { return progress }
+            guard progress.kept == 0 else { throw ObjectGatewayError.lockedObjects(progress.kept) }
+            return nil
+        }
         let listing = try await list(bucket, "versions", from: progress.markers, as: manager)
         var progress = progress
         // XML has no way to write some characters, so names with those go one by
@@ -214,7 +248,7 @@ extension ObjectGatewayClient {
         )
         for item in single {
             let response = try await s3("DELETE", bucket.name, ["versionId": item.id], object: item.key, as: manager)
-            if response.status == 403 {
+            if Self.errorCode(response) == "AccessDenied" {
                 progress.kept += 1
             } else if response.status >= 300 {
                 throw refusal(response, to: "delete an object")
@@ -238,26 +272,23 @@ extension ObjectGatewayClient {
         if let next = listing.next {
             guard next != progress.markers else { throw ObjectGatewayError.unexpectedAnswer("list objects") }
             progress.markers = next
-            return progress
+        } else {
+            progress.isAtUploads = true
         }
-        try await abortUploads(to: bucket, as: manager)
-        guard progress.kept == 0 else { throw ObjectGatewayError.lockedObjects(progress.kept) }
-        return nil
+        return progress
     }
 
-    /// Unfinished uploads take space too, but aren't listed as objects.
-    private func abortUploads(to bucket: DesiredObjectBucket, as manager: S3Credentials) async throws {
-        while true {
-            let listing = try await list(bucket, "uploads", from: [:], as: manager)
-            for upload in listing.items {
-                let response = try await s3(
-                    "DELETE", bucket.name, ["uploadId": upload.id], object: upload.key, as: manager)
-                guard response.status < 300 || Self.errorCode(response) == "NoSuchUpload" else {
-                    throw refusal(response, to: "abort an upload")
-                }
+    /// Unfinished uploads take space too, but aren't listed as objects. Aborts up
+    /// to a hundred, and returns whether those were the last.
+    private func abortUploads(to bucket: DesiredObjectBucket, as manager: S3Credentials) async throws -> Bool {
+        let listing = try await list(bucket, "uploads", from: ["max-uploads": "100"], as: manager)
+        for upload in listing.items {
+            let response = try await s3("DELETE", bucket.name, ["uploadId": upload.id], object: upload.key, as: manager)
+            guard response.status < 300 || Self.errorCode(response) == "NoSuchUpload" else {
+                throw refusal(response, to: "abort an upload")
             }
-            if listing.next == nil || listing.items.isEmpty { return }
         }
+        return listing.next == nil || listing.items.isEmpty
     }
 
     private func list(
