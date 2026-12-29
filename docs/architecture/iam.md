@@ -327,7 +327,8 @@ volume or VM made from an image doesn't take the image's.
 Every label that is added, changed, or removed is kept in `label_changes`, with
 the old and new value, the time, and the caller. The labels a resource had at a
 past time are its changes up to then, applied in order. Database triggers write
-the rows in the statement that stores the labels, so no path can skip them. The
+the rows as the transaction that stores the labels commits, so no path can skip
+them, and their time is when others could first see the change. The
 database can't see the caller, so a transaction names it first:
 `save(labelsBy:on:)`, or `LabelChange.attribute(to:on:)` where something else
 does the saving. A change without a name is recorded as `system`. Rows can't be
