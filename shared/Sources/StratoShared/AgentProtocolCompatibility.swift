@@ -17,6 +17,7 @@ public enum AgentProtocolCompatibility {
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
             bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles, cephImageBase, cephLiveClone, volumeRestore,
             volumeSnapshotExport, cephCluster, cephObserver, sandboxDiskSize, companionDependencies, requestTraces,
+            objectStorage,
         ]
         return offer
     }
@@ -112,6 +113,10 @@ public enum AgentProtocolCompatibility {
     /// The agent looks at the cluster in `DesiredStateMessage.ceph_observer` and
     /// reports how it is (STR-158).
     public static let cephObserver = "storage/ceph-observer-v1"
+
+    /// The agent manages the S3 gateway in `DesiredStateMessage.object_storage`
+    /// and reports how it is (#1676).
+    public static let objectStorage = "storage/object-storage-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

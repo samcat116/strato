@@ -424,6 +424,14 @@ One host-wide CoreDNS binds a server block per network address pair. See
 - The port is fenced: forwarding off for both families (for IPv6 also an
   `ip -6 rule`, because the kernel uses the host-wide setting), loose
   `rp_filter`, `arp_ignore=1` / `arp_announce=2`, and `accept_ra=0`.
+- The nftables table `inet strato_resolver` drops everything guests send to the
+  host over these ports except DNS, ping, and neighbor discovery. Without it a
+  guest could connect, at its resolver's address, to whatever on the host listens
+  on all addresses, such as SSH. The agent loads the table before it creates the
+  first port, removes it after the last one, and keeps it loaded as it does
+  [at routed sites](#keeping-vms-away-from-the-hosts), from
+  `/var/lib/strato/resolver-firewall.nft`. A host without `nft` runs its
+  resolvers without the table and logs an error.
 - Loose `rp_filter` only works when `net.ipv4.conf.all.rp_filter` is not `1`.
   Agent preflight reports that; it does not change it.
 - `external_ids:strato-resolver-addresses` records the addresses the interface
