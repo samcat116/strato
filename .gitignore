@@ -14,7 +14,7 @@ db.sqlite
 .env.*
 !.env.example
 .vscode
-node_modules/
+node_modules
 *.paw
 .claude/settings.local.json
 .claude/worktrees/

@@ -66,8 +66,8 @@ protocol AuthorizedLabels: Sendable {
 struct AuthorizedInitialLabels: AuthorizedLabels {
     let values: [String: String]
     let container: IAMNode
-    /// The locks of these keys that hold in `container`. The caller may pass
-    /// them, or copies a label that is there already.
+    /// The locks of these keys in `container` that were checked: the caller may
+    /// pass them, or copies a label that is there already.
     let locks: Set<UUID>
 
     func apply<Resource: Model & LabeledResource>(
@@ -171,9 +171,9 @@ extension Request {
         _ requested: [String: String]?, in container: IAMNode, creatingWith action: String
     ) async throws -> AuthorizedInitialLabels {
         let labels = requested ?? [:]
-        if !labels.isEmpty { try await requireLabelChange(from: [:], to: labels, on: container) }
+        let locks = labels.isEmpty ? [] : try await requireLabelChange(from: [:], to: labels, on: container)
         try await requireCreation(action, on: container, labels: labels)
-        return try await initialLabels(labels, in: container)
+        return AuthorizedInitialLabels(values: labels, container: container, locks: locks)
     }
 
     /// The labels a copy of `source` starts with: the source's own, which takes
@@ -191,21 +191,13 @@ extension Request {
     ) async throws -> AuthorizedInitialLabels {
         let labels = requested ?? source.labels
         let kept = Set(labels.keys).filter { labels[$0] == source.labels[$0] }
-        try await requireLabelLocksAllowCopy(
+        var locks = try await requireLabelLocksAllowCopy(
             of: kept, from: IAMNode(type: .project, id: sourceProjectID), to: container)
-        if labels != source.labels { try await requireLabelChange(from: source.labels, to: labels, on: container) }
+        if labels != source.labels {
+            locks.formUnion(try await requireLabelChange(from: source.labels, to: labels, on: container))
+        }
         try await requireCreation(action, on: node ?? container, labels: labels)
-        return try await initialLabels(labels, in: container)
-    }
-
-    private func initialLabels(
-        _ labels: [String: String], in container: IAMNode
-    ) async throws -> AuthorizedInitialLabels {
-        guard !labels.isEmpty else { return AuthorizedInitialLabels(values: [:], container: container, locks: []) }
-        let chain = try await IAMResourceTree.resolve(container, cache: iamCache, on: db).chain
-        let locks = try await LabelKeyLocks.along(chain, keys: Set(labels.keys), on: db)
-        return AuthorizedInitialLabels(
-            values: labels, container: container, locks: Set(try locks.map { try $0.requireID() }))
+        return AuthorizedInitialLabels(values: labels, container: container, locks: locks)
     }
 
     /// Stores what the body changes of a snapshot's labels and annotations. The
@@ -226,8 +218,8 @@ extension Request {
     }
 
     /// The label action on `node`, and wherever a key that changes is locked.
-    /// Returns those locks.
-    @discardableResult
+    /// Returns those locks. Pass on these and never locks that are read again
+    /// later: one that was added in between is one that nobody checked.
     private func requireLabelChange(
         from old: [String: String], to new: [String: String], on node: IAMNode
     ) async throws -> Set<UUID> {
