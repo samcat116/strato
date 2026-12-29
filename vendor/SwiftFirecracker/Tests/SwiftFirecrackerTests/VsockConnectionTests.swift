@@ -195,7 +195,6 @@ private final class FakeVsockUDSServer: Sendable {
     private let socketPath: String
     private let behavior: Behavior
     private let listenFD: Int32
-    private let queue = DispatchQueue(label: "fake-vsock-uds")
     private let state = NIOLockedValueBox(State())
 
     init(socketPath: String, behavior: Behavior) throws {
@@ -246,7 +245,7 @@ private final class FakeVsockUDSServer: Sendable {
     }
 
     func start() {
-        queue.async { [self] in
+        BlockingServer.run { [self] in
             while !isStopped() {
                 let conn = accept(listenFD, nil, nil)
                 if conn < 0 { break }  // listen socket closed by stop()
@@ -258,7 +257,7 @@ private final class FakeVsockUDSServer: Sendable {
 
     func stop() {
         state.withLockedValue { $0.stopped = true }
-        close(listenFD)
+        BlockingServer.closeListener(listenFD)
         try? FileManager.default.removeItem(atPath: socketPath)
     }
 

@@ -17,6 +17,7 @@ import {
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
+import { usePermissions } from "@/lib/hooks/use-permissions";
 import { errorMessage } from "@/lib/errors";
 import { formatDate } from "@/lib/format-time";
 import {
@@ -49,10 +50,19 @@ export function OrganizationMembersSection({
   const { refresh, switchOrg } = useOrganization();
   const query = useOrganizationMembers(orgId);
   const members = query.data ?? [];
+  // Inviting and removing people is one permission, their roles another.
+  const { permissions } = usePermissions([
+    {
+      key: "set_policy",
+      action: "iam:setPolicy",
+      node: { type: "organization", id: orgId },
+    },
+  ]);
+  const canSetRoles = canManage && (permissions.set_policy ?? false);
   // Only offered to admins, so nobody else needs the list.
   const { data: roles = [] } = useBindableRoles(
     "organization",
-    canManage ? orgId : ""
+    canSetRoles ? orgId : ""
   );
   const removeMember = useRemoveOrganizationMember(orgId);
   const leaveOrganization = useLeaveOrganization(orgId);
@@ -122,9 +132,11 @@ export function OrganizationMembersSection({
       )}
       <CardContent>
         {canManage && <OrganizationInvitations orgId={orgId} />}
-        {!canManage && (
+        {!canSetRoles && (
           <p className="mb-4 text-sm text-muted-foreground">
-            You need the organization admin role to add or remove members.
+            {canManage
+              ? "You can invite people without a role. Removing members needs the organization admin role."
+              : "You need the organization admin role to add or remove members."}
           </p>
         )}
         <QueryErrorNotice
@@ -157,7 +169,7 @@ export function OrganizationMembersSection({
                 </TableCell>
                 <TableCell className="text-right">
                   <PoliciesAction type="user" id={member.id} name={memberName(member)} />
-                  {canManage && (
+                  {canSetRoles && (
                     <RowAction
                       icon={UserMinus}
                       label={`Remove ${memberName(member)}`}

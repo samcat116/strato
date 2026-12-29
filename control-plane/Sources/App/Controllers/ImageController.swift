@@ -207,7 +207,7 @@ struct ImageController: RouteCollection {
             "Image created for URL fetch",
             metadata: [
                 "image_id": .string(imageId),
-                "source_url": .string(sourceURL),
+                "source_url": .string(ImageArtifact.publicSourceURL(sourceURL)),
             ])
 
         // Queue the fetch asynchronously. If this process dies before the
@@ -676,7 +676,7 @@ struct ImageController: RouteCollection {
             metadata: [
                 "image_id": .string(imageID.uuidString),
                 "kind": .string(kind.protocolValue),
-                "source_url": .string(fetchRequest.sourceURL),
+                "source_url": .string(ImageArtifact.publicSourceURL(fetchRequest.sourceURL)),
             ])
 
         try await image.$artifacts.load(on: req.db)

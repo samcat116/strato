@@ -789,8 +789,10 @@ final class SandboxSnapshotTests {
     @Test("Agent mTLS artifact upload records integrity and download streams the bytes back")
     func artifactUploadAndDownloadRoundTripOverAgentMTLS() async throws {
         try await withSnapshotTestApp { app, user, project, sandbox, _ in
-            _ = try await TestDataBuilder(db: app.db).createAgent(
-                named: "transfer-agent", organizationScope: .organization(try #require(project.$organization.id)))
+            let builder = TestDataBuilder(db: app.db)
+            let scope = OrganizationScope.organization(try #require(project.$organization.id))
+            let holder = try await builder.createAgent(named: "transfer-agent", organizationScope: scope)
+            let other = try await builder.createAgent(named: "other-agent", organizationScope: scope)
             let storeRoot = NSTemporaryDirectory() + "snapshot-transfer-\(UUID().uuidString)"
             app.imageObjectStore = FilesystemImageObjectStore(rootPath: storeRoot)
             defer { try? FileManager.default.removeItem(atPath: storeRoot) }
@@ -814,7 +816,7 @@ final class SandboxSnapshotTests {
                     sandboxID: sandbox.id!,
                     projectID: sandbox.$project.id,
                     environment: sandbox.environment,
-                    agentId: "agent-a",
+                    agentId: try holder.requireID().uuidString,
                     createdByID: user.id!)
                 snapshot.status = .ready
                 snapshot.size = 1 << 20
@@ -825,6 +827,20 @@ final class SandboxSnapshotTests {
                     sandboxId: sandbox.id!, snapshotId: snapshot.id!, kind: .memory)
                 let uri = URI(string: "http://127.0.0.1:\(port)\(path)")
                 let xfcc = ("X-Forwarded-Client-Cert", "URI=spiffe://strato.local/agent/transfer-agent")
+                func transfer(_ method: HTTPMethod, as agent: String) async throws -> ClientResponse {
+                    try await app.client.send(method, to: uri) { req in
+                        req.headers.add(name: xfcc.0, value: "URI=spiffe://strato.local/agent/\(agent)")
+                        if method == .PUT { req.body = ByteBuffer(string: payload) }
+                    }
+                }
+
+                // Holding the snapshot isn't enough until an export is wanted.
+                #expect(try await transfer(.PUT, as: "transfer-agent").status == .forbidden)
+                snapshot.exportDesired = true
+                try await snapshot.save(on: app.db)
+                #expect(try await transfer(.PUT, as: "other-agent").status == .forbidden)
+                #expect(try await transfer(.PUT, as: "unregistered").status == .forbidden)
+                #expect(try await SandboxSnapshot.find(snapshot.id, on: app.db)?.exportedArtifacts == nil)
 
                 let uploadResponse = try await app.client.put(uri) { req in
                     req.headers.add(name: xfcc.0, value: xfcc.1)
@@ -836,15 +852,29 @@ final class SandboxSnapshotTests {
                 let recorded = try #require(uploaded.exportedArtifact(for: .memory))
                 #expect(recorded.sizeBytes == Int64(payload.utf8.count))
                 #expect(recorded.sha256.count == 64)
-                // The export operation stamps completion, not the upload
-                // route — one landed artifact is not a complete export. (An
-                // artifact landing does *not* clear a prior stamp; see
-                // `reExportDoesNotClearPriorExport`.)
+                // One landed artifact is not a complete export.
                 #expect(uploaded.exportedAt == nil)
 
-                let downloadResponse = try await app.client.get(uri) { req in
-                    req.headers.add(name: xfcc.0, value: xfcc.1)
-                }
+                // Nothing on either agent restores from the snapshot yet, not
+                // even on the one that made it.
+                #expect(try await transfer(.GET, as: "other-agent").status == .forbidden)
+                #expect(try await transfer(.GET, as: "transfer-agent").status == .forbidden)
+
+                // A sandbox that moved to the other agent, to be rewound there.
+                sandbox.hypervisorId = try other.requireID().uuidString
+                sandbox.restoreSnapshotID = snapshot.id
+                try await sandbox.save(on: app.db)
+                #expect(try await transfer(.GET, as: "other-agent").status == .ok)
+                #expect(try await transfer(.GET, as: "transfer-agent").status == .forbidden)
+                sandbox.restoreSnapshotID = nil
+                try await sandbox.save(on: app.db)
+                #expect(try await transfer(.GET, as: "other-agent").status == .forbidden)
+
+                let fork = try await builder.createSandbox(name: "fork", project: project)
+                fork.hypervisorId = try other.requireID().uuidString
+                fork.restoredFromSnapshotId = snapshot.id
+                try await fork.save(on: app.db)
+                let downloadResponse = try await transfer(.GET, as: "other-agent")
                 #expect(downloadResponse.status == .ok)
                 let body = downloadResponse.body.map { String(buffer: $0) } ?? ""
                 #expect(body == payload)
@@ -1217,11 +1247,14 @@ final class SandboxSnapshotTests {
         }
     }
 
-    @Test("Re-uploading an artifact leaves an existing export record intact")
-    func reExportDoesNotClearPriorExport() async throws {
+    /// Other hosts trust the recorded checksums, so a host that is taken over
+    /// later must not be able to swap the copy it once made.
+    @Test("A finished export can't be replaced, and its host isn't asked for it again")
+    func finishedExportIsFinal() async throws {
         try await withSnapshotTestApp { app, user, project, sandbox, _ in
-            _ = try await TestDataBuilder(db: app.db).createAgent(
+            let holder = try await TestDataBuilder(db: app.db).createAgent(
                 named: "reexport-agent", organizationScope: .organization(try #require(project.$organization.id)))
+            let holderID = try holder.requireID().uuidString
             let storeRoot = NSTemporaryDirectory() + "snapshot-reexport-\(UUID().uuidString)"
             app.imageObjectStore = FilesystemImageObjectStore(rootPath: storeRoot)
             defer { try? FileManager.default.removeItem(atPath: storeRoot) }
@@ -1240,7 +1273,9 @@ final class SandboxSnapshotTests {
                     "HTTP server did not report a bound port")
 
                 let snapshot = try await seedExportedSnapshot(
-                    app: app, user: user, sandbox: sandbox, agentId: "agent-a")
+                    app: app, user: user, sandbox: sandbox, agentId: holderID)
+                snapshot.exportDesired = true
+                try await snapshot.save(on: app.db)
                 // Compare stamps that both round-tripped through the
                 // database: the in-memory Date carries sub-second precision
                 // the datetime column truncates, so comparing it against a
@@ -1248,9 +1283,6 @@ final class SandboxSnapshotTests {
                 let seeded = try #require(await SandboxSnapshot.find(snapshot.id, on: app.db))
                 let exportedAt = try #require(seeded.exportedAt)
 
-                // One artifact of a re-export lands, then the run dies. The
-                // snapshot must still be exported: the objects are unchanged
-                // and a complete copy is still there.
                 let path = SandboxSnapshot.artifactTransferPath(
                     sandboxId: sandbox.id!, snapshotId: snapshot.id!, kind: .memory)
                 let response = try await app.client.put(
@@ -1261,14 +1293,18 @@ final class SandboxSnapshotTests {
                         value: "URI=spiffe://strato.local/agent/reexport-agent")
                     req.body = ByteBuffer(string: "fresh-memory-bytes")
                 }
-                #expect(response.status == .ok)
+                #expect(response.status == .conflict)
 
                 let current = try #require(await SandboxSnapshot.find(snapshot.id, on: app.db))
                 #expect(current.exportedAt == exportedAt)
                 #expect(current.isExported)
-                // The integrity entry was still refreshed from the new bytes.
-                let memory = try #require(current.exportedArtifact(for: .memory))
-                #expect(memory.sizeBytes == Int64("fresh-memory-bytes".utf8.count))
+                #expect(
+                    current.exportedArtifact(for: .memory)?.sha256
+                        == seeded.exportedArtifact(for: .memory)?.sha256)
+
+                let desired = try await app.desiredStateAssembler.assemble(agentId: holderID)
+                let entry = try #require(desired.snapshots.values.first { $0.kind == .sandboxSnapshot })
+                #expect(!entry.hasExport)
                 outcome = .success(())
             } catch {
                 outcome = .failure(error)

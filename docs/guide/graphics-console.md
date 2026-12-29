@@ -75,7 +75,9 @@ plane, which requires:
 - the `vm:viewConsole` permission on that VM.
 
 A console session is single-use, expires after 60 seconds if unused, and is
-bound to the VM and the user it was minted for.
+bound to the VM and the user it was minted for. An open console closes within
+about 15 seconds when the user loses the permission, signs out, or the API key it
+was opened with is revoked.
 
 ## Limitations
 

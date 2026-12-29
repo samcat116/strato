@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { organizationsApi } from "@/lib/api/organizations";
 import { useInvalidatingMutation } from "./use-invalidating-mutation";
@@ -10,10 +11,30 @@ export function useOrganizationMembers(orgId: string) {
   });
 }
 
+/** The account an email address belongs to, looked up shortly after typing ends. */
+export function useInvitableAccount(orgId: string, email: string) {
+  const [settled, setSettled] = useState(email);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(email), 400);
+    return () => clearTimeout(timer);
+  }, [email]);
+  const query = useQuery({
+    queryKey: ["organization-invitable-account", orgId, settled],
+    queryFn: ({ signal }) => organizationsApi.invitableAccount(orgId, settled, signal),
+    enabled: /^\S+@\S+\.\S+$/.test(settled),
+    retry: false,
+    // An address can move to another account at any time.
+    staleTime: 0,
+    gcTime: 0,
+  });
+  // Never the account of an address typed earlier.
+  return settled === email ? query : { data: undefined, error: null };
+}
+
 export function useAddOrganizationMember(orgId: string) {
   return useInvalidatingMutation(
-    ({ userEmail, role }: { userEmail: string; role: string | null }) =>
-      organizationsApi.addMember(orgId, userEmail, role),
+    ({ role, ...invitee }: { userEmail: string; username: string; accountID: string; role: string | null }) =>
+      organizationsApi.addMember(orgId, invitee, role),
     () => [["organization-invitations", orgId]]
   );
 }

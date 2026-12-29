@@ -394,6 +394,76 @@ final class UserCreationAndClaimTests: BaseTestCase {
         }
     }
 
+    @Test("Registering hands the first passkey's grant to a new session, not to one planted in the browser")
+    func registrationRenewsSession() async throws {
+        try await withTestApp { app in
+            try await setupCommonTestData(on: app.db)
+            func register(_ name: String, cookie: String?) async throws -> String {
+                let response = try await app.sendRequest(
+                    .POST, "/api/users/register",
+                    headers: cookie.map { ["Cookie": "vapor-session=\($0)"] } ?? [:],
+                    beforeRequest: {
+                        try $0.content.encode(
+                            CreateUserRequest(username: name, email: "\(name)@example.com", displayName: name))
+                    })
+                #expect(response.status == .ok)
+                return try #require(response.headers.setCookie?["vapor-session"]?.string)
+            }
+            let planted = try await register("mallory", cookie: nil)
+            let session = try await register("trinity", cookie: planted)
+            #expect(session != planted)
+            #expect(try await app.peekSession(SessionID(string: planted)) == nil)
+            #expect(try await app.peekSession(SessionID(string: session)) != nil)
+        }
+    }
+
+    /// Passes everything on, except that no session can be deleted.
+    private struct UndeletableSessions: SessionDriver {
+        struct Unavailable: Error {}
+        let base: any SessionDriver
+
+        func createSession(_ data: SessionData, for request: Request) -> EventLoopFuture<SessionID> {
+            base.createSession(data, for: request)
+        }
+        func readSession(_ sessionID: SessionID, for request: Request) -> EventLoopFuture<SessionData?> {
+            base.readSession(sessionID, for: request)
+        }
+        func updateSession(
+            _ sessionID: SessionID, to data: SessionData, for request: Request
+        ) -> EventLoopFuture<SessionID> {
+            base.updateSession(sessionID, to: data, for: request)
+        }
+        func deleteSession(_ sessionID: SessionID, for request: Request) -> EventLoopFuture<Void> {
+            request.eventLoop.makeFailedFuture(Unavailable())
+        }
+    }
+
+    @Test("Registering leaves no account behind when the old session can't be ended")
+    func registrationWithoutSessionStore() async throws {
+        try await withTestApp { app in
+            try await setupCommonTestData(on: app.db)
+            let working = app.sessions.driver
+            func register(_ name: String, cookie: String?) async throws -> TestingHTTPResponse {
+                try await app.sendRequest(
+                    .POST, "/api/users/register",
+                    headers: cookie.map { ["Cookie": "vapor-session=\($0)"] } ?? [:],
+                    beforeRequest: {
+                        try $0.content.encode(
+                            CreateUserRequest(username: name, email: "\(name)@example.com", displayName: name))
+                    })
+            }
+            let first = try await register("switch", cookie: nil)
+            let cookie = try #require(first.headers.setCookie?["vapor-session"]?.string)
+
+            app.sessions.use { _ in UndeletableSessions(base: working) }
+            #expect(try await register("apoc", cookie: cookie).status == .internalServerError)
+            #expect(try await User.query(on: app.db).filter(\.$username == "apoc").count() == 0)
+
+            app.sessions.use { _ in working }
+            #expect(try await register("apoc", cookie: cookie).status == .ok)
+        }
+    }
+
     /// A *spent* invite must stop blocking enrollment (STR-178).
     ///
     /// `claimFinish` stamps `claimedAt` rather than deleting the row, so a gate
