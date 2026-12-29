@@ -2606,6 +2606,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/public/identity/.well-known/openid-configuration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where to find the keys of workloads' identity tokens
+         * @description The OpenID Connect discovery document of the issuer that VMs' identity tokens (JWT-SVIDs) name in `iss`. `404` when `SPIFFE_JWT_ISSUER` isn't set.
+         */
+        get: operations["getIdentityTokenIssuer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/identity/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The public keys of workloads' identity tokens
+         * @description The keys that SPIRE signs VMs' identity tokens with, as a JSON Web Key Set. Keys that are about to be used, or no longer are, are in it too.
+         */
+        get: operations["getIdentityTokenKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users/{userID}": {
         parameters: {
             query?: never;
@@ -18292,6 +18332,67 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RegistrationPolicy"];
                 };
+            };
+        };
+    };
+    getIdentityTokenIssuer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The discovery document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uri */
+                        issuer: string;
+                        /** Format: uri */
+                        jwks_uri: string;
+                        subject_types_supported: string[];
+                        response_types_supported: string[];
+                        id_token_signing_alg_values_supported: string[];
+                    };
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getIdentityTokenKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        keys: {
+                            [key: string]: unknown;
+                        }[];
+                    };
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description SPIRE can't be reached, and no keys are known from before. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
