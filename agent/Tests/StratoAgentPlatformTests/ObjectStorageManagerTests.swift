@@ -473,6 +473,38 @@ struct RealGateway {
                 accessKey: accessKey ?? administrator.accessKey, secretKey: secretKey ?? administrator.secretKey),
             transport: transport)
     }
+
+    /// An account that is gone afterwards.
+    static func withAccount(
+        _ test: (RealGateway, ObjectGatewayClient, DesiredObjectAccount, S3Credentials) async throws -> Void
+    ) async throws {
+        let gateway = try RealGateway()
+        do {
+            try await gateway.withAccount(test)
+        } catch {
+            // One that is left open ends the whole test run.
+            await gateway.transport.close()
+            throw error
+        }
+        await gateway.transport.close()
+    }
+
+    private func withAccount(
+        _ test: (RealGateway, ObjectGatewayClient, DesiredObjectAccount, S3Credentials) async throws -> Void
+    ) async throws {
+        let client = client()
+        var account = DesiredObjectAccount(
+            accountId: "RGW8" + String(Int.random(in: 1_000_000_000_000_000...9_999_999_999_999_999)),
+            tenant: "stratotest", name: "strato-\(UUID().uuidString.lowercased())-000001", generation: 1,
+            maxBytes: 1 << 30, isDeleted: false)
+        try await client.realize(account)
+        let manager = try await client.manager(of: account)
+        #expect(try await client.manager(of: account).accessKey == manager.accessKey)
+        try await test(self, client, account, manager)
+        account.isDeleted = true
+        try await client.realize(account)
+        #expect(try await client.admin("GET", "/account", ["id": account.accountID]).status == 404)
+    }
 }
 
 extension ObjectStorageManager {

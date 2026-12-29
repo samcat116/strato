@@ -64,6 +64,8 @@ enum ObjectStorageAccounts {
         guard account.deletionRequestedAt == nil else { return account }
         guard try await ObjectStorageBucket.query(on: db).filter(\.$account.$id == account.requireID()).count() == 0
         else { throw Abort(.conflict, reason: "The project still has buckets on this site. Delete them first") }
+        // The gateway keeps an account that still has users.
+        try await ObjectStorageKeys.revokeAll(of: account.requireID(), in: db)
         account.deletionRequestedAt = Date()
         account.generation += 1
         account.lastError = nil
@@ -77,6 +79,7 @@ enum ObjectStorageAccounts {
         try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: projectID, on: db)
         guard try await ObjectStorageAccount.lockRow(id, on: db) else { return }
         // Only a gateway that is given up still has some.
+        try await ObjectStorageKeys.forgetAll(of: id, in: db)
         try await ObjectStorageBuckets.forget(
             ObjectStorageBucket.query(on: db).filter(\.$account.$id == id).all(\.$id), in: db)
         try await ObjectStorageAccount.query(on: db).filter(\.$id == id).delete()

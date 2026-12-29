@@ -38,7 +38,7 @@ struct CreateObjectStorageGateways: AsyncMigration {
         try await Self.setPurposes(["ceph_cluster_observer_keyring", "ceph_project_keyring"], on: sql)
     }
 
-    private static func setPurposes(_ purposes: [String], on sql: any SQLDatabase) async throws {
+    static func setPurposes(_ purposes: [String], on sql: any SQLDatabase) async throws {
         let list = purposes.map { "'\($0)'" }.joined(separator: ", ")
         try await sql.raw(
             """

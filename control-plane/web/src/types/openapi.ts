@@ -4199,6 +4199,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{projectID}/object-storage/{siteId}/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a project's S3 access keys on a site
+         * @description Never with their secrets. Requires `objectstorage:read` on the project.
+         */
+        get: operations["listObjectStorageKeys"];
+        put?: never;
+        /**
+         * Create an S3 access key
+         * @description Makes a key that opens the named buckets of the project, and nothing else. The answer is the only one with `secretAccessKey`. The key works once its `status` is `ready`. Requires `objectstorage:createKey` on the project, and on each bucket `bucket:readObjects`, with `bucket:writeObjects` for `readWrite`.
+         */
+        post: operations["createObjectStorageKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{projectID}/object-storage/{siteId}/keys/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The access key's ID, which is not its `accessKeyId` */
+                keyId: components["parameters"]["ObjectStorageKeyID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get an S3 access key
+         * @description Never with its secret. Requires `objectstorage:read` on the project.
+         */
+        get: operations["getObjectStorageKey"];
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an S3 access key
+         * @description Asks the gateway to forget the key. The entry disappears once it has done so, and from then on it refuses the key. Requires `objectstorage:revokeKey` on the project.
+         */
+        delete: operations["revokeObjectStorageKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{projectID}/object-storage/{siteId}/keys/{keyId}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The access key's ID, which is not its `accessKeyId` */
+                keyId: components["parameters"]["ObjectStorageKeyID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace an S3 access key
+         * @description Makes a key with the same name, buckets and access, and ends the old one after an overlap. The answer is the only one with the new key's `secretAccessKey`. Requires what creating the key takes.
+         */
+        post: operations["rotateObjectStorageKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{projectID}/stats": {
         parameters: {
             query?: never;
@@ -11622,6 +11709,73 @@ export interface components {
             /** @description How much the project may store, in GiB. */
             reservedGB: number;
         };
+        /**
+         * @description What a key may do with the objects of its buckets. Neither value lets it create, delete or change a bucket.
+         * @enum {string}
+         */
+        ObjectStorageKeyAccess: "read" | "readWrite";
+        ObjectStorageKey: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            projectId: string;
+            /** Format: uuid */
+            siteId: string;
+            /** @description The URL that S3 clients use. */
+            endpoint: string;
+            access: components["schemas"]["ObjectStorageKeyAccess"];
+            /** @description The buckets that the key opens. A deleted bucket leaves the list. */
+            buckets: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            }[];
+            accessKeyId: string;
+            /** @description Only in the answer to the request that made the key. */
+            secretAccessKey?: string;
+            /**
+             * Format: date-time
+             * @description The gateway refuses the key from then on.
+             */
+            expiresAt?: string;
+            /**
+             * Format: uuid
+             * @description The key that took the place of this one when it was rotated.
+             */
+            replacedById?: string;
+            /**
+             * @description `ready` when the gateway has the key as shown here. After an `error`, the site's agent tries again every minute.
+             * @enum {string}
+             */
+            status: "pending" | "ready" | "error" | "deleting";
+            /** @description Why the gateway doesn't have the key as wanted. */
+            lastError?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        CreateObjectStorageKeyRequest: {
+            /** @description Unique among the project's keys on the site. */
+            name: string;
+            access: components["schemas"]["ObjectStorageKeyAccess"];
+            bucketIds: string[];
+            /** Format: date-time */
+            expiresAt?: string;
+        };
+        RotateObjectStorageKeyRequest: {
+            /**
+             * @description How long the old key keeps working. 0 revokes it at once.
+             * @default 24
+             */
+            overlapHours: number;
+            /**
+             * Format: date-time
+             * @description When the new key ends. Like the old one if this is absent.
+             */
+            expiresAt?: string;
+        };
         /** @description A project's space on the S3 gateway of a site. */
         ObjectStorageAccount: {
             /** Format: uuid */
@@ -14263,6 +14417,8 @@ export interface components {
         NetworkID: string;
         /** @description The network ACL rule's id. */
         NetworkACLRuleID: string;
+        /** @description The access key's ID, which is not its `accessKeyId` */
+        ObjectStorageKeyID: string;
         /** @description The bucket's id. */
         BucketID: string;
         /** @description The load balancer's id. */
@@ -21849,6 +22005,174 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listObjectStorageKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's access keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectStorageKey"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createObjectStorageKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateObjectStorageKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description The key, with its secret. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectStorageKey"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getObjectStorageKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The access key's ID, which is not its `accessKeyId` */
+                keyId: components["parameters"]["ObjectStorageKeyID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectStorageKey"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    revokeObjectStorageKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The access key's ID, which is not its `accessKeyId` */
+                keyId: components["parameters"]["ObjectStorageKeyID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Being revoked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectStorageKey"];
+                };
+            };
+            /** @description Revoked already. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    rotateObjectStorageKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The access key's ID, which is not its `accessKeyId` */
+                keyId: components["parameters"]["ObjectStorageKeyID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateObjectStorageKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description The new key, with its secret. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectStorageKey"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     getProjectStats: {

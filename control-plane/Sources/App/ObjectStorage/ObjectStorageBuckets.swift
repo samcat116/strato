@@ -30,6 +30,12 @@ enum ObjectStorageBuckets {
         guard account.deletionRequestedAt == nil else {
             throw Abort(.conflict, reason: "The project's object storage on this site is being deleted")
         }
+        return account
+    }
+
+    /// Fails if `account` has as many buckets as it can have.
+    static func requireRoom(in account: ObjectStorageAccount, _ db: any Database) async throws {
+        let id = try account.requireID()
         guard
             try await ObjectStorageBucket.query(on: db).filter(\.$account.$id == id).count()
                 < ObjectStorageBucket.maxPerAccount
@@ -38,7 +44,6 @@ enum ObjectStorageBuckets {
                 .conflict,
                 reason: "A project can have \(ObjectStorageBucket.maxPerAccount) buckets on a site, and this one has")
         }
-        return account
     }
 
     /// Fails if the bucket is on its way out.
@@ -109,6 +114,7 @@ enum ObjectStorageBuckets {
     }
 
     static func forget(_ ids: [UUID], in db: any Database) async throws {
+        try await ObjectStorageKeys.close(ids, in: db)
         try await ObjectStorageBucket.query(on: db).filter(\.$id ~~ ids).delete()
         try await RoleBindingService.revokeAll(nodeType: .bucket, nodeIDs: ids, on: db)
     }

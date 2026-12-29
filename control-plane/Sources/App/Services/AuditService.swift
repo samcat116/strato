@@ -75,6 +75,10 @@ enum AuditEventType: String, Sendable {
     case sandboxExecRequested = "sandbox.exec.requested"
     case sandboxExecStarted = "sandbox.exec.started"
     case sandboxExecEnded = "sandbox.exec.ended"
+    /// An S3 access key was handed out, taken back, or reached its end.
+    case objectStorageKeyCreated = "object_storage.key_created"
+    case objectStorageKeyRevoked = "object_storage.key_revoked"
+    case objectStorageKeyExpired = "object_storage.key_expired"
 }
 
 // MARK: - Record

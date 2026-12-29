@@ -732,6 +732,9 @@ final class DoubleFireWorldBuilder {
         try await api(
             .POST, "/api/buckets", #"{"name":"assets","projectId":"{project}","siteId":"{externalSite}"}"#,
             as: "bucket")
+        try await api(
+            .POST, "/api/projects/{project}/object-storage/{externalSite}/keys",
+            #"{"name":"backup","access":"read","bucketIds":["{bucket}"]}"#, as: "storageKey")
         for name in ["movableVM", "movingVM"] { try await buildMovable(name) }
         try await api(
             .POST, "/api/vms/{movingVM}/migrate", #"{"targetAgentId":"{target}"}"#, as: "migration")

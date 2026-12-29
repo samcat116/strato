@@ -13,94 +13,9 @@ struct ObjectStorageBucketTests {
     private typealias Bucket = ObjectStorageBucketResponse
     private struct ErrorBody: Content { let reason: String }
 
-    /// A project with space on a site's gateway, and the agent that looks after it.
-    private struct Space {
-        let fixture: ManagedCephFixture
-        let agent: UUID
-
-        func create(
-            _ name: String = "assets", in project: Project? = nil, _ more: String = "", token: String? = nil
-        ) async throws -> TestingHTTPResponse {
-            let project = try (project ?? fixture.project).requireID()
-            return try await send(
-                .POST, "/api/buckets",
-                #"{"name":"\#(name)","projectId":"\#(project)","siteId":"\#(try fixture.site.requireID())"\#(more)}"#,
-                token: token)
-        }
-
-        func made(_ name: String = "assets", _ more: String = "") async throws -> Bucket {
-            let response = try await create(name, more)
-            #expect(response.status == .ok, "\(response.body.string)")
-            return try response.content.decode(Bucket.self)
-        }
-
-        func send(
-            _ method: HTTPMethod, _ path: String, _ body: String? = nil, token: String? = nil
-        ) async throws -> TestingHTTPResponse {
-            let headers: HTTPHeaders = [
-                "Authorization": "Bearer \(token ?? fixture.token)", "Content-Type": "application/json",
-            ]
-            var response: TestingHTTPResponse?
-            try await fixture.app.test(
-                method, path, headers: headers, body: body.map { ByteBuffer(string: $0) }
-            ) { response = $0 }
-            return try #require(response)
-        }
-
-        func current(_ id: UUID) async throws -> Bucket {
-            try await send(.GET, "/api/buckets/\(id)").content.decode(Bucket.self)
-        }
-
-        func reserve(for project: Project) async throws {
-            let path =
-                "/api/projects/\(try project.requireID())/object-storage/\(try fixture.site.requireID())"
-            #expect(try await send(.PUT, path, #"{"reservedGB":1}"#).status == .ok)
-        }
-
-        func desired() async throws -> DesiredObjectStorage {
-            let message = try await DesiredStateAssembler(app: fixture.app).assemble(agentId: agent.uuidString)
-            return try #require(message.optionalObjectStorage)
-        }
-
-        /// Reports everything in `desired` as done, except for what `change` says.
-        func report(_ desired: DesiredObjectStorage, _ change: (inout ObservedObjectBucket) -> Void = { _ in })
-            async throws
-        {
-            let row = try #require(try await Agent.find(agent, on: fixture.app.db))
-            var report = ObservedStateReport(agentId: agent.uuidString, vms: [], resources: row.resources)
-            report.objectStorage = ObservedObjectStorage(
-                gatewayId: desired.gatewayID, generation: desired.generation, release: "tentacle",
-                clusterId: "cluster-1",
-                accounts: desired.accounts.values.map { account in
-                    ObservedObjectAccount(
-                        accountId: account.accountID, generation: account.generation,
-                        buckets: account.buckets.values.map {
-                            var bucket = ObservedObjectBucket(
-                                bucketId: $0.bucketID, generation: $0.generation, emptied: $0.optionalEmptying)
-                            change(&bucket)
-                            return bucket
-                        })
-                })
-            await fixture.app.agentService.applyObservedStateReport(
-                try MessageEnvelope(message: report), fromAgentKey: row.identity.key)
-        }
-    }
-
-    private func withSpace(_ test: (Space) async throws -> Void) async throws {
-        try await withManagedCephFixture { fixture in
-            let agent = try await fixture.addAgent("a", capabilities: [AgentProtocolCompatibility.objectStorage])
-            let space = Space(fixture: fixture, agent: agent)
-            let gateway = #"{"endpoint":"https://s3.example.com","accessKey":"admin","secretKey":"secret"}"#
-            let path = "/api/sites/\(try fixture.site.requireID())/object-storage"
-            #expect(try await space.send(.PUT, path, gateway).status == .ok)
-            try await space.reserve(for: fixture.project)
-            try await test(space)
-        }
-    }
-
     @Test("A bucket is made, changed and deleted by the site's agent")
     func lifecycle() async throws {
-        try await withSpace { space in
+        try await withObjectStorageSpace { space in
             let made = try await space.made("assets", #","expirationDays":30,"labels":{"tier":"web"}"#)
             #expect((made.status, made.expirationDays, made.versioning) == (.pending, 30, false))
             #expect((made.publicUrl, made.labels) == (nil, ["tier": "web"]))
@@ -145,7 +60,7 @@ struct ObjectStorageBucketTests {
 
     @Test("A bucket that still holds objects is kept, until it was emptied")
     func emptying() async throws {
-        try await withSpace { space in
+        try await withObjectStorageSpace { space in
             let id = try await space.made().id
             let path = "/api/buckets/\(id)"
             _ = try await space.send(.DELETE, path)
@@ -191,7 +106,7 @@ struct ObjectStorageBucketTests {
 
     @Test("Names are unique within an organization on a site, and follow S3's rules")
     func names() async throws {
-        try await withSpace { space in
+        try await withObjectStorageSpace { space in
             let fixture = space.fixture
             _ = try await space.made()
             #expect(try await space.create().status == .conflict)
@@ -217,7 +132,7 @@ struct ObjectStorageBucketTests {
 
     @Test("Object lock is chosen at creation, and keeps versioning on")
     func objectLock() async throws {
-        try await withSpace { space in
+        try await withObjectStorageSpace { space in
             #expect(try await space.create("a-b", #","objectLock":true,"versioning":false"#).status == .badRequest)
             #expect(try await space.create("a-b", #","expirationDays":0"#).status == .badRequest)
             let bucket = try await space.made("a-b", #","objectLock":true"#)
@@ -230,7 +145,7 @@ struct ObjectStorageBucketTests {
 
     @Test("Opening a bucket to the public takes its own permission, closing it doesn't")
     func publishing() async throws {
-        try await withSpace { space in
+        try await withObjectStorageSpace { space in
             let fixture = space.fixture
             let editor = try await fixture.builder.createUser(username: "editor", email: "editor@example.com")
             try await fixture.builder.addUserToOrganization(
@@ -261,7 +176,7 @@ struct ObjectStorageBucketTests {
 
     @Test("A list leaves out the buckets that the caller may not read")
     func hidden() async throws {
-        try await withSpace { space in
+        try await withObjectStorageSpace { space in
             let fixture = space.fixture
             let (app, project) = (fixture.app, try fixture.project.requireID())
             let member = try await fixture.builder.createUser(username: "reader", email: "reader@example.com")
@@ -290,7 +205,7 @@ struct ObjectStorageBucketTests {
 
     @Test("A list has the bucket that someone was given alone")
     func granted() async throws {
-        try await withSpace { space in
+        try await withObjectStorageSpace { space in
             let fixture = space.fixture
             let guest = try await fixture.builder.createUser(username: "guest", email: "guest@example.com")
             let token = try await guest.generateAPIKey(on: fixture.app.db)
@@ -311,7 +226,7 @@ struct ObjectStorageBucketTests {
 
     @Test("A policy can name a bucket by its name")
     func lookupByName() async throws {
-        try await withSpace { space in
+        try await withObjectStorageSpace { space in
             let made = try await space.made()
             let organization = try #require(space.fixture.project.$organization.id)
             let response = try await space.send(
@@ -326,7 +241,7 @@ struct ObjectStorageBucketTests {
 
     @Test("Space with buckets can't be given up, unless the gateway is")
     func accountStays() async throws {
-        try await withSpace { space in
+        try await withObjectStorageSpace { space in
             let fixture = space.fixture
             let bucket = try await space.made()
             let site = try fixture.site.requireID()

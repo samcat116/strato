@@ -658,7 +658,7 @@ A site can have one S3 gateway: a Ceph Object Gateway that an operator
 it, which own their buckets.
 
 One agent of the site manages the gateway, over HTTP alone, so it needs no Ceph software.
-`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v3`. The number
+`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v4`. The number
 goes up whenever agents are asked for more, because one that doesn't know of it would say nothing.
 Only this agent's desired state carries the administrator's key. It looks at the gateway every minute, and
 its report becomes the gateway's `health`, which is `unknown` once the last look is 15 minutes old.
@@ -716,6 +716,26 @@ It has a generation like an account, and its account's desired state carries it.
   remembers what it has carried out, because by then there may be new objects. If it restarts before the
   control plane has heard, or another agent takes over, it goes through the bucket again. That is why
   `isEmptying` means that new objects may be deleted too, until it is false.
+
+### Access keys
+
+An access key (`object_storage_keys`) belongs to the account and names its buckets. Strato decides who
+may hand one out, and the gateway enforces what it can do.
+
+- **A user for each key.** The gateway knows a key as the user `key-<id>` of the account with one
+  inline policy, which lists the actions and buckets and, if the key expires, the time. A user of an
+  account may do nothing else.
+- **The secret** is made by the control plane, stored encrypted and sent to the agent that manages the
+  gateway, until it reports that the gateway has the key. After that nobody can read it from Strato. A
+  key that the gateway lost can't be made again, which its `lastError` says.
+- **Reused names.** A policy names buckets, not their IDs. When a bucket is gone, the keys lose it, and
+  the agent makes no new bucket in the account until all its keys are as wanted. So an old key never
+  opens a new bucket of the same name.
+- **Revoking** deletes the user. The row stays until the gateway has done it. A deleted account's keys
+  go before the account, which the gateway wouldn't delete otherwise.
+- **Expiry** is enforced by the gateway's own clock. A sweep then revokes the key.
+- **History.** Creation, revocation and expiry are audit events (`object_storage.key_*`), never with
+  the secret.
 
 ## Subprocess budgets
 
