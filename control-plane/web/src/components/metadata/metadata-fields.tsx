@@ -25,7 +25,7 @@ const KINDS = {
     title: "Labels",
     noun: "label",
     purpose: "For deciding who gets access",
-    info: "Labels are for access rules, so changing one takes its own permission and every change is recorded. Nothing is inherited: a project's labels don't apply to what is in it.",
+    info: "Labels are for policies, so changing one takes its own permission and every change is recorded. Nothing is inherited: a project's labels don't apply to what is in it.",
     example: { key: "team", value: "web" },
   },
   annotations: {
@@ -73,7 +73,7 @@ function KeyHint({ kind, suggestion }: { kind: MetadataKind; suggestion: LabelKe
   if (kind === "annotations") {
     return suggestion.usedInRules ? (
       <Hint icon={ShieldCheck}>
-        Access rules read the label <code>{suggestion.key}</code>, not this annotation.
+        Policies read the label <code>{suggestion.key}</code>, not this annotation.
       </Hint>
     ) : null;
   }
@@ -86,7 +86,7 @@ function KeyHint({ kind, suggestion }: { kind: MetadataKind; suggestion: LabelKe
           Locked at {lock.place.name}.{foreign && " Changing it takes permission there."}
         </Hint>
       )}
-      {suggestion.usedInRules && <Hint icon={ShieldCheck}>Used by access rules.</Hint>}
+      {suggestion.usedInRules && <Hint icon={ShieldCheck}>Used by policies.</Hint>}
     </>
   );
 }
@@ -152,7 +152,7 @@ export function MetadataEntriesEditor({
                 foreignLocks(suggestion).length > 0
                   ? `${suggestion.key} (locked)`
                   : suggestion.usedInRules
-                    ? `${suggestion.key} (used by access rules)`
+                    ? `${suggestion.key} (used by policies)`
                     : undefined
               }
             />
