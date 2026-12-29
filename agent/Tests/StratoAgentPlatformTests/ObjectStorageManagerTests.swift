@@ -319,6 +319,22 @@ struct ObjectStorageManagerTests {
         await manager.stop()
     }
 
+    @Test("A sync that had to wait counts from when it arrived")
+    func lateSync() async throws {
+        let gateway = ScriptedGateway()
+        let manager = manager(gateway)
+        let heardAt = clock.now
+        clock.advance(by: ObjectStorageManager.lease)
+        await manager.apply(desired, heardAt: heardAt)
+        await manager.settle()
+        #expect(gateway.requests.withLock { $0.isEmpty })
+        // The next one is on time.
+        await manager.apply(desired)
+        await manager.settle()
+        #expect(gateway.requests.withLock { $0.count } == 4)
+        await manager.stop()
+    }
+
     @Test("Signatures match the example in Amazon's documentation")
     func signature() {
         let signature = AWSRequestSignature(
@@ -409,4 +425,9 @@ struct RealGateway {
                 accessKey: accessKey ?? administrator.accessKey, secretKey: secretKey ?? administrator.secretKey),
             transport: transport)
     }
+}
+
+extension ObjectStorageManager {
+    /// A sync that arrived just now.
+    func apply(_ desired: DesiredObjectStorage?) { apply(desired, heardAt: now()) }
 }
