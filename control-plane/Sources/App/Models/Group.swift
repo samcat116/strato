@@ -82,6 +82,13 @@ final class UserGroup: Model, @unchecked Sendable {
         self.$user.id = userID
         self.$group.id = groupID
     }
+
+    /// Does nothing when the user is already a member.
+    static func add(userID: UUID, toGroup groupID: UUID, on db: any Database) async throws {
+        let membership = UserGroup(userID: userID, groupID: groupID)
+        membership.createdAt = Date()
+        try await membership.insertUnlessPresent(on: db)
+    }
 }
 
 extension UserGroup: Content {}
@@ -170,14 +177,7 @@ extension Group {
 
     /// Add a user to this group
     func addMember(_ userID: UUID, on db: Database) async throws {
-        // Check if user is already a member
-        let exists = try await hasMember(userID, on: db)
-        if exists {
-            return  // Already a member
-        }
-
-        let membership = UserGroup(userID: userID, groupID: self.id!)
-        try await membership.save(on: db)
+        try await UserGroup.add(userID: userID, toGroup: self.id!, on: db)
     }
 
     /// Remove a user from this group

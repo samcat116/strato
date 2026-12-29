@@ -133,6 +133,9 @@ struct ImageController: RouteCollection {
                 req: req, projectID: projectID, createRequest: createRequest)
         }
 
+        let labels = try await req.authorizedInitialLabels(
+            createRequest.labels, in: IAMNode(type: .project, id: projectID))
+
         // Validate URL. The scheme check is a fast client-error; the SSRF guard
         // rejects hosts that resolve to non-public addresses (metadata endpoint,
         // loopback, internal services) before any DB rows are created. The fetch
@@ -173,8 +176,10 @@ struct ImageController: RouteCollection {
             defaultDisk: createRequest.defaultDisk,
             defaultCmdline: createRequest.defaultCmdline
         )
+        image.labels = labels
+        image.annotations = createRequest.annotations ?? [:]
         let artifact = try await req.db.transaction { db -> ImageArtifact in
-            try await image.save(on: db)
+            try await Self.save(image, on: db)
 
             let imageID = try image.requireID()
             let artifactID = UUID()
@@ -207,7 +212,7 @@ struct ImageController: RouteCollection {
             "Image created for URL fetch",
             metadata: [
                 "image_id": .string(imageId),
-                "source_url": .string(sourceURL),
+                "source_url": .string(ImageArtifact.publicSourceURL(sourceURL)),
             ])
 
         // Queue the fetch asynchronously. If this process dies before the
@@ -249,6 +254,15 @@ struct ImageController: RouteCollection {
         return trimmed
     }
 
+    /// Saves an image, and answers a name that is taken with a conflict.
+    private static func save(_ image: Image, on db: any Database) async throws {
+        do {
+            try await image.save(on: db)
+        } catch  where DatabaseTransactionFailure.uniqueConstraint(error) == "uq:images.project_id+images.name" {
+            throw Abort(.conflict, reason: "An image named '\(image.name)' already exists in this project")
+        }
+    }
+
     private func createEmpty(
         req: Request,
         projectID: UUID,
@@ -266,7 +280,10 @@ struct ImageController: RouteCollection {
             defaultDisk: createRequest.defaultDisk,
             defaultCmdline: createRequest.defaultCmdline
         )
-        try await image.save(on: req.db)
+        image.labels = try await req.authorizedInitialLabels(
+            createRequest.labels, in: IAMNode(type: .project, id: projectID))
+        image.annotations = createRequest.annotations ?? [:]
+        try await Self.save(image, on: req.db)
 
         req.logger.info(
             "Empty image shell created",
@@ -285,9 +302,12 @@ struct ImageController: RouteCollection {
     ) async throws -> ImageResponse {
         let store = req.application.imageObjectStore
 
-        // Create a temporary image record first to get an ID
+        // Create a temporary image record first to get an ID. Its name has to
+        // be unique, or a project could only take one upload at a time.
+        let uploadID = UUID()
         let tempImage = Image(
-            name: "Uploading...",
+            id: uploadID,
+            name: "Uploading \(uploadID.uuidString)",
             description: "",
             projectID: projectID,
             status: .uploading,
@@ -351,10 +371,17 @@ struct ImageController: RouteCollection {
         let name: String
         let description: String
         let defaultCmdline: String?
+        let labels: [String: String]
+        let annotations: [String: String]?
         do {
             name = try Validate.name(upload.field("name") ?? "Unnamed Image")
             description = try Validate.text(upload.field("description")) ?? ""
             defaultCmdline = try Validate.text(upload.field("defaultCmdline"), "defaultCmdline")
+            let requestedLabels = try Self.jsonField("labels", of: upload)
+            annotations = try Self.jsonField("annotations", of: upload)
+            try Validate.labels(requestedLabels, annotations: annotations)
+            labels = try await req.authorizedInitialLabels(
+                requestedLabels, in: IAMNode(type: .project, id: projectID))
         } catch {
             throw await failUpload(error)
         }
@@ -409,12 +436,14 @@ struct ImageController: RouteCollection {
         tempImage.defaultMemory = defaultMemory
         tempImage.defaultDisk = defaultDisk
         tempImage.defaultCmdline = defaultCmdline
+        tempImage.labels = labels
+        tempImage.annotations = annotations ?? [:]
 
         let virtualSize = ImageValidationService.virtualSize(
             format: format, storedSize: size, headerBytes: upload.headerBytes)
 
         do {
-            try await tempImage.save(on: req.db)
+            try await Self.save(tempImage, on: req.db)
 
             // Register the uploaded file as this image's disk-image artifact so the
             // typed artifact set is the source of truth for what an agent fetches.
@@ -445,6 +474,18 @@ struct ImageController: RouteCollection {
             ])
 
         return ImageResponse(from: tempImage)
+    }
+
+    /// Labels or annotations sent beside an uploaded file: a form field holds
+    /// only text, so each is a JSON object.
+    private static func jsonField(
+        _ name: String, of upload: StreamingMultipartReceiver.Result
+    ) throws -> [String: String]? {
+        guard let text = upload.field(name) else { return nil }
+        guard let value = try? JSONDecoder().decode([String: String].self, from: Data(text.utf8)) else {
+            throw Abort(.badRequest, reason: "'\(name)' must be a JSON object with text values")
+        }
+        return value
     }
 
     // MARK: - Upload Artifact
@@ -676,7 +717,7 @@ struct ImageController: RouteCollection {
             metadata: [
                 "image_id": .string(imageID.uuidString),
                 "kind": .string(kind.protocolValue),
-                "source_url": .string(fetchRequest.sourceURL),
+                "source_url": .string(ImageArtifact.publicSourceURL(fetchRequest.sourceURL)),
             ])
 
         try await image.$artifacts.load(on: req.db)
@@ -752,6 +793,11 @@ struct ImageController: RouteCollection {
         imageID: UUID, kind: ArtifactKind, with artifact: ImageArtifact, on db: any Database
     ) async throws -> ArtifactReplacement {
         try await db.transaction { db in
+            // One replacement of an image at a time, so that the second of two
+            // uploads replaces the first one's artifact.
+            guard try await Image.lockRow(imageID, on: db) else {
+                throw Abort(.notFound, reason: "Image not found")
+            }
             var replacedID: UUID?
             var cleanup: ImageObjectCleanup.Intent?
             if let existing = try await ImageArtifact.query(on: db)
@@ -825,8 +871,14 @@ struct ImageController: RouteCollection {
         if let cmdline = updateRequest.defaultCmdline {
             image.defaultCmdline = cmdline
         }
+        if let labels = try await req.authorizedLabelChange(
+            updateRequest.labels, of: image, at: IAMNode(type: .image, id: imageID))
+        {
+            image.labels = labels
+        }
+        if let annotations = updateRequest.annotations { image.annotations = annotations }
 
-        try await image.save(on: req.db)
+        try await Self.save(image, on: req.db)
         try await image.recomputeStatus(on: req.db)
 
         req.logger.info("Image updated", metadata: ["image_id": .string(imageID.uuidString)])

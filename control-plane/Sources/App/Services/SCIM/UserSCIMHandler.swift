@@ -50,7 +50,11 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         // Together, because an account outside of the organization is out of the
         // directory's reach, and its username stays taken.
         let userID = try await db.transaction { transaction in
-            try await user.save(on: transaction)
+            do {
+                try await user.save(on: transaction)
+            } catch  where DatabaseTransactionFailure.uniqueConstraint(error) != nil {
+                throw SCIMServerError.conflict(detail: "An account with this username or email already exists")
+            }
             let userID = try user.requireID()
             try await UserOrganization(userID: userID, organizationID: organizationID).save(on: transaction)
             return userID

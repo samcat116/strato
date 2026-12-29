@@ -357,5 +357,6 @@ extension Application {
         migrations.add(AllowMachineGuestSessions())
         // #2002: policies, which role bindings become part of.
         migrations.add(CreatePolicies())
+        migrations.add(AddLabelsToStorageResources())
     }
 }

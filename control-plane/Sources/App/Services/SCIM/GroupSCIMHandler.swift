@@ -36,7 +36,7 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
             scimProvisioned: true
         )
         let groupID = try await db.transaction { transaction in
-            try await group.save(on: transaction)
+            try await save(group, on: transaction)
             let groupID = try group.requireID()
             try await addMembers(memberIDs(of: resource), to: groupID, on: transaction)
             return groupID
@@ -73,7 +73,7 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
         let group = try await db.transaction { transaction in
             let group = try await lockGroup(id: id, on: transaction)
             try await rename(group, to: resource.displayName, on: transaction)
-            try await group.save(on: transaction)
+            try await save(group, on: transaction)
             try await replaceMembers(of: group.requireID(), with: memberIDs(of: resource), on: transaction)
             return group
         }
@@ -162,7 +162,7 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
             for operation in operations {
                 try await applyPatchOperation(operation, to: group, externalID: &externalID, on: transaction)
             }
-            try await group.save(on: transaction)
+            try await save(group, on: transaction)
             return (group, externalID)
         }
         try await store(externalID: externalID, of: group.requireID())
@@ -238,6 +238,15 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
         return group
     }
 
+    private func save(_ group: App.Group, on transaction: any Database) async throws {
+        do {
+            try await group.save(on: transaction)
+        } catch  where DatabaseTransactionFailure.uniqueConstraint(error) != nil {
+            throw SCIMServerError.conflict(
+                detail: "Group with name '\(group.name)' already exists in this organization")
+        }
+    }
+
     private func rename(_ group: App.Group, to name: String, on transaction: any Database) async throws {
         guard group.name != name else { return }
         let isTaken =
@@ -291,13 +300,7 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
                 ])
         }
         for userID in eligible {
-            try await sql(transaction).raw(
-                """
-                INSERT INTO user_groups (id, user_id, group_id, created_at)
-                VALUES (\(bind: UUID()), \(bind: userID), \(bind: groupID), now())
-                ON CONFLICT (user_id, group_id) DO NOTHING
-                """
-            ).run()
+            try await App.UserGroup.add(userID: userID, toGroup: groupID, on: transaction)
         }
         return eligible
     }

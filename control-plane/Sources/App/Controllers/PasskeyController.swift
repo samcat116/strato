@@ -109,24 +109,27 @@ struct PasskeyController: RouteCollection {
             throw Abort(.badRequest, reason: "This passkey request does not belong to your account")
         }
 
-        let credential = try await req.webAuthn.finishRegistration(
-            challenge: body.challenge,
-            credentialCreationData: body.response,
-            transports: body.transports,
-            operation: Self.addChallengeOperation,
-            on: req.db
-        )
+        let name = try Self.validatedName(body.name)
+        let credential = try await req.db.transaction { db in
+            let credential = try await req.webAuthn.finishRegistration(
+                challenge: body.challenge,
+                credentialCreationData: body.response,
+                transports: body.transports,
+                operation: Self.addChallengeOperation,
+                on: db
+            )
 
-        // Defense in depth: finishRegistration derives the user from the
-        // challenge row independently of the check above.
-        guard credential.$user.id == userID else {
-            try? await credential.delete(on: req.db)
-            throw Abort(.badRequest, reason: "This passkey request does not belong to your account")
-        }
+            // Defense in depth: finishRegistration derives the user from the
+            // challenge row independently of the check above.
+            guard credential.$user.id == userID else {
+                throw Abort(.badRequest, reason: "This passkey request does not belong to your account")
+            }
 
-        if let name = try Self.validatedName(body.name) {
-            credential.name = name
-            try await credential.save(on: req.db)
+            if let name {
+                credential.name = name
+                try await credential.save(on: db)
+            }
+            return credential
         }
 
         await req.recordAuthEvent(

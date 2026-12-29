@@ -121,6 +121,11 @@ struct UserController: RouteCollection {
     func register(req: Request) async throws -> User.Public {
         let createUser = try req.content.decodeValidated(CreateUserRequest.self)
 
+        // The grant set below is worth an account, so nobody else may know its
+        // session. Before the account exists, because a failure after that
+        // would leave its name taken and nobody able to enroll.
+        if req.auth.get(User.self) == nil { try await req.renewSession() }
+
         // The bootstrap decision and the insert that invalidates it have to be
         // one atomic step. "No users exist" is a predicate over rows that do
         // not exist yet, so no row lock can hold it: two concurrent requests
@@ -372,6 +377,9 @@ struct UserController: RouteCollection {
             // the documented attached-volume refusal.
             try await requireDeletableCreatorReferences(userID, on: db)
 
+            // A grant to the user at the same time has to end first.
+            guard try await User.lockRow(userID, on: db) else { throw Abort(.notFound) }
+
             // Mirror rows (memberships, group memberships, project members)
             // cascade with the user row; role bindings have no FK by design
             // and must be swept by principal — across every org, because a
@@ -559,12 +567,15 @@ struct UserController: RouteCollection {
             return (credential, user)
         }
 
-        // Create session - log the user in automatically
-        req.auth.login(user)
-        // The one-shot enrollment grant from /api/users/register is spent; the
-        // session is now authenticated, which is the only way to add more.
-        req.session.data[Self.pendingEnrollmentUserKey] = nil
-        req.stampSessionEpoch(for: user)
+        // Log the user in automatically, unless they are adding a passkey to the
+        // account they are signed in to. The new session also drops the one-shot
+        // enrollment grant from /api/users/register; being signed in is now the
+        // only way to add more.
+        if req.session.authenticated(User.self) != id {
+            try await req.beginSession(for: user)
+        } else {
+            req.session.data[Self.pendingEnrollmentUserKey] = nil
+        }
         await req.recordAuthEvent(.register, user: user)
 
         return RegistrationFinishResponse(
@@ -727,8 +738,7 @@ struct UserController: RouteCollection {
         let user = credential.user
         try rejectDisabledAccount(user)
 
-        req.auth.login(user)
-        req.stampSessionEpoch(for: user)
+        try await req.beginSession(for: user)
         await req.recordAuthEvent(.register, user: user)
 
         // Admin-created accounts are org-managed by the admin (via the member
@@ -805,9 +815,7 @@ struct UserController: RouteCollection {
         }
         try rejectDisabledAccount(user)
 
-        // Create session
-        req.auth.login(user)
-        req.stampSessionEpoch(for: user)
+        try await req.beginSession(for: user)
         await req.recordAuthEvent(.login, user: user)
 
         return AuthenticationFinishResponse(

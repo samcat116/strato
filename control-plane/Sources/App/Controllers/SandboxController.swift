@@ -33,6 +33,7 @@ struct SandboxController: RouteCollection {
             sandbox.post("snapshots", use: createSnapshot).supportsIdempotency()
             sandbox.get("snapshots", use: listSnapshots)
             sandbox.group("snapshots", ":snapshotID") { snapshot in
+                snapshot.put(use: updateSnapshot)
                 snapshot.delete(use: deleteSnapshot).supportsIdempotency()
                 snapshot.post("restore", use: restoreSnapshot).supportsIdempotency()
                 snapshot.post("fork", use: forkSnapshot).supportsIdempotency()
@@ -110,9 +111,11 @@ struct SandboxController: RouteCollection {
         // One batched lookup for the page, never one per sandbox.
         let identities = try await GuestIdentity.registrations(
             forSandboxes: visible.compactMap(\.id), on: req.db)
+        let showingValues = try await Self.showingEnvironmentValues(visible, on: req, database: req.db)
         let items = visible.map { sandbox in
             SandboxDetailResponse(
                 from: sandbox,
+                showsEnvironmentValues: sandbox.id.map(showingValues.contains) ?? false,
                 securityGroupsEnforced: sandbox.id.flatMap { enforcedBySandbox[$0] },
                 spiffeId: sandbox.id.flatMap { identities[$0]?.spiffeID },
                 certificateSpiffeId: sandbox.id.flatMap { identities[$0]?.certificateSPIFFEID })
@@ -142,6 +145,23 @@ struct SandboxController: RouteCollection {
         }
     }
 
+    /// The sandboxes whose environment values the caller may see: those they may
+    /// run commands in.
+    ///
+    /// Asks on `database`, since a new sandbox is only visible in the
+    /// transaction that creates it.
+    private static func showingEnvironmentValues(
+        _ sandboxes: [Sandbox], on req: Request, database: any Database
+    ) async throws -> Set<UUID> {
+        let nodes = sandboxes.filter { !$0.env.isEmpty }.compactMap(\.id).map { IAMNode(type: .sandbox, id: $0) }
+        guard !nodes.isEmpty else { return [] }
+        let decisions = try await IAMAuthorizer.authorize(
+            principal: req.requireActingPrincipal(), action: "sandbox:exec", nodes: nodes,
+            context: IAMCheckContext(path: req.url.path, method: req.method.rawValue, requestID: req.id),
+            state: req.iamAuthState, cache: req.iamCache, app: req.application, db: database)
+        return Set(decisions.filter(\.value.allowed).map(\.key.id))
+    }
+
     /// The detail response for one sandbox, with its NIC loaded and its
     /// enforcement verdict resolved. Single-sandbox only — the list path uses
     /// `enforcementBySandbox`, which memoizes the host and site lookups this
@@ -154,8 +174,10 @@ struct SandboxController: RouteCollection {
         let database = database ?? req.db
         try await loadNICDetail(sandbox, on: database)
         let identity = try await GuestIdentity.registration(forSandbox: sandbox.requireID(), on: database)
+        let showsValues = try await !showingEnvironmentValues([sandbox], on: req, database: database).isEmpty
         return SandboxDetailResponse(
             from: sandbox,
+            showsEnvironmentValues: showsValues,
             securityGroupsEnforced: try await SecurityGroupService.sandboxEnforcement(
                 for: sandbox,
                 offlineGrace: req.controlPlaneConfiguration.double(.siteControllerOfflineGraceSeconds),
@@ -289,13 +311,18 @@ struct SandboxController: RouteCollection {
         struct UpdateSandboxRequest: Content, ValidatedRequestBody {
             var name: String?
             let ttlSeconds: Int?
+            let labels: [String: String]?
+            let annotations: [String: String]?
 
             mutating func validate() throws {
                 name = try Validate.name(name)
+                try Validate.labels(labels, annotations: annotations)
             }
         }
 
         let updateRequest = try req.content.decodeValidated(UpdateSandboxRequest.self)
+        let labels = try await req.authorizedLabelChange(
+            updateRequest.labels, of: sandbox, at: IAMNode(type: .sandbox, id: sandbox.requireID()))
 
         try await req.db.transaction { db in
             guard try await sandbox.lockAndRefresh(on: db), sandbox.desiredStatus != .absent else {
@@ -304,6 +331,8 @@ struct SandboxController: RouteCollection {
             if let name = updateRequest.name {
                 sandbox.name = name
             }
+            if let labels { sandbox.labels = labels }
+            if let annotations = updateRequest.annotations { sandbox.annotations = annotations }
             if let ttl = updateRequest.ttlSeconds {
                 guard ttl > 0 else {
                     throw Abort(.badRequest, reason: "'ttlSeconds' must be positive")

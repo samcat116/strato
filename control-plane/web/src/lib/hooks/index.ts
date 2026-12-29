@@ -137,6 +137,7 @@ export {
 export {
   useOrganizationMembers,
   useAddOrganizationMember,
+  useInvitableAccount,
   useUpdateOrganizationMemberRole,
   useRemoveOrganizationMember,
   useLeaveOrganization,

@@ -164,7 +164,8 @@ configuration and a one-time SPIRE join token.
   /api/agent-enrollments/:id` revokes one and removes its SPIRE entries.
 - **Organization and site are required.** `organizationId` (or
   `organizationalUnitId` for a folder) names whose dedicated capacity the agent
-  becomes. `siteId` places the node in a
+  becomes. It runs only [that organization's or folder's
+  workloads](../architecture/scheduler.md#who-an-agent-serves). `siteId` places the node in a
   [site](../architecture/networking.md), so that its networking has one owning
   OVN deployment. Every organization has a default site
   (`<org> Default Site`); create more to split capacity across availability

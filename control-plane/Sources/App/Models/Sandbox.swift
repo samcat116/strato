@@ -25,6 +25,14 @@ final class Sandbox: Model, @unchecked Sendable {
     @Field(key: "name")
     var name: String
 
+    /// See `LabeledResource`. Not published to the guest.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`. Not published to the guest.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Parent(key: "project_id")
     var project: Project
 
@@ -280,6 +288,8 @@ final class Sandbox: Model, @unchecked Sendable {
         self.observedGeneration = 0
         self.restoreGeneration = 0
         self.finalizers = []
+        self.labels = [:]
+        self.annotations = [:]
     }
 }
 
@@ -519,6 +529,10 @@ struct SandboxDetailResponse: Content {
     let resourceClassKind: WorkloadResourceClassKind
     let id: UUID?
     let name: String
+    /// Optional, because a fork that is asked for again answers with its stored
+    /// response, which can be older than labels.
+    let labels: [String: String]?
+    let annotations: [String: String]?
     let projectId: UUID?
     let environment: String
     let image: String
@@ -528,7 +542,11 @@ struct SandboxDetailResponse: Content {
     let disk: Int64?
     let entrypoint: [String]?
     let cmd: [String]?
+    /// Variables often hold secrets, so their values are empty unless the
+    /// caller may run commands in the sandbox, where they could read them.
     let env: [String: String]
+    /// Whether the values in `env` were left out.
+    let envValuesHidden: Bool
     let workingDir: String?
     let ttlSeconds: Int?
     /// Earliest idle deadline, extended by admitted activity. Active or unknown
@@ -590,8 +608,8 @@ struct SandboxDetailResponse: Content {
     let updatedAt: Date?
 
     init(
-        from sandbox: Sandbox, securityGroupsEnforced: Bool? = nil, spiffeId: String? = nil,
-        certificateSpiffeId: String? = nil
+        from sandbox: Sandbox, showsEnvironmentValues: Bool = false, securityGroupsEnforced: Bool? = nil,
+        spiffeId: String? = nil, certificateSpiffeId: String? = nil
     ) {
         self.spiffeId = spiffeId
         self.certificateSpiffeId = certificateSpiffeId
@@ -602,6 +620,8 @@ struct SandboxDetailResponse: Content {
         self.resourceClass = sandbox.resourceClass
         self.resourceClassKind = sandbox.resourceClass?.policy.kind ?? .guaranteed
         self.name = sandbox.name
+        self.labels = sandbox.labels
+        self.annotations = sandbox.annotations
         self.projectId = sandbox.$project.id
         self.environment = sandbox.environment
         self.image = sandbox.image
@@ -611,7 +631,8 @@ struct SandboxDetailResponse: Content {
         self.disk = sandbox.disk
         self.entrypoint = sandbox.entrypoint
         self.cmd = sandbox.cmd
-        self.env = sandbox.env
+        self.env = showsEnvironmentValues ? sandbox.env : sandbox.env.mapValues { _ in "" }
+        self.envValuesHidden = !showsEnvironmentValues && !sandbox.env.isEmpty
         self.workingDir = sandbox.workingDir
         self.ttlSeconds = sandbox.ttlSeconds
         self.expiresAt = sandbox.expiresAt

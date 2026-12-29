@@ -158,6 +158,8 @@ struct GroupController: RouteCollection {
         // principal — across every org, since a group may hold cross-org
         // bindings (issue #485).
         try await req.db.transaction { db in
+            // A grant to the group at the same time has to end first.
+            guard try await Group.lockRow(groupID, on: db) else { throw Abort(.notFound, reason: "Group not found") }
             try await RoleBindingService.revokeAll(principalType: .group, principalID: groupID, on: db)
             try await group.delete(on: db)
         }

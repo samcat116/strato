@@ -153,6 +153,7 @@ struct VMController: RouteCollection {
             vm.post("snapshots", use: createSnapshot).supportsIdempotency()
             vm.get("snapshots", use: listSnapshots)
             vm.group("snapshots", ":snapshotID") { snapshot in
+                snapshot.put(use: updateSnapshot)
                 snapshot.delete(use: deleteSnapshot).supportsIdempotency()
                 snapshot.post("restore", use: restoreSnapshot).supportsIdempotency()
             }
@@ -345,6 +346,15 @@ struct VMController: RouteCollection {
                     .first()
             else {
                 throw Abort(.notFound, reason: "Network interface no longer exists")
+            }
+            // A retry answers the failure it was sent for. An identical request
+            // may have answered it already.
+            guard
+                requestedKind != nil
+                    || (interface.attachGeneration == initial.attachGeneration
+                        && interface.detachGeneration == initial.detachGeneration)
+            else {
+                throw Abort(.conflict, reason: "This network interface has no failed mutation to retry")
             }
             if kind == .attach {
                 guard interface.detachGeneration == nil else {
