@@ -10094,6 +10094,28 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /api/policies/{policyID}/usage:
+    parameters:
+      - $ref: "#/components/parameters/PolicyID"
+    get:
+      operationId: getAccessPolicyUsage
+      summary: Show which permissions of a policy are used
+      description: >-
+        Lists when each permission last allowed or blocked something, and what is
+        left of an allow without the ones that nobody used in the last 90 days.
+        Nothing is removed by itself: some access is only for emergencies.
+      tags: [Policies]
+      responses:
+        "200":
+          description: The use of the policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicyUsage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/policies/{policyID}/detach:
     parameters:
       - $ref: "#/components/parameters/PolicyID"
@@ -24305,7 +24327,9 @@ components:
         usageSince:
           type: string
           format: date-time
-          description: From when on its uses are recorded.
+          description: >-
+            From when on its uses count: when recording began, or the last change of
+            it or its custom role if that was later.
         revision:
           type: integer
           description: Goes up with every change.
@@ -24317,6 +24341,44 @@ components:
           description: >-
             The label keys that this write locked where the policy applies. Left out
             when it locked none, and when nothing was written.
+          items: { type: string }
+
+    AccessPolicyUsage:
+      type: object
+      required: [enoughHistory, actions, unused]
+      properties:
+        since:
+          type: string
+          format: date-time
+          description: >-
+            From when on the uses of the policy as it is now are recorded. Starts
+            again when the policy or its custom role is changed.
+        enoughHistory:
+          type: boolean
+          description: Whether that is at least 90 days ago. Until then nothing is called unused.
+        actions:
+          type: array
+          description: Every action that the policy covers today.
+          items:
+            type: object
+            required: [action]
+            properties:
+              action: { type: string }
+              lastUsed:
+                type: string
+                format: date
+                description: The last day, in UTC. Left out if it never was.
+        unused:
+          type: array
+          description: The actions that nobody used in the last 90 days.
+          items: { type: string }
+        withoutUnused:
+          type: array
+          description: >-
+            The `permissions` of the policy without those. A set such as `editor` is
+            replaced by what was used of it. Left out when nothing would change or
+            nothing would be left, when the policy couldn't be saved with them, such as
+            because a place would have none that apply there, and for a block.
           items: { type: string }
 
     AccessPolicyListPage:

@@ -4,6 +4,7 @@ import StratoAPIClient
 /// Policies in words, for the terminal.
 public enum PolicySummary {
     public typealias Policy = Components.Schemas.AccessPolicy
+    public typealias Usage = Components.Schemas.AccessPolicyUsage
     public typealias Preview = Components.Schemas.AccessPolicyPreview
 
     /// How a type is written in a reference: `vm/web-1`.
@@ -51,6 +52,26 @@ public enum PolicySummary {
         return policy.ended ? "ended \(date(end))" : date(end)
     }
 
+    /// The last day it allowed or blocked something.
+    static func lastUsed(_ policy: Policy, date: (Date) -> String) -> String {
+        if let day = policy.lastUsed { return day }
+        guard let since = policy.usageSince, isUnused(policy, days: 90) else { return "not enough history yet" }
+        return "not since \(date(since))"
+    }
+
+    /// The number in `90d`.
+    public static func days(_ text: String) -> Int? {
+        guard text.hasSuffix("d"), let days = Int(text.dropLast()), (1...3650).contains(days) else { return nil }
+        return days
+    }
+
+    /// Whether nobody used it for this long, which takes that much history.
+    public static func isUnused(_ policy: Policy, days: Int, now: Date = Date()) -> Bool {
+        let first = now.addingTimeInterval(-86400 * Double(days))
+        guard let since = policy.usageSince, since <= first else { return false }
+        return policy.lastUsed.map { $0 < String(first.formatted(.iso8601).prefix(10)) } ?? true
+    }
+
     /// At most three, so that one long policy doesn't stretch the table.
     private static func few(_ list: String) -> String {
         let items = list.components(separatedBy: ", ")
@@ -59,17 +80,17 @@ public enum PolicySummary {
     }
 
     public static func table(_ policies: [Policy], date: (Date) -> String) -> TextTable {
-        var table = TextTable(headers: ["name", "effect", "permissions", "who", "where", "until"])
+        var table = TextTable(headers: ["name", "effect", "permissions", "who", "where", "until", "last used"])
         for policy in policies {
             table.addRow([
                 policy.name, policy.effect.rawValue, few(permissions(policy)), few(who(policy)), few(places(policy)),
-                until(policy, date: date),
+                until(policy, date: date), lastUsed(policy, date: date),
             ])
         }
         return table
     }
 
-    public static func detail(_ policy: Policy, date: (Date) -> String) -> TextTable {
+    public static func detail(_ policy: Policy, usage: Usage? = nil, date: (Date) -> String) -> TextTable {
         var table = TextTable(headers: ["field", "value"])
         table.addRow(["name", policy.name])
         table.addRow(["id", policy.id])
@@ -83,8 +104,10 @@ public enum PolicySummary {
         if let unlabeled = policy.unlabeled { table.addRow(["unlabeled", unlabeled.rawValue]) }
         table.addRow(["until", until(policy, date: date)])
         if let condition = policy.when { table.addRow(["when", condition]) }
-        if let since = policy.usageSince {
-            table.addRow(["last used", policy.lastUsed ?? "not since \(date(since))"])
+        if let usage {
+            table.addRow(["last used", lastUsed(policy, date: date)])
+            if !usage.unused.isEmpty { table.addRow(["unused", usage.unused.joined(separator: ", ")]) }
+            if let less = usage.withoutUnused { table.addRow(["without unused", less.joined(separator: ", ")]) }
         }
         table.addRow(["managed by", policy.originRef ?? policy.origin.rawValue])
         table.addRow(["revision", "\(policy.revision)"])

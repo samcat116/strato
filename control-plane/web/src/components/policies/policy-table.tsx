@@ -13,7 +13,7 @@ import { formatRelative } from "@/lib/format-time";
 import { useDeleteAccessPolicy } from "@/lib/hooks";
 import type { AccessPolicy } from "@/types/api";
 import { confirmDelete } from "./policy-editor";
-import { lastDay, permissionsOf, sourceLabel } from "./policy-model";
+import { lastDay, lastUsedText, permissionsOf, sourceLabel } from "./policy-model";
 import { EffectBadge, NameList } from "./policy-parts";
 
 /** Policies, one per row, with what the viewer may do about each. */
@@ -41,14 +41,14 @@ export function PolicyTable({
 
   return (
     <ResourceTable
-      columns={["Policy", "Permissions", "Who", "Where", "Until"]}
+      columns={["Policy", "Permissions", "Who", "Where", "Until", "Last Used"]}
       isLoading={isLoading}
       isEmpty={policies.length === 0}
       emptyMessage={emptyMessage}
     >
       {policies.map((policy) => (
         <TableRow key={policy.id}>
-          <TableCell className="align-top">
+          <TableCell className="min-w-44 align-top whitespace-normal">
             <Link
               href={`/access/policies/${policy.id}`}
               className="font-medium text-foreground hover:underline"
@@ -58,13 +58,13 @@ export function PolicyTable({
             <Small>{policy.description}</Small>
             <Small>{sourceLabel(policy)}</Small>
           </TableCell>
-          <TableCell className="align-top whitespace-normal">
+          <TableCell className="min-w-52 align-top whitespace-normal">
             <div className="flex items-start gap-2">
               <EffectBadge effect={policy.effect} />
               <Permissions policy={policy} />
             </div>
           </TableCell>
-          <TableCell className="align-top">
+          <TableCell className="align-top whitespace-normal">
             {policy.everyone ? "Everyone" : <NameList names={policy.who} />}
             {policy.except.length > 0 && (
               <div className="mt-1">
@@ -73,7 +73,7 @@ export function PolicyTable({
               </div>
             )}
           </TableCell>
-          <TableCell className="align-top">
+          <TableCell className="align-top whitespace-normal">
             <NameList names={policy.where} />
             {policy.hiddenPlaces > 0 && (
               <Small>and {policy.hiddenPlaces} you can&apos;t see</Small>
@@ -91,6 +91,7 @@ export function PolicyTable({
             )}
             {policy.when && <Small>Only when a condition is true</Small>}
           </TableCell>
+          <TableCell className="align-top whitespace-normal">{lastUsedText(policy)}</TableCell>
           <TableCell className="text-right align-top">
             <div className="flex justify-end gap-1">
               <RowAction

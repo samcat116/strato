@@ -165,6 +165,49 @@ final class PolicyUsage: Sendable {
         ).all(decoding: Row.self)
         return Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.day) })
     }
+
+    /// The last day each action was used through this policy.
+    static func lastDays(ofActionsIn policy: UUID, on sql: any SQLDatabase) async throws -> [String: String] {
+        struct Row: Decodable {
+            let action: String
+            let day: String
+        }
+        let rows = try await sql.raw(
+            """
+            SELECT action, to_char(last_day, 'YYYY-MM-DD') AS day FROM policy_usage WHERE policy_id = \(bind: policy)
+            """
+        ).all(decoding: Row.self)
+        return Dictionary(uniqueKeysWithValues: rows.map { ($0.action, $0.day) })
+    }
+
+    /// How many days something goes without use before Strato calls it unused.
+    static let daysUntilUnused = 90
+
+    /// The same day a number of days ago, in the form that `lastDays` gives.
+    static func day(_ days: Int, before now: Date = Date()) -> String {
+        String(now.addingTimeInterval(-86400 * Double(days)).formatted(.iso8601).prefix(10))
+    }
+
+    /// What is left of a policy's permissions without the actions that nobody used.
+    /// An entry that was used in full stays as it is written.
+    static func reduce(_ permissions: [String], toUsed used: Set<String>) -> [String] {
+        var kept: [PolicyPermission] = []
+        var single: Set<String> = []
+        for entry in permissions.map(PolicyPermission.init) {
+            let isUsed =
+                if case .action(let action) = entry { used.contains(action) } else { entry.actions.isSubset(of: used) }
+            if isUsed, !entry.actions.isEmpty {
+                kept.append(entry)
+            } else {
+                single.formUnion(entry.actions.intersection(used))
+            }
+        }
+        // `org:update` includes `org:manageMembers`, which then says nothing more.
+        let rest = single.filter { action in
+            !kept.covers(action) && !single.contains { $0 != action && PolicyPermission.action($0).covers(action) }
+        }
+        return kept.map(\.text) + rest.sorted()
+    }
 }
 
 extension Application {

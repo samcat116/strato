@@ -13,7 +13,7 @@ const search = vi.hoisted(() => ({ value: "" }));
 const mayShare = vi.hoisted(() => ({ value: true }));
 const api = vi.hoisted(() => ({
   list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), preview: vi.fn(), lookUp: vi.fn(),
-  detach: vi.fn(),
+  detach: vi.fn(), usage: vi.fn(),
 }));
 const explain = vi.hoisted(() => vi.fn());
 const refreshSession = vi.hoisted(() => vi.fn());
@@ -96,6 +96,7 @@ beforeEach(() => {
   mayShare.value = true;
   vi.mocked(confirmAction).mockResolvedValue(true);
   api.list.mockResolvedValue([]);
+  api.usage.mockResolvedValue({ enoughHistory: false, actions: [], unused: [] });
   api.preview.mockResolvedValue({ actions: ["vm:restart"], people: 0, machines: 1, affected: [], hiddenAffected: 0 });
 });
 afterEach(() => {
@@ -262,6 +263,14 @@ describe("the policy editor", () => {
     expect(router.push).not.toHaveBeenCalled();
   });
 
+  it("says that a block for the same label keeps people out of what is theirs", async () => {
+    const own = policy({
+      effect: "block", everyone: true, who: [], where: [{ ...billing, sameLabels: ["team"] }], unlabeled: "allow",
+    });
+    show(<PolicyEditor organizationId="org" policy={own} />);
+    expect(await screen.findByText(/"Same team" blocks people from what has their own team/)).toBeInTheDocument();
+  });
+
   it("shows whom a block takes permissions from before it is saved", async () => {
     api.preview.mockResolvedValue({
       actions: ["vm:delete"], affected: [
@@ -329,6 +338,48 @@ describe("the policy editor", () => {
   });
 });
 
+describe("the use of a policy", () => {
+  const usage = {
+    enoughHistory: true, unused: ["vm:restart", "vm:create"], withoutUnused: ["vm:read"],
+    actions: [{ action: "vm:read", lastUsed: "2026-12-01" }, { action: "vm:restart" }, { action: "vm:create" }],
+  };
+
+  it("puts the permissions that were used in the form, and saves nothing by itself", async () => {
+    api.usage.mockResolvedValue(usage);
+    show(<PolicyEditor organizationId="org" policy={policy({ permissions: ["vm:editor"], lastUsed: "2026-12-01" })} />);
+    expect(await screen.findByText(/2 of 3 permissions weren't used/)).toBeInTheDocument();
+    expect(screen.getByText("Last used: Dec 1, 2026")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Take Out the Unused" }));
+    expect(file().value).toContain("allow:\n  - vm:read\nwho:");
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
+  it("doesn't suggest what was right for an older revision", async () => {
+    api.usage.mockResolvedValue(usage);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+    const open = (revision: number) =>
+      render(
+        <QueryClientProvider client={client}>
+          <PolicyEditor organizationId="org" policy={policy({ permissions: ["vm:editor"], revision })} />
+        </QueryClientProvider>
+      );
+    open(3);
+    expect(await screen.findByRole("button", { name: "Take Out the Unused" })).toBeInTheDocument();
+    cleanup();
+    api.usage.mockResolvedValue({ ...usage, enoughHistory: false, unused: [], withoutUnused: undefined });
+    open(4);
+    expect(await screen.findByText(/Permissions are compared 90 days after/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Take Out the Unused" })).not.toBeInTheDocument();
+  });
+
+  it("says what to change in the file of a policy that comes from files", async () => {
+    api.usage.mockResolvedValue(usage);
+    show(<PolicyEditor organizationId="org" policy={policy({ canChange: false, origin: "files", originRef: "infra" })} />);
+    expect(await screen.findByText(/in the policy's file to this list/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Take Out the Unused" })).not.toBeInTheDocument();
+  });
+});
+
 describe("the list of policies", () => {
   const block = policy({ id: "2", name: "no-deletes", effect: "block", permissions: ["vm:delete"], everyone: true, who: [] });
   const ended = policy({ id: "3", name: "last-week", ended: true, until: "2026-12-01T00:00:00Z" });
@@ -346,6 +397,23 @@ describe("the list of policies", () => {
     type(screen.getByRole("combobox", { name: "Effect" }), "");
     type(screen.getByRole("combobox", { name: "Show" }), "ended");
     expect(screen.getAllByRole("link", { name: /last-week|billing-viewers|no-deletes/ })).toHaveLength(1);
+  });
+
+  it("finds the ones that nobody used in 90 days, and only with that much history", async () => {
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    api.list.mockResolvedValue([
+      policy({ id: "4", name: "new", usageSince: ago(5) }),
+      policy({ id: "5", name: "never", usageSince: ago(100) }),
+      policy({ id: "6", name: "long-ago", usageSince: ago(200), lastUsed: ago(95).slice(0, 10) }),
+      policy({ id: "7", name: "busy", usageSince: ago(200), lastUsed: ago(1).slice(0, 10) }),
+      policy({ id: "8", name: "just-in-time", usageSince: ago(200), lastUsed: ago(90).slice(0, 10) }),
+    ]);
+    show(<PolicyList organizationId="org" />);
+    expect(await screen.findByText("Not yet")).toBeInTheDocument();
+    expect(screen.getByText(/^Not since/)).toBeInTheDocument();
+    type(screen.getByRole("combobox", { name: "Show" }), "unused");
+    const names = screen.getAllByRole("link", { name: /^(new|never|long-ago|busy|just-in-time)$/ });
+    expect(names.map((link) => link.textContent)).toEqual(["never", "long-ago"]);
   });
 
   it("deletes only what the viewer may change, after asking", async () => {

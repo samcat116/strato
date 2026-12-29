@@ -3,6 +3,7 @@ import { useQuery, type MutationFunction } from "@tanstack/react-query";
 import { accessPoliciesApi, type AccessPolicyScope } from "@/lib/api/access-policies";
 import { useAuth } from "@/providers";
 import type {
+  AccessPolicy,
   AccessPolicyCreateRequest,
   AccessPolicyPreviewRequest,
   AccessPolicyUpdateRequest,
@@ -44,6 +45,14 @@ export function useAccessPolicy(id: string) {
     enabled: !!id,
     gcTime: 0,
     refetchOnWindowFocus: false,
+  });
+}
+
+/** What was used of a policy. Each revision has its own answer, which suggests an edit of it. */
+export function useAccessPolicyUsage({ id, revision }: Pick<AccessPolicy, "id" | "revision">) {
+  return useQuery({
+    queryKey: ["access-policies", "usage", id, revision],
+    queryFn: ({ signal }) => accessPoliciesApi.usage(id, signal),
   });
 }
 

@@ -25,6 +25,7 @@ struct AccessPolicyController: RouteCollection {
             policy.patch(use: update)
             policy.delete(use: delete)
             policy.post("detach", use: detach)
+            policy.get("usage", use: usage)
         }
     }
 
@@ -305,6 +306,24 @@ struct AccessPolicyController: RouteCollection {
         var lockedLabelKeys: [String]?
     }
 
+    /// What of a policy is used (#2039).
+    struct Usage: Content {
+        struct Action: Content {
+            let action: String
+            let lastUsed: String?
+        }
+
+        /// From when on uses of the policy as it is now are recorded.
+        let since: Date?
+        /// Whether that is long enough ago to call something unused.
+        let enoughHistory: Bool
+        let actions: [Action]
+        let unused: [String]
+        /// Its permissions without the unused ones. Nil when nothing would change or
+        /// nothing would be left, and for a block.
+        var withoutUnused: [String]?
+    }
+
     struct Preview: Content {
         /// Every permission it covers today.
         let actions: [String]
@@ -405,6 +424,44 @@ struct AccessPolicyController: RouteCollection {
         // What was asked about is what is shown, also if the policy moves meanwhile.
         let current = try await find(req)
         return try await show(current.policy, names: current.names, req: req)
+    }
+
+    /// GET /api/policies/:policyID/usage
+    func usage(req: Request) async throws -> Usage {
+        let current = try await find(req)
+        let policy = current.policy
+        guard let sql = req.db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let days = try await PolicyUsage.lastDays(ofActionsIn: policy.requireID(), on: sql)
+        let role = try await IAMRoleDefinition.find(policy.customRoleID, on: req.db)
+        let covered =
+            if policy.customRoleID != nil {
+                Set(role?.actions ?? [])
+            } else {
+                policy.permissions.map(PolicyPermission.init).reduce(into: Set<String>()) { $0.formUnion($1.actions) }
+            }
+        let start = policy.countsUsage(with: role)
+        let hasHistory = start.map { $0 <= Date().addingTimeInterval(-86400 * Double(PolicyUsage.daysUntilUnused)) }
+        let first = PolicyUsage.day(PolicyUsage.daysUntilUnused)
+        let used = Set(days.filter { $0.value >= first }.keys)
+        let actions = covered.sorted().map { Usage.Action(action: $0, lastUsed: days[$0]) }
+        guard hasHistory == true else {
+            return Usage(since: start, enoughHistory: false, actions: actions, unused: [], withoutUnused: nil)
+        }
+        // A block that never had to act may still be needed.
+        let reduced =
+            policy.effect == .allow && policy.customRoleID == nil
+            ? PolicyUsage.reduce(policy.permissions, toUsed: used) : []
+        // `org:update` was used when something it includes was.
+        let unused = actions.map(\.action).filter { action in
+            !used.contains(action) && !used.contains { PolicyPermission.action(action).covers($0) }
+        }
+        var usage = Usage(since: start, enoughHistory: true, actions: actions, unused: unused, withoutUnused: nil)
+        if !reduced.isEmpty, Set(reduced) != Set(policy.permissions),
+            try await AccessPolicyWriter(req: req).canReduce(current, to: reduced)
+        {
+            usage.withoutUnused = reduced
+        }
+        return usage
     }
 
     /// POST /api/policies
@@ -623,11 +680,12 @@ struct AccessPolicyController: RouteCollection {
             let id = try policy.requireID()
             let own = names[id] ?? .init()
             let visible = own.places.intersection(readable)
+            let role = roles.first { $0.id == policy.customRoleID }
             return Policy(
                 id: id, organizationId: policy.organizationID, name: policy.name,
                 description: policy.description, effect: policy.effect, permissions: policy.permissions,
                 customRoleId: policy.customRoleID,
-                customRoleName: roles.first { $0.id == policy.customRoleID }?.name,
+                customRoleName: role?.name,
                 everyone: policy.everyone, who: list(own.who), except: list(own.except),
                 where: visible.flatMap { place in
                     own.ways(at: place).map { labels in
@@ -648,7 +706,7 @@ struct AccessPolicyController: RouteCollection {
                 origin: policy.origin, originRef: policy.originRef,
                 canChange: policy.origin != .files && !kept.contains(id) && own.places.isSubset(of: changeable),
                 canDetach: policy.origin == .files && own.places.isSubset(of: changeable),
-                lastUsed: lastUsed[id], usageSince: policy.usageSince, revision: policy.revision,
+                lastUsed: lastUsed[id], usageSince: policy.countsUsage(with: role), revision: policy.revision,
                 createdBy: policy.createdBy, createdAt: policy.createdAt, updatedAt: policy.updatedAt)
         }
     }

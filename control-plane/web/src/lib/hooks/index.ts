@@ -204,6 +204,7 @@ export {
   useAccessPolicies,
   useAccessPolicy,
   useAccessPolicyPreview,
+  useAccessPolicyUsage,
   useCreateAccessPolicy,
   useDeleteAccessPolicy,
   useDetachAccessPolicy,

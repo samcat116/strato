@@ -1,6 +1,12 @@
 /// The server-side page-size cap (ListLimitQuery).
 public let listPageLimit = 500
 
+/// For a command that filters the whole list and cuts the slice itself.
+public func requireListSlice(limit: Int?, offset: Int) throws {
+    guard offset >= 0 else { throw CLIError.config("--offset must be nonnegative.") }
+    if let limit, limit <= 0 { throw CLIError.config("--limit must be positive.") }
+}
+
 /// Collect the requested slice before printing anything, so a later request
 /// failure can't leave a partial inventory on stdout.
 public func collectListItems<Item>(
@@ -9,8 +15,7 @@ public func collectListItems<Item>(
     id: ((Item) -> String?)? = nil,
     fetch: (_ limit: Int, _ offset: Int) async throws -> ([Item], Int?, Int?)
 ) async throws -> [Item] {
-    guard offset >= 0 else { throw CLIError.config("--offset must be nonnegative.") }
-    if let limit, limit <= 0 { throw CLIError.config("--limit must be positive.") }
+    try requireListSlice(limit: limit, offset: offset)
 
     var items: [Item] = []
     var expectedTotal: Int?

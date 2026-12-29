@@ -21,6 +21,7 @@ struct PolicyUsageTests {
         let app: Application
         let builder: TestDataBuilder
         let organization: Organization
+        let project: Project
         let vm: VM
         let member: User
         let token: String
@@ -85,7 +86,7 @@ struct PolicyUsageTests {
             try await builder.addUserToOrganization(user: admin, organization: organization, role: "admin")
             try await test(
                 Fixture(
-                    app: app, builder: builder, organization: organization,
+                    app: app, builder: builder, organization: organization, project: project,
                     vm: builder.createVM(name: "web", project: project), member: member,
                     token: member.generateAPIKey(on: app.db), admin: admin.generateAPIKey(on: app.db)))
         }
@@ -204,5 +205,124 @@ struct PolicyUsageTests {
             usage.note(decision.determiningPolicyIDs, action: "vm:stop", at: try day("2026-01-03"))
             #expect(try await fixture.recorded().map(\.day) == ["2026-01-03"])
         }
+    }
+
+    @Test("After 90 days without a change, a policy says which permissions nobody used")
+    func unused() async throws {
+        try await withFixture { fixture in
+            let sql = try #require(fixture.app.db as? any SQLDatabase)
+            let id = try await fixture.policy("test-first", .allow, ["vm:operator"])
+            let block = try await fixture.policy("test-block", .block, ["vm:delete", "vm:stop"])
+            func usage(_ id: UUID, as token: String? = nil) async throws -> AccessPolicyController.Usage {
+                let response = try await fixture.send(
+                    .GET, "/api/policies/\(id)/usage", as: token ?? fixture.admin)
+                try #require(response.status == .ok, "\(response.body.string)")
+                return try response.content.decode(AccessPolicyController.Usage.self)
+            }
+            for (action, days) in [("vm:read", 1), ("vm:restart", 89), ("vm:start", 91)] {
+                try await sql.raw(
+                    """
+                    INSERT INTO policy_usage (policy_id, action, last_day)
+                    VALUES (\(bind: id), \(bind: action), (now() AT TIME ZONE 'UTC')::date - \(bind: days)::int)
+                    """
+                ).run()
+            }
+
+            let early = try await usage(id)
+            #expect(!early.enoughHistory && early.unused.isEmpty && early.withoutUnused == nil)
+            #expect(early.actions.first { $0.action == "vm:read" }?.lastUsed == PolicyUsage.day(1))
+
+            try await sql.raw(
+                "UPDATE policies SET usage_since = now() - INTERVAL '100 days', updated_at = now() - INTERVAL '91 days'"
+            ).run()
+            let later = try await usage(id)
+            #expect(later.enoughHistory && later.withoutUnused == ["vm:read", "vm:restart"])
+            #expect(later.unused.contains("vm:start") && !later.unused.contains("vm:restart"))
+            #expect(later.unused.count + 2 == later.actions.count)
+            // The list counts from the last change too, or a policy that somebody has
+            // just extended would be shown as unused.
+            let listed = try await fixture.send(.GET, "/api/policies/\(id)", as: fixture.admin)
+            let shown = try listed.content.decode(AccessPolicyController.Policy.self)
+            #expect(shown.usageSince == later.since)
+
+            // Without `volume:read` the volume couldn't stay in the policy, and the
+            // organization needs its administrator.
+            let volume = try await fixture.builder.createVolume(
+                name: "data", project: fixture.project, createdBy: fixture.member)
+            let both = try await fixture.send(
+                .POST, "/api/policies",
+                [
+                    "name": "test-both", "effect": "allow", "permissions": ["vm:read", "volume:read"],
+                    "who": [["type": "user", "id": try fixture.member.requireID().uuidString]],
+                    "where": [
+                        ["type": "virtual_machine", "id": try fixture.vm.requireID().uuidString],
+                        ["type": "volume", "id": try volume.requireID().uuidString],
+                    ],
+                ], as: fixture.admin)
+            try #require(both.status == .created, "\(both.body.string)")
+            let admin = try #require(
+                try await AccessPolicy.query(on: fixture.app.db).all().first { $0.permissions == ["admin"] })
+            let kept = [
+                try both.content.decode(AccessPolicyController.Policy.self).id, try admin.requireID(),
+            ]
+            for id in kept {
+                try await sql.raw(
+                    """
+                    INSERT INTO policy_usage (policy_id, action, last_day)
+                    VALUES (\(bind: id), 'vm:read', (now() AT TIME ZONE 'UTC')::date)
+                    ON CONFLICT DO NOTHING
+                    """
+                ).run()
+                try await sql.raw(
+                    """
+                    UPDATE policies SET usage_since = now() - INTERVAL '91 days', updated_at = NULL
+                    WHERE id = \(bind: id)
+                    """
+                ).run()
+                let answer = try await usage(id)
+                #expect(answer.enoughHistory && !answer.unused.isEmpty && answer.withoutUnused == nil)
+            }
+
+            // Nobody tried, which doesn't make a block useless.
+            let blocked = try await usage(block)
+            #expect(blocked.unused == ["vm:delete", "vm:stop"] && blocked.withoutUnused == nil)
+
+            // A custom role can get a permission without a change to the policy.
+            let role = IAMRoleDefinition(
+                name: "restarter", ownerType: .organization, ownerID: UUID(), cedarText: "",
+                actions: ["vm:read", "vm:start"])
+            let roleID = UUID()
+            role.id = roleID
+            role.cedarText = RoleDescriptor.canonicalPermitText(id: roleID, actions: role.actions)
+            try await role.create(on: fixture.app.db)
+            try await sql.raw(
+                "UPDATE policies SET custom_role_id = \(bind: roleID), permissions = '{}' WHERE id = \(bind: id)"
+            ).run()
+            let extended = try await usage(id)
+            #expect(!extended.enoughHistory && extended.unused.isEmpty && extended.actions.count == 2)
+            try await sql.raw(
+                "UPDATE iam_roles SET updated_at = now() - INTERVAL '91 days' WHERE id = \(bind: roleID)"
+            ).run()
+            #expect(try await usage(id).unused == ["vm:start"])
+
+            let hidden = try await fixture.send(.GET, "/api/policies/\(id)/usage", as: fixture.token)
+            #expect(hidden.status == .notFound)
+        }
+    }
+
+    @Test(
+        "Leaving out what nobody used keeps what was",
+        arguments: [
+            (["viewer"], ["vm:read"], ["vm:read"]),
+            (["vm:read", "vm:stop"], ["vm:read", "vm:stop"], ["vm:read", "vm:stop"]),
+            (["vm:operator", "volume:read"], ["volume:read"], ["volume:read"]),
+            // It includes a permission of its own for this since #2004.
+            (["org:update"], ["org:readAuditLog"], ["org:readAuditLog"]),
+            (["org:update"], ["org:readAuditLog", "org:update"], ["org:update"]),
+            (["vm:read"], ["vm:stop"], []), (["vm:gone"], [], []),
+        ] as [([String], Set<String>, [String])])
+    func reduced(permissions: [String], used: Set<String>, expected: [String]) {
+        #expect(PolicyUsage.reduce(permissions, toUsed: used) == expected)
+        #expect(PolicyUsage.reduce(["vm:viewer"], toUsed: PolicyPermission("vm:viewer").actions) == ["vm:viewer"])
     }
 }

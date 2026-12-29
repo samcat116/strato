@@ -142,6 +142,26 @@ struct AccessPolicyWriter {
         throw Self.noAdministratorLeft
     }
 
+    /// Whether the policy could have only these of its permissions, and nothing else
+    /// about it changed. A place can be left with none that means anything there,
+    /// or the organization without an administrator.
+    func canReduce(_ current: Current, to permissions: [String]) async throws -> Bool {
+        var draft = AccessPolicyDraft(current.policy, names: current.names)
+        guard !draft.isForInstallation else { return false }
+        draft.permissions = permissions
+        do {
+            try requireReach(of: draft)
+            try await requireCondition(of: draft)
+            let organizationID = current.policy.organizationID
+            let checked = Checked(
+                draft: draft, organizationID: organizationID, external: [], newMembers: [], labelLocks: [:])
+            try await requireAdministrator(after: [.update(current, checked)], in: organizationID)
+            return true
+        } catch is any AbortError {
+            return false
+        }
+    }
+
     /// The name must be free. The database decides that when a policy is saved;
     /// this is for a preview.
     func requireFreeName(_ checked: Checked, replacing current: Current?) async throws {
