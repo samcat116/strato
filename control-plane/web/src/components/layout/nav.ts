@@ -8,6 +8,7 @@ import {
   Container,
   Cpu,
   Database,
+  FileCode,
   Fingerprint,
   FolderKanban,
   FolderTree,
@@ -102,6 +103,7 @@ export const navTree: NavItem[] = [
       { label: "Groups", href: "/access/groups", icon: UsersRound },
       { label: "Roles", href: "/access/roles", icon: ShieldCheck },
       { label: "Policies", href: "/access/policies", icon: Scale },
+      { label: "Custom Policies", href: "/access/custom-policies", icon: FileCode },
       { label: "API Keys", href: "/settings/api-keys", icon: Key },
       { label: "CLI Sessions", href: "/settings/cli-sessions", icon: TerminalSquare },
       {

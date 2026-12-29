@@ -5,10 +5,10 @@ import StratoCLICore
 
 struct GuardrailCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "guardrail", abstract: "Manage IAM guardrails.",
+        commandName: "guardrail", abstract: "Manage IAM guardrails.", discussion: supersededByPolicies,
         subcommands: [List.self, Create.self, Get.self, Update.self, Delete.self])
 
-    struct List: APIResultCommand {
+    struct List: SupersededByPolicies {
         static let configuration = CommandConfiguration(commandName: "list", abstract: "List guardrails on a node.")
         @OptionGroup var global: GlobalOptions
         @Option(name: .long, help: IAMCommand.nodeTypeHelp, transform: listFilterValue)
@@ -23,7 +23,7 @@ struct GuardrailCommand: AsyncParsableCommand {
         }
     }
 
-    struct Create: APIResultCommand {
+    struct Create: SupersededByPolicies {
         static let configuration = CommandConfiguration(commandName: "create", abstract: "Create a guardrail.")
         @OptionGroup var global: GlobalOptions
         @Option(
@@ -37,7 +37,7 @@ struct GuardrailCommand: AsyncParsableCommand {
         }
     }
 
-    struct Get: APIResultCommand {
+    struct Get: SupersededByPolicies {
         static let configuration = CommandConfiguration(commandName: "get", abstract: "Get a guardrail.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Guardrail id.") var guardrail: String
@@ -46,7 +46,7 @@ struct GuardrailCommand: AsyncParsableCommand {
         }
     }
 
-    struct Update: APIResultCommand {
+    struct Update: SupersededByPolicies {
         static let configuration = CommandConfiguration(commandName: "update", abstract: "Update a guardrail.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Guardrail id.") var guardrail: String
@@ -62,7 +62,7 @@ struct GuardrailCommand: AsyncParsableCommand {
         }
     }
 
-    struct Delete: APIResultCommand {
+    struct Delete: SupersededByPolicies {
         static let configuration = CommandConfiguration(commandName: "delete", abstract: "Delete a guardrail.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Guardrail id.") var guardrail: String

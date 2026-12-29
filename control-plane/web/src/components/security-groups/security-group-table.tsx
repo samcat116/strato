@@ -1,5 +1,6 @@
 "use client";
 
+import { AccessAction } from "@/components/policies";
 import { RowAction } from "@/components/ui/row-action";
 import {
   LabelBadges,
@@ -109,6 +110,7 @@ export function SecurityGroupTable({
             </TableCell>
             <TableCell className="text-right">
               <MetadataRowAction target={metadataTargets.securityGroup(group)} />
+              <AccessAction type="security_group" id={group.id} name={group.name} />
               {permissions[`update:${group.id}`] && (
                 <RowAction
                   icon={ListChecks}

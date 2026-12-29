@@ -1,38 +1,16 @@
 "use client";
 
-import { confirmAction } from "@/providers/confirmation-provider";
-
 import {
   CircleHelp,
   Fingerprint,
-  Loader2,
   ShieldCheck,
   ShieldOff,
-  Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CopyButton } from "@/components/ui/copy-button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  projectMemberErrorMessage,
-  useBindableRoles,
-  usePermissions,
-  useRevokeProjectWorkload,
-  useSetProjectWorkloadRole,
-  useVMProjectGrant,
-} from "@/lib/hooks";
-import { warnAboutGrantCeilings } from "@/lib/grant-ceilings";
 import type { VM } from "@/types/api";
-import { toast } from "sonner";
 
 /** What the VM's host knows of the identity daemon inside it. */
 export function identityDaemonStatus(
@@ -99,64 +77,6 @@ interface VMIdentityCardProps {
 }
 
 export function VMIdentityCard({ vm }: VMIdentityCardProps) {
-  const projectId = vm.projectId ?? "";
-  const {
-    data: grant,
-    isLoading: grantLoading,
-    isError: grantUnavailable,
-  } = useVMProjectGrant(vm.id, !!vm.instanceIdentityPrincipalId);
-  const { data: roles = [], isLoading: rolesLoading } = useBindableRoles(
-    "project",
-    projectId
-  );
-  const { permissions } = usePermissions(
-    projectId
-      ? [
-          {
-            key: "set_policy",
-            action: "iam:setPolicy",
-            node: { type: "project", id: projectId },
-          },
-        ]
-      : []
-  );
-  const setRole = useSetProjectWorkloadRole(projectId);
-  const revoke = useRevokeProjectWorkload(projectId);
-  const isPending = setRole.isPending || revoke.isPending;
-  const canManage = permissions.set_policy && !!vm.instanceIdentityPrincipalId;
-
-  const handleRoleChange = async (role: string) => {
-    if (!vm.instanceIdentityPrincipalId || role === grant?.role) return;
-    const roleName = roles.find((candidate) => candidate.id === role)?.name ?? role;
-    try {
-      const result = await setRole.mutateAsync({
-        registrationId: vm.instanceIdentityPrincipalId,
-        role,
-      });
-      toast.success(`Assigned the ${roleName} role to ${vm.name}`);
-      warnAboutGrantCeilings(result, `${vm.name}'s ${roleName} role`);
-    } catch (error) {
-      toast.error(
-        projectMemberErrorMessage(error, "Failed to update instance access")
-      );
-    }
-  };
-
-  const handleRevoke = async () => {
-    if (!vm.instanceIdentityPrincipalId || !grant) return;
-    if (!await confirmAction(`Revoke ${vm.name}'s ${grant.roleDisplayName} role?`)) {
-      return;
-    }
-    try {
-      await revoke.mutateAsync(vm.instanceIdentityPrincipalId);
-      toast.success(`Revoked ${vm.name}'s project access`);
-    } catch (error) {
-      toast.error(
-        projectMemberErrorMessage(error, "Failed to revoke instance access")
-      );
-    }
-  };
-
   const identityState =
     vm.instanceIdentityStatus === "revoked"
       ? "revoked"
@@ -171,7 +91,7 @@ export function VMIdentityCard({ vm }: VMIdentityCardProps) {
         <div className="flex items-start justify-between gap-4">
           <CardTitle
             className="text-lg font-semibold text-foreground flex items-center gap-2"
-            info="Anything running in this VM can act as this identity. It has no access until you give it a role."
+            info="Anything running in this VM can act as this identity. What it may do is on the Access tab."
           >
             <Fingerprint className="h-5 w-5 text-info" />
             Instance identity
@@ -221,77 +141,12 @@ export function VMIdentityCard({ vm }: VMIdentityCardProps) {
             {vm.metadataEnabled === false && (
               <p className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
                 Instance metadata is off, so software in this VM can&apos;t get
-                identity tokens. The identity and its role still exist.
+                identity tokens. The identity and its access still exist.
               </p>
             )}
 
             <IdentityDaemonStatus vm={vm} />
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-              <div className="flex-1 space-y-1.5">
-                <p className="text-sm text-muted-foreground">
-                  Role on this project
-                </p>
-                {canManage ? (
-                  <Select
-                    value={grant?.role}
-                    onValueChange={handleRoleChange}
-                    disabled={
-                      isPending || rolesLoading || grantLoading || grantUnavailable
-                    }
-                  >
-                    <SelectTrigger className="bg-background border-border text-foreground">
-                      <SelectValue
-                        placeholder={
-                          grantUnavailable
-                            ? "Role unavailable"
-                            : grantLoading
-                            ? "Loading access..."
-                            : grant?.roleDisplayName ?? "No role assigned"
-                        }
-                      />
-                    </SelectTrigger>
-                    <SelectContent className="bg-card border-border">
-                      {roles.map((role) => (
-                        <SelectItem key={role.id} value={role.id}>
-                          {role.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : grantUnavailable ? (
-                  <p className="text-sm font-medium text-muted-foreground">
-                    Role unavailable
-                  </p>
-                ) : grantLoading ? (
-                  <p className="text-sm font-medium text-muted-foreground">
-                    Loading access...
-                  </p>
-                ) : grant ? (
-                  <Badge variant="secondary">{grant.roleDisplayName}</Badge>
-                ) : (
-                  <p className="text-sm font-medium text-foreground">
-                    No role assigned
-                  </p>
-                )}
-              </div>
-              {canManage && grant && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="border-input text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  onClick={handleRevoke}
-                  disabled={isPending}
-                >
-                  {isPending ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="h-4 w-4" />
-                  )}
-                  Revoke role
-                </Button>
-              )}
-            </div>
           </>
         ) : identityState === "revoked" ? (
           <p className="text-sm text-muted-foreground">
