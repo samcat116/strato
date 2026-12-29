@@ -5,10 +5,7 @@ extension Request {
     /// Fetch a sandbox and enforce a canonical action on it in one call, through
     /// the evaluator.
     ///
-    /// The per-handler defense-in-depth complement to `AuthorizationMiddleware`,
-    /// mirroring `authorizedVM(_:action:)`: individual sandbox handlers
-    /// should not rely solely on the middleware's path-prefix guard for
-    /// object-level authorization.
+    /// This is the only check of a route on one resource (#1999).
     ///
     /// - Throws: `.unauthorized` if unauthenticated, `.notFound` if the sandbox
     ///   does not exist, `.forbidden` if the user lacks `action` on it.
