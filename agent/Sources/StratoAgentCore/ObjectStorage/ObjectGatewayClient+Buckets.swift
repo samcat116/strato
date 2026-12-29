@@ -44,7 +44,10 @@ extension ObjectGatewayClient {
         guard let user = try? JSONDecoder().decode(User.self, from: response.body), let key = user.keys.first else {
             throw ObjectGatewayError.unexpectedAnswer(operation)
         }
-        guard user.account_id == account.accountID else { throw ObjectGatewayError.foreignUser(id) }
+        guard user.account_id == account.accountID else {
+            guard orMake else { return nil }
+            throw ObjectGatewayError.foreignUser(id)
+        }
         return S3Credentials(accessKey: key.access_key, secretKey: key.secret_key)
     }
 
