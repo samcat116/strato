@@ -254,6 +254,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
     case spiffeEndpointSocket = "SPIFFE_ENDPOINT_SOCKET"
     case spireAgentSelectors = "SPIRE_AGENT_SELECTORS"
     case spiffeJWTAudience = "SPIFFE_JWT_AUDIENCE"
+    case spiffeJWTIssuer = "SPIFFE_JWT_ISSUER"
     case spireMetricsPrometheusURL = "SPIRE_METRICS_PROMETHEUS_URL"
     case spireMetricsX509SVIDMetric = "SPIRE_METRICS_X509_SVID_METRIC"
     case spireMetricsJWTSVIDMetric = "SPIRE_METRICS_JWT_SVID_METRIC"
@@ -299,7 +300,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
             .imageS3Bucket, .imageS3AccessKeyID, .imageS3SecretAccessKey, .imageS3SessionToken,
             .imageS3Endpoint, .spireBundleEndpointURL, .spireTrustBundlePath,
             .spireServerAPIAddress, .spireServerPublicAddress, .spiffeEndpointSocket,
-            .spiffeJWTAudience, .spireMetricsPrometheusURL, .guestIdentityAudiences,
+            .spiffeJWTAudience, .spiffeJWTIssuer, .spireMetricsPrometheusURL, .guestIdentityAudiences,
             .ssfTransmitterAllowedHosts, .ssfTransmitterAllowedSuffixes, .ssfCallbackBaseURL,
             .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious,
             .iamSymCCSolverPath, .dnsExportToken,

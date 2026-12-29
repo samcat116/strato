@@ -1072,6 +1072,7 @@ struct AgentController: RouteCollection {
                 // Delete from database, along with the workload-registry rows mapping
                 // the agent's SPIFFE identity to it (issue #491) — the SPIRE entries
                 // behind them were just deprovisioned.
+                try await ObjectStorageAuthority.release(from: agent, on: db)
                 try await agent.delete(on: db)
                 try await WorkloadRegistry.deregisterAgent(identity: agent.identity, on: db)
 

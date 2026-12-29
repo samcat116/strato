@@ -95,6 +95,15 @@ final class ResourceQuota: Model, @unchecked Sendable {
     @Field(key: "load_balancer_count")
     var loadBalancerCount: Int
 
+    /// The space that projects may reserve on S3 gateways, in bytes, or nil for
+    /// no limit. It spans environments, so only a quota whose `environment` is
+    /// nil governs it.
+    @OptionalField(key: "max_object_storage")
+    var maxObjectStorage: Int64?
+
+    @Field(key: "reserved_object_storage")
+    var reservedObjectStorage: Int64
+
     // Whether this quota is enabled
     @Field(key: "is_enabled")
     var isEnabled: Bool
@@ -125,6 +134,7 @@ final class ResourceQuota: Model, @unchecked Sendable {
         maxVolumes: Int? = nil,
         maxNetworks: Int = 10,
         maxLoadBalancers: Int? = nil,
+        maxObjectStorage: Int64? = nil,
         environment: String? = nil,
         isEnabled: Bool = true
     ) {
@@ -153,6 +163,8 @@ final class ResourceQuota: Model, @unchecked Sendable {
         self.networkCount = 0
         self.maxLoadBalancers = maxLoadBalancers ?? maxVMs
         self.loadBalancerCount = 0
+        self.maxObjectStorage = maxObjectStorage
+        self.reservedObjectStorage = 0
         self.environment = environment
         self.isEnabled = isEnabled
     }
@@ -457,6 +469,26 @@ extension ResourceQuota {
         return (true, nil)
     }
 
+    /// Whether `bytes` more can be reserved on S3 gateways. Giving some back
+    /// always fits.
+    func canAccommodateObjectStorage(_ bytes: Int64) -> (allowed: Bool, reason: String?) {
+        guard isEnabled, bytes > 0, let maxObjectStorage else { return (true, nil) }
+        let (reserved, overflowed) = reservedObjectStorage.addingReportingOverflow(bytes)
+        guard overflowed || reserved > maxObjectStorage else { return (true, nil) }
+        return (
+            false,
+            "Insufficient object storage quota: "
+                + "\(String(format: "%.2f", max(maxObjectStorage - reservedObjectStorage, 0).bytesToGB))GiB available, "
+                + "\(String(format: "%.2f", bytes.bytesToGB))GiB requested"
+        )
+    }
+
+    func reserveObjectStorage(_ bytes: Int64) throws {
+        let check = canAccommodateObjectStorage(bytes)
+        guard check.allowed else { throw Abort(.forbidden, reason: check.reason ?? "Quota exceeded") }
+        reservedObjectStorage = Self.reserving(reservedObjectStorage, bytes)
+    }
+
     /// Reserve storage for a snapshot artifact or a volume resize (issues #426,
     /// #564, STR-181). The add cannot trap; see ``reserving(_:_:)``. `bytes` is
     /// not certain to be positive here — the export path passes an
@@ -541,6 +573,9 @@ extension ResourceQuota {
         if let maxVolumes, maxVolumes <= 0 {
             throw Abort(.badRequest, reason: "The volume limit must be positive when set")
         }
+        if let maxObjectStorage, maxObjectStorage <= 0 {
+            throw Abort(.badRequest, reason: "The object storage limit must be positive when set")
+        }
     }
 }
 
@@ -564,6 +599,9 @@ struct CreateResourceQuotaRequest: Content, ValidatedRequestBody {
     let maxNetworks: Int?
     /// Project-wide native load-balancer limit; defaults to `maxVMs`.
     let maxLoadBalancers: Int?
+    /// The space that can be reserved on S3 gateways; omitted means no limit.
+    /// Must be omitted when `environment` is set.
+    var maxObjectStorageGB: Double? = nil
     var environment: String?
     let isEnabled: Bool?
 
@@ -593,6 +631,9 @@ struct UpdateResourceQuotaRequest: Content, ValidatedRequestBody {
     let maxNetworks: Int?
     /// Project-wide load-balancer limit. Environment-scoped quotas reject it.
     let maxLoadBalancers: Int?
+    /// The limit on S3 space. As with `maxVolumes`, `0` removes it.
+    /// Environment-scoped quotas reject it.
+    var maxObjectStorageGB: Double? = nil
     let isEnabled: Bool?
 
     mutating func validate() throws {
@@ -622,6 +663,8 @@ struct ResourceQuotaResponse: Content {
         let maxVolumes: Int?
         let maxNetworks: Int
         let maxLoadBalancers: Int
+        /// Null means no limit.
+        let maxObjectStorageGB: Double?
     }
 
     struct ResourceUsage: Content {
@@ -633,6 +676,7 @@ struct ResourceQuotaResponse: Content {
         let volumeCount: Int
         let networkCount: Int
         let loadBalancerCount: Int
+        let reservedObjectStorageGB: Double
     }
 
     struct ResourceUtilization: Content {
@@ -678,7 +722,8 @@ struct ResourceQuotaResponse: Content {
             maxSandboxes: quota.maxSandboxes,
             maxVolumes: quota.maxVolumes,
             maxNetworks: quota.maxNetworks,
-            maxLoadBalancers: quota.maxLoadBalancers
+            maxLoadBalancers: quota.maxLoadBalancers,
+            maxObjectStorageGB: quota.maxObjectStorage?.bytesToGB
         )
 
         self.usage = ResourceUsage(
@@ -689,7 +734,8 @@ struct ResourceQuotaResponse: Content {
             sandboxCount: quota.sandboxCount,
             volumeCount: quota.volumeCount,
             networkCount: quota.networkCount,
-            loadBalancerCount: quota.loadBalancerCount
+            loadBalancerCount: quota.loadBalancerCount,
+            reservedObjectStorageGB: quota.reservedObjectStorage.bytesToGB
         )
 
         self.utilization = ResourceUtilization(
@@ -725,6 +771,8 @@ struct QuotaLimits: Content {
     let maxVolumes: Int?
     let maxNetworks: Int
     let maxLoadBalancers: Int
+    /// Null means no limit.
+    let maxObjectStorageGB: Double?
 }
 
 struct QuotaUsage: Content {
@@ -736,10 +784,12 @@ struct QuotaUsage: Content {
     let volumes: Int
     let networks: Int
     let loadBalancers: Int
+    let objectStorageGB: Double
 
     init(
         vcpus: Int, memoryGB: Double, storageGB: Double, vms: Int,
-        sandboxes: Int, volumes: Int, networks: Int, loadBalancers: Int = 0
+        sandboxes: Int, volumes: Int, networks: Int, loadBalancers: Int = 0,
+        objectStorageGB: Double = 0
     ) {
         self.vcpus = vcpus
         self.memoryGB = memoryGB
@@ -749,6 +799,7 @@ struct QuotaUsage: Content {
         self.volumes = volumes
         self.networks = networks
         self.loadBalancers = loadBalancers
+        self.objectStorageGB = objectStorageGB
     }
 }
 
