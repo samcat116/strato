@@ -44,6 +44,26 @@ final class ObjectStorageAccount: Model, @unchecked Sendable {
     @OptionalField(key: "deletion_requested_at")
     var deletionRequestedAt: Date?
 
+    /// When the agent asked for what follows. See `ObjectStorageUsage`.
+    @OptionalField(key: "measured_at")
+    var measuredAt: Date?
+
+    @OptionalField(key: "used_bytes")
+    var usedBytes: Int64?
+
+    @OptionalField(key: "object_count")
+    var objectCount: Int64?
+
+    /// In the 24 hours before. Nil if the gateway keeps no usage log.
+    @OptionalField(key: "recent_requests")
+    var recentRequests: Int64?
+
+    @OptionalField(key: "recent_received_bytes")
+    var recentReceivedBytes: Int64?
+
+    @OptionalField(key: "recent_sent_bytes")
+    var recentSentBytes: Int64?
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -156,6 +176,8 @@ struct ObjectStorageAccountResponse: Content {
     let lastError: String?
     let accountId: String
     let tenant: String
+    /// Nil until it was measured.
+    let usage: ObjectStorageAccountUsage?
     let createdAt: Date?
     let updatedAt: Date?
 
@@ -168,6 +190,7 @@ struct ObjectStorageAccountResponse: Content {
         lastError = account.lastError
         accountId = account.accountID
         tenant = account.tenant
+        usage = ObjectStorageAccountUsage(of: account)
         createdAt = account.createdAt
         updatedAt = account.updatedAt
     }

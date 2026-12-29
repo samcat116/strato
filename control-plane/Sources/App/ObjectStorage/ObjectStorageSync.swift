@@ -68,7 +68,7 @@ enum ObjectStorageSync {
             gateway.observedAt = instant.date
             if gateway.clusterID == nil { gateway.clusterID = report.optionalClusterID }
             try await gateway.save(on: db)
-            return try await record(report.accounts.values, on: id, in: db)
+            return try await record(report.accounts.values, on: id, at: instant, in: db)
         }
         for account in gone {
             try await DatabaseTransactionRetry.run(on: db) { db in
@@ -79,7 +79,7 @@ enum ObjectStorageSync {
 
     /// Returns the accounts that the gateway no longer has, as wanted.
     private static func record(
-        _ reports: [ObservedObjectAccount], on gatewayID: UUID, in db: any Database
+        _ reports: [ObservedObjectAccount], on gatewayID: UUID, at instant: ClusterInstant, in db: any Database
     ) async throws -> [ObjectStorageAccount] {
         let reports = Dictionary(reports.map { ($0.accountID, $0) }) { $1 }
         guard !reports.isEmpty, let sql = db as? any SQLDatabase else { return [] }
@@ -92,6 +92,7 @@ enum ObjectStorageSync {
             try await ObjectStorageBuckets.record(report.buckets.values, of: account.requireID(), in: db)
             try await ObjectStorageKeys.record(report.keys.values, of: account.requireID(), in: db)
             try await ObjectStorageRoles.record(report.roles.values, of: account.requireID(), in: db)
+            try await ObjectStorageUsage.record(report, of: account, at: instant, in: db)
             // One about an earlier wish says nothing about this one.
             guard report.generation == account.generation else { continue }
             let problem = report.optionalLastError

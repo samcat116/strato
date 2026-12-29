@@ -18,6 +18,9 @@ public actor ObjectStorageManager {
     /// How often accounts, buckets and keys are checked that nobody wants changed.
     static let accountInterval: Duration = .seconds(600)
 
+    /// How often to ask how much is in an account.
+    static let usageInterval: Duration = .seconds(300)
+
     /// How long emptying buckets may take before everything else has its turn.
     static let emptyingTime: Duration = .seconds(20)
 
@@ -41,6 +44,8 @@ public actor ObjectStorageManager {
     /// Since when the gateway is known to give out temporary credentials.
     private var temporaryCredentialsAt: ContinuousClock.Instant?
     private var emptying: [String: Emptying] = [:]
+    /// What was last found in each account..
+    private var measured: [String: (usage: ObjectGatewayClient.Usage?, at: ContinuousClock.Instant)] = [:]
     /// The users that look after the accounts' buckets, for one look.
     private var managers: [String: S3Credentials] = [:]
     private var work: Task<Void, Never>?
@@ -85,6 +90,7 @@ public actor ObjectStorageManager {
                 tidiedRoles = [:]
                 temporaryCredentialsAt = nil
                 emptying = [:]
+                measured = [:]
             }
             self.desired = desired
             lastLook = nil
@@ -220,10 +226,18 @@ public actor ObjectStorageManager {
             if problem == nil, !account.isDeleted {
                 (buckets, keys, roles) = await manage(wanted, account, settings, client, until: deadline)
             }
+            let usage = account.isDeleted ? nil : await usage(of: account, client)
+            if let usage {
+                let names = Dictionary(uniqueKeysWithValues: wanted.buckets.values.map { ($0.bucketID, $0.name) })
+                for index in buckets.indices {
+                    guard let found = names[buckets[index].bucketID].flatMap({ usage.buckets[$0] }) else { continue }
+                    buckets[index].usage = found
+                }
+            }
             accounts.append(
                 ObservedObjectAccount(
                     accountId: account.accountID, generation: account.generation, lastError: problem,
-                    buckets: buckets, keys: keys, roles: roles))
+                    buckets: buckets, keys: keys, roles: roles, usage: usage?.account))
         }
         let known = Set(settings.accounts.values.flatMap { $0.buckets.values.map(\.bucketID) })
         realizedBuckets = realizedBuckets.filter { known.contains($0.key) }
@@ -232,9 +246,28 @@ public actor ObjectStorageManager {
         let knownRoles = Set(settings.accounts.values.flatMap { $0.roles.values.map(\.roleID) })
         realizedRoles = realizedRoles.filter { knownRoles.contains($0.key) }
         emptying = emptying.filter { known.contains($0.key) }
+        let knownAccounts = Set(settings.accounts.values.map(\.accountID))
+        measured = measured.filter { knownAccounts.contains($0.key) }
         return ObservedObjectStorage(
             gatewayId: settings.gatewayID, generation: settings.generation, release: release, clusterId: cluster,
             accounts: accounts)
+    }
+
+    /// What is in the account, as of the last time that it was asked. Nothing
+    /// depends on it, so trouble with it is only logged.
+    private func usage(
+        of account: DesiredObjectAccount, _ client: ObjectGatewayClient
+    ) async -> ObjectGatewayClient.Usage? {
+        let last = measured[account.accountID]
+        if let last, now() < last.at + Self.usageInterval { return last.usage }
+        var usage = last?.usage
+        do {
+            usage = try await client.usage(of: account)
+        } catch {
+            logger.warning("The usage of object storage account \(account.accountID) is unknown: \(error)")
+        }
+        measured[account.accountID] = (usage, now())
+        return usage
     }
 
     // MARK: Buckets

@@ -102,6 +102,30 @@ moved to another organization, while it has object storage.
 
 With the CLI: `strato object-storage reserve`, `get`, `list` and `release`.
 
+### See how much is in use
+
+Every five minutes, the agent asks the gateway how much is stored. The project's page in the web UI
+shows that next to the reserved size, and the bucket list has the size of each bucket. In the API it is
+`usage`, with the time in `measuredAt`. Old versions and unfinished uploads count, as they do for the
+gateway's limit. `isNearlyFull` is on from 80 percent of the reserved size, and the web UI then shows a
+warning. Quotas keep counting the reserved size.
+
+Requests and traffic of the last 24 hours are shown for each project as well, if the gateway keeps a
+usage log and Strato's user may read it:
+
+```bash
+ceph config set client.rgw rgw_enable_usage_log true
+ceph orch restart rgw.<service>
+radosgw-admin caps add --uid=strato-admin --caps="usage=read"
+```
+
+They cover requests for objects and lists of them. The log grows, so delete old entries from time to
+time with `radosgw-admin usage trim`.
+
+If Strato knows the gateway's Ceph cluster, because it runs it or because it is
+[registered](./ceph.md), it makes no new buckets and reserves no more space while that cluster is
+85 percent full or a disk is nearly full. Existing buckets keep working.
+
 ## Buckets
 
 A project makes buckets in the space it reserved. This needs `bucket:create`, which the editor role

@@ -2387,6 +2387,35 @@ message ObservedObjectAccount {
   // The roles that the agent got to since it was told of them.
   // Optional:
   ObservedObjectAccountRolesSection roles = 6;
+  // What the gateway last said is in the account. Reports repeat it until the
+  // agent asks again.
+  // Optional:
+  ObservedObjectAccountUsage usage = 7;
+}
+
+// What is in an account, as its quota counts it.
+message ObservedObjectAccountUsage {
+  // By the agent's clock, which the gateway takes no requests from when it is
+  // far off.
+  // Required:
+  google.protobuf.Timestamp measured_at = 1;
+  // Required:
+  optional int64 bytes = 2;
+  // Required:
+  optional int64 objects = 3;
+  // Absent when the gateway keeps no usage log, or doesn't show it.
+  // Optional:
+  ObservedObjectAccountTraffic traffic = 4;
+}
+
+// What clients did with an account's objects in the last 24 hours.
+message ObservedObjectAccountTraffic {
+  // Required:
+  optional int64 requests = 1;
+  // Required:
+  optional int64 received_bytes = 2;
+  // Required:
+  optional int64 sent_bytes = 3;
 }
 
 // Collection presence is separate from its contents; the enclosing field
@@ -2450,6 +2479,17 @@ message ObservedObjectBucket {
   // Why there are still objects after it.
   // Optional:
   optional string emptying_error = 6;
+  // What was in it at the account's `usage.measured_at`.
+  // Optional:
+  ObservedObjectBucketUsage usage = 7;
+}
+
+// What is in a bucket, with old versions and unfinished uploads.
+message ObservedObjectBucketUsage {
+  // Required:
+  optional int64 bytes = 1;
+  // Required:
+  optional int64 objects = 2;
 }
 
 // Ceph's own account of a cluster, from `ceph status`.

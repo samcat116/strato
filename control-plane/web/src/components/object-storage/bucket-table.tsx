@@ -17,6 +17,8 @@ import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { bucketsApi, type Bucket } from "@/lib/api/object-storage";
 import { errorMessage } from "@/lib/errors";
+import { formatMemory } from "@/lib/format-bytes";
+import { formatRelative } from "@/lib/format-time";
 import { usePermissions } from "@/lib/hooks";
 import { confirmAction } from "@/providers/confirmation-provider";
 import type { Site } from "@/types/api";
@@ -87,7 +89,15 @@ export function BucketTable({
   return (
     <ResourceTable
       selection={selection.table}
-      columns={["Name", "Site", "Status", "Settings", "Objects Expire"]}
+      columns={[
+        "Name",
+        "Site",
+        "Status",
+        { label: "Size", align: "right" },
+        { label: "Objects", align: "right" },
+        "Settings",
+        "Objects Expire",
+      ]}
       isLoading={isLoading}
       isEmpty={buckets.length === 0}
       emptyMessage={emptyMessage}
@@ -108,6 +118,15 @@ export function BucketTable({
             <TableCell>
               <ObjectStorageStatus item={bucket} notes={[bucket.deletionError, bucket.emptyingError]} />
               {bucket.isEmptying && <p className="mt-1 text-xs text-info">Emptying…</p>}
+            </TableCell>
+            <TableCell
+              className="text-right tabular-nums"
+              title={bucket.usage ? `Measured ${formatRelative(bucket.usage.measuredAt)}` : undefined}
+            >
+              {bucket.usage ? formatMemory(bucket.usage.bytes) : "—"}
+            </TableCell>
+            <TableCell className="text-right tabular-nums">
+              {bucket.usage?.objects.toLocaleString() ?? "—"}
             </TableCell>
             <TableCell>
               <div className="flex flex-wrap items-center gap-1">

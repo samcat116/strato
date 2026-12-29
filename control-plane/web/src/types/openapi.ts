@@ -9119,6 +9119,18 @@ export interface components {
             isEmptying: boolean;
             /** @description Why there are still objects after the bucket was emptied. */
             emptyingError?: string | null;
+            /** @description What is in the bucket. Absent until it was first measured. */
+            usage?: {
+                /** Format: date-time */
+                measuredAt: string;
+                /**
+                 * Format: int64
+                 * @description With old versions and unfinished uploads.
+                 */
+                bytes: number;
+                /** Format: int64 */
+                objects: number;
+            } | null;
             labels?: components["schemas"]["ResourceLabels"];
             annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: date-time */
@@ -11695,6 +11707,29 @@ export interface components {
             accountId: string;
             /** @description The organization's namespace on the gateway, which bucket names are unique in. */
             tenant: string;
+            /** @description How much of the space is in use, as the gateway counts it. Absent until it was first measured, which happens every five minutes. */
+            usage?: {
+                /** Format: date-time */
+                measuredAt: string;
+                /**
+                 * Format: int64
+                 * @description With old versions and unfinished uploads.
+                 */
+                bytes: number;
+                /** Format: int64 */
+                objects: number;
+                /** @description Whether at least 80 percent of the reserved space is in use. */
+                isNearlyFull: boolean;
+                /** @description What clients did with the objects in the 24 hours before. Absent if the gateway keeps no usage log. */
+                recentTraffic?: {
+                    /** Format: int64 */
+                    requests: number;
+                    /** Format: int64 */
+                    receivedBytes: number;
+                    /** Format: int64 */
+                    sentBytes: number;
+                } | null;
+            } | null;
             /** Format: date-time */
             createdAt?: string | null;
             /** Format: date-time */

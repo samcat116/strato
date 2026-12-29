@@ -58,7 +58,13 @@ func resourceTable(_ value: some Encodable, columns: [String]? = nil) throws -> 
         ].filter(keys.contains)
         let headers = columns ?? (preferred + keys.subtracting(preferred).sorted().prefix(max(0, 6 - preferred.count)))
         var table = TextTable(headers: headers.isEmpty ? ["No results"] : headers)
-        for row in rows { table.addRow(try headers.map { try cell(row[$0]) }) }
+        for row in rows {
+            // "usage.bytes" is a field of a field.
+            table.addRow(
+                try headers.map { header in
+                    try cell(header.split(separator: ".").reduce(row) { ($0 as? [String: Any])?[String($1)] })
+                })
+        }
         return table
     }
     var table = TextTable(headers: ["field", "value"])

@@ -689,6 +689,11 @@ and the tenant's name, and neither ever changes.
   gateway's accounts alone if the address ever leads to another cluster.
 - **Quota.** `ResourceQuota` counts the reserved size, not what is stored, and only in quotas without
   an environment. The gateway enforces the size for each account.
+- **Usage** is measured every five minutes for a whole account, from the statistics that the gateway
+  keeps of its buckets, and the last 24 hours of its usage log. Reports repeat the last measurement with
+  its time, so the control plane stores only newer ones. Nothing is decided by it.
+- **A full cluster.** New buckets and larger reservations are refused by the same rule as new volumes
+  (`CephCapacityAdmission`), if a known cluster has the ID that the gateway reported.
 - **Lock order.** The project's network lock, the gateway's row, the account's row, its buckets, then
   the quotas.
 

@@ -18,7 +18,9 @@ struct BucketCommand: AsyncParsableCommand {
         @OptionGroup var filters: MetadataFilterOptions
         @OptionGroup var paging: ListOptions
         @Option(name: .long, help: "Filter by project id.", transform: listFilterID) var project: String?
-        var tableColumns: [String]? { ["id", "name", "siteId", "status", "versioning", "publicRead", "lastError"] }
+        var tableColumns: [String]? {
+            ["id", "name", "siteId", "status", "usage.bytes", "usage.objects", "versioning", "publicRead", "lastError"]
+        }
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await paging.collect(id: { $0.id }) { limit, offset in
                 let page = try await client.listBuckets(
