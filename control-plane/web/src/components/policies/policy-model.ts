@@ -243,6 +243,8 @@ const SERVICES: Record<string, string> = {
   vm: "VMs",
   sandbox: "sandboxes",
   volume: "volumes",
+  bucket: "buckets",
+  objectstorage: "object storage",
   image: "images",
   network: "networks",
   floatingip: "floating IPs",
