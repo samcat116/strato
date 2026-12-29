@@ -131,7 +131,7 @@ extension SandboxController {
         let maxBytes = overflow ? Int64.max : max(bound, Int64(1) << 30)
 
         let store = req.application.imageObjectStore
-        let (size, sha256) = try await store.receive(req.body, key: key, maximumBytes: maxBytes)
+        let (size, sha256) = try await store.receive(req.bodyChunks, key: key, maximumBytes: maxBytes)
 
         // Record the integrity entry. Agents upload sequentially, so this
         // read-modify-write never races itself; a lost entry only means the
