@@ -20,7 +20,6 @@ import { networksApi } from "@/lib/api/networks";
 import { useSites } from "@/lib/hooks/use-sites";
 import { useProjectContext, NO_PROJECT_DESCRIPTION } from "@/providers";
 import { toast } from "sonner";
-import { ExternalAccessField } from "./external-access-field";
 import {
   NetworkServicesFields,
   emptyDhcpForm,
@@ -171,7 +170,7 @@ export function CreateNetworkDialog({
           }
         >
           <div className="grid gap-4 sm:grid-cols-3">
-            <Field id="networkName" label="Name">
+            <Field id="networkName" label="Name" className="sm:col-span-2">
               <Input
                 id="networkName"
                 placeholder="app-net"
@@ -199,10 +198,6 @@ export function CreateNetworkDialog({
                 ))}
               </NativeSelect>
             </Field>
-            <ExternalAccessField
-              checked={externalAccess}
-              onCheckedChange={setExternalAccess}
-            />
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
             <Field
@@ -258,6 +253,8 @@ export function CreateNetworkDialog({
             </div>
           </div>
           <NetworkServicesFields
+            externalAccess={externalAccess}
+            onExternalAccessChange={setExternalAccess}
             dhcp={dhcp}
             onDhcpChange={setDhcp}
             resolverEnabled={resolverEnabled}

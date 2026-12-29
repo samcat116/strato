@@ -6,6 +6,7 @@ import { Plus, Tags, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { cn } from "@/lib/utils";
 import { formatMetadataFilter, type Metadata, type MetadataFilter } from "@/lib/metadata";
 
 type Condition = "is" | "present" | "missing";
@@ -21,11 +22,13 @@ export function MetadataFilterBar({
   filters,
   onChange,
   items,
+  className,
 }: {
   filters: MetadataFilter[];
   onChange: (filters: MetadataFilter[]) => void;
   /** The whole list, whose keys and values are suggested. */
   items: Metadata[];
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<MetadataFilter["kind"]>("label");
@@ -57,11 +60,10 @@ export function MetadataFilterBar({
   };
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <div className={cn("flex min-w-0 flex-wrap items-center gap-2", className)}>
       <Button
         type="button"
         variant="outline"
-        size="sm"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
@@ -115,7 +117,7 @@ export function MetadataFilterBar({
             autoComplete="off"
             value={key}
             onChange={(event) => setKey(event.target.value)}
-            className="w-44 font-mono"
+            className="w-40 font-mono"
           />
           <datalist id={`${listID}-keys`}>
             {keys.map((option) => (
@@ -143,7 +145,7 @@ export function MetadataFilterBar({
                 autoComplete="off"
                 value={value}
                 onChange={(event) => setValue(event.target.value)}
-                className="w-44 font-mono"
+                className="w-40 font-mono"
               />
               <datalist id={`${listID}-values`}>
                 {values.map((option) => (
@@ -152,7 +154,7 @@ export function MetadataFilterBar({
               </datalist>
             </>
           )}
-          <Button type="submit" size="sm" disabled={!key}>
+          <Button type="submit" disabled={!key}>
             <Plus className="h-4 w-4" />
             Add Filter
           </Button>

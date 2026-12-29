@@ -117,24 +117,19 @@ test.describe("VM workspace behavior", () => {
         },
       } });
       await page.goto("/vms/vm-1");
-      await page.locator("summary").filter({ hasText: "Instance identity" }).click();
       await expect(page.getByText(label, { exact: true })).toBeVisible();
     });
   }
 
-  test("secondary controls expand by keyboard and console shortcut opens the existing terminal", async ({ page }) => {
+  test("shows every section at once and the console shortcut opens the existing terminal", async ({ page }) => {
     const { mutations } = await fixture(page);
     await page.routeWebSocket(/\/api\/vms\/vm-1\/console$/, ws => ws.send("ready"));
     await page.goto("/vms/vm-1");
-    const guest = page.locator("summary").filter({ hasText: "Guest agent" });
-    await guest.focus();
-    await expect(guest).toBeFocused();
-    await expect(page.getByText("Strato guest agent", { exact: true })).toBeHidden();
-    await guest.press("Enter");
-    await expect(page.getByText("Strato guest agent", { exact: true })).toBeVisible();
+    await expect(page.locator("main summary")).toHaveCount(0);
+    for (const section of ["Instance identity", "Authorized keys", "Strato guest agent"]) {
+      await expect(page.getByText(section, { exact: true })).toBeVisible();
+    }
     await expect(page.getByText("Reachable", { exact: true })).toBeVisible();
-    await guest.press("Space");
-    await expect(page.getByText("Strato guest agent", { exact: true })).toBeHidden();
     await page.getByRole("button", { name: "Edit Labels" }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.keyboard.press("Escape");
@@ -156,7 +151,13 @@ test.describe("VM workspace behavior", () => {
     await expect(page.getByRole("tab", { name: "Exec", exact: true })).toHaveCount(0);
     await expect(page.getByRole("progressbar")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Start production-api-01" })).toHaveCount(0);
-    await expect(page.getByText("Opt-in state unavailable", { exact: true })).toBeVisible();
+    await expect(page.getByText("Opt-in: Unknown")).toBeVisible();
+    // The reasons behind the disabled tabs stay on the tabs' own line.
+    const tab = (await page.getByRole("tab", { name: "Logs", exact: true }).boundingBox())!;
+    for (const name of [/Console/, /Display/]) {
+      const hint = (await page.getByRole("tab", { name }).locator("span").last().boundingBox())!;
+      expect(hint.height).toBeLessThan(tab.height);
+    }
     await page.getByRole("button", { name: "More actions for production-api-01" }).click();
     await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toHaveCount(0);
     expect(mutations).toEqual([]);

@@ -58,6 +58,10 @@ export function parseDhcpForm(form: DhcpFormState): {
 }
 
 interface NetworkServicesFieldsProps {
+  externalAccess: boolean;
+  onExternalAccessChange: (value: boolean) => void;
+  /** Why an existing network's guests may not get out after all. */
+  uplinkWarning?: string | null;
   dhcp: DhcpFormState;
   onDhcpChange: (value: DhcpFormState) => void;
   resolverEnabled: boolean;
@@ -71,7 +75,7 @@ interface NetworkServicesFieldsProps {
 }
 
 /**
- * What a network offers its guests: DHCP, the built-in DNS resolver (STR-40),
+ * What a network offers its guests: a way out of the project, DHCP, the built-in DNS resolver (STR-40),
  * the instance metadata service (STR-49) and a private way to the site's S3
  * gateway (#1683), plus the settings they share.
  * Shared by the create and edit network dialogs.
@@ -96,6 +100,9 @@ interface NetworkServicesFieldsProps {
  * relabelled but otherwise unchanged, so the two readings share one input.
  */
 export function NetworkServicesFields({
+  externalAccess,
+  onExternalAccessChange,
+  uplinkWarning,
   dhcp,
   onDhcpChange,
   resolverEnabled,
@@ -107,8 +114,21 @@ export function NetworkServicesFields({
   resolverAddresses = [],
 }: NetworkServicesFieldsProps) {
   return (
-    <div className="space-y-4 rounded-md border border-border p-4">
-      <div className="grid gap-4 sm:grid-cols-2">
+    <>
+      {/* The same three columns as the fields around them. */}
+      <div className="grid gap-4 border-t border-border pt-4 sm:grid-cols-3">
+        <CheckboxField
+          id="networkExternalAccess"
+          label="External access"
+          hint={
+            externalAccess && uplinkWarning ? (
+              <span className="text-warning text-pretty">{uplinkWarning}</span>
+            ) : undefined
+          }
+          info="Lets guests reach the internet. When off, they reach only this project's other networks that have it off."
+          checked={externalAccess}
+          onCheckedChange={onExternalAccessChange}
+        />
         <CheckboxField
           id="networkDhcp"
           label="OVN DHCP"
@@ -155,7 +175,7 @@ export function NetworkServicesFields({
           onCheckedChange={onPrivateObjectStorageChange}
         />
       </div>
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 pt-1 sm:grid-cols-3">
         <Field
           id="dnsServers"
           label={resolverEnabled ? "Upstream DNS forwarders" : "DNS servers"}
@@ -204,6 +224,6 @@ export function NetworkServicesFields({
           />
         </Field>
       </div>
-    </div>
+    </>
   );
 }

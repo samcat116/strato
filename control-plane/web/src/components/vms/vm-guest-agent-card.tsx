@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { VM } from "@/types/api";
 
 export function guestAgentReachability(vm: VM, now: number): string {
+  if (vm.guestAgentEnabled === undefined) return "Unknown";
   if (!vm.guestAgentEnabled) return "Not enabled";
   if (vm.status !== "Running") return "Not running";
   const observation = vm.guestAgentObservation;
@@ -27,7 +28,7 @@ export function VMGuestAgentCard({ vm }: { vm: VM }) {
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">
-        <p>Opt-in: <strong>{vm.guestAgentEnabled ? "Enabled" : "Disabled"}</strong></p>
+        <p>Opt-in: <strong>{vm.guestAgentEnabled === undefined ? "Unknown" : vm.guestAgentEnabled ? "Enabled" : "Disabled"}</strong></p>
         <p className="text-xs text-muted-foreground">Recreate the VM to change this.</p>
         <p>Reachability: <strong>{guestAgentReachability(vm, now)}</strong></p>
         {vm.guestAgentObservation && (

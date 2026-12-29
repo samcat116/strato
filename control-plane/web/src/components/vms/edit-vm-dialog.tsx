@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Field } from "@/components/ui/field";
 import { FormDialogFrame } from "@/components/ui/form-dialog";
 import { WithInfo } from "@/components/ui/info-tip";
-import { Input } from "@/components/ui/input";
+import { Input, noAutofill } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -142,6 +142,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
         <Field id="edit-vm-name" label="Name">
           <Input
             id="edit-vm-name"
+            {...noAutofill}
             value={name}
             onChange={(event) => setName(event.target.value)}
             required
@@ -155,6 +156,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
         >
           <Input
             id="edit-vm-hostname"
+            {...noAutofill}
             value={hostname}
             onChange={(event) => setHostname(event.target.value)}
             required={!!vm.hostname}
@@ -164,6 +166,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
       <Field id="edit-vm-description" label="Description (optional)">
         <Input
           id="edit-vm-description"
+          {...noAutofill}
           value={description}
           onChange={(event) => setDescription(event.target.value)}
         />

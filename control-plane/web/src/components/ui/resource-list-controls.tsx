@@ -174,20 +174,24 @@ export function ResourceListControls({
   const first = filteredCount === 0 ? 0 : (page - 1) * pageSize + 1;
   const last = Math.min(page * pageSize, filteredCount);
 
-  const controls = (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <div className="relative w-full sm:max-w-xs">
-        <Search aria-hidden="true" className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-        <Input
-          type="search"
-          aria-label={`Search ${label}`}
-          placeholder={`Search ${label}…`}
-          value={query}
-          onChange={(event) => onQueryChange(event.target.value)}
-          className="pl-9"
-        />
+  return (
+    <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <div className="relative w-full sm:w-80">
+          <Search aria-hidden="true" className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input
+            type="search"
+            aria-label={`Search ${label}`}
+            placeholder={`Search ${label}…`}
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            className="pl-9"
+          />
+        </div>
+        {/* Its parts take their places beside the search box. */}
+        {metadataFilter && <MetadataFilterBar {...metadataFilter} className="contents" />}
       </div>
-      <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground sm:justify-end">
+      <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground sm:h-9 sm:justify-end">
         <span aria-live="polite">
           {first}–{last} of {filteredCount}
           {filteredCount !== totalCount ? ` (${totalCount} total)` : ""}
@@ -215,12 +219,6 @@ export function ResourceListControls({
           </Button>
         </div>
       </div>
-    </div>
-  );
-  return (
-    <div className="mb-4 space-y-3">
-      {controls}
-      {metadataFilter && <MetadataFilterBar {...metadataFilter} />}
     </div>
   );
 }

@@ -1,12 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Plus } from "lucide-react";
+import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
-import { CreateVMDialog } from "@/components/vms";
 import {
   AgentHealthDonut,
   BusiestAgents,
@@ -21,7 +19,7 @@ import {
 } from "@/components/overview";
 import { errorMessage } from "@/lib/errors";
 import { formatCapacity } from "@/lib/format-bytes";
-import { isAgentsForbidden, useAgents, useInvalidateVMs, usePermissions, useVMs } from "@/lib/hooks";
+import { isAgentsForbidden, useAgents, useVMs } from "@/lib/hooks";
 import { useOrganization, useProjectContext } from "@/providers";
 import type { AgentStatus } from "@/types/api";
 
@@ -33,7 +31,6 @@ const AGENT_STATUS_ROWS: { status: AgentStatus; label: string }[] = [
 ];
 
 export default function OverviewPage() {
-  const [createVMOpen, setCreateVMOpen] = useState(false);
   const vmsQuery = useVMs();
   const { data: vms = [], isLoading: vmsLoading } = vmsQuery;
   const {
@@ -43,9 +40,7 @@ export default function OverviewPage() {
     refetch: refetchAgents,
   } = useAgents();
   const { currentOrg } = useOrganization();
-  const { projects, currentProject } = useProjectContext();
-  const { permissions } = usePermissions(currentProject ? [{ key: "create_vm", action: "vm:create", node: { type: "project", id: currentProject.id } }] : []);
-  const invalidateVMs = useInvalidateVMs();
+  const { projects } = useProjectContext();
 
   const agents = useMemo(() => agentsData ?? [], [agentsData]);
 
@@ -153,14 +148,6 @@ export default function OverviewPage() {
             : []),
           vmCount,
         ].join(" · ")}
-        actions={
-          permissions.create_vm && (
-            <Button onClick={() => setCreateVMOpen(true)}>
-              <Plus />
-              Create VM
-            </Button>
-          )
-        }
       />
 
       <QueryErrorNotice
@@ -325,12 +312,6 @@ export default function OverviewPage() {
 
       {/* Recent VMs */}
       <RecentInstances vms={vms} agents={agents} showAgent={agentsUsable} />
-
-      <CreateVMDialog
-        open={createVMOpen}
-        onOpenChange={setCreateVMOpen}
-        onCreated={invalidateVMs}
-      />
     </PageShell>
   );
 }
