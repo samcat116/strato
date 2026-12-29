@@ -122,7 +122,7 @@ struct SandboxController: RouteCollection {
     }
 
     /// Fetch a sandbox by its :sandboxID route parameter and enforce a
-    /// permission on it (per-handler defense in depth over the middleware).
+    /// permission on it.
     func fetchSandboxWithAction(req: Request, action: String) async throws -> Sandbox {
         let sandboxID = try req.requireUUIDParameter("sandboxID", reason: "Invalid sandbox ID")
 
@@ -463,7 +463,11 @@ struct SandboxController: RouteCollection {
     /// Any control-plane replica can serve the mint and the attach (STR-316).
     func exec(req: Request) async throws -> Response {
         let session: GuestExecSessionManager.PendingExecSession
-        switch try await admitExec(try req.content.decode(GuestExecRequest.self), route: "exec", on: req) {
+        _ = try req.requireActingUser("Mutating a sandbox")
+        let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
+        switch try await admitExec(
+            try req.content.decode(GuestExecRequest.self), in: sandbox, route: "exec", on: req)
+        {
         case .waking(let response): return response
         case .admitted(let admitted): session = admitted
         }
@@ -486,10 +490,12 @@ struct SandboxController: RouteCollection {
     /// Too much output or too much time is an answer, not an error: the caller
     /// gets what the command printed, with `truncated` or `timedOut` set.
     func runExec(req: Request) async throws -> Response {
+        _ = try req.requireActingUser("Mutating a sandbox")
+        let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
         let run = try req.content.decode(GuestExecRunRequest.self)
         try run.validate()
         let session: GuestExecSessionManager.PendingExecSession
-        switch try await admitExec(run.session, route: "exec/run", on: req) {
+        switch try await admitExec(run.session, in: sandbox, route: "exec/run", on: req) {
         case .waking(let response): return response
         case .admitted(let admitted): session = admitted
         }
@@ -524,16 +530,16 @@ struct SandboxController: RouteCollection {
         case waking(Response)
     }
 
-    /// Check that the caller may run this command in this sandbox now, and
+    /// Check that this command can run in this sandbox now, and
     /// reserve the sandbox's activity for it. Every way to exec goes through here.
+    /// The caller has checked `sandbox:exec` on `sandbox`.
     private func admitExec(
-        _ execRequest: GuestExecRequest, route: String, on req: Request
+        _ execRequest: GuestExecRequest, in sandbox: Sandbox, route: String, on req: Request
     ) async throws -> ExecAdmission {
         let user = try req.requireActingUser("Mutating a sandbox")
         let actor = try req.requireMutationActor()
         try execRequest.validate()
 
-        let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
         let sandboxID = try sandbox.requireID()
         let env = sandbox.execEnvironment(overlaying: execRequest.env)
         try Validate.guestExecFrame(

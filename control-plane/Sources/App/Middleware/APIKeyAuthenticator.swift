@@ -144,7 +144,7 @@ struct CredentialRestrictionMiddleware: AsyncMiddleware {
             reason = .loginOnlyMutation
         case .isPublic:
             reason = .publicMutation
-        case .resource, .handlerChecked:
+        case .handlerChecked:
             // The evaluator sees this mutation and intersects the restriction
             // itself, with a real decision row behind whatever it answers.
             return try await next.respond(to: request)
