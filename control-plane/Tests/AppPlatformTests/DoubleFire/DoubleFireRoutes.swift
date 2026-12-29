@@ -452,7 +452,7 @@ extension DoubleFireRequest {
         .init(
             "PUT /api/sites/{cephSite}/object-storage/managed",
             """
-            {"hostname":"s3.example.com","virtualAddress":"10.0.0.50","certificate":"{gatewayCertificate}",
+            {"hostname":"s3.example.com","virtualAddress":"10.0.0.250","certificate":"{gatewayCertificate}",
              "privateKey":"{gatewayCertificateKey}"}
             """),
         .init(

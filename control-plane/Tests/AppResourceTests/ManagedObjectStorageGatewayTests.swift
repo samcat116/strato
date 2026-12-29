@@ -266,7 +266,7 @@ struct ManagedObjectStorageGatewayTests {
             (cluster: Cluster) async throws in
             #expect(try reason(try await cluster.put(request(certificate))).contains("too old"))
         }
-        try await withCluster { cluster in
+        try await withCluster { (cluster: Cluster) async throws in
             let token = cluster.fixture.memberToken
             #expect(try await cluster.put(request(certificate), token: token).status == .forbidden)
             #expect(try await ObjectStorageGateway.query(on: cluster.fixture.app.db).count() == 0)
