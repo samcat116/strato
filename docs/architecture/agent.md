@@ -240,10 +240,12 @@ are rebuilt before the reboot nonce is acknowledged. Apple framework
 objects stay on the main dispatch queue behind a `@MainActor` owner; the agent
 and its driver exchange only Sendable plans and observations.
 
-VMs belong to the agent process. An agent exit stops them; adoption reports
-`adoptionTargetGone`, allowing reconciliation to recreate the VM from its
-surviving managed volumes and cold-boot when desired. This is not live adoption
-or stateful migration. The backend charges a fixed 512 MiB overhead per VM.
+VMs belong to the agent process. When the agent stops, it asks all guests to
+shut down at the same time, gives them 10 seconds together, and then forces the
+rest. That fits into the 20 seconds of the shutdown watchdog. After any agent
+exit, adoption reports `adoptionTargetGone`, allowing reconciliation to recreate
+the VM from its surviving managed volumes and cold-boot when desired. This is not
+live adoption or stateful migration. The backend charges a fixed 512 MiB overhead per VM.
 
 The driver has no OVN/TAP networking, Ceph disks, IMDS transport,
 serial socket bridge, VNC, guest-exec bridge, checkpoints, online resize, device

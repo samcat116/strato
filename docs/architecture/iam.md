@@ -384,6 +384,13 @@ volume or VM made from an image doesn't take the image's.
 an export copies data out of the storage pool. Making a volume from an export
 needs `volume:clone` on the source volume.
 
+**Restoring in place.** A restore replaces the state of a VM, sandbox, or volume,
+so the permission is asked there: `vm:restore`, `sandbox:restore`, or
+`volume:restore`. For a VM or sandbox it is also asked on the snapshot, which
+belongs to the project and which a policy can protect separately. So a role on
+only the snapshot or only the machine is not enough. A role on the project
+covers both.
+
 **Actions in no seeded role:**
 
 | Action | How it is reached |

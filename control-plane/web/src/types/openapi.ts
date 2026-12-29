@@ -818,7 +818,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a virtual machine from a checkpoint
-         * @description Loads the captured memory and device state back into the VM and resumes it. The checkpoint lives inside the VM's disks, so this only works on the agent that took it. Asynchronous — refetch the VM and read its `conditions`.
+         * @description Loads the captured memory and device state back into the VM and resumes it. The checkpoint lives inside the VM's disks, so this only works on the agent that took it. Needs `vm:restore` on both the VM and the checkpoint. Asynchronous — refetch the VM and read its `conditions`.
          */
         post: operations["restoreVMSnapshot"];
         delete?: never;
@@ -1212,7 +1212,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a sandbox from a snapshot
-         * @description Rewinds the sandbox in place to the snapshot — same id, same addresses. Asynchronous — refetch the sandbox and read its `conditions`.
+         * @description Rewinds the sandbox in place to the snapshot — same id, same addresses. Needs `sandbox:restore` on both the sandbox and the snapshot. Asynchronous — refetch the sandbox and read its `conditions`.
          */
         post: operations["restoreSandboxSnapshot"];
         delete?: never;
@@ -14185,7 +14185,10 @@ export interface operations {
     runVMCommand: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Opaque caller-generated token for replay-safe mutation retries on this explicitly participating operation only. Unsupported mutation routes reject this header with `400` before handler side effects. Scoped to the authenticated principal and retained for 24 hours. Reuse with a different method, path, or JSON body is rejected with `422`. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 /** @description The virtual machine's id. */
                 vmID: components["parameters"]["VMID"];
@@ -17035,7 +17038,10 @@ export interface operations {
     allocateFloatingIP: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Opaque caller-generated token for replay-safe mutation retries on this explicitly participating operation only. Unsupported mutation routes reject this header with `400` before handler side effects. Scoped to the authenticated principal and retained for 24 hours. Reuse with a different method, path, or JSON body is rejected with `422`. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };

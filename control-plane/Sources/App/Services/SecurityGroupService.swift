@@ -73,12 +73,12 @@ enum SecurityGroupService {
     }
 
     /// Validates a rule request against the model's invariants. Returns the
-    /// normalized protocol name.
+    /// normalized values to store.
     static func validateRule(
         _ request: CreateSecurityGroupRuleRequest,
         groupProjectID: UUID,
         on db: Database
-    ) async throws -> String? {
+    ) async throws -> (protocolName: String?, remoteCIDR: String?) {
         if request.remoteCIDR != nil && request.remoteGroupId != nil {
             throw Abort(.badRequest, reason: "A rule may have a CIDR peer or a group peer, not both")
         }
@@ -86,17 +86,8 @@ enum SecurityGroupService {
         let protocolName = try NetworkRuleValidation.validate(
             protocolName: request.protocolName, portRangeMin: request.portRangeMin, portRangeMax: request.portRangeMax)
 
-        if let cidr = request.remoteCIDR {
-            switch request.ethertype {
-            case .ipv4:
-                guard IPv4CIDR(cidr) != nil else {
-                    throw Abort(.badRequest, reason: "remoteCIDR is not a valid IPv4 CIDR: \(cidr)")
-                }
-            case .ipv6:
-                guard IPv6CIDR(cidr) != nil else {
-                    throw Abort(.badRequest, reason: "remoteCIDR is not a valid IPv6 CIDR: \(cidr)")
-                }
-            }
+        let remoteCIDR = try request.remoteCIDR.map {
+            try NetworkRuleValidation.canonicalCIDR($0, family: request.ethertype == .ipv4 ? .ipv4 : .ipv6)
         }
 
         if let remoteGroupId = request.remoteGroupId {
@@ -115,7 +106,7 @@ enum SecurityGroupService {
             }
         }
 
-        return protocolName
+        return (protocolName, remoteCIDR)
     }
 
     /// Validates the security groups a workload create asked for and returns

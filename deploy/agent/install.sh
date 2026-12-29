@@ -1535,8 +1535,17 @@ render_spire_guest_identity_config() {
 EOF
 }
 
+# The host of host:port. An IPv6 address loses its brackets, because spire-agent
+# adds them itself.
+spire_server_host() {
+  local host="${1%:*}"
+  host="${host#[}"
+  printf '%s' "${host%]}"
+}
+
 setup_spire() {
-  local host="${SPIRE_SERVER_ADDRESS%:*}" port="${SPIRE_SERVER_ADDRESS##*:}"
+  local host port="${SPIRE_SERVER_ADDRESS##*:}"
+  host="$(spire_server_host "$SPIRE_SERVER_ADDRESS")"
   [ "$host" != "$port" ] || die "--spire-server-address must be host:port"
 
   reset_spire_data_dir_if_reenrolling

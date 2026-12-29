@@ -52,9 +52,9 @@ List endpoints page by default. The `limit` (default 50, max 500) and `offset`
 
 ### Idempotency
 
-VM, sandbox and volume lifecycle mutations accept an `Idempotency-Key` header
-(1–255 characters) so a retry returns the first outcome instead of repeating
-the mutation. Keys are scoped to the caller and kept for 24 hours; reusing a
+VM, sandbox and volume lifecycle mutations, VM commands and floating IP
+allocation accept an `Idempotency-Key` header (1–255 characters) so a retry
+returns the first outcome instead of repeating the mutation. Keys are scoped to the caller and kept for 24 hours; reusing a
 key with a different method, path or body returns `422`. Every other mutation
 rejects the header with `400`. The spec marks supported operations with the
 `IdempotencyKey` parameter; the full list is in

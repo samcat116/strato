@@ -222,9 +222,12 @@ extension VMController {
     /// back into its QEMU process and resumes it — same VM, same identity,
     /// same agent. v1 pins restore placement to the agent that took the
     /// checkpoint, because the machine state lives inside disks on that host.
+    ///
+    /// Asks for the permission twice: on the VM, whose state this replaces, and
+    /// on the checkpoint, which a policy can protect separately.
     func restoreSnapshot(req: Request) async throws -> Response {
         let actor = try req.requireMutationActor()
-        let vm = try await authorizedVM(req: req, action: "vm:read")
+        let vm = try await authorizedVM(req: req, action: "vm:restore")
         let snapshot = try await fetchSnapshot(req: req, vm: vm)
         let snapshotID = try snapshot.requireID()
         let vmID = try vm.requireID()

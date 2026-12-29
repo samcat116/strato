@@ -141,7 +141,7 @@ enum IdempotencyService {
             completedIDs = try await sql.raw(
                 """
                 UPDATE idempotency_keys
-                SET resource_kind = \(bind: resourceKind.rawValue),
+                SET resource_kind = \(bind: IdempotencyResourceKind(resourceKind).rawValue),
                     resource_id = \(bind: resourceID),
                     mutation_id = \(bind: accepted.mutationID),
                     target_generation = \(bind: accepted.targetGeneration),
@@ -159,7 +159,7 @@ enum IdempotencyService {
             completedIDs = try await sql.raw(
                 """
                 UPDATE idempotency_keys
-                SET resource_kind = \(bind: resourceKind.rawValue),
+                SET resource_kind = \(bind: IdempotencyResourceKind(resourceKind).rawValue),
                     resource_id = \(bind: resourceID),
                     mutation_id = \(bind: accepted.mutationID),
                     target_generation = \(bind: accepted.targetGeneration),
@@ -183,12 +183,14 @@ enum IdempotencyService {
     /// Completes a mutation whose established API contract returns the
     /// resource directly instead of creating an asynchronous operation.
     /// The resource identity is enough to rebuild a fresh response on replay.
+    /// Pass `responseBody` when a later answer must not be kept in its place.
     static func completeSynchronousResponse(
         _ context: IdempotencyRequestContext?,
         actor: MutationActor,
-        resourceKind: OperationResourceKind,
+        resourceKind: IdempotencyResourceKind,
         resourceID: UUID,
         responseStatus: HTTPStatus,
+        responseBody: Data? = nil,
         on database: any Database
     ) async throws {
         guard let context else { return }
@@ -208,7 +210,8 @@ enum IdempotencyService {
                 UPDATE idempotency_keys
                 SET resource_kind = \(bind: resourceKind.rawValue),
                     resource_id = \(bind: resourceID),
-                    response_status = \(bind: Int(responseStatus.code))
+                    response_status = \(bind: Int(responseStatus.code)),
+                    response_body = \(bind: responseBody)
                 WHERE principal_type = \(bind: actor.type.rawValue)
                   AND principal_id = \(bind: principalID)
                   AND key = \(bind: context.key)
@@ -223,7 +226,8 @@ enum IdempotencyService {
                 UPDATE idempotency_keys
                 SET resource_kind = \(bind: resourceKind.rawValue),
                     resource_id = \(bind: resourceID),
-                    response_status = \(bind: Int(responseStatus.code))
+                    response_status = \(bind: Int(responseStatus.code)),
+                    response_body = \(bind: responseBody)
                 WHERE principal_type = \(bind: actor.type.rawValue)
                   AND principal_id IS NULL
                   AND key = \(bind: context.key)

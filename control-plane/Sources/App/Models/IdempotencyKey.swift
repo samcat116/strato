@@ -1,6 +1,30 @@
 import Fluent
 import Foundation
 
+/// What a claimed request made or changed: a resource with asynchronous
+/// operations, or something that answers in full at once.
+enum IdempotencyResourceKind: String, Codable, Sendable {
+    case virtualMachine = "virtual_machine"
+    case sandbox
+    case volume
+    case volumeSnapshot = "volume_snapshot"
+    case vmCheckpoint = "vm_checkpoint"
+    case sandboxSnapshot = "sandbox_snapshot"
+    case floatingIP = "floating_ip"
+    case vmCommand = "vm_command"
+
+    init(_ kind: OperationResourceKind) {
+        switch kind {
+        case .virtualMachine: self = .virtualMachine
+        case .sandbox: self = .sandbox
+        case .volume: self = .volume
+        case .volumeSnapshot: self = .volumeSnapshot
+        case .vmCheckpoint: self = .vmCheckpoint
+        case .sandboxSnapshot: self = .sandboxSnapshot
+        }
+    }
+}
+
 /// A short-lived claim that one principal has already submitted one HTTP
 /// mutation. Unlike `ResourceEvent`, these rows are deliberately swept after
 /// their replay window; the audit record remains append-only and permanent.
@@ -23,7 +47,7 @@ final class IdempotencyKey: Model, @unchecked Sendable {
     var requestDigest: Data
 
     @OptionalEnum(key: "resource_kind")
-    var resourceKind: OperationResourceKind?
+    var resourceKind: IdempotencyResourceKind?
 
     @OptionalField(key: "resource_id")
     var resourceID: UUID?
@@ -53,7 +77,7 @@ final class IdempotencyKey: Model, @unchecked Sendable {
         actor: MutationActor,
         key: String,
         requestDigest: Data,
-        resourceKind: OperationResourceKind? = nil,
+        resourceKind: IdempotencyResourceKind? = nil,
         resourceID: UUID? = nil,
         mutationID: UUID? = nil,
         targetGeneration: Int64? = nil,

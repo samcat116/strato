@@ -641,6 +641,47 @@ final class NetworkControllerTests {
 
     // MARK: - Update
 
+    @Test("A subnet is stored without host bits, and repeating it in either form is no change")
+    func subnetIsCanonical() async throws {
+        try await withNetworkTestApp { app, _, project, token in
+            var created: NetworkResponse?
+            try await app.test(.POST, "/api/networks") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode(
+                    CreateNetworkRequest(
+                        name: "host-bits", subnet: "10.63.0.5/24", gateway: nil, projectId: project.id!))
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+                created = try res.content.decode(NetworkResponse.self)
+            }
+            #expect(created?.subnet == "10.63.0.0/24")
+            #expect(created?.gateway == "10.63.0.1")
+            let networkID = try #require(created?.id)
+
+            // In use, so a change of subnet would be refused.
+            let vm = try await TestDataBuilder(db: app.db).createVM(name: "on-network", project: project)
+            try await VMNetworkInterface(
+                vmID: vm.requireID(), logicalNetworkID: networkID, macAddress: "02:00:00:00:63:01",
+                deviceName: "net0", orderIndex: 0
+            ).save(on: app.db)
+            // A row from before subnets were stored in this form.
+            let network = try #require(try await LogicalNetwork.find(networkID, on: app.db))
+            network.subnet = "10.63.0.5/24"
+            try await network.save(on: app.db)
+            for (subnet, status) in [
+                ("10.63.0.5/24", HTTPStatus.ok), ("10.63.0.0/24", .ok), ("10.63.0.0/25", .conflict),
+            ] {
+                try await app.test(.PUT, "/api/networks/\(networkID)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(UpdateNetworkRequest(subnet: subnet))
+                } afterResponse: { res in
+                    #expect(res.status == status, "\(subnet)")
+                }
+            }
+            #expect(try await LogicalNetwork.find(networkID, on: app.db)?.subnet == "10.63.0.0/24")
+        }
+    }
+
     @Test("PUT /api/networks allows a gateway change on an unused network (200)")
     func updateGatewayOnUnusedNetwork() async throws {
         try await withNetworkTestApp { app, user, project, token in
