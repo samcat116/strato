@@ -164,10 +164,13 @@ struct GroupMemberResponse: Content {
     let email: String
     /// Who added them, when that was written down.
     let source: UserGroup.Source?
+    /// Whether a provider decides about them, so that nobody removes them by hand.
+    let managed: Bool
     let joinedAt: Date?
 
-    init(from user: User, source: UserGroup.Source? = nil, joinedAt: Date? = nil) {
+    init(from user: User, source: UserGroup.Source? = nil, managed: Bool = false, joinedAt: Date? = nil) {
         self.source = source
+        self.managed = managed
         self.id = user.id
         self.username = user.username
         self.displayName = user.displayName
@@ -222,10 +225,14 @@ extension Group {
             .with(\.$user)
             .all()
 
+        let id = try requireID()
+        let manager = try await GroupManager.of([id], on: db)[id]
         return memberships.map { membership in
             GroupMemberResponse(
                 from: membership.user,
                 source: membership.source,
+                managed: manager?.decides(
+                    about: membership.source, using: membership.user.$oidcProvider.id) ?? false,
                 joinedAt: membership.createdAt
             )
         }
