@@ -9,7 +9,7 @@ struct VolumeCommand: AsyncParsableCommand {
         abstract: "Manage storage volumes.",
         subcommands: [
             List.self, Get.self, Create.self, Update.self, Delete.self, Pools.self, Attach.self, Detach.self,
-            Resize.self, SetIOLimits.self, Clone.self, Snapshot.self,
+            Resize.self, SetIOLimits.self, Clone.self, Snapshot.self, LabelsCommand<VolumeMetadataTarget>.self,
         ],
         defaultSubcommand: List.self
     )
@@ -18,6 +18,7 @@ struct VolumeCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List volumes.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @OptionGroup var paging: ListOptions
         @Option(name: .long, help: "Filter by project id.", transform: listFilterID) var project: String?
         @Option(name: .long, help: "Filter by volume status.", transform: listFilterValue)
@@ -31,7 +32,9 @@ struct VolumeCommand: AsyncParsableCommand {
                 let client = environment.makeClient()
                 let volumes = try await paging.collect(id: { $0.id }) { limit, offset in
                     let page = try await client.listVolumes(
-                        query: .init(projectId: project, status: status, _type: type, limit: limit, offset: offset)
+                        query: .init(
+                            filter: filters.query, projectId: project, status: status, _type: type, limit: limit,
+                            offset: offset)
                     ).ok.body.json
                     return (page.items, page.total, page.offset)
                 }
@@ -99,6 +102,8 @@ struct VolumeCommand: AsyncParsableCommand {
                         table.addRow(["block queues", policy.queueCount.map(String.init) ?? ""])
                         table.addRow(["block fallback", policy.fallbackReason ?? ""])
                     }
+                    table.addRow(["labels", formatMetadata(volume.labels?.additionalProperties)])
+                    table.addRow(["annotations", formatMetadata(volume.annotations?.additionalProperties)])
                     table.addRow(["created", formatDate(volume.createdAt)])
                     return table
                 }
@@ -110,6 +115,7 @@ struct VolumeCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Create a volume.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var metadataOptions: NewMetadataOptions
 
         @Argument(help: "Volume name.")
         var name: String
@@ -163,7 +169,8 @@ struct VolumeCommand: AsyncParsableCommand {
                 let accepted = try await client.createVolume(
                     body: .json(
                         .init(
-                            name: name, description: description,
+                            name: name, description: description, labels: try metadataOptions.labels,
+                            annotations: try metadataOptions.annotations,
                             projectId: try resolveProject(project, environment: env), poolId: pool,
                             environment: environment, sizeGB: size,
                             format: format, volumeType: type,

@@ -10,6 +10,7 @@ import {
   Loader2,
   MoreHorizontal,
   Pencil,
+  Tags,
   Trash2,
   Unlink,
 } from "lucide-react";
@@ -22,6 +23,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { MetadataDialog, metadataTargets } from "@/components/metadata";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -56,7 +58,7 @@ type VolumeActionPermission =
   | "clone"
   | "delete";
 // Editing and I/O limits need the same `volume:update` as a resize.
-type VolumeDialog = Exclude<VolumeActionPermission, "detach"> | "edit" | "limits";
+type VolumeDialog = Exclude<VolumeActionPermission, "detach"> | "edit" | "labels" | "limits";
 
 export function VolumeActions({ volume, onActionComplete, allowedActions }: VolumeActionsProps) {
   const [openDialog, setOpenDialog] = useState<VolumeDialog | null>(null);
@@ -156,6 +158,13 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
             Edit
           </DropdownMenuItem>
           <DropdownMenuItem
+            onClick={() => setOpenDialog("labels")}
+            className="text-foreground hover:bg-accent cursor-pointer"
+          >
+            <Tags className="h-4 w-4" />
+            Labels and Annotations
+          </DropdownMenuItem>
+          <DropdownMenuItem
             onClick={() => setOpenDialog("attach")}
             className="text-foreground hover:bg-accent cursor-pointer"
             disabled={!canAttach || !permissions.attach}
@@ -218,6 +227,13 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
       {openDialog === "edit" && (
         <EditVolumeDialog
           volume={volume}
+          onClose={closeDialog}
+          onSaved={handleDialogSuccess}
+        />
+      )}
+      {openDialog === "labels" && (
+        <MetadataDialog
+          target={metadataTargets.volume(volume)}
           onClose={closeDialog}
           onSaved={handleDialogSuccess}
         />

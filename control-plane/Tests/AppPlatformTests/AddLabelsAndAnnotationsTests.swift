@@ -67,6 +67,7 @@ struct AddLabelsAndAnnotationsTests {
                     .first(decodingColumn: "value", as: String.self)
             }
 
+            try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
             try await sql.raw("UPDATE sites SET labels = '{\"provider\": \"equinix\"}'").run()
             try await AddLabelsToNetworkResources().prepare(on: app.db)

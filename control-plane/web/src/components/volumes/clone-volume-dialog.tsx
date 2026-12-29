@@ -3,6 +3,7 @@
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 
 import { useState } from "react";
+import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import {
   Dialog,
   DialogContent,
@@ -34,6 +35,8 @@ export function CloneVolumeDialog({
   const { isLoading, run } = useAcceptedMutation();
   const [name, setName] = useState(`${volume.name}-clone`);
   const [description, setDescription] = useState("");
+  // A clone starts with the volume's labels and annotations.
+  const metadata = useMetadataDraft(volume);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,12 +47,16 @@ export function CloneVolumeDialog({
       return;
     }
 
+    const changes = metadata.checkedChanges();
+    if (!changes) return;
+
     // The accepted mutation is a `create` on the *clone*, not an operation
     // on the source: cloning is a create strategy on the new volume's
     // desired entry (backend STR-148), so the source is only ever read.
     const payload = {
       name: trimmedName,
       description: description.trim() || undefined,
+      ...changes,
     };
     await run({
       intentKey: JSON.stringify(["POST", `/api/volumes/${volume.id}/clone`, payload]),
@@ -122,6 +129,11 @@ export function CloneVolumeDialog({
                 disabled={isLoading}
               />
             </div>
+            <MetadataFields
+              draft={metadata}
+              node={projectNode(volume.projectId)}
+              labels={volume.labels}
+            />
           </div>
           <DialogSubmitFooter
             submitLabel="Clone"

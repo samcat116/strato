@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import Link from "next/link";
+import { LabelBadges, metadataTargets, useLabelSelection } from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { AccessAction } from "@/components/policies";
 import { TableCell, TableRow } from "@/components/ui/table";
@@ -14,6 +15,8 @@ import type { ActionCheckItem, VM, Volume } from "@/types/api";
 
 interface VolumeTableProps {
   volumes: Volume[];
+  /** The whole filtered list, when `volumes` is one page of it. */
+  allItems?: Volume[];
   vms: VM[];
   isLoading?: boolean;
   onRefresh?: () => void;
@@ -21,6 +24,7 @@ interface VolumeTableProps {
 
 export function VolumeTable({
   volumes,
+  allItems,
   vms,
   isLoading,
   onRefresh,
@@ -41,8 +45,11 @@ export function VolumeTable({
     [vms]
   );
 
+  const selection = useLabelSelection(volumes, metadataTargets.volume, allItems);
+
   return (
     <ResourceTable
+      selection={selection.table}
       columns={["Name", "Status", "Type", "Size", "Attached To"]}
       isLoading={isLoading}
       isEmpty={volumes.length === 0}
@@ -52,6 +59,7 @@ export function VolumeTable({
         const attachedVM = volume.vmId ? vmsById.get(volume.vmId) : undefined;
         return (
           <TableRow key={volume.id}>
+            {selection.cell(volume)}
             <TableCell>
               <span className="font-medium text-foreground">{volume.name}</span>
               {volume.description && (
@@ -64,6 +72,7 @@ export function VolumeTable({
                   {volume.errorMessage}
                 </p>
               )}
+              <LabelBadges labels={volume.labels} />
             </TableCell>
             <TableCell>
               <VolumeStatusBadge status={volume.status} volumeId={volume.id} />

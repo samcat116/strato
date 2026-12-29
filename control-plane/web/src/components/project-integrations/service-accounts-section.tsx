@@ -7,6 +7,14 @@ import { PoliciesAction } from "@/components/policies";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
+import {
+  LabelBadges,
+  MetadataRowAction,
+  metadataTargets,
+  useLabelSelection,
+} from "@/components/metadata";
+import { MetadataFilterBar } from "@/components/metadata/metadata-filter-bar";
+import { useMetadataFilters } from "@/components/ui/resource-list-controls";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
@@ -23,6 +31,8 @@ import { CreateServiceAccountDialog } from "./create-service-account-dialog";
 import { EditServiceAccountDialog } from "./edit-service-account-dialog";
 import { ServiceAccountIdentitiesDialog } from "./service-account-identities-dialog";
 
+const NO_ACCOUNTS: ServiceAccount[] = [];
+
 export function ServiceAccountsSection({
   projectId,
   canCreate,
@@ -38,7 +48,8 @@ export function ServiceAccountsSection({
   const [editing, setEditing] = useState<ServiceAccount | null>(null);
   const query = useServiceAccounts(projectId);
   const remove = useDeleteServiceAccount();
-  const accounts = query.data ?? [];
+  const { matching: accounts, bar: filterBar } = useMetadataFilters(query.data ?? NO_ACCOUNTS);
+  const selection = useLabelSelection(accounts, metadataTargets.serviceAccount);
   const openAccount = selectedServiceAccountForProject(
     query.data,
     openAccountId,
@@ -53,7 +64,6 @@ export function ServiceAccountsSection({
       }))
     )
   );
-
   const handleDelete = async (account: ServiceAccount) => {
     const confirmed = await confirmAction({
       title: "Delete service account",
@@ -89,21 +99,32 @@ export function ServiceAccountsSection({
           hasData={query.data !== undefined}
           onRetry={() => void query.refetch()}
         />
+        <MetadataFilterBar {...filterBar} />
         {(!query.isError || query.data) && (
           <ResourceTable
+            selection={selection.table}
             columns={["Name", "Description"]}
             isLoading={query.isLoading}
             isEmpty={accounts.length === 0}
-            emptyMessage="No service accounts."
+            emptyMessage={
+              filterBar.filters.length > 0
+                ? "No service accounts match the filters."
+                : "No service accounts."
+            }
           >
             {accounts.map((account) => (
               <TableRow key={account.id}>
-                <TableCell className="font-medium">{account.name}</TableCell>
+                {selection.cell(account)}
+                <TableCell className="font-medium">
+                  {account.name}
+                  <LabelBadges labels={account.labels} />
+                </TableCell>
                 <TableCell className="max-w-md whitespace-normal text-muted-foreground">
                   {account.description || "—"}
                 </TableCell>
-                  <TableCell className="text-right">
+                <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
+                      <MetadataRowAction target={metadataTargets.serviceAccount(account)} />
                       <PoliciesAction
                         type="service_account"
                         id={account.id}
@@ -138,7 +159,7 @@ export function ServiceAccountsSection({
                         />
                       )}
                     </div>
-                  </TableCell>
+                </TableCell>
               </TableRow>
             ))}
           </ResourceTable>

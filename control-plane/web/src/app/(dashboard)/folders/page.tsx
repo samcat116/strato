@@ -17,7 +17,7 @@ import { NoOrganizationSelected } from "@/components/ui/page-states";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import {
   ResourceListControls,
-  useResourceList,
+  useLabeledResourceList,
 } from "@/components/ui/resource-list-controls";
 import { useHierarchy, usePermissions } from "@/lib/hooks";
 import { useOrganization } from "@/providers";
@@ -38,7 +38,7 @@ export default function FoldersPage() {
   const query = useHierarchy(orgId);
   const organization = query.data?.organization;
   const rows = useMemo(() => flattenFolders(organization), [organization]);
-  const list = useResourceList(rows, searchText);
+  const list = useLabeledResourceList(rows, searchText);
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
 
   // A role on a folder is enough to change it. Taking it out of the place it
@@ -109,8 +109,12 @@ export default function FoldersPage() {
           <FolderTable
             organizationId={currentOrg.id}
             rows={list.pageItems}
+            allRows={list.filteredItems}
             isLoading={query.isLoading}
-            isSearching={list.controls.query.trim().length > 0}
+            isSearching={
+              list.controls.query.trim().length > 0 ||
+              list.controls.metadataFilter.filters.length > 0
+            }
             permissionsFor={(row) => ({
               canCreate: can("create", row.folder.id),
               canUpdate: can("update", row.folder.id),

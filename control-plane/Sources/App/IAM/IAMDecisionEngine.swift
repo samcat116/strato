@@ -121,12 +121,14 @@ enum IAMDecisionEngine {
         built: CedarPolicySetCache.Built,
         cache: IAMRequestCache? = nil,
         restriction: CredentialRestriction? = nil,
+        newLabels: [String: String]? = nil,
         on db: any Database
     ) async throws -> Decision {
         let target = IAMCheckTarget(principal: principal, node: node)
         guard
             let decision = try await decide(
-                [target], action: action, built: built, cache: cache, restriction: restriction, on: db)[target]
+                [target], action: action, built: built, cache: cache, restriction: restriction, newLabels: newLabels,
+                on: db)[target]
         else {
             // Unreachable: the batch is total over its inputs.
             throw Abort(.internalServerError, reason: "Authorization decision unavailable")
@@ -152,12 +154,15 @@ enum IAMDecisionEngine {
     ///   nil on purpose: who-can answers "who has been granted this", a
     ///   property of bindings and ceilings, not of whatever token happens to be
     ///   asking.
+    /// - Parameter newLabels: the labels the request wants the resource to have,
+    ///   or something it creates there.
     static func decide(
         _ targets: [IAMCheckTarget],
         action: String,
         built: CedarPolicySetCache.Built,
         cache: IAMRequestCache? = nil,
         restriction: CredentialRestriction? = nil,
+        newLabels: [String: String]? = nil,
         on db: any Database
     ) async throws -> [IAMCheckTarget: Decision] {
         let slices = try await EntitySliceLoader.load(targets, action: action, cache: cache, on: db)
@@ -165,7 +170,8 @@ enum IAMDecisionEngine {
         decisions.reserveCapacity(slices.count)
         for (target, slice) in slices {
             decisions[target] = try decide(
-                slice: slice, action: action, node: target.node, built: built, restriction: restriction)
+                slice: newLabels.map(slice.asking) ?? slice, action: action, node: target.node, built: built,
+                restriction: restriction)
         }
         return decisions
     }

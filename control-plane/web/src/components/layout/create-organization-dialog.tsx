@@ -5,6 +5,7 @@ import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { errorMessage } from "@/lib/errors";
 
 import { useState } from "react";
+import { MetadataFields, useMetadataDraft } from "@/components/metadata";
 import {
   Dialog,
   DialogContent,
@@ -34,6 +35,8 @@ export function CreateOrganizationDialog({
     description: "",
   });
 
+  const metadata = useMetadataDraft();
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -47,11 +50,13 @@ export function CreateOrganizationDialog({
       await organizationsApi.create({
         name: formData.name,
         description: formData.description || undefined,
+        ...metadata.changes(),
       });
       toast.success(`Organization "${formData.name}" created successfully`);
       onOpenChange(false);
       onCreated?.();
       setFormData({ name: "", description: "" });
+      metadata.reset();
     } catch (error) {
       toast.error(
         errorMessage(error, "Failed to create organization")
@@ -102,6 +107,7 @@ export function CreateOrganizationDialog({
                 disabled={isLoading}
               />
             </div>
+            <MetadataFields draft={metadata} node={undefined} mayLabel />
           </div>
           <DialogSubmitFooter
             submitLabel="Create Organization"

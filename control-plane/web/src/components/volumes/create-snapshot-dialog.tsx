@@ -3,6 +3,7 @@
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 
 import { useState } from "react";
+import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import {
   Dialog,
   DialogContent,
@@ -42,6 +43,8 @@ export function CreateSnapshotDialog({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [keepFor, setKeepFor] = useState(DEFAULT_RETENTION);
+  // A snapshot starts with its volume's labels and annotations.
+  const metadata = useMetadataDraft(volume);
 
   const candidateVolumes = (volumes ?? []).filter(
     (v) => v.id && volumeCanBeCopied(v)
@@ -63,10 +66,14 @@ export function CreateSnapshotDialog({
       return;
     }
 
+    const changes = metadata.checkedChanges();
+    if (!changes) return;
+
     const payload = {
       name: trimmedName,
       description: description.trim() || undefined,
       ttlSeconds: retentionSeconds(keepFor),
+      ...changes,
     };
     await run({
       intentKey: JSON.stringify(["POST", `/api/volumes/${targetId}/snapshot`, payload]),
@@ -85,6 +92,7 @@ export function CreateSnapshotDialog({
         setName("");
         setDescription("");
         setKeepFor(DEFAULT_RETENTION);
+        metadata.reset(volume);
         if (!volume) setVolumeId("");
       },
     });
@@ -117,7 +125,10 @@ export function CreateSnapshotDialog({
                   <NativeSelect
                     id="snapshotVolume"
                     value={volumeId}
-                    onChange={(e) => setVolumeId(e.target.value)}
+                    onChange={(e) => {
+                      setVolumeId(e.target.value);
+                      metadata.reset(candidateVolumes.find((v) => v.id === e.target.value));
+                    }}
                     disabled={isLoading}
                   >
                     <option value="" disabled>
@@ -172,6 +183,13 @@ export function CreateSnapshotDialog({
               onChange={setKeepFor}
               disabled={isLoading}
             />
+            {target && (
+              <MetadataFields
+                draft={metadata}
+                node={projectNode(target.projectId)}
+                labels={target.labels}
+              />
+            )}
           </div>
           <DialogSubmitFooter
             submitLabel="Create Snapshot"

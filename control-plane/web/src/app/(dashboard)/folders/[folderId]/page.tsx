@@ -6,6 +6,7 @@ import {
   FolderContentsCard,
   flattenFolders,
 } from "@/components/folders";
+import { LabelLocksCard, MetadataCard, metadataTargets } from "@/components/metadata";
 import { PlaceAccess } from "@/components/policies";
 import {
   DetailPageHeader,
@@ -58,6 +59,15 @@ export default function FolderDetailPage() {
       {row && currentOrg && (
         <>
           <FolderContentsCard folder={row.folder} />
+          <MetadataCard target={metadataTargets.folder(currentOrg.id)(row.folder)} />
+          <LabelLocksCard
+            organizationId={currentOrg.id}
+            folder={{
+              id: row.folder.id,
+              name: row.folder.name,
+              ancestorIds: row.ancestors.map(({ id }) => id),
+            }}
+          />
           <PlaceAccess type="organizational_unit" id={row.folder.id} />
         </>
       )}

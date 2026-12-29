@@ -98,6 +98,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         "/api/policies",
         "/api/hierarchy",
         "/api/audit-events",
+        "/api/label-changes",
         "/api/workload-identity",
         // Workload principals (issue #491): service-account CRUD authorizes
         // per-node via the evaluator; the registry surface is system-admin.

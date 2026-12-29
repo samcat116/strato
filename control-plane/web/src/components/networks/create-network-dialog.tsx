@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CheckboxField } from "@/components/ui/checkbox-field";
+import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import {
   Dialog,
   DialogContent,
@@ -57,6 +58,7 @@ export function CreateNetworkDialog({
   const [metadataEnabled, setMetadataEnabled] = useState(true);
   const [resolverEnabled, setResolverEnabled] = useState(true);
   const [siteId, setSiteId] = useState("");
+  const metadata = useMetadataDraft();
   const { data: sites, isLoading: sitesLoading } = useSites();
 
   // The network is created in the project selected in the header switcher.
@@ -75,6 +77,7 @@ export function CreateNetworkDialog({
     setMetadataEnabled(true);
     setResolverEnabled(true);
     setSiteId("");
+    metadata.reset();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -125,6 +128,7 @@ export function CreateNetworkDialog({
         externalAccess,
         metadataEnabled,
         resolverEnabled,
+        ...metadata.changes(),
       });
       toast.success(`Network "${name}" created`);
       onOpenChange(false);
@@ -258,6 +262,7 @@ export function CreateNetworkDialog({
             metadataEnabled={metadataEnabled}
             onMetadataEnabledChange={setMetadataEnabled}
           />
+          <MetadataFields columns draft={metadata} node={projectNode(projectId)} />
         </DialogForm>
       </DialogContent>
     </Dialog>
