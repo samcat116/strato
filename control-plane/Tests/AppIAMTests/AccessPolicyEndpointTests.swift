@@ -795,7 +795,8 @@ struct AccessPolicyEndpointTests {
                 let response = try await fixture.send(
                     .POST, "/lookup", ["organizationId": organization, "who": who, "where": places], as: token)
                 #expect(response.status == .badRequest)
-                return response.body.string
+                struct Refusal: Decodable { let reason: String }
+                return try response.content.decode(Refusal.self).reason
             }
 
             let found = try await lookup(
