@@ -12483,7 +12483,7 @@ export interface components {
             added: string[];
             /** @description Permissions that are no longer allowed or no longer blocked. */
             removed: string[];
-            /** @description One of the policies behind it has a condition. */
+            /** @description It holds only under the condition of a policy. */
             conditional: boolean;
         };
         AccessPolicyExport: {

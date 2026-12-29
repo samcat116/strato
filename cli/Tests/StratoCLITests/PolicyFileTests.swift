@@ -182,4 +182,20 @@ struct PolicyFileTests {
                   everyone on folder/Production is no longer blocked from vm:delete, under a condition
                 """)
     }
+
+    @Test("A plan that only changes how long a policy lasts says so")
+    func planOfAnEnd() {
+        func last(_ field: String) -> String? {
+            PolicyPlanText.lines(
+                .init(
+                    set: "access", fingerprint: "f",
+                    changes: [
+                        .init(name: "oncall", kind: .change, fields: [.init(field: field, before: ["a"], after: ["b"])])
+                    ],
+                    unchanged: 0, access: [], moreAccess: 0)
+            ).split(separator: "\n").last.map(String.init)
+        }
+        #expect(last("until") == "Nobody gains or loses a permission now, but some last for another time.")
+        #expect(last("description") == "Nobody gains or loses a permission.")
+    }
 }
