@@ -21,12 +21,14 @@ struct AddLabelsToNetworkResources: AsyncMigration {
         try await sql.raw("ALTER TABLE sites RENAME COLUMN labels TO annotations").run()
         // A key had no rule about line breaks until now, and an edit that sends
         // one back would be refused. Keys that only differ in their line breaks get
-        // a hash, so that none of their values is lost.
+        // a hash, so that none of their values is lost, and stay within the 128
+        // characters that a key can have.
         try await sql.raw(
             #"""
             UPDATE sites SET annotations = (
                 SELECT jsonb_object_agg(
-                    CASE WHEN key = clean OR same = 1 THEN clean ELSE clean || ' ' || left(md5(key), 8) END, value)
+                    CASE WHEN key = clean OR same = 1 THEN clean
+                    ELSE left(clean, 119) || ' ' || left(md5(key), 8) END, value)
                 FROM (
                     SELECT key, value, clean, count(*) OVER (PARTITION BY clean) AS same
                     FROM (

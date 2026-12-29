@@ -87,6 +87,20 @@ struct AddLabelsAndAnnotationsTests {
             let kept = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
             #expect(kept.count == 3 && kept["a b"] == "3" && Set(kept.values) == ["1", "2", "3"])
             #expect(kept.keys.allSatisfy { !$0.contains(where: \.isNewline) })
+
+            // The longest keys stay short enough to be saved again.
+            try await AddLabelsToNetworkResources().revert(on: app.db)
+            try await sql.raw(
+                """
+                UPDATE sites SET labels = jsonb_build_object(
+                    repeat('a', 126) || E'\\nb', '1', repeat('a', 126) || E'\\rb', '2')
+                """
+            ).run()
+            try await AddLabelsToNetworkResources().prepare(on: app.db)
+            let long = try JSONDecoder().decode(
+                [String: String].self, from: Data(#require(await text("annotations")).utf8))
+            #expect(Set(long.values) == ["1", "2"])
+            try Validate.labels(nil, annotations: long)
         }
     }
 }
