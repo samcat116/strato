@@ -18,6 +18,7 @@ extension NetworkServiceLinux {
         // Doesn't need OVN, and the control plane may be out of reach for now.
         await uplinkFirewall.resume()
         await resolverFirewall.resume()
+        await protectResolverPorts()
 
         let task: Task<Void, any Error>
         if let connecting {
