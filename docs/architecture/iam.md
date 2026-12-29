@@ -323,8 +323,16 @@ evaluate conditions, and leaves out authored policies.
 
 A write that touches a condition or a block goes through
 `PolicySetVersionService`, since servers compile those. Until a server has
-compiled a new condition, an allow gives nothing there, and a block applies to all
-it names.
+compiled a new or changed condition, an allow gives nothing there, and a block
+applies to all it names.
+
+A save holds the policy's row and then the rows with its names. If a deletion is
+taking a name out at that moment, the save is refused and not kept waiting, since
+the deletion takes those rows in the other order.
+
+A server from before policies revokes a single row of `role_bindings`. A policy
+with several people and places can then lack one pair. It can only be deleted,
+because saving its names would give the revoked access back.
 
 **The last administrator** of an organization can't be removed or demoted.
 `OrganizationAdmins` decides who counts: people named directly in a policy or
