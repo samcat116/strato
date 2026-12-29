@@ -133,6 +133,9 @@ struct ImageController: RouteCollection {
                 req: req, projectID: projectID, createRequest: createRequest)
         }
 
+        let labels = try await req.authorizedInitialLabels(
+            createRequest.labels, in: IAMNode(type: .project, id: projectID))
+
         // Validate URL. The scheme check is a fast client-error; the SSRF guard
         // rejects hosts that resolve to non-public addresses (metadata endpoint,
         // loopback, internal services) before any DB rows are created. The fetch
@@ -173,6 +176,8 @@ struct ImageController: RouteCollection {
             defaultDisk: createRequest.defaultDisk,
             defaultCmdline: createRequest.defaultCmdline
         )
+        image.labels = labels
+        image.annotations = createRequest.annotations ?? [:]
         let artifact = try await req.db.transaction { db -> ImageArtifact in
             try await image.save(on: db)
 
@@ -266,6 +271,9 @@ struct ImageController: RouteCollection {
             defaultDisk: createRequest.defaultDisk,
             defaultCmdline: createRequest.defaultCmdline
         )
+        image.labels = try await req.authorizedInitialLabels(
+            createRequest.labels, in: IAMNode(type: .project, id: projectID))
+        image.annotations = createRequest.annotations ?? [:]
         try await image.save(on: req.db)
 
         req.logger.info(
@@ -351,10 +359,17 @@ struct ImageController: RouteCollection {
         let name: String
         let description: String
         let defaultCmdline: String?
+        let labels: [String: String]
+        let annotations: [String: String]?
         do {
             name = try Validate.name(upload.field("name") ?? "Unnamed Image")
             description = try Validate.text(upload.field("description")) ?? ""
             defaultCmdline = try Validate.text(upload.field("defaultCmdline"), "defaultCmdline")
+            let requestedLabels = try Self.jsonField("labels", of: upload)
+            annotations = try Self.jsonField("annotations", of: upload)
+            try Validate.labels(requestedLabels, annotations: annotations)
+            labels = try await req.authorizedInitialLabels(
+                requestedLabels, in: IAMNode(type: .project, id: projectID))
         } catch {
             throw await failUpload(error)
         }
@@ -409,6 +424,8 @@ struct ImageController: RouteCollection {
         tempImage.defaultMemory = defaultMemory
         tempImage.defaultDisk = defaultDisk
         tempImage.defaultCmdline = defaultCmdline
+        tempImage.labels = labels
+        tempImage.annotations = annotations ?? [:]
 
         let virtualSize = ImageValidationService.virtualSize(
             format: format, storedSize: size, headerBytes: upload.headerBytes)
@@ -445,6 +462,18 @@ struct ImageController: RouteCollection {
             ])
 
         return ImageResponse(from: tempImage)
+    }
+
+    /// Labels or annotations sent beside an uploaded file: a form field holds
+    /// only text, so each is a JSON object.
+    private static func jsonField(
+        _ name: String, of upload: StreamingMultipartReceiver.Result
+    ) throws -> [String: String]? {
+        guard let text = upload.field(name) else { return nil }
+        guard let value = try? JSONDecoder().decode([String: String].self, from: Data(text.utf8)) else {
+            throw Abort(.badRequest, reason: "'\(name)' must be a JSON object with text values")
+        }
+        return value
     }
 
     // MARK: - Upload Artifact
@@ -825,6 +854,12 @@ struct ImageController: RouteCollection {
         if let cmdline = updateRequest.defaultCmdline {
             image.defaultCmdline = cmdline
         }
+        if let labels = try await req.authorizedLabelChange(
+            updateRequest.labels, of: image, at: IAMNode(type: .image, id: imageID))
+        {
+            image.labels = labels
+        }
+        if let annotations = updateRequest.annotations { image.annotations = annotations }
 
         try await image.save(on: req.db)
         try await image.recomputeStatus(on: req.db)

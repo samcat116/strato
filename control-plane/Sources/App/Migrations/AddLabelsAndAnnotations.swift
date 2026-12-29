@@ -33,7 +33,8 @@ struct AddLabelsAndAnnotations: AsyncMigration {
         try await sql.raw("ALTER TABLE vms RENAME COLUMN annotations TO tags").run()
     }
 
-    private static func addColumn(_ column: String, to table: String, on sql: any SQLDatabase) async throws {
+    /// Shared with the later migrations that add these columns to more tables.
+    static func addColumn(_ column: String, to table: String, on sql: any SQLDatabase) async throws {
         try await sql.raw(
             "ALTER TABLE \(ident: table) ADD COLUMN \(ident: column) jsonb NOT NULL DEFAULT '{}'"
         ).run()

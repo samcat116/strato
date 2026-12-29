@@ -93,6 +93,7 @@ struct CurrentSchemaBaselineTests {
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
+            try await AddLabelsToStorageResources().revert(on: app.db)
             try await CreatePolicies().revert(on: app.db)
             try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
@@ -211,6 +212,7 @@ struct CurrentSchemaBaselineTests {
             try await AddLabelsAndAnnotations().prepare(on: app.db)
             try await AllowMachineGuestSessions().prepare(on: app.db)
             try await CreatePolicies().prepare(on: app.db)
+            try await AddLabelsToStorageResources().prepare(on: app.db)
             try await LockPoliciesLosingNames().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
@@ -276,9 +278,9 @@ struct CurrentSchemaBaselineTests {
             // binding and of a guardrail. Deleting the last binding or entry of a
             // policy deletes it, which takes two triggers and their functions.
             #expect(upgradedCounts.tables == 96)
-            #expect(upgradedCounts.columns == 1288)
+            #expect(upgradedCounts.columns == 1300)
             #expect(upgradedCounts.constraints == 456)
-            #expect(upgradedCounts.indexes == 317)
+            #expect(upgradedCounts.indexes == 329)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 9)
             #expect(upgradedCounts.functions == baselineCounts.functions + 7)
@@ -326,6 +328,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddLabelsToStorageResources().revert(on: app.db)
             try await CreatePolicies().revert(on: app.db)
             try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
@@ -415,6 +418,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await AddLabelsToStorageResources().revert(on: app.db)
             try await CreatePolicies().revert(on: app.db)
             try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
