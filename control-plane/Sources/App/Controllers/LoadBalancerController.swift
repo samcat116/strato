@@ -37,9 +37,9 @@ struct LoadBalancerController: RouteCollection {
             .sort(\.$id)
         var visibility: ProjectVisibility?
         if let requestedProjectId {
-            guard try await req.can("project:read", on: IAMNode(type: .project, id: requestedProjectId)) else {
-                throw Abort(.forbidden, reason: "You don't have access to this project")
-            }
+            try await req.authorize(
+                "project:read", on: IAMNode(type: .project, id: requestedProjectId),
+                "You don't have access to this project")
             query = query.filter(\.$project.$id == requestedProjectId)
         } else {
             let resolved = try await ProjectVisibility.resolve(on: req)

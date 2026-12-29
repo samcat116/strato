@@ -411,13 +411,11 @@ struct OrganizationalUnitMemberController: RouteCollection {
     /// what on a subtree is itself a statement about who can do what, so the
     /// listing is not on `folder:read`.
     private func requireGrantAdmin(on node: IAMNode, write: Bool, req: Request) async throws {
-        guard try await req.can(write ? "iam:setPolicy" : "iam:readPolicy", on: node) else {
-            throw Abort(
-                .forbidden,
-                reason: write
-                    ? "Managing this folder's role grants requires the iam:setPolicy permission on it"
-                    : "Viewing this folder's role grants requires the iam:readPolicy permission on it")
-        }
+        try await req.authorize(
+            write ? "iam:setPolicy" : "iam:readPolicy", on: node,
+            write
+                ? "Managing this folder's role grants requires the iam:setPolicy permission on it"
+                : "Viewing this folder's role grants requires the iam:readPolicy permission on it")
     }
 
     private func resolveUser(_ body: GrantMemberRequest, on req: Request) async throws -> User {

@@ -77,11 +77,9 @@ struct LabelLockController: RouteCollection {
 extension Request {
     /// What it takes to lock a label key at `place`, or to unlock it.
     func requireLabelLocking(at place: IAMNode) async throws {
-        guard try await can(IAMRoleRegistry.labelAction, on: place) else {
-            throw Abort(
-                .forbidden,
-                reason: "Locking and unlocking labels takes '\(IAMRoleRegistry.labelAction)' at that place.")
-        }
+        try await authorize(
+            IAMRoleRegistry.labelAction, on: place,
+            "Locking and unlocking labels takes '\(IAMRoleRegistry.labelAction)' at that place.")
     }
 }
 

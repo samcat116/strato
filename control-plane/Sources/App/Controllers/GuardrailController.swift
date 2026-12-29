@@ -236,9 +236,7 @@ struct GuardrailController: RouteCollection {
     func create(req: Request) async throws -> Response {
         let payload = try req.content.decodeValidated(CreateGuardrailRequest.self)
         let node = try IAMNode(resourceType: payload.nodeType, resourceId: payload.nodeId)
-        guard try await req.can("iam:setPolicy", on: node) else {
-            throw Abort(.forbidden, reason: Self.deniedReason)
-        }
+        try await req.authorize("iam:setPolicy", on: node, Self.deniedReason)
 
         // Two input modes, mirroring roles (#605): the structured matchers (the
         // builder assembles the forbid) or a hand-written `cedarText`. Both at
@@ -419,13 +417,12 @@ struct GuardrailController: RouteCollection {
         let chain = try await IAMResourceTree.resolve(node, cache: req.iamCache, on: req.db).chain
         let open = keys.subtracting(try await LabelKeyLocks.along(chain, keys: keys, on: req.db).map(\.key))
         guard !open.isEmpty else { return [] }
-        guard try await req.can(IAMRoleRegistry.labelAction, on: node) else {
-            throw Abort(
-                .forbidden,
-                reason:
-                    "This guardrail depends on labels, and locking them takes '\(IAMRoleRegistry.labelAction)' here. Ask somebody who has it, or send an empty 'lockLabelKeys' to leave them open to change by the admins below."
-            )
-        }
+        try await req.authorize(
+            IAMRoleRegistry.labelAction, on: node,
+            "This guardrail depends on labels, and locking them takes '\(IAMRoleRegistry.labelAction)' here.",
+            hint:
+                "The guardrail depends on labels, which it locks. Send an empty 'lockLabelKeys' to leave them open to change by the admins below."
+        )
         return open
     }
 
