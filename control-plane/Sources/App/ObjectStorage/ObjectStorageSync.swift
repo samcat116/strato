@@ -107,3 +107,11 @@ enum ObjectStorageSync {
         return gone
     }
 }
+
+extension Model {
+    /// Fluent takes any assignment for a change, also one of the same value. It would
+    /// then write the row at every report, and say that it was updated just now.
+    func change<Value: Equatable>(_ field: ReferenceWritableKeyPath<Self, Value>, to value: Value) {
+        if self[keyPath: field] != value { self[keyPath: field] = value }
+    }
+}

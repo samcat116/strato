@@ -125,20 +125,21 @@ enum ObjectStorageKeys {
                 // One about an earlier wish says nothing about this one.
                 report.generation == key.generation
             else { continue }
-            key.lastError = report.optionalLastError
+            key.change(\.lastError, to: report.optionalLastError)
             if !report.hasLastError {
                 if key.deletionRequestedAt != nil {
                     try await forget([key], in: db)
                     continue
                 }
-                key.observedGeneration = report.generation
-                let secretID = key.$secret.id
-                key.$secret.id = nil
-                try await key.save(on: db)
-                if let secretID { try await StoredSecret.query(on: db).filter(\.$id == secretID).delete() }
-            } else if key.hasChanges {
-                try await key.save(on: db)
+                key.change(\.observedGeneration, to: report.generation)
+                if let secretID = key.$secret.id {
+                    key.$secret.id = nil
+                    try await key.save(on: db)
+                    try await StoredSecret.query(on: db).filter(\.$id == secretID).delete()
+                    continue
+                }
             }
+            if key.hasChanges { try await key.save(on: db) }
         }
     }
 

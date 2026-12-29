@@ -100,9 +100,9 @@ enum ObjectStorageRoles {
                 // One about an earlier wish says nothing about this one.
                 report.generation == role.generation
             else { continue }
-            role.lastError = report.optionalLastError
+            role.change(\.lastError, to: report.optionalLastError)
             if !report.hasLastError {
-                role.observedGeneration = report.generation
+                role.change(\.observedGeneration, to: report.generation)
                 if try await ObjectStorageRoleBucket.query(on: db).filter(\.$role.$id == id).count() == 0 {
                     try await role.delete(on: db)
                     continue
