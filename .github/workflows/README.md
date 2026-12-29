@@ -2,7 +2,7 @@
 
 GitHub Actions handles what [Dagger](../../docs/development/dagger-ci.md) does
 not: path-specific pull request checks, main-branch and release builds, and the
-manual full test suite. Heavy x64 Swift jobs run on the self-hosted
+manual full test suite. The test suite runs on the self-hosted
 `swift-runners-strato` ARC scale set; everything else runs on GitHub-hosted
 runners. PR and main-branch workflows cancel superseded runs through
 `concurrency` groups.
@@ -206,14 +206,11 @@ not here.
 Requirements for the runner image and pods:
 
 - The Swift toolchain matching the `swift:x.y.z-noble` tag the Dockerfiles build
-  with, with `swift` on `PATH`. Untar it into `/usr` like the official image, so
-  that `/usr/lib/swift/linux/swift-backtrace-static` exists for the
-  release-binary jobs. The shared build setup (`.github/actions/swift-build-env`)
-  verifies the version before claiming a scratch slot.
+  with, with `swift` on `PATH`. The shared build setup
+  (`.github/actions/swift-build-env`) verifies the version before claiming a
+  scratch slot.
 - `git`. SwiftPM needs it, and without it `actions/checkout` falls back to a
   REST tarball download.
-- Passwordless `sudo` for the runner user: `main-build.yaml` installs
-  `libjemalloc-dev` and `unzip` at job time.
 - Docker available to jobs (dind mode). The control-plane test job starts
   Postgres with plain `docker run`, published to the pod on `127.0.0.1:5432`.
 - A persistent hostPath pool of build-scratch slots, surfaced to jobs as
@@ -230,7 +227,7 @@ Requirements for the runner image and pods:
 | Runner | Used for |
 | --- | --- |
 | `ubuntu-latest` | PR validation, Helm tests, sandbox guest tests and x86_64 build, docs deployment, Claude Code, the opt-in Docker source build, x64 image assembly from prebuilt binaries, release housekeeping |
-| `ubuntu-24.04` | Release x86_64 binary tarball, the Swift build cache, x64 agent artifact builds and probes |
+| `ubuntu-24.04` | Main-branch and release x86_64 Swift binaries for the images, release x86_64 binary tarball, the Swift build cache, x64 agent artifact builds and probes |
 | `ubuntu-24.04-arm` | Main-branch and release arm64 Swift binaries and images, arm64 tarballs, probes and sandbox guest builds |
 | `macos-latest` | Homebrew formula install check and formula bump |
 | `macos-15` | `Package.resolved` drift check |
