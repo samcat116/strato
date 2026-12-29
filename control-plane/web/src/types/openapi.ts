@@ -10052,6 +10052,8 @@ export interface components {
              * @enum {string}
              */
             source?: "manual" | "scim" | "sign_in";
+            /** @description Whether an identity provider decides about this member, who then can't be removed by hand. */
+            managed?: boolean;
             /** Format: date-time */
             joinedAt?: string;
         };
