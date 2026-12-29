@@ -125,6 +125,9 @@ struct OrganizationalUnitNode: Content {
     let id: UUID
     let name: String
     let description: String
+    /// Nil on a folder that is only here to connect the tree.
+    let labels: [String: String]?
+    let annotations: [String: String]?
     let path: String
     let depth: Int
     let childOUs: [OrganizationalUnitNode]

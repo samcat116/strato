@@ -9,6 +9,7 @@ import {
 import { usePermissions } from "@/lib/hooks/use-permissions";
 import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
+import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import {
   Dialog,
   DialogContent,
@@ -74,6 +75,7 @@ export function CreateSandboxDialog({
   const [quotaError, setQuotaError] = useState<string | null>(null);
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [securityGroupIds, setSecurityGroupIds] = useState<string[]>([]);
+  const metadata = useMetadataDraft();
 
   // The sandbox is created in the project selected in the header switcher.
   const { currentProject } = useProjectContext();
@@ -115,6 +117,9 @@ export function CreateSandboxDialog({
       return;
     }
 
+    const changes = metadata.checkedChanges();
+    if (!changes) return;
+
     setQuotaError(null);
     const GB = 1024 * 1024 * 1024; // 1 GiB in bytes; the API takes bytes
     const env = parseEnv(formData.env);
@@ -146,6 +151,7 @@ export function CreateSandboxDialog({
             ...(securityGroupIds.length > 0 ? { securityGroupIds } : {}),
           }
         : {}),
+      ...changes,
     };
     // Creation is asynchronous: the server accepts the request and returns
     // the sandbox with the generation it is converging on, which the
@@ -165,6 +171,7 @@ export function CreateSandboxDialog({
         onCreated?.();
         setFormData(EMPTY_FORM);
         setSecurityGroupIds([]);
+        metadata.reset();
         setQuotaError(null);
       },
       // Quota rejections surface inline with a pointer to the quotas page,
@@ -458,6 +465,7 @@ export function CreateSandboxDialog({
               </Field>
             </div>
           </div>
+          <MetadataFields columns draft={metadata} node={projectNode(projectId)} />
         </DialogForm>
       </DialogContent>
     </Dialog>

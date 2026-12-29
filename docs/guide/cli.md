@@ -30,6 +30,29 @@ An accepted change can outlive a connection failure. If tracking fails, use the 
 
 A timeout stops the client from waiting. The server can still finish the operation. If a timeout interrupts a token refresh and the next command cannot authenticate, run `strato login` again. For a move between hosts, check `strato vm migrations "$VM"` instead. To choose Ceph storage for migration or to work with disk images and snapshots, see [Storage from the CLI](./cli-storage.md).
 
+## Label and annotate resources
+
+Labels are for access decisions, so changing them takes the `label:manage` permission on top of the right to update the resource. Annotations are free-form notes that never decide access. Neither is inherited: a project's labels say nothing about the VMs in it.
+
+Every kind of resource has a `labels` command. Without options it shows both, and it changes only the keys you name.
+
+```bash
+strato vm labels "$VM"
+strato vm labels "$VM" --label team=web --remove-label tier --annotation owner=kim
+strato volume snapshot labels "$VOLUME" "$SNAPSHOT" --remove-annotation note
+strato vm create worker --image "$IMAGE" --project "$PROJECT" --network "$NETWORK" --label team=web
+```
+
+A copy starts with the labels and annotations of its source. Commands that create from a JSON file take `labels` and `annotations` as objects in that file.
+
+Lists take `--filter` with `label:KEY=VALUE`, `label:KEY` for any value, or `!label:KEY` for what lacks the key, and the same with `annotation:`. Repeat it to combine filters. Combined with `labels`, that labels everything a list finds.
+
+```bash
+strato vm list --filter label:team=web --filter '!annotation:owner'
+strato volume list --project "$PROJECT" --filter '!label:team' -o json | jq -r '.[].id' |
+  while read -r id; do strato volume labels "$id" --label team=web; done
+```
+
 ## Configure a VM
 
 Select exactly one of `--network`, `--network-name` or `--network-interfaces` when creating a VM. Use a JSON array for multiple interfaces, in slot order. For example, save this as `interfaces.json` in a project that has networks named `frontend` and `backend`.

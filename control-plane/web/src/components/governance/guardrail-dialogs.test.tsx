@@ -114,4 +114,18 @@ describe("guardrail dialogs", () => {
     );
     expect(data).toEqual({ cedarText: "forbid(b);" });
   });
+
+  it("leaves the labels a Cedar guardrail reads unlocked when told to", async () => {
+    const folderGuardrail = {
+      ...guardrail,
+      node: { type: "organizational_unit", id: "f-1" },
+      authored: true,
+      cedarText: "forbid(a);",
+    } as Guardrail;
+    const data = await saveEdit(folderGuardrail, () => {
+      fill("Cedar Policy", "forbid(b);");
+      fireEvent.click(screen.getByLabelText("Lock the labels it reads"));
+    });
+    expect(data).toEqual({ cedarText: "forbid(b);", lockLabelKeys: [] });
+  });
 });

@@ -211,6 +211,32 @@ resource cell in the table, to send both resource predicates. Execution rows
 show argv, outcome, exit code, phase, reason, correlation, and correction
 metadata; missing or malformed metadata renders as unavailable.
 
+## Label history
+
+Labels are for access decisions, so each one that is added, changed, or removed
+is kept with its old and new value, the time, and who did it. Annotations have
+no history.
+
+- `GET /api/label-changes` — `platform:readAuditEvents`; every organization.
+- `GET /api/organizations/:organizationID/label-changes` — organization admins;
+  resources that were in that organization at the time.
+
+```
+GET /api/organizations/<id>/label-changes?resourceType=virtual_machine&resourceID=<id>&to=2026-07-01T00:00:00Z
+```
+
+Both return newest-first pages of `{ items, total, limit, offset }`, and filter
+by `resourceType`, `resourceID`, `key`, `from`, and `to`. An added label has no
+`oldValue`, and a removed one no `newValue`. To get the labels a resource had at
+some time, ask for the changes up to then and apply them oldest first. Times in
+responses are whole seconds, and a `to` without a fraction includes its whole
+second.
+
+The history is independent of the `AUDIT_*` settings: it is written with the
+change itself, never swept, and kept after the resource is deleted. Labels that
+were there before an upgrade added the history appear as added by `system` at
+the time of the upgrade.
+
 ## Retention
 
 Set `AUDIT_RETENTION_DAYS` to bound the `database` backend: an hourly sweep

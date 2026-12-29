@@ -5,6 +5,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { DetailPageHeader, DetailPageShell } from "@/components/ui/detail-page-shell";
+import { MetadataCard, metadataTargets } from "@/components/metadata";
 import { ProjectMembersSection } from "@/components/project-members";
 import { ProjectUsageCard } from "@/components/projects/project-usage-card";
 import { RolesSection, PoliciesSection } from "@/components/iam";
@@ -70,6 +71,7 @@ export default function ProjectDetailPage() {
       ) : project ? (
         <>
           <ProjectUsageCard projectId={projectId} />
+          <MetadataCard target={metadataTargets.project(project)} />
           <ProjectMembersSection
             projectId={projectId}
             organizationId={organizationId}

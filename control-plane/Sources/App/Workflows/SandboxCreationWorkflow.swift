@@ -149,15 +149,15 @@ enum SandboxCreationWorkflow {
 
         let container = IAMNode(type: .project, id: projectId)
         let sandbox: Sandbox
+        let labels: AuthorizedInitialLabels
         if let forkSource {
             sandbox = try forkSource.makeSandbox(
                 name: createRequest.name, projectID: projectId, environment: environment,
                 env: createRequest.env, ttlSeconds: createRequest.ttlSeconds)
-            sandbox.startAsCopy(
-                of: forkSource.snapshot,
-                labels: try await req.authorizedCopyLabels(
-                    createRequest.labels, of: forkSource.snapshot, in: container),
-                annotations: createRequest.annotations)
+            labels = try await req.authorizedCopyLabels(
+                createRequest.labels, of: forkSource.snapshot, from: forkSource.snapshot.$project.id, in: container,
+                creatingWith: "sandbox:create")
+            sandbox.annotations = createRequest.annotations ?? forkSource.snapshot.annotations
         } else {
             let cpus = createRequest.cpus ?? 1
             let memory = createRequest.memory ?? Int64(1024 * 1024 * 1024)
@@ -198,13 +198,14 @@ enum SandboxCreationWorkflow {
                 ttlSeconds: createRequest.ttlSeconds,
                 cpuTemplate: cpuTemplate
             )
-            sandbox.labels = try await req.authorizedInitialLabels(createRequest.labels, in: container)
+            labels = try await req.authorizedInitialLabels(
+                createRequest.labels, in: container, creatingWith: "sandbox:create")
             sandbox.annotations = createRequest.annotations ?? [:]
         }
         sandbox.resourceClass = resourceClass
 
         let accepted = try await admit(
-            [sandbox], project: project, environment: environment, network: network,
+            [sandbox], labels: labels, project: project, environment: environment, network: network,
             restoreSnapshotID: forkSource?.snapshot.id, start: createRequest.start ?? false, req: req
         ).accepted[0]
         return try await SandboxController.acceptedResponse(for: sandbox, accepted, on: req)
@@ -363,7 +364,8 @@ enum SandboxCreationWorkflow {
     /// resource, so a replay can rebuild a single sandbox's response from its
     /// row but has to be handed the whole of a batch's.
     static func admit(
-        _ sandboxes: [Sandbox], project: Project, environment: String, network: ResolvedNetwork,
+        _ sandboxes: [Sandbox], labels: AuthorizedInitialLabels, project: Project, environment: String,
+        network: ResolvedNetwork,
         restoreSnapshotID: UUID?, start: Bool = false, req: Request,
         responseBody: (@Sendable ([ResourceMutation.Accepted], any Database) async throws -> Data)? = nil
     ) async throws -> (accepted: [ResourceMutation.Accepted], responseBody: Data?) {
@@ -410,7 +412,8 @@ enum SandboxCreationWorkflow {
                         do {
                             accepted.append(
                                 try await insert(
-                                    sandbox, project: project, environment: environment, network: network,
+                                    sandbox, labels: labels, project: project, environment: environment,
+                                    network: network,
                                     desiredStatus: initialDesiredStatus, actor: actor, req: req, on: db))
                         } catch let error as Abort where sandboxes.count > 1 {
                             // A quota names what one sandbox needed, which reads
@@ -483,7 +486,8 @@ enum SandboxCreationWorkflow {
 
     /// Everything one new sandbox writes, inside the caller's transaction.
     private static func insert(
-        _ sandbox: Sandbox, project: Project, environment: String, network: ResolvedNetwork,
+        _ sandbox: Sandbox, labels: AuthorizedInitialLabels, project: Project, environment: String,
+        network: ResolvedNetwork,
         desiredStatus: DesiredSandboxStatus, actor: MutationActor, req: Request, on db: any Database
     ) async throws -> ResourceMutation.Accepted {
         let projectID = try project.requireID()
@@ -495,7 +499,7 @@ enum SandboxCreationWorkflow {
             on: db
         )
 
-        try await sandbox.save(on: db)
+        try await sandbox.save(labelsBy: actor, authorized: labels, on: db)
         let sandboxID = try sandbox.requireID()
 
         // A create stays stopped unless it asked to start. A fork resumes the captured

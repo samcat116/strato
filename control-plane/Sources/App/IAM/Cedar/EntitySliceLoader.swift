@@ -153,7 +153,7 @@ struct CedarEntitySlice: Equatable, Sendable {
     /// log) can name the containing organization without re-walking the tree.
     let chain: [IAMNode]
     /// The entity store for this check, sorted by (type, id).
-    let entities: [CedarEntity]
+    var entities: [CedarEntity]
     let grants: CedarRoleGrants
     /// Bindings along the chain that carried a `condition` document. The
     /// condition vocabulary is not compiled, and flattening a conditioned
@@ -180,6 +180,34 @@ struct CedarEntitySlice: Equatable, Sendable {
     /// still fires its permit. The authorizer denies outright when this is
     /// false; a ceiling that "usually" applies is not a ceiling.
     let chainComplete: Bool
+    private var hasNewLabels = false
+
+    init(
+        principal: CedarEntityUID, resource: CedarEntityUID, chain: [IAMNode], entities: [CedarEntity],
+        grants: CedarRoleGrants, skippedConditionedBindings: Int, allows: [IAMPolicyMatch] = [],
+        blocks: [IAMPolicyMatch] = [], policiesByRole: [UUID: Set<UUID>] = [:], chainComplete: Bool
+    ) {
+        self.principal = principal
+        self.resource = resource
+        self.chain = chain
+        self.entities = entities
+        self.grants = grants
+        self.skippedConditionedBindings = skippedConditionedBindings
+        self.allows = allows
+        self.blocks = blocks
+        self.policiesByRole = policiesByRole
+        self.chainComplete = chainComplete
+    }
+
+    /// The slice for a request that creates something with these labels, or
+    /// gives the resource these. An empty set is told too, so that a policy can
+    /// ask for a label.
+    func asking(for newLabels: [String: String]) -> CedarEntitySlice {
+        var slice = self
+        slice.entities.append(CedarEntity(uid: .newLabels, attrs: [:], parents: [], labels: newLabels))
+        slice.hasNewLabels = true
+        return slice
+    }
 
     /// The entity store in Cedar's entities JSON format.
     func entitiesJSON() throws -> String {
@@ -209,6 +237,9 @@ struct CedarEntitySlice: Equatable, Sendable {
         }
         if credentialRestricted {
             fields["credentialRestricted"] = .bool(true)
+        }
+        if hasNewLabels {
+            fields["newLabels"] = .entity(.newLabels)
         }
         return .record(fields)
     }
@@ -326,6 +357,8 @@ enum EntitySliceLoader {
             Set(distinct.lazy.compactMap { resolutions[$0.node]?.chain }.joined()), cache: cache, on: db)
         let foreignWorkloads = try await agentForeignWorkloads(
             for: distinct.map(\.node), action: action, on: db)
+        let containerLabels = try await Self.containerLabels(
+            of: Set(distinct.map(\.node)).filter { resolutions[$0]?.leaf.labels == nil }, cache: cache, on: db)
 
         var slices: [IAMCheckTarget: CedarEntitySlice] = [:]
         slices.reserveCapacity(distinct.count)
@@ -338,9 +371,51 @@ enum EntitySliceLoader {
                 userFacts: userFacts,
                 bindings: bindings,
                 blocks: blocks,
+                labels: resolutions[target.node]?.leaf.labels ?? containerLabels[target.node] ?? [:],
                 hostsForeignWorkloads: foreignWorkloads[target.node])
         }
         return slices
+    }
+
+    /// The labels of the containers whose rows the walk didn't read for this
+    /// check. One query for each kind of container, and none for a check on a
+    /// resource inside one.
+    ///
+    /// A missing label can switch a block off, so nothing is guessed here: a
+    /// container without a row ends its chain, and that alone refuses the check.
+    private static func containerLabels(
+        of nodes: Set<IAMNode>, cache: IAMRequestCache?, on db: any Database
+    ) async throws -> [IAMNode: [String: String]] {
+        var labels: [IAMNode: [String: String]] = [:]
+        var pending: [IAMNodeType: [UUID]] = [:]
+        for node in nodes {
+            if let cached = cache?.containerLabels(of: node) {
+                labels[node] = cached
+            } else {
+                pending[node.type, default: []].append(node.id)
+            }
+        }
+        func read<M: Model & LabeledResource>(_ rows: [M], id: (M) -> UUID?, type: IAMNodeType) {
+            for row in rows {
+                guard let id = id(row) else { continue }
+                let node = IAMNode(type: type, id: id)
+                labels[node] = row.labels
+                cache?.store(containerLabels: row.labels, of: node)
+            }
+        }
+        if let ids = pending[.organization] {
+            read(
+                try await Organization.query(on: db).filter(\.$id ~~ ids).all(), id: \.id, type: .organization)
+        }
+        if let ids = pending[.organizationalUnit] {
+            read(
+                try await OrganizationalUnit.query(on: db).filter(\.$id ~~ ids).all(), id: \.id,
+                type: .organizationalUnit)
+        }
+        if let ids = pending[.project] {
+            read(try await Project.query(on: db).filter(\.$id ~~ ids).all(), id: \.id, type: .project)
+        }
+        return labels
     }
 
     /// The binding subjects whose grants count as a principal's: itself, plus
@@ -551,6 +626,7 @@ enum EntitySliceLoader {
         userFacts: [UUID: IAMUserFacts],
         bindings: [IAMRequestCache.BindingKey: [IAMBindingFact]],
         blocks: [IAMNode: [IAMBlockFact]],
+        labels: [String: String],
         hostsForeignWorkloads: Bool?
     ) -> CedarEntitySlice {
         let principal = target.principal
@@ -665,7 +741,11 @@ enum EntitySliceLoader {
                 }
             }
             let parents = index + 1 < chain.count ? [chain[index + 1].cedarUID] : []
-            entities.append(CedarEntity(uid: chainNode.cedarUID, attrs: attrs, parents: parents))
+            // Only the resource itself has its labels here. They aren't
+            // inherited, and Cedar has no way to ask for a parent's anyway.
+            entities.append(
+                CedarEntity(
+                    uid: chainNode.cedarUID, attrs: attrs, parents: parents, labels: chainNode == node ? labels : [:]))
         }
 
         entities.sort {

@@ -53,6 +53,7 @@ struct ImageController: RouteCollection {
         // Get all images for the project
         let images = try await Image.query(on: req.db)
             .filter(\.$project.$id == projectID)
+            .filter(req.metadataFilters())
             .with(\.$artifacts)
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
@@ -134,7 +135,7 @@ struct ImageController: RouteCollection {
         }
 
         let labels = try await req.authorizedInitialLabels(
-            createRequest.labels, in: IAMNode(type: .project, id: projectID))
+            createRequest.labels, in: IAMNode(type: .project, id: projectID), creatingWith: "image:create")
 
         // Validate URL. The scheme check is a fast client-error; the SSRF guard
         // rejects hosts that resolve to non-public addresses (metadata endpoint,
@@ -176,10 +177,9 @@ struct ImageController: RouteCollection {
             defaultDisk: createRequest.defaultDisk,
             defaultCmdline: createRequest.defaultCmdline
         )
-        image.labels = labels
         image.annotations = createRequest.annotations ?? [:]
         let artifact = try await req.db.transaction { db -> ImageArtifact in
-            try await Self.save(image, on: db)
+            try await Self.save(image, by: req.requireMutationActor(), authorized: labels, on: db)
 
             let imageID = try image.requireID()
             let artifactID = UUID()
@@ -255,9 +255,12 @@ struct ImageController: RouteCollection {
     }
 
     /// Saves an image, and answers a name that is taken with a conflict.
-    private static func save(_ image: Image, on db: any Database) async throws {
+    private static func save(
+        _ image: Image, by actor: MutationActor, authorized labels: (any AuthorizedLabels)? = nil,
+        on db: any Database
+    ) async throws {
         do {
-            try await image.save(on: db)
+            try await image.save(labelsBy: actor, authorized: labels, on: db)
         } catch  where DatabaseTransactionFailure.uniqueConstraint(error) == "uq:images.project_id+images.name" {
             throw Abort(.conflict, reason: "An image named '\(image.name)' already exists in this project")
         }
@@ -280,10 +283,10 @@ struct ImageController: RouteCollection {
             defaultDisk: createRequest.defaultDisk,
             defaultCmdline: createRequest.defaultCmdline
         )
-        image.labels = try await req.authorizedInitialLabels(
-            createRequest.labels, in: IAMNode(type: .project, id: projectID))
+        let labels = try await req.authorizedInitialLabels(
+            createRequest.labels, in: IAMNode(type: .project, id: projectID), creatingWith: "image:create")
         image.annotations = createRequest.annotations ?? [:]
-        try await Self.save(image, on: req.db)
+        try await Self.save(image, by: req.requireMutationActor(), authorized: labels, on: req.db)
 
         req.logger.info(
             "Empty image shell created",
@@ -371,7 +374,7 @@ struct ImageController: RouteCollection {
         let name: String
         let description: String
         let defaultCmdline: String?
-        let labels: [String: String]
+        let labels: AuthorizedInitialLabels
         let annotations: [String: String]?
         do {
             name = try Validate.name(upload.field("name") ?? "Unnamed Image")
@@ -381,7 +384,7 @@ struct ImageController: RouteCollection {
             annotations = try Self.jsonField("annotations", of: upload)
             try Validate.labels(requestedLabels, annotations: annotations)
             labels = try await req.authorizedInitialLabels(
-                requestedLabels, in: IAMNode(type: .project, id: projectID))
+                requestedLabels, in: IAMNode(type: .project, id: projectID), creatingWith: "image:create")
         } catch {
             throw await failUpload(error)
         }
@@ -436,14 +439,13 @@ struct ImageController: RouteCollection {
         tempImage.defaultMemory = defaultMemory
         tempImage.defaultDisk = defaultDisk
         tempImage.defaultCmdline = defaultCmdline
-        tempImage.labels = labels
         tempImage.annotations = annotations ?? [:]
 
         let virtualSize = ImageValidationService.virtualSize(
             format: format, storedSize: size, headerBytes: upload.headerBytes)
 
         do {
-            try await Self.save(tempImage, on: req.db)
+            try await Self.save(tempImage, by: req.requireMutationActor(), authorized: labels, on: req.db)
 
             // Register the uploaded file as this image's disk-image artifact so the
             // typed artifact set is the source of truth for what an agent fetches.
@@ -871,14 +873,11 @@ struct ImageController: RouteCollection {
         if let cmdline = updateRequest.defaultCmdline {
             image.defaultCmdline = cmdline
         }
-        if let labels = try await req.authorizedLabelChange(
+        let labels = try await req.authorizedLabelChange(
             updateRequest.labels, of: image, at: IAMNode(type: .image, id: imageID))
-        {
-            image.labels = labels
-        }
         if let annotations = updateRequest.annotations { image.annotations = annotations }
 
-        try await Self.save(image, on: req.db)
+        try await Self.save(image, by: req.requireMutationActor(), authorized: labels, on: req.db)
         try await image.recomputeStatus(on: req.db)
 
         req.logger.info("Image updated", metadata: ["image_id": .string(imageID.uuidString)])

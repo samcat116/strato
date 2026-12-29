@@ -10,7 +10,7 @@ struct SandboxCommand: AsyncParsableCommand {
         subcommands: [
             List.self, Get.self, Create.self, Delete.self, Start.self, Stop.self, Restart.self,
             Exec.self, Attach.self, Forward.self, Logs.self, Snapshot.self, Copy.self, Fork.self,
-            Update.self, Status.self, OperationsHistory.self,
+            Update.self, Status.self, OperationsHistory.self, LabelsCommand<SandboxMetadataTarget>.self,
         ],
         defaultSubcommand: List.self
     )
@@ -19,6 +19,7 @@ struct SandboxCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List sandboxes.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @OptionGroup var paging: ListOptions
         @Option(name: .long, help: "Filter by organization id.", transform: listFilterID) var org: String?
 
@@ -28,7 +29,7 @@ struct SandboxCommand: AsyncParsableCommand {
                 let client = environment.makeClient()
                 let sandboxes = try await paging.collect(id: { $0.id }) { limit, offset in
                     let page = try await client.listSandboxes(
-                        query: .init(organizationId: org, limit: limit, offset: offset)
+                        query: .init(filter: filters.query, organizationId: org, limit: limit, offset: offset)
                     ).ok.body.json
                     return (page.items, page.total, page.offset)
                 }
@@ -84,6 +85,8 @@ struct SandboxCommand: AsyncParsableCommand {
                         }
                     }
                     table.addRow(["expires", formatDate(sandbox.expiresAt)])
+                    table.addRow(["labels", formatMetadata(sandbox.labels?.additionalProperties)])
+                    table.addRow(["annotations", formatMetadata(sandbox.annotations?.additionalProperties)])
                     table.addRow(["created", formatDate(sandbox.createdAt)])
                     return table
                 }
@@ -95,6 +98,7 @@ struct SandboxCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Create a sandbox from an OCI image.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var metadataOptions: NewMetadataOptions
 
         @Argument(help: "Sandbox name.")
         var name: String
@@ -162,7 +166,8 @@ struct SandboxCommand: AsyncParsableCommand {
                         .init(
                             resourceClass: try parseResourceClassReference(
                                 site: resourceClassSite, classID: resourceClassId),
-                            name: name, image: image,
+                            name: name, labels: try metadataOptions.labels,
+                            annotations: try metadataOptions.annotations, image: image,
                             projectId: try resolveProject(project, environment: env),
                             environment: environment, cpus: cpus, memory: memory, disk: disk,
                             entrypoint: entrypoint.isEmpty ? nil : entrypoint,

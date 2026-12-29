@@ -9,17 +9,19 @@ struct LoadBalancerCommand: AsyncParsableCommand {
         subcommands: [
             List.self, Create.self, Get.self, Update.self, Delete.self, Listeners.self, ListenerCreate.self,
             ListenerUpdate.self, ListenerDelete.self, Backends.self, BackendCreate.self, BackendDelete.self,
+            LabelsCommand<LoadBalancerMetadataTarget>.self,
         ])
 
     struct List: APIResultCommand {
         static let configuration = CommandConfiguration(commandName: "list", abstract: "List load balancers.")
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @OptionGroup var paging: ListOptions
         @Option(name: .long, help: "Project UUID.", transform: listFilterID) var project: String?
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await paging.collect(id: { $0.id }) { limit, offset in
                 let page = try await client.listLoadBalancers(
-                    query: .init(projectId: project, limit: limit, offset: offset)
+                    query: .init(filter: filters.query, projectId: project, limit: limit, offset: offset)
                 ).ok.body.json
                 return (page.items, page.total, page.offset)
             }
@@ -32,7 +34,7 @@ struct LoadBalancerCommand: AsyncParsableCommand {
         @Option(
             name: .long,
             help:
-                "CreateLoadBalancerRequest JSON file. Required fields include name, logicalNetworkId, protocol. Optional fields include projectId, healthCheck."
+                "CreateLoadBalancerRequest JSON file. Required fields include name, logicalNetworkId, protocol. Optional fields include projectId, healthCheck, labels, annotations."
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
@@ -55,7 +57,9 @@ struct LoadBalancerCommand: AsyncParsableCommand {
         @Argument(help: "Load balancer id.") var loadBalancer: String
         @Option(
             name: .long,
-            help: "UpdateLoadBalancerRequest JSON file. Optional fields include name, protocol, healthCheck.")
+            help:
+                "UpdateLoadBalancerRequest JSON file. Optional fields include name, protocol, healthCheck, labels, annotations."
+        )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await client.updateLoadBalancer(

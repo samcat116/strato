@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { WithInfo } from "@/components/ui/info-tip";
@@ -63,6 +64,7 @@ export function LoadBalancerFormDialog({
   );
   const [protocol, setProtocol] = useState(initial.protocol);
   const [healthCheck, setHealthCheck] = useState(initial.healthCheck);
+  const metadata = useMetadataDraft();
 
   const timeoutTooLong =
     healthCheck.timeoutSeconds > healthCheck.intervalSeconds;
@@ -81,6 +83,7 @@ export function LoadBalancerFormDialog({
         logicalNetworkId: networkId,
         protocol,
         healthCheck,
+        ...metadata.changes(),
       });
     }
     onSaved();
@@ -204,6 +207,9 @@ export function LoadBalancerFormDialog({
           </p>
         )}
       </div>
+      {!loadBalancer && (
+        <MetadataFields draft={metadata} node={projectNode(projectId)} />
+      )}
     </FormDialog>
   );
 }

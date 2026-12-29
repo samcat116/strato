@@ -82,6 +82,8 @@ struct GuardrailController: RouteCollection {
         /// show.
         let authored: Bool
         let enabled: Bool
+        /// The labels that an authored forbid reads (#1842), sorted.
+        let labelKeys: [String]
         let createdBy: UUID?
         let createdAt: Date?
         let updatedAt: Date?
@@ -102,6 +104,7 @@ struct GuardrailController: RouteCollection {
             self.cedarText = cedarText
             self.authored = guardrail.authored
             self.enabled = guardrail.enabled
+            self.labelKeys = LabelRules.labelKeys(of: guardrail).sorted()
             self.createdBy = guardrail.createdBy
             self.createdAt = guardrail.createdAt
             self.updatedAt = guardrail.updatedAt
@@ -126,6 +129,10 @@ struct GuardrailController: RouteCollection {
         /// a `400`.
         let cedarText: String?
         let enabled: Bool?
+        /// The label keys to lock at the node, so that nobody below relabels a
+        /// resource to get around the guardrail (#1842). Left out, every key that
+        /// `cedarText` reads is locked, except on a project, which has no locks.
+        var lockLabelKeys: [String]?
 
         mutating func validate() throws {
             name = try Validate.name(name)
@@ -142,6 +149,9 @@ struct GuardrailController: RouteCollection {
         /// a matcher-built guardrail — edit its matchers instead.
         let cedarText: String?
         let enabled: Bool?
+        /// The label keys to lock at the node. Left out, those that the new text
+        /// reads and the old one didn't. A lock is only removed by itself.
+        var lockLabelKeys: [String]?
 
         mutating func validate() throws {
             try Validate.text(description)
@@ -159,6 +169,8 @@ struct GuardrailController: RouteCollection {
     struct GuardrailWriteResponse: Content {
         let guardrail: GuardrailDTO
         let shadowedBindings: [GuardrailWriteReport.ShadowedBinding]
+        /// The label keys that this write locked at the guardrail's node.
+        let lockedLabelKeys: [String]
     }
 
     struct GuardrailListResponse: Content {
@@ -240,10 +252,13 @@ struct GuardrailController: RouteCollection {
         let principalMatch = try payload.principalMatch?.toMatch() ?? .any
         let resourceMatch = try payload.resourceMatch?.toMatch() ?? .any
 
+        let labelKeys = try await Self.labelKeysToLock(
+            payload.lockLabelKeys, reading: payload.cedarText, instead: nil, at: node, on: req)
+
         // The guardrail and the version bump commit together: a ceiling that
         // exists under a version nobody bumped is a ceiling the replicas never
         // recompile against.
-        let guardrail = try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
+        let (guardrail, locked) = try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
             try await ProjectTransferIAM.lockAuthorizedProject(node, cache: req.iamCache, on: db)
             let guardrail: Guardrail
             if let cedarText = payload.cedarText {
@@ -273,7 +288,8 @@ struct GuardrailController: RouteCollection {
             }
             try await PolicySetVersionService.bump(
                 reason: "guardrail created: \(payload.name)", changedBy: req.actingUserID, on: db)
-            return guardrail
+            let locked = try await Self.lock(labelKeys, at: node, on: req, db)
+            return (guardrail, locked)
         }
         await req.application.announcePolicySetChange()
 
@@ -281,7 +297,8 @@ struct GuardrailController: RouteCollection {
         try response.content.encode(
             GuardrailWriteResponse(
                 guardrail: try await dto(guardrail, on: req.db),
-                shadowedBindings: try await shadowed(by: guardrail, req: req)
+                shadowedBindings: try await shadowed(by: guardrail, req: req),
+                lockedLabelKeys: locked
             ))
         return response
     }
@@ -299,7 +316,11 @@ struct GuardrailController: RouteCollection {
             throw Abort(.internalServerError, reason: "Guardrail row is missing its id")
         }
 
-        let updated = try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
+        let node = try nodeOf(existing)
+        let labelKeys = try await Self.labelKeysToLock(
+            payload.lockLabelKeys, reading: payload.cedarText, instead: existing, at: node, on: req)
+
+        let (updated, locked) = try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
             // Re-read inside the transaction so the update and the version bump
             // see the same row — and so a retried attempt starts from the row
             // as it is now, not from a copy loaded before the first try.
@@ -319,13 +340,15 @@ struct GuardrailController: RouteCollection {
             )
             try await PolicySetVersionService.bump(
                 reason: "guardrail updated: \(name)", changedBy: req.actingUserID, on: db)
-            return updated
+            let locked = try await Self.lock(labelKeys, at: node, on: req, db)
+            return (updated, locked)
         }
         await req.application.announcePolicySetChange()
 
         return GuardrailWriteResponse(
             guardrail: try await dto(updated, on: req.db),
-            shadowedBindings: try await shadowed(by: updated, req: req)
+            shadowedBindings: try await shadowed(by: updated, req: req),
+            lockedLabelKeys: locked
         )
     }
 
@@ -370,6 +393,48 @@ struct GuardrailController: RouteCollection {
     }
 
     // MARK: - Helpers
+
+    /// The label keys to lock along with a guardrail, after asking whether the
+    /// caller may. Only keys that aren't locked at the node or above it.
+    private static func labelKeysToLock(
+        _ requested: [String]?, reading cedarText: String?, instead old: Guardrail?, at node: IAMNode, on req: Request
+    ) async throws -> Set<String> {
+        let canLock = node.type == .organization || node.type == .organizationalUnit
+        guard canLock || requested?.isEmpty != false else {
+            throw Abort(
+                .badRequest,
+                reason: "A label key can be locked at an organization or a folder, not at a project")
+        }
+        guard canLock else { return [] }
+        let keys: Set<String>
+        if let requested {
+            for key in requested { try Validate.labels([key: ""], "lockLabelKeys") }
+            keys = Set(requested)
+        } else {
+            keys = try (cedarText.map { try CedarAuthoredPolicyInspector.labelKeys(cedarText: $0) } ?? [])
+                .subtracting(old.map(LabelRules.labelKeys) ?? [])
+        }
+        guard !keys.isEmpty else { return [] }
+
+        let chain = try await IAMResourceTree.resolve(node, cache: req.iamCache, on: req.db).chain
+        let open = keys.subtracting(try await LabelKeyLocks.along(chain, keys: keys, on: req.db).map(\.key))
+        guard !open.isEmpty else { return [] }
+        guard try await req.can(IAMRoleRegistry.labelAction, on: node) else {
+            throw Abort(
+                .forbidden,
+                reason:
+                    "This guardrail depends on labels, and locking them takes '\(IAMRoleRegistry.labelAction)' here. Ask somebody who has it, or send an empty 'lockLabelKeys' to leave them open to change by the admins below."
+            )
+        }
+        return open
+    }
+
+    private static func lock(
+        _ keys: Set<String>, at node: IAMNode, on req: Request, _ db: any Database
+    ) async throws -> [String] {
+        guard !keys.isEmpty else { return [] }
+        return try await LabelKeyLocks.lock(keys, at: node, createdBy: req.actingUserID, on: db)
+    }
 
     private func find(_ req: Request) async throws -> Guardrail {
         let id = try req.requireUUIDParameter("guardrailID", reason: "Guardrail id must be a UUID")

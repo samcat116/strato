@@ -156,7 +156,8 @@ struct RequestTraceTests {
             let organizationID = try fixture.organization.requireID()
             _ = try await ServiceContext.$current.withValue(TraceContext.context(of: caller.traceparent)) {
                 try await FolderTreeService.create(
-                    name: "Traced", description: "", organizationID: organizationID, parentID: nil, on: app.db)
+                    name: "Traced", description: "", organizationID: organizationID, parentID: nil,
+                    actor: .system, on: app.db)
             }
             // The insert happens only inside the transaction.
             let insert = tracer.spans(inTrace: caller.traceID).first {

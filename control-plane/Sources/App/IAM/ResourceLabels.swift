@@ -1,3 +1,5 @@
+import Fluent
+import SQLKit
 import Vapor
 
 /// A resource that carries labels and annotations (STR-465).
@@ -13,12 +15,16 @@ import Vapor
 /// (`Request.authorizedCopyLabels`). Without that, copying the data would be a
 /// way around the access decided for it.
 ///
+/// Policies read a resource's own labels as Cedar tags, and never its
+/// annotations. So that nobody relabels a resource to get around a policy, a key
+/// can be locked at an organization or folder (`LabelKeyLock`).
+///
 /// They are control-plane data only: apart from a VM's annotations, no agent is
 /// told, so changing one must not advance a generation.
 ///
 /// To add a type: two columns in a migration, this conformance, `Validate` on
-/// its create and update bodies, and `Request.authorizedLabelChange` before the
-/// update is saved.
+/// its create and update bodies, `Request.authorizedLabelChange` before the
+/// update is saved, and `Request.metadataFilters` on its lists.
 protocol LabeledResource: AnyObject {
     var labels: [String: String] { get set }
     var annotations: [String: String] { get set }
@@ -44,13 +50,71 @@ extension ServiceAccount: LabeledResource {}
 extension Site: LabeledResource {}
 extension Agent: LabeledResource {}
 
-extension LabeledResource {
-    /// Takes the labels and annotations a copy of `source` was authorized to
-    /// start with. Annotations need no permission, so the caller's replace the
-    /// source's when it sent any.
-    func startAsCopy(of source: some LabeledResource, labels: [String: String], annotations: [String: String]?) {
-        self.labels = labels
-        self.annotations = annotations ?? source.annotations
+/// The labels that a request may store, decided before it took any lock.
+protocol AuthorizedLabels: Sendable {
+    /// Puts the labels on `resource`, which the caller saves in the same
+    /// transaction. Prefer `save(labelsBy:authorized:on:)` where the save is at
+    /// hand. Refused with `409` when the decision doesn't hold anymore.
+    func apply<Resource: Model & LabeledResource>(
+        to resource: Resource, on db: any Database
+    ) async throws where Resource.IDValue == UUID
+}
+
+/// The labels that a new resource may start with in `container`.
+struct AuthorizedInitialLabels: AuthorizedLabels {
+    let values: [String: String]
+    let container: IAMNode
+    /// The locks of these keys that hold in `container`. The caller may pass
+    /// them, or copies a label that is there already.
+    let locks: Set<UUID>
+
+    func apply<Resource: Model & LabeledResource>(
+        to resource: Resource, on db: any Database
+    ) async throws where Resource.IDValue == UUID {
+        resource.labels = values
+        guard !values.isEmpty else { return }
+        let chain = try await LabelKeyLocks.holdPlace(in: container, on: db)
+        try await LabelKeyLocks.requireOnly(locks, along: chain, keys: Set(values.keys), on: db)
+    }
+}
+
+/// A change of labels that the caller may make, decided on the labels a resource
+/// had before the request took any lock.
+struct AuthorizedLabelChange: AuthorizedLabels {
+    let node: IAMNode
+    let old: [String: String]
+    let new: [String: String]
+    /// The locks of the changed keys that the caller may pass.
+    let locks: Set<UUID>
+
+    /// Refused with `409` when somebody else changed the labels since they were
+    /// read. The new ones replace all of them, so storing them would undo that
+    /// change, and nobody decided whether this caller may: the label could be
+    /// locked, or the resource now be in reach of a policy it wasn't before. The
+    /// same goes when the resource was moved to where a changed key is locked.
+    ///
+    /// Call it before the transaction takes a quota lock. It waits for moves,
+    /// which take those too.
+    func apply<Resource: Model & LabeledResource>(
+        to resource: Resource, on db: any Database
+    ) async throws where Resource.IDValue == UUID {
+        guard db.inTransaction, let sql = db as? any SQLDatabase else {
+            throw Abort(.internalServerError, reason: "Changing labels takes a transaction")
+        }
+        let row = try await sql.raw(
+            "SELECT labels FROM \(ident: Resource.schema) WHERE id = \(bind: resource.requireID()) FOR NO KEY UPDATE"
+        ).first()
+        guard let row else { throw Abort(.notFound, reason: "This resource no longer exists") }
+        let current = try row.decode(column: "labels", as: [String: String].self)
+        guard current == old || current == new else {
+            throw Abort(
+                .conflict,
+                reason: "Somebody else just changed these labels. Nothing was saved. Load them again and retry.")
+        }
+        let chain = try await LabelKeyLocks.holdPlace(of: node, on: db)
+        try await LabelKeyLocks.requireOnly(
+            locks, along: chain, keys: LabelKeyLocks.changed(from: old, to: new), on: db)
+        resource.labels = new
     }
 }
 
@@ -66,54 +130,80 @@ struct UpdateSnapshotRequest: Content, ValidatedRequestBody {
 }
 
 extension Request {
-    /// The labels an update has to store, or nil when it changes none.
+    /// What an update changes of a resource's labels, or nil when it changes none.
     ///
     /// Throws `403` when the update changes labels and the caller may not, so
     /// call it before anything is saved: the whole request is refused, never
     /// stored without its labels. Sending back the labels a resource already
     /// has is not a change, so an editor can save a form that contains them.
     ///
-    /// Assign only a non-nil result. Writing back labels that looked unchanged
-    /// could undo a change somebody else made since `resource` was read, and
-    /// nothing was decided for that write.
+    /// Hand the result to `save(labelsBy:authorized:on:)`, which refuses when the
+    /// labels aren't the ones this decided on anymore.
     func authorizedLabelChange(
         _ requested: [String: String]?, of resource: some LabeledResource, at node: IAMNode
-    ) async throws -> [String: String]? {
+    ) async throws -> AuthorizedLabelChange? {
         guard let requested, requested != resource.labels else { return nil }
-        try await requireLabelAction(on: node)
-        return requested
+        let old = resource.labels
+        let locks = try await requireLabelChange(from: old, to: requested, on: node)
+        return AuthorizedLabelChange(node: node, old: old, new: requested, locks: locks)
     }
 
-    /// Puts what an update changes on `resource`, which the caller then saves.
-    /// Not for a resource that is read again under a lock before it is saved:
-    /// that takes `authorizedLabelChange`.
-    func applyLabels(
+    /// `authorizedLabelChange` for an update that saves `resource` as it was
+    /// read: also puts the new annotations on it, once the labels are allowed.
+    func authorizedMetadataChange(
         _ labels: [String: String]?, annotations: [String: String]?, to resource: some LabeledResource,
         at node: IAMNode
-    ) async throws {
-        if let labels = try await authorizedLabelChange(labels, of: resource, at: node) { resource.labels = labels }
+    ) async throws -> AuthorizedLabelChange? {
+        let change = try await authorizedLabelChange(labels, of: resource, at: node)
         if let annotations { resource.annotations = annotations }
+        return change
     }
 
     /// The labels a new resource starts with. Setting any takes the label
     /// action on `container`, because the resource doesn't exist yet.
+    ///
+    /// Asks for `action` on `container` once more, now with the labels, because
+    /// a policy may say which labels a new resource can have. The caller has
+    /// asked without them before, so that nobody without the action gets here.
     func authorizedInitialLabels(
-        _ requested: [String: String]?, in container: IAMNode
-    ) async throws -> [String: String] {
-        guard let requested, !requested.isEmpty else { return [:] }
-        try await requireLabelAction(on: container)
-        return requested
+        _ requested: [String: String]?, in container: IAMNode, creatingWith action: String
+    ) async throws -> AuthorizedInitialLabels {
+        let labels = requested ?? [:]
+        if !labels.isEmpty { try await requireLabelChange(from: [:], to: labels, on: container) }
+        try await requireCreation(action, on: container, labels: labels)
+        return try await initialLabels(labels, in: container)
     }
 
     /// The labels a copy of `source` starts with: the source's own, which takes
     /// no permission, or the ones requested. Adding, changing or removing one
     /// takes the label action on `container`, because the copy doesn't exist yet.
+    ///
+    /// So does taking one along from another project, `sourceProjectID`, to where
+    /// its key is locked: who set it there needed no permission at the lock.
+    ///
+    /// Asks for `action` again like `authorizedInitialLabels` does, on `node`
+    /// where that isn't the container but the source.
     func authorizedCopyLabels(
-        _ requested: [String: String]?, of source: some LabeledResource, in container: IAMNode
-    ) async throws -> [String: String] {
-        guard let requested, requested != source.labels else { return source.labels }
-        try await requireLabelAction(on: container)
-        return requested
+        _ requested: [String: String]?, of source: some LabeledResource, from sourceProjectID: UUID,
+        in container: IAMNode, creatingWith action: String, on node: IAMNode? = nil
+    ) async throws -> AuthorizedInitialLabels {
+        let labels = requested ?? source.labels
+        let kept = Set(labels.keys).filter { labels[$0] == source.labels[$0] }
+        try await requireLabelLocksAllowCopy(
+            of: kept, from: IAMNode(type: .project, id: sourceProjectID), to: container)
+        if labels != source.labels { try await requireLabelChange(from: source.labels, to: labels, on: container) }
+        try await requireCreation(action, on: node ?? container, labels: labels)
+        return try await initialLabels(labels, in: container)
+    }
+
+    private func initialLabels(
+        _ labels: [String: String], in container: IAMNode
+    ) async throws -> AuthorizedInitialLabels {
+        guard !labels.isEmpty else { return AuthorizedInitialLabels(values: [:], container: container, locks: []) }
+        let chain = try await IAMResourceTree.resolve(container, cache: iamCache, on: db).chain
+        let locks = try await LabelKeyLocks.along(chain, keys: Set(labels.keys), on: db)
+        return AuthorizedInitialLabels(
+            values: labels, container: container, locks: Set(try locks.map { try $0.requireID() }))
     }
 
     /// Stores what the body changes of a snapshot's labels and annotations. The
@@ -128,17 +218,29 @@ extension Request {
                 throw Abort(.notFound, reason: "Snapshot no longer exists")
             }
             try snapshot.requireNotTerminating()
-            if let labels { snapshot.labels = labels }
             if let annotations = update.annotations { snapshot.annotations = annotations }
-            try await snapshot.save(on: db)
+            try await snapshot.save(labelsBy: self.requireMutationActor(), authorized: labels, on: db)
         }
     }
 
-    private func requireLabelAction(on node: IAMNode) async throws {
-        guard try await can(IAMRoleRegistry.labelAction, on: node) else {
+    /// The label action on `node`, and wherever a key that changes is locked.
+    /// Returns those locks.
+    @discardableResult
+    private func requireLabelChange(
+        from old: [String: String], to new: [String: String], on node: IAMNode
+    ) async throws -> Set<UUID> {
+        guard try await can(IAMRoleRegistry.labelAction, on: node, newLabels: new) else {
             throw Abort(
                 .forbidden,
                 reason: "Changing labels requires '\(IAMRoleRegistry.labelAction)'. Nothing was saved.")
+        }
+        return try await requireLabelLocksAllow(
+            LabelKeyLocks.changed(from: old, to: new), at: node, "Changing it")
+    }
+
+    private func requireCreation(_ action: String, on node: IAMNode, labels: [String: String]) async throws {
+        guard try await can(action, on: node, newLabels: labels) else {
+            throw Abort(.forbidden, reason: "A policy here doesn't allow '\(action)' with these labels.")
         }
     }
 }

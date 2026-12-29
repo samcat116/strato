@@ -79,7 +79,9 @@ extension VMController {
             ? trimmedName! : "checkpoint-\(Int(Date().timeIntervalSince1970))"
 
         let labels = try await req.authorizedCopyLabels(
-            request.labels, of: vm, in: IAMNode(type: .project, id: vm.$project.id))
+            request.labels, of: vm, from: vm.$project.id, in: IAMNode(type: .project, id: vm.$project.id),
+            creatingWith: "vm:snapshot",
+            on: IAMNode(type: .virtualMachine, id: vm.requireID()))
 
         let snapshot = VMSnapshot(
             name: name,
@@ -90,7 +92,7 @@ extension VMController {
             agentId: agentId,
             expiresAt: nil,
             createdByID: req.actingUserID)
-        snapshot.startAsCopy(of: vm, labels: labels, annotations: request.annotations)
+        snapshot.annotations = request.annotations ?? vm.annotations
         // The capture has a budget to converge in; past it the stuck-convergence
         // sweep marks the artifact degraded rather than leaving a client polling
         // a checkpoint that will never appear.
@@ -133,7 +135,7 @@ extension VMController {
             snapshot.extendConvergenceDeadline(
                 by: OperationResourceKind.vmCheckpoint.completionBudgetSeconds(for: .create),
                 from: acceptedAt)
-            try await snapshot.save(on: db)
+            try await snapshot.save(labelsBy: actor, authorized: labels, on: db)
             return try await SnapshotArtifactMutation.recordCapture(
                 snapshot, actor: actor, idempotencyContext: req.idempotencyContext, on: db)
         }
@@ -161,6 +163,7 @@ extension VMController {
 
         let snapshots = try await VMSnapshot.query(on: req.db)
             .filter(\.$vm.$id == vmID)
+            .filter(req.metadataFilters())
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
             .all()

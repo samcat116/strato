@@ -21,6 +21,7 @@ extension SandboxCommand {
                 """)
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var metadataOptions: NewMetadataOptions
 
         @Argument(help: "Id of the sandbox that was snapshotted.")
         var sandboxID: String
@@ -68,7 +69,8 @@ extension SandboxCommand {
                 var forks = try await forkSandboxSnapshot(
                     client, sandboxID: sandboxID, snapshotID: snapshotID,
                     request: .init(
-                        count: count, name: name,
+                        count: count, labels: try metadataOptions.labels, annotations: try metadataOptions.annotations,
+                        name: name,
                         env: try parseGuestExecEnvironment(env).map { .init(additionalProperties: $0) },
                         ttlSeconds: ttl, projectId: project, environment: environment,
                         resourceClass: try parseResourceClassReference(

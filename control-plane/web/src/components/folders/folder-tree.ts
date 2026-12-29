@@ -1,6 +1,7 @@
+import type { Metadata } from "@/lib/metadata";
 import type { FolderNode, OrganizationNode } from "@/types/api";
 
-export interface FolderRow {
+export interface FolderRow extends Metadata {
   folder: FolderNode;
   /** The folders above this one, outermost first. */
   ancestors: FolderNode[];
@@ -22,6 +23,8 @@ export function flattenFolders(
       const lineage = [...ancestors, folder];
       rows.push({
         folder,
+        labels: folder.labels,
+        annotations: folder.annotations,
         ancestors,
         path: lineage.map((item) => item.name).join(" / "),
       });
