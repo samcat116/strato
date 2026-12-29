@@ -147,7 +147,7 @@ describe("the policy editor", () => {
       expect(api.create).toHaveBeenCalledWith({
         name: "ana-lima-system-admin", effect: "allow", permissions: ["system-admin"], everyone: false,
         who: [{ type: "user", id: "u-1" }], except: [],
-        where: [{ type: "platform", id: "00000000-0000-0000-0000-000000000000" }],
+        where: [{ type: "platform", id: "00000000-0000-0000-0000-0000000000ff" }],
       })
     );
     expect(router.push).toHaveBeenCalledWith("/admin/users");
