@@ -397,6 +397,12 @@ public protocol HypervisorService: Actor, Sendable {
     /// "stop observing" quietly mean "stop everything".
     func shutdown() async
 
+    /// How long `stopObservingLifecycle` and `shutdown` may take together. All
+    /// backends' budgets have to fit into
+    /// `AgentLifecycle.shutdownWatchdogSeconds`, with room for the rest of the
+    /// agent's teardown.
+    nonisolated var shutdownBudgetSeconds: Int { get }
+
     /// What the guest agent reports about itself — hostname and configured
     /// interfaces (issue #563).
     ///
@@ -507,6 +513,9 @@ public extension HypervisorService {
     /// but `LibvirtService` today — have nothing to release when the agent
     /// exits.
     func shutdown() async {}
+
+    /// Enough to close connections.
+    nonisolated var shutdownBudgetSeconds: Int { 5 }
 
     /// Backends with no guest-agent channel (Firecracker, the mock) report
     /// nothing rather than an error: guest observation is informational, and

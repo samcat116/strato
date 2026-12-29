@@ -1,7 +1,20 @@
+import StratoShared
 import Vapor
 
 enum NetworkRuleValidation {
     private static let allowedProtocols: Set<String> = ["tcp", "udp", "icmp"]
+
+    /// The peer range of a rule as OVN accepts it: `10.0.0.5/24` is stored as
+    /// `10.0.0.0/24`, because OVN refuses a match with host bits set.
+    static func canonicalCIDR(_ text: String, family: IPFamily) throws -> String {
+        let canonical = family == .ipv4 ? IPv4CIDR(text)?.description : IPv6CIDR(text)?.description
+        guard let canonical else {
+            throw Abort(
+                .badRequest,
+                reason: "remoteCIDR is not a valid \(family == .ipv4 ? "IPv4" : "IPv6") CIDR: \(text)")
+        }
+        return canonical
+    }
 
     static func validate(protocolName: String?, portRangeMin: Int?, portRangeMax: Int?) throws -> String? {
         let normalizedProtocol: String?

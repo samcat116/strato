@@ -20,23 +20,8 @@ enum NetworkACLService {
         let protocolName = try NetworkRuleValidation.validate(
             protocolName: request.protocolName, portRangeMin: request.portRangeMin, portRangeMax: request.portRangeMax)
 
-        let remoteCIDR: String
-        switch request.ethertype {
-        case .ipv4:
-            guard let cidr = IPv4CIDR(request.remoteCIDR) else {
-                throw Abort(
-                    .badRequest,
-                    reason: "remoteCIDR is not a valid IPv4 CIDR: \(request.remoteCIDR)")
-            }
-            remoteCIDR = "\(cidr.networkAddress)/\(cidr.prefix)"
-        case .ipv6:
-            guard let cidr = IPv6CIDR(request.remoteCIDR) else {
-                throw Abort(
-                    .badRequest,
-                    reason: "remoteCIDR is not a valid IPv6 CIDR: \(request.remoteCIDR)")
-            }
-            remoteCIDR = cidr.description
-        }
+        let remoteCIDR = try NetworkRuleValidation.canonicalCIDR(
+            request.remoteCIDR, family: request.ethertype == .ipv4 ? .ipv4 : .ipv6)
 
         return (protocolName, remoteCIDR)
     }

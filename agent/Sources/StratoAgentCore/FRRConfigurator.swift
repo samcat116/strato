@@ -298,6 +298,20 @@ public struct FRRHost: FRRInstallation {
         return Set(result.combinedOutput.split(whereSeparator: \.isWhitespace).map(String.init))
     }
 
+    /// Query the running zebra daemon, not the vtysh or zebra executable on
+    /// disk. This is the same FRR component whose installed version we read.
+    /// The text form works on older daemons too (including versions below
+    /// Strato's compatibility floor, which did not implement the JSON form).
+    public func runningVersion() async -> String? {
+        guard let result = try? await run(Self.vtysh, ["-d", "zebra", "-c", "show version"], timeout: .seconds(3)),
+            result.terminationStatus == 0,
+            let line = String(decoding: result.standardOutput, as: UTF8.self).split(whereSeparator: \.isNewline)
+                .first(where: { $0.hasPrefix("FRRouting ") }),
+            let version = line.split(whereSeparator: \.isWhitespace).dropFirst().first
+        else { return nil }
+        return SoftwareVersion(parsing: String(version))?.description
+    }
+
     public func runningConfig() async throws -> String {
         let result = try await run(Self.vtysh, ["-c", "show running-config"])
         guard result.terminationStatus == 0 else {

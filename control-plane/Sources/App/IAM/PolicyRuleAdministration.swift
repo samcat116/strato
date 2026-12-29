@@ -29,11 +29,8 @@ extension Request {
         let rest = Set(nodes).subtracting(allowed)
         guard !rest.isEmpty else { return allowed }
 
-        let chains = try await IAMResourceTree.resolve(Array(rest), cache: iamCache, on: db)
-        let above = Set(chains.values.flatMap { $0.chain.dropFirst() })
-        let administered = try await canFilter(action, on: Array(above))
-        allowed.formUnion(
-            rest.filter { chains[$0]?.chain.dropFirst().contains(where: administered.contains) == true })
+        allowed.formUnion(try await rulesRecoverable(at: rest, write: write))
+        // This is a distinct platform operation, with its own credential check.
         if allowed.count < Set(nodes).count, try await can("platform:manageRules", on: .platform) {
             return Set(nodes)
         }
