@@ -315,13 +315,17 @@ struct LabelHistoryTests {
                 WHERE table_schema = 'public' AND column_name = 'labels' AND data_type = 'jsonb'
                 """
             ).all(decodingColumn: "table_name", as: String.self)
-            // The labels of a policy are the ones it matches on. It carries none.
-            #expect(Set(labeled).subtracting([AccessPolicy.schema]) == Set(RecordLabelChanges.tables.map(\.name)))
+            // Groups came later, with a migration of their own. The labels of a policy
+            // are the ones it matches on. It carries none.
+            let recorded = RecordLabelChanges.tables.map(\.name) + [App.Group.schema]
+            #expect(Set(labeled).subtracting([AccessPolicy.schema]) == Set(recorded))
 
+            try await AddLabelsToGroups().revert(on: fixture.app.db)
             try await RecordLabelChanges().revert(on: fixture.app.db)
             fixture.project.labels = ["team": "web", "tier": "prod"]
             try await fixture.project.save(on: fixture.app.db)
             try await RecordLabelChanges().prepare(on: fixture.app.db)
+            try await AddLabelsToGroups().prepare(on: fixture.app.db)
             let page = try #require(await fixture.history().page)
             #expect(Set(page.items.map(\.key)) == ["team", "tier"])
             #expect(page.items.allSatisfy { $0.oldValue == nil && $0.actorType == "system" })
