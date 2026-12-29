@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
 
 import { changedFields } from "@/lib/changed-fields";
@@ -9,6 +9,8 @@ export interface DraftEntry {
   id: number;
   key: string;
   value: string;
+  /** Put there by the form, and not touched since. */
+  filled?: boolean;
 }
 
 let nextID = 0;
@@ -49,24 +51,58 @@ const rowsOf = ({ labels, annotations }: Metadata): Record<MetadataKind, DraftEn
 export function useMetadataDraft(initial: Metadata = {}) {
   const [opened, setOpened] = useState(() => mapsOf(initial));
   const [entries, setEntries] = useState(() => rowsOf(initial));
+  const [resets, setResets] = useState(0);
+  // Labels that the user took out, so that they aren't filled in again.
+  const [refused, setRefused] = useState<string[]>([]);
+  // Whether the labels to fill in are still on their way.
+  const [awaitsLabels, setAwaitsLabels] = useState(false);
+
+  /**
+   * Starts a new resource with these labels, in place of the ones filled in
+   * before. What the user typed stays.
+   */
+  const fillLabels = useCallback(
+    (labels: Record<string, string>) =>
+      setEntries((current) => {
+        const typed = current.labels.filter(({ filled }) => !filled);
+        const added = sortedEntries(labels)
+          .filter(([key]) => !refused.includes(key) && !typed.some((entry) => entry.key === key))
+          .map(([key, value]) => ({ ...draftEntry(key, value), filled: true }));
+        return { ...current, labels: [...added, ...typed] };
+      }),
+    [refused]
+  );
 
   /**
    * What to send: only the maps the user changed. Throws when a key is
-   * missing or doubled, so call it where a failed request is reported.
+   * missing or doubled, or the labels to fill in haven't arrived, so call it
+   * where a failed request is reported.
    */
-  const changes = (): Metadata =>
-    changedFields(
+  const changes = (): Metadata => {
+    if (awaitsLabels) {
+      throw new Error("The labels of your groups are still loading. Try again in a moment.");
+    }
+    return changedFields(
       opened,
       mapsOf({
         labels: entriesToMap(entries.labels, "label"),
         annotations: entriesToMap(entries.annotations, "annotation"),
       })
     );
+  };
 
   return {
     entries,
-    setEntries: (kind: MetadataKind, next: DraftEntry[]) =>
-      setEntries((current) => ({ ...current, [kind]: next })),
+    setEntries(kind: MetadataKind, next: DraftEntry[]) {
+      setEntries((current) => ({ ...current, [kind]: next }));
+      if (kind !== "labels") return;
+      const gone = entries.labels.filter(({ key }) => key && !next.some((entry) => entry.key === key));
+      if (gone.length > 0) setRefused((keys) => [...keys, ...gone.map(({ key }) => key)]);
+    },
+    fillLabels,
+    setAwaitsLabels,
+    /** How often it started over. */
+    resets,
     changes,
     /** The same for a form that checks itself: says what is wrong and gives nothing. */
     checkedChanges(): Metadata | undefined {
@@ -81,6 +117,8 @@ export function useMetadataDraft(initial: Metadata = {}) {
     reset(next: Metadata = {}) {
       setOpened(mapsOf(next));
       setEntries(rowsOf(next));
+      setRefused([]);
+      setResets((count) => count + 1);
     },
   };
 }

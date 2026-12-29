@@ -5,7 +5,10 @@ import { CreateVolumeDialog } from "./create-volume-dialog";
 const { create, snapshots } = vi.hoisted(() => ({ create: vi.fn(), snapshots: [] as unknown[] }));
 
 vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: { label: true } }) }));
-vi.mock("@/lib/hooks/use-label-keys", () => ({ useLabelKeys: () => [] }));
+vi.mock("@/lib/hooks/use-label-keys", () => ({
+  useLabelKeys: () => [],
+  useOwnLabels: () => ({ isLoading: false, isError: false }),
+}));
 vi.mock("@/lib/api/volumes", () => ({ volumesApi: { create } }));
 vi.mock("@/lib/hooks", () => ({ useProjectStoragePools: () => ({ data: [], isLoading: false, error: null }) }));
 vi.mock("@/lib/hooks/use-images", () => ({ useImages: () => ({ data: [], isLoading: false }) }));

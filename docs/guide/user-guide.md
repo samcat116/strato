@@ -119,6 +119,10 @@ Labels aren't inherited: a VM doesn't have the labels of its project. So a block
 with a label asks what to do with resources that have no such label. Blocking them
 is the safe choice, since nobody can get around the block by leaving a label out.
 
+When you create something, you can give it the labels that your groups have, even
+if you may not change labels. If a policy in the project goes by one of them, the
+form fills it in, so that you can use what you create.
+
 ### Put people and machines in a group
 
 A group gives several people and machines the same access. Open **Access**,

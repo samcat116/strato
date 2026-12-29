@@ -77,7 +77,8 @@ struct GroupController: RouteCollection {
         }
 
         let labels = try await req.authorizedInitialLabels(
-            createRequest.labels, in: IAMNode(type: .organization, id: organizationID), creatingWith: "group:manage")
+            createRequest.labels, in: IAMNode(type: .organization, id: organizationID), creatingWith: "group:manage",
+            acceptingOwn: false)
         let group = Group(
             name: createRequest.name,
             description: createRequest.description,

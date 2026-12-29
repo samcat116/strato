@@ -22,6 +22,7 @@ struct LabelKeyController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         routes.grouped("api", "organizations", ":organizationID", "label-keys").get(use: listForOrganization)
         routes.grouped("api", "projects", ":projectID", "label-keys").get(use: listForProject)
+        routes.grouped("api", "projects", ":projectID", "own-labels").get(use: own)
         routes.grouped("api", "iam", "label-coverage").get(use: coverage)
     }
 
@@ -61,6 +62,61 @@ struct LabelKeyController: RouteCollection {
         return try await Self.keys(
             organizationID: organizationID, projectID: managesOrganization ? nil : id,
             for: IAMNode(type: .project, id: id), on: req)
+    }
+
+    /// `GET /api/projects/:projectID/own-labels`: the labels that the caller may
+    /// give to something new in a project without the label permission (#2012),
+    /// those that a policy there matches first. With `dns_zone_id`, for a record in
+    /// that zone, which is created in the zone and not directly in the project.
+    func own(req: Request) async throws -> OwnLabelListResponse {
+        let project = IAMNode(
+            type: .project, id: try req.requireUUIDParameter("projectID", reason: "Invalid project ID"))
+        try await req.authorize("project:read", on: project)
+        var container = project
+        if let zoneID: UUID = try req.query.get(UUID?.self, at: "dns_zone_id") {
+            container = IAMNode(type: .dnsZone, id: zoneID)
+            try await req.authorize("dns:read", on: container)
+            guard try await IAMResourceTree.resolve(container, cache: req.iamCache, on: req.db).chain.contains(project)
+            else { throw Abort(.notFound, reason: "DNS zone not found") }
+        }
+        let carried = try await OwnLabels.carried(
+            by: req.requireActingPrincipal(), for: container, cache: req.iamCache, on: req.db)
+        func decision(_ action: String, _ labels: [String: String]) async throws -> CedarCheckDecision {
+            try await PolicyUsage.asking { try await req.decision(action, on: container, newLabels: labels) }
+        }
+        func isBlocked(_ labels: [String: String]) async throws -> Bool {
+            try await decision(IAMRoleRegistry.labelAction, labels).isBlocked
+        }
+        // What a block refuses isn't offered, since it would make the form fail.
+        var offered: CarriedLabels = [:]
+        for (key, values) in carried {
+            for value in values where try await !isBlocked([key: value]) {
+                offered[key, default: []].insert(value)
+            }
+        }
+        let matched = try await OwnLabels.keys(of: offered, matchedIn: container, on: req.db)
+        // With several values, only the user knows which one is meant. A block can
+        // also refuse labels only together, and then the user has to choose too.
+        var prefilled = offered.filter { matched.contains($0.key) && $0.value.count == 1 }.compactMapValues(\.first)
+        // Several groups can also give more than a resource may have.
+        if prefilled.count > Validate.maxLabels { prefilled = [:] }
+        if prefilled.count > 1, try await isBlocked(prefilled) { prefilled = [:] }
+        // Nor may a label that nobody asked for be what stops the user from creating.
+        // The caller doesn't say what it creates, so all that can be count.
+        let creating = IAMRoleRegistry.allActions.filter {
+            $0.hasSuffix(":create")
+                && CedarSchemaBuilder.resourceTypes(for: $0).contains(container.type.cedarEntityType)
+        }
+        for action in creating.sorted() where !prefilled.isEmpty {
+            if try await !decision(action, prefilled).allowed, try await decision(action, [:]).allowed {
+                prefilled = [:]
+            }
+        }
+        let items = offered.sorted { $0.key < $1.key }.map {
+            OwnLabelListResponse.Item(
+                key: $0, values: $1.sorted(), usedInPolicies: matched.contains($0), prefill: prefilled[$0] != nil)
+        }
+        return OwnLabelListResponse(items: items.filter(\.usedInPolicies) + items.filter { !$0.usedInPolicies })
     }
 
     /// `GET /api/iam/label-coverage?nodeType=&nodeId=&key=`: how many resources in
@@ -138,6 +194,22 @@ struct LabelKeyController: RouteCollection {
         }
         return items.filter(\.isMarked) + items.filter { !$0.isMarked }
     }
+}
+
+struct OwnLabelListResponse: Content {
+    struct Item: Content, Equatable {
+        let key: String
+        /// More than one when groups give different values.
+        let values: [String]
+        /// Whether a policy that applies in the project matches the label, so
+        /// that a new resource is covered only with it.
+        let usedInPolicies: Bool
+        /// Whether a form can set the label by itself, along with the others that
+        /// have this. The user can still take it out.
+        let prefill: Bool
+    }
+
+    let items: [Item]
 }
 
 struct LabelKeyListResponse: Content {

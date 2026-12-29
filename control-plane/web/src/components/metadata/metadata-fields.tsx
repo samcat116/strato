@@ -1,13 +1,20 @@
 "use client";
 
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, type ReactNode } from "react";
 import { Lock, Plus, ShieldCheck, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { useLabelKeys, type LabelKey, type LabelPlace } from "@/lib/hooks/use-label-keys";
+import {
+  useLabelKeys,
+  useOwnLabels,
+  type LabelKey,
+  type LabelPlace,
+  type OwnLabel,
+} from "@/lib/hooks/use-label-keys";
 import { usePermissions } from "@/lib/hooks/use-permissions";
 import { MAX_METADATA_ENTRIES, sortedEntries, type MetadataKind } from "@/lib/metadata";
 import type { IAMNode } from "@/types/api";
@@ -118,7 +125,7 @@ export function MetadataEntriesEditor({
   const { title, noun, example } = KINDS[kind];
   const name = noun[0].toUpperCase() + noun.slice(1);
   const update = (id: number, change: Partial<DraftEntry>) =>
-    onChange(entries.map((entry) => (entry.id === id ? { ...entry, ...change } : entry)));
+    onChange(entries.map((entry) => (entry.id === id ? { ...entry, ...change, filled: false } : entry)));
   const add = (
     <Button
       type="button"
@@ -264,6 +271,63 @@ export function MetadataPairs({
 }
 
 /**
+ * The labels that the user's groups have, to choose from for a new resource: all
+ * that somebody may set who can't change labels.
+ */
+function OwnLabelFields({
+  labels,
+  draft,
+}: {
+  labels: OwnLabel[];
+  draft: MetadataDraft;
+}) {
+  const id = useId();
+  const entries = draft.entries.labels;
+  return (
+    <div className="space-y-2">
+      {labels.map(({ key, values, usedInPolicies }, index) => {
+        const value = entries.find((entry) => entry.key === key)?.value;
+        const chosen = value === undefined ? "" : String(values.indexOf(value));
+        return (
+          <div key={key} className="space-y-1">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-2">
+              <label htmlFor={`${id}-${index}`} className="truncate font-mono text-sm">
+                {key}
+              </label>
+              <NativeSelect
+                id={`${id}-${index}`}
+                value={chosen}
+                onChange={({ target }) => {
+                  const others = entries.filter((entry) => entry.key !== key);
+                  draft.setEntries(
+                    "labels",
+                    target.value === ""
+                      ? others
+                      : [...others, draftEntry(key, values[Number(target.value)])]
+                  );
+                }}
+              >
+                <option value="">Not set</option>
+                {values.map((known, position) => (
+                  <option key={known} value={position}>
+                    {known || "(empty)"}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+            {usedInPolicies && value === undefined && (
+              <p className="text-xs text-muted-foreground">
+                Policies here go by this label. Without it, they may not give you access.
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
  * Labels first, then annotations, for a form. Whoever may not change one of the
  * two sees it without being able to edit it.
  */
@@ -302,25 +366,66 @@ export function MetadataFields({
   );
   const suggestions = useLabelKeys(permissions.label ? place : undefined);
 
+  // Something new, which has no labels yet, and not a copy, which has its source's.
+  const isNew = labels === undefined && place?.type === "project";
+  const {
+    labels: own,
+    isLoading: ownLoading,
+    isError: ownFailed,
+  } = useOwnLabels(isNew ? place.id : undefined, node);
+  const { fillLabels, setAwaitsLabels, resets } = draft;
+  // Without them, the new resource could be out of its creator's reach.
+  useEffect(() => {
+    setAwaitsLabels(ownLoading);
+    return () => setAwaitsLabels(false);
+  }, [ownLoading, setAwaitsLabels]);
+  useEffect(() => {
+    if (!own) return;
+    const clear = own.filter(({ prefill }) => prefill);
+    fillLabels(Object.fromEntries(clear.map(({ key, values }) => [key, values[0]])));
+  }, [own, fillLabels, resets]);
+
+  const mayChange = mayLabel || permissions.label;
+  const undecided = (own ?? []).filter(
+    ({ key, usedInPolicies, prefill }) =>
+      usedInPolicies && !prefill && !draft.entries.labels.some((entry) => entry.key === key)
+  );
   const refusal = !isLoading && "You don't have permission to change labels here.";
   const hasLabels = Object.keys(labels ?? {}).length > 0;
 
   return (
     <div className={columns ? "grid gap-4 sm:grid-cols-2" : "space-y-4"}>
-      {mayLabel || permissions.label ? (
-        <MetadataEntriesEditor
-          kind="labels"
-          entries={draft.entries.labels}
-          onChange={(entries) => draft.setEntries("labels", entries)}
-          suggestions={suggestions}
-          current={labels}
-          note={labelsNote}
-        />
+      {mayChange ? (
+        <div className="space-y-2">
+          <MetadataEntriesEditor
+            kind="labels"
+            entries={draft.entries.labels}
+            onChange={(entries) => draft.setEntries("labels", entries)}
+            suggestions={suggestions}
+            current={labels}
+            note={labelsNote}
+          />
+          {undecided.length > 0 && <OwnLabelFields labels={undecided} draft={draft} />}
+        </div>
+      ) : isNew && own && own.length > 0 ? (
+        <div role="group" aria-label={KINDS.labels.title} className="space-y-2">
+          <MetadataHeading
+            kind="labels"
+            note="You can set the labels that your groups have. Changing them later takes permission."
+          />
+          <OwnLabelFields labels={own} draft={draft} />
+        </div>
       ) : (
         <div className="space-y-1">
           <MetadataPairs kind="labels" pairs={labels} note={labelsNote} empty={refusal || undefined} />
           {hasLabels && refusal && <p className="text-xs text-muted-foreground">{refusal}</p>}
         </div>
+      )}
+      {ownFailed && (
+        <p className="text-xs text-muted-foreground sm:col-span-full">
+          The labels of your groups couldn&apos;t be loaded, so none are filled in. If policies here go by
+          labels, you may not have access to what you create.
+        </p>
       )}
       {mayAnnotate ? (
         <MetadataEntriesEditor

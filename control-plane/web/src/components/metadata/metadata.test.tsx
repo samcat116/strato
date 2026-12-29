@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,14 +7,17 @@ import { ResourceTable } from "@/components/ui/resource-table";
 import { ResourceListControls, useLabeledResourceList } from "@/components/ui/resource-list-controls";
 import { TableCell, TableRow } from "@/components/ui/table";
 import type { Metadata } from "@/lib/metadata";
-import type { LabelKey } from "@/lib/hooks/use-label-keys";
+import type { LabelKey, OwnLabel } from "@/lib/hooks/use-label-keys";
 import type { ActionCheckItem } from "@/types/api";
 import {
   LabelBadges,
   MetadataCard,
+  MetadataFields,
   MetadataRowAction,
   metadataTargets,
+  projectNode,
   useLabelSelection,
+  useMetadataDraft,
   type MetadataTarget,
 } from ".";
 
@@ -22,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   denied: new Set<string>(),
   toastError: vi.fn(),
   marked: [] as LabelKey[],
+  own: [] as OwnLabel[],
+  ownState: "loaded" as "loading" | "failed" | "loaded",
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: mocks.toastError } }));
 vi.mock("@/lib/hooks/use-permissions", () => ({
@@ -37,6 +42,11 @@ vi.mock("@/lib/hooks/use-permissions", () => ({
 vi.mock("@/lib/hooks/use-label-keys", () => ({
   useLabelKeys: (place?: { id: string }) =>
     place ? [...mocks.marked, { key: "team", values: ["db", "web"] }] : [],
+  useOwnLabels: (project?: string) => ({
+    labels: project && mocks.ownState === "loaded" ? mocks.own : undefined,
+    isLoading: !!project && mocks.ownState === "loading",
+    isError: !!project && mocks.ownState === "failed",
+  }),
 }));
 
 function target(id: string, metadata: Metadata) {
@@ -66,6 +76,8 @@ const type = (label: string, value: string) =>
 beforeEach(() => {
   mocks.denied = new Set();
   mocks.marked = [];
+  mocks.own = [];
+  mocks.ownState = "loaded";
   window.history.replaceState(null, "", "/volumes");
 });
 afterEach(() => {
@@ -343,5 +355,133 @@ describe("a labeled list", () => {
     click("Select All 2");
     expect(screen.getByText("2 selected")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Select All/ })).toBeNull();
+  });
+});
+
+describe("labels of something new", () => {
+  const save = vi.fn();
+  function Form({ labels }: { labels?: Record<string, string> }) {
+    const draft = useMetadataDraft({ labels });
+    return (
+      <>
+        <MetadataFields draft={draft} node={projectNode("p-1")} labels={labels} />
+        <button onClick={() => save(draft.changes())}>Create</button>
+        <button onClick={() => draft.reset()}>Start Over</button>
+      </>
+    );
+  }
+  const created = () => {
+    click("Create");
+    return save.mock.lastCall?.[0];
+  };
+  const own = (key: string, values: string[], usedInPolicies = true) => ({
+    key, values, usedInPolicies, prefill: usedInPolicies && values.length === 1,
+  });
+
+  it("fills in the user's own label that a policy goes by, which they can take out", () => {
+    mocks.denied.add("label:manage");
+    mocks.own = [own("team", ["payments"]), own("floor", ["3"], false)];
+    show(<Form />);
+    expect(created()).toEqual({ labels: { team: "payments" } });
+    expect(screen.queryByRole("button", { name: "Add Label" })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("team"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("floor"), { target: { value: "0" } });
+    expect(created()).toEqual({ labels: { floor: "3" } });
+    expect(screen.getByText(/Policies here go by this label/)).toBeInTheDocument();
+
+    click("Start Over");
+    expect(created()).toEqual({ labels: { team: "payments" } });
+  });
+
+  it("doesn't fill in again what the user took out, after a look at another tab", () => {
+    mocks.own = [own("team", ["payments"]), own("env", ["prod"])];
+    function Tabs() {
+      const draft = useMetadataDraft();
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <button onClick={() => setOpen(!open)}>Switch</button>
+          {open && <MetadataFields draft={draft} node={projectNode("p-1")} />}
+          <button onClick={() => save(draft.changes())}>Create</button>
+        </>
+      );
+    }
+    show(<Tabs />);
+    expect(created()).toEqual({ labels: { env: "prod", team: "payments" } });
+    click("Remove label 2");
+    click("Switch");
+    click("Switch");
+    expect(created()).toEqual({ labels: { env: "prod" } });
+  });
+
+  it("isn't sent before the user's own labels have arrived", () => {
+    mocks.own = [own("team", ["payments"])];
+    mocks.ownState = "loading";
+    function Checked() {
+      const draft = useMetadataDraft();
+      return (
+        <>
+          <MetadataFields draft={draft} node={projectNode("p-1")} />
+          <button onClick={() => save(draft.checkedChanges())}>Create</button>
+        </>
+      );
+    }
+    const { rerender } = render(<Checked />);
+    expect(created()).toBeUndefined();
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "The labels of your groups are still loading. Try again in a moment."
+    );
+    mocks.ownState = "loaded";
+    rerender(<Checked />);
+    expect(created()).toEqual({ labels: { team: "payments" } });
+  });
+
+  it("can still be sent when the user's own labels can't be loaded, and says so", () => {
+    mocks.ownState = "failed";
+    show(<Form />);
+    expect(screen.getByText(/The labels of your groups couldn't be loaded/)).toBeInTheDocument();
+    expect(created()).toEqual({});
+  });
+
+  it("asks which one when the user has several", () => {
+    mocks.own = [own("team", ["payments", "search"])];
+    for (const mayLabel of [false, true]) {
+      mocks.denied = new Set(mayLabel ? [] : ["label:manage"]);
+      show(<Form />);
+      expect(created()).toEqual({});
+      fireEvent.change(screen.getByLabelText("team"), { target: { value: "1" } });
+      expect(created()).toEqual({ labels: { team: "search" } });
+      cleanup();
+    }
+  });
+
+  it("asks when a policy blocks the labels together", () => {
+    mocks.own = [own("team", ["payments"]), own("env", ["prod"])].map((label) => ({ ...label, prefill: false }));
+    show(<Form />);
+    expect(created()).toEqual({});
+    fireEvent.change(screen.getByLabelText("env"), { target: { value: "0" } });
+    expect(created()).toEqual({ labels: { env: "prod" } });
+  });
+
+  it("keeps what somebody typed who may set any label", () => {
+    mocks.own = [own("team", ["payments"])];
+    show(<Form />);
+    type("Label 1 value", "web");
+    click("Add Label");
+    type("Label 2 key", "env");
+    expect(created()).toEqual({ labels: { env: "", team: "web" } });
+  });
+
+  it("fills in nothing for a copy, which has the labels of its source", () => {
+    mocks.own = [own("team", ["payments"])];
+    show(<Form labels={{}} />);
+    expect(created()).toEqual({});
+  });
+
+  it("says so when there is nothing the user may set", () => {
+    mocks.denied.add("label:manage");
+    show(<Form />);
+    expect(screen.getByText("You don't have permission to change labels here.")).toBeInTheDocument();
   });
 });

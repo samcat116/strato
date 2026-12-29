@@ -16,7 +16,10 @@ const folder = (id: string, projects: unknown[] = []) => ({
   quotas: [],
 });
 
-vi.mock("@/lib/hooks/use-label-keys", () => ({ useLabelKeys: () => [] }));
+vi.mock("@/lib/hooks/use-label-keys", () => ({
+  useLabelKeys: () => [],
+  useOwnLabels: () => ({ isLoading: false, isError: false }),
+}));
 vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: {} }) }));
 vi.mock("@/providers", () => ({
   useOrganization: () => ({ currentOrg: { id: "org", name: "Acme" } }),

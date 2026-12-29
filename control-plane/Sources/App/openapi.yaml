@@ -10652,6 +10652,45 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/projects/{projectID}/own-labels:
+    parameters:
+      - name: projectID
+        in: path
+        required: true
+        description: The project's id.
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listOwnLabels
+      summary: List the labels you may set on something new
+      description: >-
+        The labels that the caller carries through groups of the project's
+        organization. Whoever creates a resource in the project may give it these
+        without `label:manage`, also when their key is locked. Changing or
+        removing one later takes that permission. A label that a policy blocks
+        the caller from setting isn't listed. Takes `project:read`, and
+        `dns:read` on the zone if one is given.
+      tags: [IAM]
+      parameters:
+        - name: dns_zone_id
+          in: query
+          description: >-
+            A DNS zone of the project, to list the labels for a new record in it.
+            Policies on the zone count too.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The labels, those that a policy matches in the project first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnLabelList"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/projects/{projectID}/label-keys:
     parameters:
       - name: projectID
@@ -25426,6 +25465,35 @@ components:
         createdAt:
           type: string
           format: date-time
+    OwnLabelList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [key, values, usedInPolicies, prefill]
+            properties:
+              key:
+                type: string
+              values:
+                type: array
+                description: More than one when groups give different values.
+                items:
+                  type: string
+              usedInPolicies:
+                type: boolean
+                description: >-
+                  Whether a policy that allows something in the project matches this
+                  label. It then covers a new resource only if that has the label.
+              prefill:
+                type: boolean
+                description: >-
+                  Whether a form can set this label by itself, along with the others
+                  that have this: a policy matches it, it has one value, a
+                  resource can have all of them, no policy blocks setting them
+                  together, and they don't stop the caller from creating anything.
     LabelKeyList:
       type: object
       required: [items]

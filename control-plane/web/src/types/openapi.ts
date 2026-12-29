@@ -6765,6 +6765,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{projectID}/own-labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List the labels you may set on something new
+         * @description The labels that the caller carries through groups of the project's organization. Whoever creates a resource in the project may give it these without `label:manage`, also when their key is locked. Changing or removing one later takes that permission. A label that a policy blocks the caller from setting isn't listed. Takes `project:read`, and `dns:read` on the zone if one is given.
+         */
+        get: operations["listOwnLabels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{projectID}/label-keys": {
         parameters: {
             query?: never;
@@ -13913,6 +13936,17 @@ export interface components {
             actorName?: string;
             /** Format: date-time */
             createdAt: string;
+        };
+        OwnLabelList: {
+            items: {
+                key: string;
+                /** @description More than one when groups give different values. */
+                values: string[];
+                /** @description Whether a policy that allows something in the project matches this label. It then covers a new resource only if that has the label. */
+                usedInPolicies: boolean;
+                /** @description Whether a form can set this label by itself, along with the others that have this: a policy matches it, it has one value, a resource can have all of them, no policy blocks setting them together, and they don't stop the caller from creating anything. */
+                prefill: boolean;
+            }[];
         };
         LabelKeyList: {
             items: components["schemas"]["LabelKey"][];
@@ -27135,6 +27169,35 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    listOwnLabels: {
+        parameters: {
+            query?: {
+                /** @description A DNS zone of the project, to list the labels for a new record in it. Policies on the zone count too. */
+                dns_zone_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The labels, those that a policy matches in the project first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnLabelList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listProjectLabelKeys: {

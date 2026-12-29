@@ -612,4 +612,233 @@ struct LabelPolicyTests {
             #expect(try await plan([other]).changes.flatMap(\.fields).map(\.field) == ["unlabeled"])
         }
     }
+
+    // MARK: - Labels someone may set themselves (#2012)
+
+    /// What the caller may send to create a VM in the project.
+    private func newVM(_ fixture: Fixture, labels: [String: String]) async throws -> [String: Any] {
+        let builder = TestDataBuilder(db: fixture.app.db)
+        var image = try await Image.query(on: fixture.app.db).first()
+        if image == nil {
+            try await builder.createNetwork(name: "default", project: fixture.project)
+            image = try await builder.createImage(project: fixture.project, uploadedBy: fixture.people["admin"]!)
+        }
+        return [
+            "name": "new", "imageId": image!.id!.uuidString, "projectId": fixture.project.id!.uuidString, "cpu": 1,
+            "memory": 1 << 30, "disk": 10 << 30, "networkName": "default", "labels": labels,
+        ]
+    }
+
+    @Test("Someone creates a VM with their team's label and can use it through the team's policy")
+    func ownLabel() async throws {
+        try await withFixture { fixture in
+            try await fixture.add(
+                "teams", "allow", ["vm:operator"],
+                ["who": [Self.anyTeam], "where": [fixture.shop(["sameLabels": ["team"]])]])
+            try await fixture.add("create", "allow", ["vm:create", "viewer"], ["who": [Self.anyTeam]])
+            // Somebody else decides what the label is.
+            let lock = try await fixture.send(
+                .POST, "/api/organizations/\(fixture.organization.id!)/label-locks", ["key": "team"])
+            #expect(lock.status == .created, "\(lock.body.string)")
+            let token = try await fixture.people["payments"]!.generateAPIKey(on: fixture.app.db)
+
+            for labels in [["team": "search"], ["team": "payments", "class": "x"], ["owner": "payments"]] {
+                let refused = try await fixture.send(
+                    .POST, "/api/vms", newVM(fixture, labels: labels), as: token)
+                #expect(refused.status == .forbidden)
+                #expect(refused.body.string.contains("only set labels that you carry"), "\(refused.body.string)")
+            }
+            #expect(try await VM.query(on: fixture.app.db).filter(\.$name == "new").count() == 0)
+
+            let created = try await fixture.send(
+                .POST, "/api/vms", newVM(fixture, labels: ["team": "payments"]), as: token)
+            #expect([.ok, .accepted].contains(created.status), "\(created.body.string)")
+            let vm = try #require(try await VM.query(on: fixture.app.db).filter(\.$name == "new").first())
+            #expect(vm.labels == ["team": "payments"])
+            for (name, mayUse) in [("payments", true), ("search", false)] {
+                let decision = try await IAMDecisionEngine.decide(
+                    principal: fixture.person(name), action: "vm:restart",
+                    node: IAMNode(type: .virtualMachine, id: vm.requireID()),
+                    built: IAMDecisionEngine.compiledSet(fixture.app), on: fixture.app.db)
+                #expect(decision.verdict.allowed == mayUse, "\(name)")
+            }
+
+            // Not afterwards, and not for a group, whose members would carry it.
+            let change = try await fixture.send(.PUT, "/api/vms/\(vm.id!)", ["labels": [:]], as: token)
+            #expect(change.status == .forbidden)
+            try await fixture.add(
+                "groups", "allow", ["group:manage"],
+                [
+                    "who": [Self.payments],
+                    "where": [["type": "organization", "id": fixture.organization.id!.uuidString]],
+                ])
+            let group = try await fixture.send(
+                .POST, "/api/organizations/\(fixture.organization.id!)/groups",
+                ["name": "friends", "description": "", "labels": ["team": "payments"]], as: token)
+            #expect(group.status == .forbidden, "\(group.body.string)")
+
+            // Someone who may not label at all here can't do it this way either.
+            try await fixture.add("frozen", "block", ["label:manage"], ["who": [Self.payments]])
+            let blocked = try await fixture.send(
+                .POST, "/api/vms", newVM(fixture, labels: ["team": "payments"]), as: token)
+            #expect(blocked.status == .forbidden, "\(blocked.body.string)")
+        }
+    }
+
+    @Test("The labels someone may set are listed, those that a policy goes by there first")
+    func ownLabelList() async throws {
+        try await withFixture { fixture in
+            let db = fixture.app.db
+            let group = try #require(fixture.groups["payments"])
+            group.labels = ["team": "payments", "floor": "3", "area": "eu"]
+            try await group.save(on: db)
+            let second = App.Group(
+                name: "on-call", description: "", organizationID: try fixture.organization.requireID())
+            second.labels = ["area": "us"]
+            try await second.save(on: db)
+            try await UserGroup(
+                userID: fixture.people["payments"]!.requireID(), groupID: second.requireID()
+            ).save(on: db)
+            try await fixture.add("read", "allow", ["viewer"], ["who": [Self.anyTeam]])
+            try await fixture.add(
+                "teams", "allow", ["vm:operator"],
+                [
+                    "who": [Self.anyTeam],
+                    "where": [
+                        fixture.shop(["sameLabels": ["team"]]),
+                        fixture.shop(["labels": [["key": "area", "value": "us"], ["key": "floor", "value": "4"]]]),
+                    ],
+                ])
+            func own(_ name: String, zone: DNSZone? = nil) async throws -> [OwnLabelListResponse.Item] {
+                let token = try await fixture.people[name]!.generateAPIKey(on: db)
+                let query = try zone.map { "?dns_zone_id=\(try $0.requireID())" } ?? ""
+                let response = try await fixture.send(
+                    .GET, "/api/projects/\(fixture.project.id!)/own-labels\(query)", as: token)
+                try #require(response.status == .ok, "\(response.body.string)")
+                return try response.content.decode(OwnLabelListResponse.self).items
+            }
+            #expect(
+                try await own("payments") == [
+                    .init(key: "area", values: ["eu", "us"], usedInPolicies: true, prefill: false),
+                    .init(key: "team", values: ["payments"], usedInPolicies: true, prefill: true),
+                    .init(key: "floor", values: ["3"], usedInPolicies: false, prefill: false),
+                ])
+            #expect(try await own("admin").isEmpty)
+
+            // A block that goes by a label gives nobody a reason to set it, and a label
+            // that stops someone from creating isn't set for them.
+            let narrowed: [String: Any] = ["everyone": true, "unlabeled": "allow"]
+            func block(_ permission: String, _ key: String, _ value: String) async throws -> Policy {
+                let place = try fixture.shop(["labels": [["key": key, "value": value]]])
+                return try await fixture.add(
+                    "\(key)-block", "block", [permission], narrowed.merging(["where": [place]]) { $1 })
+            }
+            _ = try await block("vm:stop", "floor", "3")
+            #expect(try await own("payments").map(\.usedInPolicies) == [true, true, false])
+            let everything = try await fixture.add("images", "block", ["image:create"], ["everyone": true])
+            #expect(try await own("payments").filter(\.prefill).map(\.key) == ["team"])
+            let create = try await fixture.add("create", "allow", ["vm:create"], ["who": [Self.payments]])
+            #expect(try await own("payments").filter(\.prefill).map(\.key) == ["team"])
+            let creating = try await block("vm:create", "team", "payments")
+            #expect(try await own("payments").map(\.usedInPolicies) == [true, true, false])
+            #expect(try await own("payments").allSatisfy { !$0.prefill })
+            for policy in [create, creating] {
+                #expect(try await fixture.send(.DELETE, "/api/policies/\(policy.id)").status == .noContent)
+            }
+            // Nor one without which a condition allows it.
+            let bare = try await fixture.add(
+                "create-bare", "allow", ["vm:create"],
+                [
+                    "who": [Self.payments],
+                    "when": "!(context has newLabels && context.newLabels.hasTag(\"team\"))",
+                ])
+            #expect(try await own("payments").allSatisfy { !$0.prefill })
+            for policy in [everything, bare] {
+                #expect(try await fixture.send(.DELETE, "/api/policies/\(policy.id)").status == .noContent)
+            }
+
+            // What a block refuses would only make a form fail that fills it in.
+            try await fixture.add(
+                "not-us", "block", ["label:manage"],
+                [
+                    "who": [Self.payments],
+                    "when": """
+                    context has newLabels && context.newLabels.hasTag("area")
+                    && context.newLabels.getTag("area").contains("us")
+                    """,
+                ])
+            #expect(try await own("payments").map(\.values) == [["payments"], ["eu"], ["3"]])
+
+            // A block can also refuse labels only together. Then no form sets them by itself.
+            try await fixture.add(
+                "in-eu", "allow", ["vm:viewer"],
+                [
+                    "who": [Self.anyTeam], "where": [fixture.shop(["labels": [["key": "area", "value": "eu"]]])],
+                ])
+            #expect(try await own("payments").filter(\.prefill).map(\.key) == ["area", "team"])
+            try await fixture.add(
+                "not-both", "block", ["label:manage"],
+                [
+                    "who": [Self.payments],
+                    "when": """
+                    context has newLabels && context.newLabels.hasTag("area")
+                    && context.newLabels.hasTag("team")
+                    """,
+                ])
+            #expect(try await own("payments").map(\.values) == [["eu"], ["payments"], ["3"]])
+            #expect(try await own("payments").allSatisfy { !$0.prefill })
+
+            // A record is created in its zone, which can have a block of its own.
+            let zone = DNSZone(name: "shop.internal", projectID: try fixture.project.requireID())
+            try await zone.save(on: db)
+            #expect(try await own("payments", zone: zone).count == 3)
+            try await fixture.add(
+                "zone", "block", ["label:manage"],
+                ["who": [Self.payments], "where": [["type": "dns_zone", "id": zone.requireID().uuidString]]])
+            #expect(try await own("payments", zone: zone).isEmpty)
+            #expect(try await own("payments").count == 3)
+
+            try await fixture.add("frozen", "block", ["label:manage"], ["who": [Self.payments]])
+            #expect(try await own("payments").isEmpty)
+
+            let stranger = try await TestDataBuilder(db: db).createUser(username: "eve", email: "eve@example.com")
+            let refused = try await fixture.send(
+                .GET, "/api/projects/\(fixture.project.id!)/own-labels", as: stranger.generateAPIKey(on: db))
+            #expect([.forbidden, .notFound].contains(refused.status))
+        }
+    }
+
+    @Test("More labels than a resource may have are offered, but not filled in")
+    func tooManyOwnLabels() async throws {
+        try await withFixture { fixture in
+            let db = fixture.app.db
+            let person = try #require(fixture.people["payments"])
+            var keys: [[String]] = []
+            for number in 1...2 {
+                let own = (0..<40).map { "key-\(number)-\($0)" }
+                let group = App.Group(
+                    name: "many-\(number)", description: "", organizationID: try fixture.organization.requireID())
+                group.labels = Dictionary(uniqueKeysWithValues: own.map { ($0, "yes") })
+                try await group.save(on: db)
+                try await UserGroup(userID: person.requireID(), groupID: group.requireID()).save(on: db)
+                keys.append(own)
+            }
+            try await fixture.add("read", "allow", ["viewer"], ["who": [Self.payments]])
+            func prefilled() async throws -> Int {
+                let response = try await fixture.send(
+                    .GET, "/api/projects/\(fixture.project.id!)/own-labels", as: person.generateAPIKey(on: db))
+                let items = try response.content.decode(OwnLabelListResponse.self).items
+                #expect(items.count == 81)
+                return items.count(where: \.prefill)
+            }
+            try await fixture.add(
+                "first", "allow", ["vm:viewer"],
+                ["who": [Self.payments], "where": [fixture.shop(["sameLabels": keys[0]])]])
+            #expect(try await prefilled() == 40)
+            try await fixture.add(
+                "second", "allow", ["vm:viewer"],
+                ["who": [Self.payments], "where": [fixture.shop(["sameLabels": keys[1]])]])
+            #expect(try await prefilled() == 0)
+        }
+    }
 }

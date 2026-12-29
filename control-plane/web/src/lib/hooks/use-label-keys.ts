@@ -30,3 +30,37 @@ export function useLabelKeys(place: LabelPlace | undefined): LabelKey[] {
   });
   return data?.items ?? [];
 }
+
+export type OwnLabel = components["schemas"]["OwnLabelList"]["items"][number];
+
+interface OwnLabels {
+  /** Undefined while loading, after a failure, and without a project. */
+  labels?: OwnLabel[];
+  isLoading: boolean;
+  isError: boolean;
+}
+
+/**
+ * The labels that the user's groups have, which they may give to something new in a
+ * project without the permission to change labels. `container` is what it is
+ * created in, where a zone's own policies count for its records.
+ */
+export function useOwnLabels(
+  projectId: string | undefined,
+  container?: IAMNode
+): OwnLabels {
+  const zoneId = container?.type === "dns_zone" ? container.id : undefined;
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ["own-labels", projectId, zoneId],
+    queryFn: ({ signal }) =>
+      api.get<{ items: OwnLabel[] }>(
+        `/api/projects/${projectId}/own-labels`,
+        zoneId ? { dns_zone_id: zoneId } : undefined,
+        signal
+      ),
+    enabled: !!projectId,
+    // A form waits for the answer.
+    retry: 1,
+  });
+  return { labels: data?.items, isLoading, isError };
+}
