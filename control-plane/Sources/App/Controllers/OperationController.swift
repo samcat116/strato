@@ -30,7 +30,7 @@ struct OperationController: RouteCollection {
         let operationID = try req.requireUUIDParameter("operationID", reason: "Invalid operation ID")
 
         if let execution = try await VMCommandExecution.find(operationID, on: req.db) {
-            try await authorizeCommandExecution(execution, for: actor, req: req)
+            try await Self.authorizeCommandExecution(execution, for: actor, req: req)
             return try await execution.operationResponse(on: req.db)
         }
 
@@ -57,7 +57,7 @@ struct OperationController: RouteCollection {
     /// always poll the command they initiated, as long as their credential covers
     /// `vm:runCommand` where the command ran; every other caller must still hold
     /// `vm:runCommand` on the VM at read time.
-    private func authorizeCommandExecution(
+    static func authorizeCommandExecution(
         _ execution: VMCommandExecution, for actor: MutationActor, req: Request
     ) async throws {
         if execution.actor == actor {

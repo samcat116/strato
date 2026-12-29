@@ -49,6 +49,8 @@ struct IdempotencyKeyMiddleware: ClientMiddleware {
         "deleteVolumeSnapshot",
         "restoreVolumeSnapshot",
         "exportVolumeSnapshot",
+        "allocateFloatingIP",
+        "runVMCommand",
     ]
 
     func intercept(
