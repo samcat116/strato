@@ -6,6 +6,7 @@ import Foundation
 enum StoredSecretPurpose: String, Codable, CaseIterable, Sendable {
     case cephClusterObserverKeyring = "ceph_cluster_observer_keyring"
     case cephProjectKeyring = "ceph_project_keyring"
+    case objectStorageGatewayKey = "object_storage_gateway_key"
 }
 
 /// Generic indirection for durable recoverable secrets. Callers must encrypt
