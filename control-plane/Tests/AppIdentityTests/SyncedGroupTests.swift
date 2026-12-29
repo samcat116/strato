@@ -203,6 +203,34 @@ struct SyncedGroupTests {
         }
     }
 
+    @Test("Someone who signs in while they are removed by hand is in the group again afterwards")
+    func signInDuringRemoval() async throws {
+        try await withFixture { fixture in
+            let provider = try await fixture.provider()
+            let alice = fixture.people["alice"]!
+            alice.linkToOIDCProvider(try provider.requireID(), subject: "alice")
+            try await alice.save(on: fixture.app.db)
+            try await fixture.join("alice", source: nil)
+            let app = fixture.app
+            let (groupID, aliceID) = (try fixture.group.requireID(), try alice.requireID())
+            let organizationID = try fixture.organization.requireID()
+
+            let signingIn = try await app.db.transaction { db in
+                #expect(try await Group.lockRow(groupID, on: db))
+                let signingIn = Task {
+                    try await OIDCIdentityService(db: app.db, logger: app.logger).syncGroupMemberships(
+                        user: alice, provider: provider, organizationID: organizationID, groupValues: ["ops"])
+                }
+                try await waitForLockWaiters(1, on: app.db)
+                try await App.UserGroup.query(on: db)
+                    .filter(\.$group.$id == groupID).filter(\.$user.$id == aliceID).delete()
+                return signingIn
+            }
+            try await signingIn.value
+            #expect(try await fixture.members() == ["alice": .signIn])
+        }
+    }
+
     @Test("With two sign-in providers, only the one that is on decides about its people")
     func providerTurnedOff() async throws {
         try await withFixture { fixture in
