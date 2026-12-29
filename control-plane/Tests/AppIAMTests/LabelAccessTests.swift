@@ -225,7 +225,7 @@ struct LabelAccessTests {
                 volume.labels = labels
                 let refused = try await fixture.send(.POST, "/api/volumes", as: fixture.projectAdmin, volume)
                 #expect(refused.status == .forbidden)
-                #expect(refused.body.string.contains("with these labels"), "\(refused.body.string)")
+                #expect(refused.body.string.contains("It depends on the labels"), "\(refused.body.string)")
             }
             #expect(try await Volume.query(on: fixture.app.db).count() == 0)
             volume.labels = ["team": "web"]
