@@ -87,7 +87,7 @@ extension DoubleFireRequest {
             "DELETE /api/vms/{runningVM}/snapshots/{vmSnapshot}": action,
             "POST /api/vms/{runningVM}/snapshots/{vmSnapshot}/restore": action,
             "POST /api/vms/{runningVM}/actions/run":
-                "runs the command again; the caller decides whether that is safe",
+                "without a key, runs the command again; the caller decides whether that is safe",
             "DELETE /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}": action,
             "POST /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}/restore": action,
             "POST /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}/export": action,
@@ -102,7 +102,7 @@ extension DoubleFireRequest {
             "POST /api/organizations/{org}/webhooks/{webhook}/test": "sends another test event",
             "PUT /api/load-balancers/{loadBalancer}": update,
             "PUT /api/load-balancers/{loadBalancer}/listeners/{listener}": update,
-            "POST /api/floating-ips": "a second address is a valid request, and the route takes no key yet",
+            "POST /api/floating-ips": "without a key, a second address is a valid request",
             "PUT /api/dns-zones/{zone}/records/{record}": update,
             "POST /organizations/{org}/settings/scim-tokens":
                 "every key is shown once, so a retry has to make another",
