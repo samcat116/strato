@@ -51,8 +51,12 @@ extension ObjectGatewayClient {
 
     /// Makes the gateway have the bucket as it is wanted. Repeating it changes
     /// nothing.
+    ///
+    /// Keys name their buckets, so one that is out of date may be meant for an
+    /// earlier bucket of the same name. `mayCreate` is false while there are any.
     func realize(
-        _ bucket: DesiredObjectBucket, in account: DesiredObjectAccount, as manager: S3Credentials
+        _ bucket: DesiredObjectBucket, in account: DesiredObjectAccount, as manager: S3Credentials,
+        mayCreate: Bool = true
     ) async throws {
         let existing = try await self.bucket(bucket.name, in: account)
         if let existing, existing.owner != account.accountID { throw ObjectGatewayError.foreignBucket(bucket.name) }
@@ -65,6 +69,7 @@ extension ObjectGatewayClient {
                 throw ObjectGatewayError.otherObjectLock(bucket.name)
             }
         } else {
+            guard mayCreate else { throw ObjectGatewayError.keysFirst }
             let response = try await s3(
                 "PUT", bucket.name, headers: bucket.objectLock ? ["x-amz-bucket-object-lock-enabled": "true"] : [:],
                 as: manager)

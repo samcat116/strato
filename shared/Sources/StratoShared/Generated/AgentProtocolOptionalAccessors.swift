@@ -2926,6 +2926,72 @@ extension Strato_Agent_V1_DesiredObjectAccount {
             if let newValue { buckets = newValue } else { clearBuckets() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalKeys: Strato_Agent_V1_DesiredObjectAccountKeysSection? {
+        get { hasKeys ? keys : nil }
+        set {
+            if let newValue { keys = newValue } else { clearKeys() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredObjectKey {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalKeyID: String? {
+        get { hasKeyID ? keyID : nil }
+        set {
+            if let newValue { keyID = newValue } else { clearKeyID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGeneration: Int64? {
+        get { hasGeneration ? generation : nil }
+        set {
+            if let newValue { generation = newValue } else { clearGeneration() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalIsDeleted: Bool? {
+        get { hasIsDeleted ? isDeleted : nil }
+        set {
+            if let newValue { isDeleted = newValue } else { clearIsDeleted() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAccessKey: String? {
+        get { hasAccessKey ? accessKey : nil }
+        set {
+            if let newValue { accessKey = newValue } else { clearAccessKey() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSecretKey: String? {
+        get { hasSecretKey ? secretKey : nil }
+        set {
+            if let newValue { secretKey = newValue } else { clearSecretKey() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalWrites: Bool? {
+        get { hasWrites ? writes : nil }
+        set {
+            if let newValue { writes = newValue } else { clearWrites() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalBuckets: Strato_Agent_V1_DesiredObjectKeyBucketsSection? {
+        get { hasBuckets ? buckets : nil }
+        set {
+            if let newValue { buckets = newValue } else { clearBuckets() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalExpiresAt: SwiftProtobuf.Google_Protobuf_Timestamp? {
+        get { hasExpiresAt ? expiresAt : nil }
+        set {
+            if let newValue { expiresAt = newValue } else { clearExpiresAt() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredObjectBucket {
@@ -3073,6 +3139,37 @@ extension Strato_Agent_V1_ObservedObjectAccount {
         get { hasBuckets ? buckets : nil }
         set {
             if let newValue { buckets = newValue } else { clearBuckets() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalKeys: Strato_Agent_V1_ObservedObjectAccountKeysSection? {
+        get { hasKeys ? keys : nil }
+        set {
+            if let newValue { keys = newValue } else { clearKeys() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_ObservedObjectKey {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalKeyID: String? {
+        get { hasKeyID ? keyID : nil }
+        set {
+            if let newValue { keyID = newValue } else { clearKeyID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGeneration: Int64? {
+        get { hasGeneration ? generation : nil }
+        set {
+            if let newValue { generation = newValue } else { clearGeneration() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalLastError: String? {
+        get { hasLastError ? lastError : nil }
+        set {
+            if let newValue { lastError = newValue } else { clearLastError() }
         }
     }
 }

@@ -6,8 +6,8 @@ import Testing
 
 @testable import StratoAgentCore
 
-/// A gateway with buckets, for as much of S3 as Strato uses.
-private final class BucketGateway: ObjectGatewayTransport {
+/// A gateway with buckets and keys, for as much of S3 as Strato uses.
+final class BucketGateway: ObjectGatewayTransport {
     struct Bucket {
         var versioning = "off"
         var objectLock = false
@@ -19,6 +19,9 @@ private final class BucketGateway: ObjectGatewayTransport {
 
     struct State {
         var users: Set<String> = []
+        /// What was asked for to make each user.
+        var orders: [String: [String: String]] = [:]
+        var policies: [String: String] = [:]
         var buckets: [String: Bucket] = [:]
         var pageSize = 2
         var changes: [String] = []
@@ -40,12 +43,20 @@ private final class BucketGateway: ObjectGatewayTransport {
         case "/admin/user" where query["uid"] != nil:
             answer = state.withLock { state in
                 let id = query["uid"]!
-                if request.method == "PUT" { state.users.insert(id) }
+                if request.method == "PUT" {
+                    state.users.insert(id)
+                    state.orders[id] = query
+                }
                 guard state.users.contains(id) else { return (404, #"{"Code":"NoSuchUser"}"#) }
-                if request.method == "DELETE" { state.users.remove(id) }
+                if request.method == "DELETE" {
+                    state.users.remove(id)
+                    state.policies[id] = nil
+                    state.changes.append("DELETE user")
+                }
+                let key = state.orders[id]?["access-key"] ?? "MK"
                 return (
                     200,
-                    #"{"account_id":"RGW00000000000000001","keys":[{"access_key":"MK","secret_key":"MS"}]}"#
+                    #"{"account_id":"RGW00000000000000001","keys":[{"access_key":"\#(key)","secret_key":"MS"}]}"#
                 )
             }
         case "/admin/bucket":
@@ -59,6 +70,10 @@ private final class BucketGateway: ObjectGatewayTransport {
                         + #""object_lock_enabled":\#(bucket.objectLock)}"#
                 )
             }
+        case "/" where request.method == "POST":
+            #expect(request.headers["authorization"]?.contains("Credential=MK/") == true)
+            #expect(request.headers["authorization"]?.contains("/iam/") == true)
+            answer = state.withLock { Self.iam(request, &$0) }
         case "/",
             _ where url.path.hasPrefix("/admin/"):
             return try await accounts.send(request)
@@ -69,6 +84,22 @@ private final class BucketGateway: ObjectGatewayTransport {
         }
         return ObjectGatewayHTTPResponse(
             status: answer.0, server: "Ceph Object Gateway (tentacle)", body: Data(answer.1.utf8))
+    }
+
+    private static func iam(_ request: ObjectGatewayHTTPRequest, _ state: inout State) -> (Int, String) {
+        var form = URLComponents()
+        form.percentEncodedQuery = String(decoding: request.body, as: UTF8.self)
+        let values = Dictionary(uniqueKeysWithValues: form.queryItems!.map { ($0.name, $0.value ?? "") })
+        let id = "k3mt9$" + values["UserName"]!
+        if values["Action"] != "GetUserPolicy" { state.changes.append(values["Action"]!) }
+        switch values["Action"] {
+        case "PutUserPolicy": state.policies[id] = values["PolicyDocument"]
+        case "DeleteUserPolicy": state.policies[id] = nil
+        default:
+            guard let policy = state.policies[id] else { return (404, "<Error><Code>NoSuchEntity</Code></Error>") }
+            return (200, "<PolicyDocument>\(policy.replacing("\"", with: "&quot;"))</PolicyDocument>")
+        }
+        return (200, "")
     }
 
     private static func s3(
@@ -288,25 +319,6 @@ struct RealBucketTests {
         "plain", "a b+c%2B&<>'\"", "dir/../up//x", "é/日本", "tab\tline\ncr\r", "\u{1}control", "\u{FFFE}", "?q=1#f",
     ]
 
-    private func withAccount(
-        _ test: (RealGateway, ObjectGatewayClient, DesiredObjectAccount, S3Credentials) async throws -> Void
-    ) async throws {
-        let gateway = try RealGateway()
-        let client = gateway.client()
-        var account = DesiredObjectAccount(
-            accountId: "RGW8" + String(Int.random(in: 1_000_000_000_000_000...9_999_999_999_999_999)),
-            tenant: "stratotest", name: "strato-\(UUID().uuidString.lowercased())-000001", generation: 1,
-            maxBytes: 1 << 30, isDeleted: false)
-        try await client.realize(account)
-        let manager = try await client.manager(of: account)
-        #expect(try await client.manager(of: account).accessKey == manager.accessKey)
-        try await test(gateway, client, account, manager)
-        account.isDeleted = true
-        try await client.realize(account)
-        #expect(try await client.admin("GET", "/account", ["id": account.accountID]).status == 404)
-        await gateway.transport.close()
-    }
-
     private func put(
         _ key: String, in bucket: DesiredObjectBucket, _ client: ObjectGatewayClient, _ manager: S3Credentials,
         headers: [String: String] = [:]
@@ -328,7 +340,7 @@ struct RealBucketTests {
 
     @Test("A bucket of a real gateway, from its making to its end")
     func lifecycle() async throws {
-        try await withAccount { gateway, client, account, manager in
+        try await RealGateway.withAccount { gateway, client, account, manager in
             var bucket = DesiredObjectBucket(
                 bucketId: UUID(), name: "b-\(UUID().uuidString.lowercased())", generation: 1, expirationDays: 30)
             func realize() async throws {
@@ -375,7 +387,7 @@ struct RealBucketTests {
 
     @Test("More objects than fit on a page")
     func pages() async throws {
-        try await withAccount { _, client, account, manager in
+        try await RealGateway.withAccount { _, client, account, manager in
             var bucket = DesiredObjectBucket(
                 bucketId: UUID(), name: "b-\(UUID().uuidString.lowercased())", generation: 1, versioning: true)
             try await client.realize(bucket, in: account, as: manager)
@@ -395,7 +407,7 @@ struct RealBucketTests {
 
     @Test("Object lock holds against Strato too")
     func objectLock() async throws {
-        try await withAccount { _, client, account, manager in
+        try await RealGateway.withAccount { _, client, account, manager in
             var bucket = DesiredObjectBucket(
                 bucketId: UUID(), name: "b-\(UUID().uuidString.lowercased())", generation: 1, objectLock: true,
                 versioning: true)

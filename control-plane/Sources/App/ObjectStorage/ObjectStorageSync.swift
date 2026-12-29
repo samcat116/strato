@@ -25,6 +25,10 @@ enum ObjectStorageSync {
         let buckets = Dictionary(
             grouping: try await ObjectStorageBucket.query(on: db).filter(\.$gateway.$id == gatewayID)
                 .sort(\.$name).all(), by: \.$account.id)
+        let keys = Dictionary(
+            grouping: try await ObjectStorageKey.query(on: db)
+                .filter(\.$account.$id ~~ accounts.compactMap(\.id)).with(\.$buckets).with(\.$secret)
+                .sort(\.$id).all(), by: \.$account.id)
         return DesiredObjectStorage(
             gatewayId: gatewayID, generation: gateway.generation, endpoint: gateway.endpoint,
             adminEndpoint: gateway.adminEndpoint,
@@ -37,7 +41,8 @@ enum ObjectStorageSync {
                     name: "strato-\($0.$project.id.uuidString.lowercased())-\($0.accountID.suffix(6))",
                     generation: $0.generation, maxBytes: $0.reservedBytes,
                     isDeleted: $0.deletionRequestedAt != nil,
-                    buckets: try buckets[$0.requireID(), default: []].map { try $0.desired })
+                    buckets: try buckets[$0.requireID(), default: []].map { try $0.desired },
+                    keys: try keys[$0.requireID(), default: []].map { try $0.desired(secrets) })
             })
     }
 
@@ -76,6 +81,7 @@ enum ObjectStorageSync {
         for account in try await ObjectStorageAccount.query(on: db).filter(\.$gateway.$id == gatewayID).all() {
             guard let report = reports[account.accountID] else { continue }
             try await ObjectStorageBuckets.record(report.buckets.values, of: account.requireID(), in: db)
+            try await ObjectStorageKeys.record(report.keys.values, of: account.requireID(), in: db)
             // One about an earlier wish says nothing about this one.
             guard report.generation == account.generation else { continue }
             let problem = report.optionalLastError

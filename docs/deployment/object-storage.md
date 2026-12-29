@@ -3,10 +3,10 @@
 Strato can use a Ceph Object Gateway (RGW) that you already run as the S3 service of a site. You
 register it once, and one of the site's agents looks after it from then on.
 
-Projects then reserve space on it, which counts against their quota, and make buckets in it.
+Projects then reserve space on it, which counts against their quota, and make buckets and access keys in it.
 
 ::: warning
-Object storage is being built. Strato makes buckets, but doesn't issue access keys for them yet.
+Object storage is being built. There are no pages in the web UI and no commands in the CLI yet.
 :::
 
 ## Requirements
@@ -134,11 +134,53 @@ differ. Don't change them with S3 tools.
 earlier versions and unfinished uploads. `isEmptying` tells whether that is still going on. Versions
 that object lock protects are kept, and `emptyingError` says how many.
 
+## Access keys
+
+An access key lets an S3 client use some of the project's buckets. This needs
+`objectstorage:createKey` on the project and, on each bucket, `bucket:readObjects`, with
+`bucket:writeObjects` for a key that writes. The editor role has all three.
+
+```bash
+curl -X POST "$STRATO/api/projects/$PROJECT/object-storage/$SITE/keys" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{
+    "name": "backup", "access": "readWrite", "bucketIds": ["'$BUCKET'"]
+  }'
+```
+
+The answer has `accessKeyId` and `secretAccessKey`. It is the only one with the secret, so store it
+right away. The key works once its `status` is `ready`, usually after a few seconds.
+
+| Field | Meaning |
+| --- | --- |
+| `access` | `read`, or `readWrite` to write and delete objects as well |
+| `bucketIds` | Up to 50 buckets of the project |
+| `expiresAt` | The gateway refuses the key from then on. Without it, the key has no end |
+
+Clients use the site's `endpoint` with path-style addresses:
+
+```bash
+AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_DEFAULT_REGION=us-east-1 \
+  aws --endpoint-url https://s3.example.com s3 ls s3://assets
+```
+
+No key can create or delete a bucket, change its settings, or list the project's buckets.
+
+To replace a key, `POST .../keys/{id}/rotate`. It answers with a new key that can do the same, and the
+old one keeps working for `overlapHours`, a day unless you say otherwise. With `0` it is revoked at
+once.
+
+`DELETE .../keys/{id}` revokes a key. The gateway refuses it once the entry has disappeared, which
+takes longer while the gateway or its agent can't be reached.
+
+A key keeps working when the person who made it leaves or loses access, so revoke it then. The audit
+log records who created and revoked each key.
+
 ## Remove it
 
 `DELETE /api/sites/{id}/object-storage` makes Strato forget the gateway and its key. It is refused
 while projects have space there. If the gateway is gone for good, add `?abandonAccounts=true`: Strato
 then forgets their accounts and buckets too and frees their quota, but deletes nothing on the gateway.
+Access keys that projects have for it then keep working there, and Strato can no longer revoke them.
 
 The gateway and everything in it stay as they are. Delete the user there if nothing else uses it. A
 site can't be deleted while it has a gateway.

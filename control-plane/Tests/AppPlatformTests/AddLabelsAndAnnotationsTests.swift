@@ -67,6 +67,7 @@ struct AddLabelsAndAnnotationsTests {
                     .first(decodingColumn: "value", as: String.self)
             }
 
+            try await CreateObjectStorageKeys().revert(on: app.db)
             try await CreateObjectStorageBuckets().revert(on: app.db)
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)

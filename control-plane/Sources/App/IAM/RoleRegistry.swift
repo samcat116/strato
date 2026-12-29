@@ -276,6 +276,10 @@ enum IAMRoleRegistry {
             // The space of a project on S3 gateways, which its quotas limit.
             "objectstorage:reserve",
             "bucket:create", "bucket:update", "bucket:delete", "bucket:empty",
+            // Access keys for clients outside Strato. A key opens a bucket only as
+            // far as its maker may read and write the objects there.
+            "objectstorage:createKey", "objectstorage:revokeKey",
+            "bucket:readObjects", "bucket:writeObjects",
             "image:create", "image:update", "image:delete",
             "network:create", "network:update", "network:delete",
             "floatingip:create", "floatingip:update", "floatingip:release",

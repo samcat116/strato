@@ -14,6 +14,8 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
     case foreignUser(String)
     case foreignBucket(String)
     case otherObjectLock(String)
+    case lostKey
+    case keysFirst
     case holdsObjects
     case lockedObjects(Int)
     case unexpectedAnswer(String)
@@ -43,6 +45,9 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
         case .foreignBucket(let name):
             "The gateway already has a bucket '\(name)' in this organization that Strato didn't make"
         case .otherObjectLock(let name): "The gateway already has a bucket '\(name)' with another object lock setting"
+        case .lostKey:
+            "The gateway no longer has this key, and Strato doesn't keep secrets. Revoke it and make another one"
+        case .keysFirst: "The bucket waits until all of the project's access keys are up to date"
         case .holdsObjects: "The bucket still holds objects"
         case .lockedObjects(let count):
             "Object lock still protects \(count) version\(count == 1 ? "" : "s") of objects in the bucket"
@@ -145,10 +150,10 @@ struct ObjectGatewayClient: Sendable {
 
     func signed(
         _ method: String, at base: String, path: String, query: [String: String], headers: [String: String] = [:],
-        body: Data = Data(), credentials: S3Credentials
+        body: Data = Data(), credentials: S3Credentials, service: String = "s3"
     ) async throws -> ObjectGatewayHTTPResponse {
         guard let host = Self.hostHeader(base) else { throw ObjectGatewayError.notAGateway(base) }
-        let headers = AWSRequestSignature(credentials: credentials).headers(
+        let headers = AWSRequestSignature(credentials: credentials, service: service).headers(
             method: method, host: host, path: path, query: query, headers: headers, body: body, at: now())
         let url =
             base + AWSRequestSignature.encode(path, keepingSlashes: true) + "?"

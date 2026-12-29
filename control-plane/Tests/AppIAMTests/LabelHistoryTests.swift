@@ -317,12 +317,14 @@ struct LabelHistoryTests {
             ).all(decodingColumn: "table_name", as: String.self)
             #expect(Set(labeled) == Set(LabeledTables.all.map(\.name)))
 
+            try await CreateObjectStorageKeys().revert(on: fixture.app.db)
             try await CreateObjectStorageBuckets().revert(on: fixture.app.db)
             try await RecordLabelChanges().revert(on: fixture.app.db)
             fixture.project.labels = ["team": "web", "tier": "prod"]
             try await fixture.project.save(on: fixture.app.db)
             try await RecordLabelChanges().prepare(on: fixture.app.db)
             try await CreateObjectStorageBuckets().prepare(on: fixture.app.db)
+            try await CreateObjectStorageKeys().prepare(on: fixture.app.db)
             let page = try #require(await fixture.history().page)
             #expect(Set(page.items.map(\.key)) == ["team", "tier"])
             #expect(page.items.allSatisfy { $0.oldValue == nil && $0.actorType == "system" })

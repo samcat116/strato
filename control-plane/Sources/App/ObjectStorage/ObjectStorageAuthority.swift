@@ -74,11 +74,14 @@ enum ObjectStorageAuthority {
     /// Runs on every maintenance tick, on every replica.
     static func sweep(app: Application, at instant: ClusterInstant) async {
         do {
+            let changed = try await ObjectStorageKeys.sweep(app: app, at: instant)
             for id in try await ObjectStorageGateway.query(on: app.db).all(\.$id) {
                 let agents: [UUID?] = try await app.db.transaction { db in
                     guard let gateway = try await locked(id, on: db) else { return [] }
                     let last = gateway.$managingAgent.id
-                    guard try await choose(for: gateway, at: instant, on: db) else { return [] }
+                    guard try await choose(for: gateway, at: instant, on: db) else {
+                        return changed.contains(id) ? [last] : []
+                    }
                     try await gateway.save(on: db)
                     return [last, gateway.$managingAgent.id]
                 }
@@ -87,7 +90,7 @@ enum ObjectStorageAuthority {
                 }
             }
         } catch {
-            app.logger.error("Could not check which agents manage object storage: \(error)")
+            app.logger.error("Could not look after object storage: \(error)")
         }
     }
 

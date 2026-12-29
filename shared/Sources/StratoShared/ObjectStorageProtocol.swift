@@ -1,4 +1,5 @@
 import Foundation
+import SwiftProtobuf
 
 /// A site's S3 gateway, for the one agent that manages it (ADR 0014).
 public typealias DesiredObjectStorage = Strato_Agent_V1_DesiredObjectStorage
@@ -49,7 +50,7 @@ extension Strato_Agent_V1_DesiredObjectAccount {
 
     public init(
         accountId: String, tenant: String, name: String, generation: Int64, maxBytes: Int64, isDeleted: Bool,
-        buckets: [DesiredObjectBucket] = []
+        buckets: [DesiredObjectBucket] = [], keys: [DesiredObjectKey] = []
     ) {
         self.init()
         self.accountID = accountId
@@ -59,6 +60,7 @@ extension Strato_Agent_V1_DesiredObjectAccount {
         self.maxBytes = maxBytes
         self.isDeleted = isDeleted
         self.buckets.values = buckets
+        self.keys.values = keys
     }
 
 }
@@ -68,13 +70,15 @@ public typealias ObservedObjectAccount = Strato_Agent_V1_ObservedObjectAccount
 extension Strato_Agent_V1_ObservedObjectAccount {
 
     public init(
-        accountId: String, generation: Int64, lastError: String? = nil, buckets: [ObservedObjectBucket] = []
+        accountId: String, generation: Int64, lastError: String? = nil, buckets: [ObservedObjectBucket] = [],
+        keys: [ObservedObjectKey] = []
     ) {
         self.init()
         self.accountID = accountId
         self.generation = generation
         self.optionalLastError = lastError
         self.buckets.values = buckets
+        self.keys.values = keys
     }
 
 }
@@ -118,6 +122,40 @@ extension Strato_Agent_V1_ObservedObjectBucket {
         self.optionalHoldsObjects = holdsObjects
         self.optionalEmptied = emptied
         self.optionalEmptyingError = emptyingError
+    }
+
+}
+
+/// An access key of a project, for clients outside Strato.
+public typealias DesiredObjectKey = Strato_Agent_V1_DesiredObjectKey
+extension Strato_Agent_V1_DesiredObjectKey {
+
+    public init(
+        keyId: UUID, generation: Int64, isDeleted: Bool = false, accessKey: String, secretKey: String? = nil,
+        writes: Bool, buckets: [String], expiresAt: Date? = nil
+    ) {
+        self.init()
+        self.keyID = keyId.uuidString
+        self.generation = generation
+        self.isDeleted = isDeleted
+        self.accessKey = accessKey
+        self.optionalSecretKey = secretKey
+        self.writes = writes
+        self.buckets.values = buckets
+        if let expiresAt { self.expiresAt = Google_Protobuf_Timestamp(date: expiresAt) }
+    }
+
+}
+
+/// How the gateway has it.
+public typealias ObservedObjectKey = Strato_Agent_V1_ObservedObjectKey
+extension Strato_Agent_V1_ObservedObjectKey {
+
+    public init(keyId: String, generation: Int64, lastError: String? = nil) {
+        self.init()
+        self.keyID = keyId
+        self.generation = generation
+        self.optionalLastError = lastError
     }
 
 }

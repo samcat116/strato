@@ -15,7 +15,7 @@ public actor ObjectStorageManager {
     /// five minutes, so by then this one must have stopped.
     static let lease: Duration = .seconds(240)
 
-    /// How often accounts and buckets are checked that nobody wants changed.
+    /// How often accounts, buckets and keys are checked that nobody wants changed.
     static let accountInterval: Duration = .seconds(600)
 
     /// How long emptying buckets may take before everything else has its turn.
@@ -34,6 +34,7 @@ public actor ObjectStorageManager {
     /// The accounts that the gateway has as wanted, and since when.
     private var realized: [String: (account: DesiredObjectAccount, at: ContinuousClock.Instant)] = [:]
     private var realizedBuckets: [String: (bucket: DesiredObjectBucket, at: ContinuousClock.Instant)] = [:]
+    private var realizedKeys: [String: (key: DesiredObjectKey, at: ContinuousClock.Instant)] = [:]
     private var emptying: [String: Emptying] = [:]
     /// The users that look after the accounts' buckets, for one look.
     private var managers: [String: S3Credentials] = [:]
@@ -74,6 +75,7 @@ public actor ObjectStorageManager {
                 result = nil
                 realized = [:]
                 realizedBuckets = [:]
+                realizedKeys = [:]
                 emptying = [:]
             }
             self.desired = desired
@@ -181,8 +183,14 @@ public actor ObjectStorageManager {
         accounts: for wanted in settings.accounts.values {
             var account = wanted
             account.clearBuckets()
+            account.clearKeys()
             // Other orders go first, and without orders another agent may be at it.
             guard isCurrent(settings) else { break accounts }
+            var keys: [ObservedObjectKey] = []
+            // The gateway keeps an account that has users, which its keys are.
+            if account.isDeleted {
+                keys = await manage(wanted.keys.values, in: account, settings, client)
+            }
             var problem: String?
             if let last = realized[account.accountID], last.account == account,
                 now() < last.at + Self.accountInterval
@@ -200,15 +208,17 @@ public actor ObjectStorageManager {
             }
             var buckets: [ObservedObjectBucket] = []
             if problem == nil, !account.isDeleted {
-                buckets = try await manage(wanted.buckets.values, in: account, settings, client, until: deadline)
+                (buckets, keys) = await manage(wanted, account, settings, client, until: deadline)
             }
             accounts.append(
                 ObservedObjectAccount(
                     accountId: account.accountID, generation: account.generation, lastError: problem,
-                    buckets: buckets))
+                    buckets: buckets, keys: keys))
         }
         let known = Set(settings.accounts.values.flatMap { $0.buckets.values.map(\.bucketID) })
         realizedBuckets = realizedBuckets.filter { known.contains($0.key) }
+        let knownKeys = Set(settings.accounts.values.flatMap { $0.keys.values.map(\.keyID) })
+        realizedKeys = realizedKeys.filter { knownKeys.contains($0.key) }
         emptying = emptying.filter { known.contains($0.key) }
         return ObservedObjectStorage(
             gatewayId: settings.gatewayID, generation: settings.generation, release: release, clusterId: cluster,
@@ -225,13 +235,16 @@ public actor ObjectStorageManager {
         var problem: String?
     }
 
-    /// The buckets of one account that this look got to.
+    /// The buckets and keys of one account that this look got to. `account` is
+    /// `wanted` without them.
     private func manage(
-        _ buckets: [DesiredObjectBucket], in account: DesiredObjectAccount, _ settings: DesiredObjectStorage,
+        _ wanted: DesiredObjectAccount, _ account: DesiredObjectAccount, _ settings: DesiredObjectStorage,
         _ client: ObjectGatewayClient, until deadline: ContinuousClock.Instant
-    ) async throws -> [ObservedObjectBucket] {
+    ) async -> ([ObservedObjectBucket], [ObservedObjectKey]) {
+        let keys = await manage(wanted.keys.values, in: account, settings, client)
+        let keysAreRight = keys.count == wanted.keys.values.count && !keys.contains(where: \.hasLastError)
         var reports: [ObservedObjectBucket] = []
-        for wanted in buckets {
+        for wanted in wanted.buckets.values {
             guard isCurrent(settings) else { break }
             var bucket = wanted
             bucket.clearEmptying()
@@ -240,7 +253,8 @@ public actor ObjectStorageManager {
                 let last = realizedBuckets[bucket.bucketID]
                 if last?.bucket != bucket || last.map({ now() >= $0.at + Self.accountInterval }) ?? true {
                     realizedBuckets[bucket.bucketID] = nil
-                    try await client.realize(bucket, in: account, as: manager(of: account, client))
+                    try await client.realize(
+                        bucket, in: account, as: manager(of: account, client), mayCreate: keysAreRight)
                     if desired == settings { realizedBuckets[bucket.bucketID] = (bucket, now()) }
                 }
                 if wanted.hasEmptying, !wanted.isDeleted {
@@ -256,6 +270,39 @@ public actor ObjectStorageManager {
                 report.holdsObjects = true
             } catch {
                 report.lastError = "\(error)"
+            }
+            reports.append(report)
+        }
+        return (reports, keys)
+    }
+
+    /// The keys of one account that this look got to.
+    private func manage(
+        _ keys: [DesiredObjectKey], in account: DesiredObjectAccount, _ settings: DesiredObjectStorage,
+        _ client: ObjectGatewayClient
+    ) async -> [ObservedObjectKey] {
+        var reports: [ObservedObjectKey] = []
+        for wanted in keys {
+            guard isCurrent(settings) else { break }
+            // The control plane forgets the secret once the gateway has it.
+            var key = wanted
+            key.clearSecretKey()
+            var report = ObservedObjectKey(keyId: key.keyID, generation: key.generation)
+            let last = realizedKeys[key.keyID]
+            if last?.key != key || last.map({ now() >= $0.at + Self.accountInterval }) ?? true {
+                realizedKeys[key.keyID] = nil
+                do {
+                    if wanted.isDeleted {
+                        try await client.revoke(wanted, in: account)
+                    } else {
+                        try await client.realize(wanted, in: account, as: manager(of: account, client))
+                    }
+                    if desired == settings { realizedKeys[key.keyID] = (key, now()) }
+                } catch ObjectGatewayError.superseded {
+                    break
+                } catch {
+                    report.lastError = "\(error)"
+                }
             }
             reports.append(report)
         }
