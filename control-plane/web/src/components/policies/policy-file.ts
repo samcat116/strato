@@ -21,10 +21,21 @@ const FIELDS = [
   "when",
 ];
 
-/** The file of a policy. The form and the file show the same draft. */
-export function policyFile(draft: PolicyDraft): string {
+/**
+ * The file of a policy. The form and the file show the same draft.
+ *
+ * @param known What else could be meant by a name. Something that shares its name
+ * goes by its ID, or the file could not be read back.
+ */
+export function policyFile(draft: PolicyDraft, known: Named[] = []): string {
+  const all = [...draft.who, ...draft.except, ...draft.where, ...known];
+  const ids = new Map<string, Set<string>>();
+  const key = (item: Named) => `${item.type}/${pathOf(item)}`;
+  for (const item of all) ids.set(key(item), (ids.get(key(item)) ?? new Set()).add(item.id));
   const list = (named: Named[]) =>
-    named.map((item) => ({ [shortType(item.type)]: pathOf(item) }));
+    named.map((item) => ({
+      [shortType(item.type)]: ids.get(key(item))!.size > 1 ? item.id : pathOf(item),
+    }));
   const blocks = draft.effect === "block";
   return stringify(
     {
