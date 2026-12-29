@@ -450,7 +450,10 @@ extension DoubleFireRequest {
         .init(
             "PUT /api/sites/{emptySite}/object-storage",
             #"{"endpoint":"https://s3.example.com","accessKey":"admin","secretKey":"secret"}"#),
-        .init("DELETE /api/sites/{externalSite}/object-storage"),
+        .init(
+            "DELETE /api/sites/{externalSite}/object-storage", before: "DELETE FROM object_storage_accounts"),
+        .init("PUT /api/projects/{project}/object-storage/{externalSite}", #"{"reservedGB":7}"#),
+        .init("DELETE /api/projects/{project}/object-storage/{externalSite}"),
         .init(
             "PUT /api/sites/{cephSite}/ceph-cluster/storage-controller",
             #"{"storageControllerAgentId":"{cephMonitorHost}"}"#),

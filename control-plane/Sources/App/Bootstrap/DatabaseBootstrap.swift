@@ -366,5 +366,6 @@ extension Application {
         migrations.add(LockPoliciesLosingNames())
         // #1676: the S3 gateways of sites.
         migrations.add(CreateObjectStorageGateways())
+        migrations.add(CreateObjectStorageAccounts())
     }
 }

@@ -1,5 +1,6 @@
 import Fluent
 import Foundation
+import SQLKit
 import StratoShared
 import Testing
 import Vapor
@@ -152,6 +153,67 @@ struct ObjectStorageGatewayTests {
             try await fixture.setOnline(true, agent: agent)
             try await sweep(fixture)
             #expect(try await current(fixture).managingAgentId == other)
+        }
+    }
+
+    @Test("An agent that is forced offline or removed may still be at it for a while", arguments: [false, true])
+    func forcedOut(isRemoved: Bool) async throws {
+        try await withManagedCephFixture { fixture in
+            let agent = try await fixture.addAgent("a", capabilities: Self.capability)
+            _ = try await put(fixture)
+            let other = try await fixture.addAgent("b", capabilities: Self.capability)
+            let path = "/api/agents/\(agent)"
+            let response = try await fixture.send(
+                isRemoved ? .DELETE : .POST, isRemoved ? path : path + "/actions/force-offline")
+            #expect(response.status.code < 300)
+            try await sweep(fixture)
+            var gateway = try await current(fixture)
+            #expect(gateway.managingAgentId == (isRemoved ? nil : agent))
+            #expect(gateway.managingAgentIssue?.contains(isRemoved ? "was removed" : "is offline") == true)
+            #expect(try await desired(fixture, other) == nil)
+
+            let later = try await ClusterClock.read(on: fixture.app.db).date.addingTimeInterval(-600)
+            if isRemoved {
+                let row = try #require(try await ObjectStorageGateway.query(on: fixture.app.db).first())
+                #expect(row.managedUntil != nil)
+                row.managedUntil = later
+                try await row.save(on: fixture.app.db)
+            } else {
+                let row = try #require(try await Agent.find(agent, on: fixture.app.db))
+                row.lastHeartbeat = later
+                try await row.save(on: fixture.app.db)
+            }
+            try await sweep(fixture)
+            gateway = try await current(fixture)
+            #expect((gateway.managingAgentId, gateway.managingAgentIssue) == (other, nil))
+            #expect(try await ObjectStorageGateway.query(on: fixture.app.db).first()?.managedUntil == nil)
+        }
+    }
+
+    @Test("An agent that is too old for its task loses it once it can be told")
+    func outdated() async throws {
+        try await withManagedCephFixture { fixture in
+            let agent = try await fixture.addAgent("a", capabilities: Self.capability)
+            _ = try await put(fixture)
+            let row = try #require(try await Agent.find(agent, on: fixture.app.db))
+            row.lastHeartbeat = Date().addingTimeInterval(-200)
+            try await row.save(on: fixture.app.db)
+            try await #require(fixture.app.db as? any SQLDatabase).raw(
+                """
+                UPDATE agents SET protocol_capabilities = '["storage/object-storage-v1"]'::jsonb
+                WHERE id = \(bind: agent)
+                """
+            ).run()
+            #expect(try await desired(fixture, agent) == nil)
+            let other = try await fixture.addAgent("b", capabilities: Self.capability)
+            try await sweep(fixture)
+            #expect(try await current(fixture).managingAgentId == agent)
+
+            try await fixture.setOnline(true, agent: agent)
+            #expect(try await current(fixture).managingAgentIssue?.contains("too old") == true)
+            try await sweep(fixture)
+            let gateway = try await current(fixture)
+            #expect((gateway.managingAgentId, gateway.managingAgentIssue) == (other, nil))
         }
     }
 
