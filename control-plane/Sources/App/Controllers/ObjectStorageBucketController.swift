@@ -24,10 +24,13 @@ struct ObjectStorageBucketController: RouteCollection {
                 throw Abort(.forbidden, reason: "You don't have access to this project")
             }
             query = query.filter(\.$project.$id == projectID)
-        } else {
-            let resolved = try await ProjectVisibility.resolve(on: req)
-            guard try await !resolved.listsNoRows(on: req) else { return paging.page([]) }
-            if let candidates = resolved.candidateProjectIDs { query = query.filter(\.$project.$id ~~ candidates) }
+        } else if let candidates = try await ProjectVisibility.leafCandidates(
+            action: "bucket:read", leafType: .bucket, on: req)
+        {
+            // A role may be on a single bucket.
+            query = query.group(.or) {
+                $0.filter(\.$project.$id ~~ candidates.projectIDs).filter(\.$id ~~ candidates.leafIDs)
+            }
         }
         let rows = try await query.all()
         // Asked of each bucket, as a guardrail may hide some of a project's.

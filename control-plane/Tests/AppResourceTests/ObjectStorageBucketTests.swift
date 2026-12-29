@@ -288,6 +288,27 @@ struct ObjectStorageBucketTests {
         }
     }
 
+    @Test("A list has the bucket that someone was given alone")
+    func granted() async throws {
+        try await withSpace { space in
+            let fixture = space.fixture
+            let guest = try await fixture.builder.createUser(username: "guest", email: "guest@example.com")
+            let token = try await guest.generateAPIKey(on: fixture.app.db)
+            func names() async throws -> [String] {
+                try await space.send(.GET, "/api/buckets", token: token)
+                    .content.decode(PagedResponse<Bucket>.self).items.map(\.name)
+            }
+            let bucket = try await space.made()
+            _ = try await space.made("logs")
+            #expect(try await names().isEmpty)
+            try await RoleBinding(
+                principalType: .user, principalID: guest.requireID(), role: .viewer, nodeType: .bucket,
+                nodeID: bucket.id
+            ).save(on: fixture.app.db)
+            #expect(try await names() == ["assets"])
+        }
+    }
+
     @Test("Space with buckets can't be given up, unless the gateway is")
     func accountStays() async throws {
         try await withSpace { space in
