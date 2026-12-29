@@ -67,29 +67,9 @@ extension SandboxController {
         try await SnapshotArtifactMutation.requireCaptureCapableAgent(
             agentId, kind: .sandboxSnapshot, app: req.application)
 
-        let accepted = try await req.db.transaction { db -> ResourceMutation.Accepted in
-            // The sandbox before the lineage, in the order a restore takes them.
-            try await snapshot.keepParent(on: db)
-            try await Self.lockSnapshotLineage([snapshotID], on: db)
-            guard let current = try await SandboxSnapshot.find(snapshotID, on: db), current.isReady
-            else {
-                throw Abort(.conflict, reason: "Snapshot is no longer exportable")
-            }
-            // The exported copy is a second copy of the same bytes and draws
-            // its own storage from the project's pool (issue #428). Reserve it
-            // here, in the mutation's transaction, so a doomed export is
-            // rejected before it occupies an agent — but skip it when a
-            // complete copy already exists, since exporting again adds nothing.
-            if !current.isExported {
-                let project = try await current.project(on: db)
-                try await QuotaEnforcementService.reserveSnapshotStorage(
-                    for: project, environment: current.environment,
-                    size: current.exportSize ?? current.size ?? 0, on: db)
-            }
-            return try await SnapshotArtifactMutation.requestExport(
-                snapshot, actor: actor, idempotencyContext: req.idempotencyContext,
-                on: db, app: req.application)
-        }
+        let accepted = try await SnapshotArtifactMutation.requestExport(
+            snapshot, actor: actor, idempotencyContext: req.idempotencyContext,
+            on: req.db, app: req.application)
 
         req.logger.info(
             "Sandbox snapshot export accepted",
