@@ -308,43 +308,42 @@ struct SystemAdminPolicyTests {
             let policyID = try #require(
                 try await AccessPolicy.query(on: app.db).filter(\.$name == "root-system-admin").first()
             ).requireID()
-            let (path, token, id) = ("/api/users/\(bob.id)", olga.token, bob.id.uuidString)
+            let (token, bobID) = (olga.token, bob.id)
 
-            try await withThrowingTaskGroup(of: Bool.self) { group in
-                try await app.db.transaction { db in
-                    try await SystemAdmins.lock(on: db)
-                    try await RoleBinding.query(on: db).filter(\.$policyID == policyID)
-                        .set(\.$principalID, to: bob.id).update()
-                    group.addTask {
-                        if way == "delete" {
-                            var status = HTTPStatus.ok
-                            try await app.test(.DELETE, path) { req in
-                                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                            } afterResponse: {
-                                status = $0.status
-                            }
-                            return status == .conflict
+            let removal = try await app.db.transaction { db in
+                try await SystemAdmins.lock(on: db)
+                try await RoleBinding.query(on: db).filter(\.$policyID == policyID)
+                    .set(\.$principalID, to: bobID).update()
+                let removal = Task {
+                    if way == "delete" {
+                        var status = HTTPStatus.ok
+                        try await app.test(.DELETE, "/api/users/\(bobID)") { req in
+                            req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                        } afterResponse: {
+                            status = $0.status
                         }
-                        let handler = UserSCIMHandler(db: app.db, organizationID: organizationID)
-                        let context = SCIMRequestContext(
-                            auth: .anonymous, baseURL: URL(string: "http://localhost/scim/v2")!,
-                            request: SCIMRequest(method: .PUT, path: "/Users"))
-                        do {
-                            if way == "SCIM" {
-                                _ = try await handler.replace(
-                                    id: id, with: SCIMUser(userName: "bob", active: false), context: context)
-                            } else {
-                                try await handler.delete(id: id, context: context)
-                            }
-                            return false
-                        } catch is SCIMServerError {
-                            return true
-                        }
+                        return status == .conflict
                     }
-                    try await waitForLockWaiters(1, on: app.db)
+                    let handler = UserSCIMHandler(db: app.db, organizationID: organizationID)
+                    let context = SCIMRequestContext(
+                        auth: .anonymous, baseURL: URL(string: "http://localhost/scim/v2")!,
+                        request: SCIMRequest(method: .PUT, path: "/Users"))
+                    do {
+                        if way == "SCIM" {
+                            _ = try await handler.replace(
+                                id: bobID.uuidString, with: SCIMUser(userName: "bob", active: false), context: context)
+                        } else {
+                            try await handler.delete(id: bobID.uuidString, context: context)
+                        }
+                        return false
+                    } catch is SCIMServerError {
+                        return true
+                    }
                 }
-                #expect(try await group.next() == true)
+                try await waitForLockWaiters(1, on: app.db)
+                return removal
             }
+            #expect(try await removal.value)
             #expect(try await SystemAdmins.hasLasting(on: app.db))
         }
     }
