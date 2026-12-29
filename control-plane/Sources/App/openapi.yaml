@@ -2067,8 +2067,9 @@ paths:
         own identity and addresses. All of them are accepted or none are: a
         quota or address shortage refuses the whole request. They are placed and
         restored separately after that, so read the `conditions` of each one.
-        Needs `sandbox:read` on the snapshot and `sandbox:create` on the project
-        the forks land in.
+        Needs `sandbox:export` on the snapshot, because a fork holds everything
+        the source had in memory and on disk, and `sandbox:create` on the
+        project the forks land in.
       tags: [Sandbox Snapshots]
       requestBody:
         required: true
@@ -6009,8 +6010,8 @@ paths:
       summary: Update a project
       description: >-
         Requires project admin. Removing an environment that VMs or sandboxes
-        still use is rejected with `409`. Moving to another organization
-        on update applies the same IAM checks as the transfer endpoint.
+        still use is rejected with `409`. Changing the parent on update applies
+        the same IAM checks as the transfer endpoint.
       tags: [Projects]
       requestBody:
         required: true
@@ -6091,7 +6092,9 @@ paths:
       operationId: transferProject
       summary: Move a project to another organization or folder
       description: >-
-        Requires admin on the project and on the destination organization.
+        Requires `project:transfer` on the project and on every folder it
+        leaves, plus admin on the destination organization. A move refused
+        because the hierarchy changed concurrently returns `409`.
         Exactly one destination must resolve: `organizationalUnitId` (a folder)
         or `organizationId`. Project-wide network quotas on the destination
         hierarchy are enforced before the move commits. A cross-organization
@@ -13270,7 +13273,8 @@ components:
           type: string
           format: uuid
           description: >-
-            Snapshot id to fork from. Of the machine and process fields, only
+            Snapshot id to fork from. Needs `sandbox:export` on the snapshot,
+            like the fork endpoint. Of the machine and process fields, only
             `env` can be combined with it. A fork inherits the checkpoint's NIC shape: it
             takes the source sandbox's network unless `networkId`/`networkName`
             names one, and is refused if it names a network the checkpoint has
