@@ -259,6 +259,35 @@ struct ObjectStorageBucketTests {
         }
     }
 
+    @Test("A list leaves out the buckets that the caller may not read")
+    func hidden() async throws {
+        try await withSpace { space in
+            let fixture = space.fixture
+            let (app, project) = (fixture.app, try fixture.project.requireID())
+            let member = try await fixture.builder.createUser(username: "reader", email: "reader@example.com")
+            try await RoleBinding(
+                principalType: .user, principalID: member.requireID(), role: .viewer, nodeType: .project,
+                nodeID: project
+            ).save(on: app.db)
+            let token = try await member.generateAPIKey(on: app.db)
+            let bucket = try await space.made()
+            let lists = ["/api/buckets", "/api/buckets?project_id=\(project)"]
+            func names(_ path: String) async throws -> [String] {
+                try await space.send(.GET, path, token: token).content.decode(PagedResponse<Bucket>.self).items
+                    .map(\.name)
+            }
+            for list in lists { #expect(try await names(list) == ["assets"]) }
+
+            _ = try await GuardrailStore.create(
+                name: "hide-buckets", description: nil, effect: nil, node: IAMNode(type: .project, id: project),
+                actions: ["bucket:read"], principalMatch: .any, resourceMatch: .any, createdBy: nil, on: app.db)
+            await app.cedarPolicySet.rebuild(
+                version: try await PolicySetVersionService.current(on: app.db), on: app.db)
+            for list in lists { #expect(try await names(list).isEmpty) }
+            #expect(try await space.send(.GET, "/api/buckets/\(bucket.id)", token: token).status == .forbidden)
+        }
+    }
+
     @Test("Space with buckets can't be given up, unless the gateway is")
     func accountStays() async throws {
         try await withSpace { space in

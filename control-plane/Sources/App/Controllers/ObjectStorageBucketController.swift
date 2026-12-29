@@ -19,7 +19,6 @@ struct ObjectStorageBucketController: RouteCollection {
         let paging = try ListPaging.decode(from: req)
         var query = try ObjectStorageBucket.query(on: req.db).filter(req.metadataFilters()).with(\.$gateway)
             .sort(\.$name).sort(\.$id)
-        var visibility: ProjectVisibility?
         if let projectID = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:)) {
             guard try await req.can("project:read", on: IAMNode(type: .project, id: projectID)) else {
                 throw Abort(.forbidden, reason: "You don't have access to this project")
@@ -29,13 +28,14 @@ struct ObjectStorageBucketController: RouteCollection {
             let resolved = try await ProjectVisibility.resolve(on: req)
             guard try await !resolved.listsNoRows(on: req) else { return paging.page([]) }
             if let candidates = resolved.candidateProjectIDs { query = query.filter(\.$project.$id ~~ candidates) }
-            visibility = resolved
         }
-        var rows = try await query.all()
-        if let visibility {
-            rows = try await visibility.readableRows(rows, projectID: { $0.$project.id }, on: req)
-        }
-        return paging.page(try rows.map { try ObjectStorageBucketResponse(from: $0, on: $0.gateway) })
+        let rows = try await query.all()
+        // Asked of each bucket, as a guardrail may hide some of a project's.
+        let readable = try await req.canFilter(
+            "bucket:read", on: rows.map { IAMNode(type: .bucket, id: try $0.requireID()) })
+        return paging.page(
+            try rows.filter { readable.contains(IAMNode(type: .bucket, id: try $0.requireID())) }
+                .map { try ObjectStorageBucketResponse(from: $0, on: $0.gateway) })
     }
 
     func create(req: Request) async throws -> ObjectStorageBucketResponse {
