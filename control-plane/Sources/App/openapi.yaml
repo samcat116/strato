@@ -3485,6 +3485,30 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      operationId: updateFloatingIP
+      summary: Update a floating IP
+      description: >-
+        Changes the labels and annotations; its address never changes. To attach
+        or detach it, use those endpoints.
+      tags: [Floating IPs]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateFloatingIPRequest"
+      responses:
+        "200":
+          description: The floating IP as it is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FloatingIP"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
     delete:
       operationId: releaseFloatingIP
       summary: Release a floating IP
@@ -15255,6 +15279,10 @@ components:
         siteId:
           type: string
           format: uuid
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     UpdateNetworkRequest:
       type: object
       properties:
@@ -15328,6 +15356,10 @@ components:
           description: >-
             Apply the update only if this zone is still the network's primary
             zone; otherwise nothing changes and the request returns 409.
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     Network:
       type: object
       required:
@@ -15443,6 +15475,10 @@ components:
           $ref: "#/components/schemas/NetworkAnnouncementType"
         conditions:
           $ref: "#/components/schemas/ResourceConditions"
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         createdAt:
           type: string
           format: date-time
@@ -15591,6 +15627,10 @@ components:
           enum: [tcp, udp]
         healthCheck:
           $ref: "#/components/schemas/LoadBalancerHealthCheck"
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     UpdateLoadBalancerRequest:
       type: object
       properties:
@@ -15603,6 +15643,10 @@ components:
           enum: [tcp, udp]
         healthCheck:
           $ref: "#/components/schemas/LoadBalancerHealthCheck"
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     LoadBalancerListenerRequest:
       type: object
       required: [port, backendPort]
@@ -15718,6 +15762,10 @@ components:
         backends:
           type: array
           items: { $ref: "#/components/schemas/LoadBalancerBackend" }
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         createdAt:
           type: string
           format: date-time
@@ -15796,6 +15844,14 @@ components:
         createdAt:
           type: string
           format: date-time
+    UpdateFloatingIPRequest:
+      type: object
+      properties:
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
+
     CreateFloatingIPRequest:
       type: object
       required: [poolId, projectId]
@@ -15806,6 +15862,10 @@ components:
         projectId:
           type: string
           format: uuid
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     AttachFloatingIPRequest:
       type: object
       description: Exactly one of vmId / loadBalancerId must be present.
@@ -15858,6 +15918,10 @@ components:
           description: >-
             Display name of that network, present only when the response
             eager-loaded it.
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         createdAt:
           type: string
           format: date-time
@@ -15940,6 +16004,10 @@ components:
           description: How many VM NICs currently attach this group.
         conditions:
           $ref: "#/components/schemas/ResourceConditions"
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         createdAt:
           type: string
           format: date-time
@@ -15958,6 +16026,10 @@ components:
           type: string
           format: uuid
           description: The project the resource belongs to. Required; there is no default project.
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     UpdateSecurityGroupRequest:
       type: object
       properties:
@@ -15965,6 +16037,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     CreateSecurityGroupRuleRequest:
       type: object
       required: [direction, ethertype]
@@ -16088,6 +16164,10 @@ components:
             Why outside clients would resolve some of this zone's names and
             still not reach the VMs behind them. Absent when nothing known
             stands in the way, or when the zone is not on for outside clients.
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         createdAt:
           type: string
           format: date-time
@@ -16109,6 +16189,10 @@ components:
           type: string
           format: uuid
           description: The project the resource belongs to. Required; there is no default project.
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     UpdateDNSZoneRequest:
       type: object
       properties:
@@ -16118,6 +16202,10 @@ components:
         description:
           type: string
           maxLength: 4096
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     NetworkAnnouncementType:
       type: string
       enum: [routes]
@@ -16178,6 +16266,10 @@ components:
           type: integer
         view:
           $ref: "#/components/schemas/DNSRecordView"
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         createdAt:
           type: string
           format: date-time
@@ -16209,6 +16301,10 @@ components:
           default: 300
         view:
           $ref: "#/components/schemas/DNSRecordView"
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     UpdateDNSRecordRequest:
       type: object
       description: >-
@@ -16224,6 +16320,10 @@ components:
           type: integer
         view:
           $ref: "#/components/schemas/DNSRecordView"
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     AssembledDNSRecord:
       type: object
       required: [name, type, values, ttl, view, origin]
@@ -18486,6 +18586,10 @@ components:
             reports them.
           items:
             $ref: "#/components/schemas/SeededRoleName"
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         createdAt:
           type: string
           format: date-time
@@ -18505,6 +18609,10 @@ components:
         description:
           type: string
           maxLength: 4096
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
 
     UpdateServiceAccountRequest:
       type: object
@@ -18512,6 +18620,10 @@ components:
         description:
           type: string
           maxLength: 4096
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
 
     SetSeededRoleRequest:
       type: object
@@ -19277,6 +19389,10 @@ components:
           type: string
           format: date-time
           nullable: true
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         createdAt:
           type: string
           format: date-time
@@ -19920,6 +20036,10 @@ components:
         autoUpdate:
           type: boolean
           description: Enroll in (or withdraw from) declarative auto-update.
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
 
     AgentDisconnectUnconfirmed:
       type: object
@@ -20836,10 +20956,9 @@ components:
           nullable: true
           description: Short operator-defined region/zone slug, e.g. "us-east-1".
         labels:
-          type: object
-          additionalProperties:
-            type: string
-          description: Free-form operator labels; empty object when unset.
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         networkControllerAgentId:
           type: string
           format: uuid
@@ -20931,10 +21050,9 @@ components:
           type: string
           nullable: true
         labels:
-          type: object
-          additionalProperties:
-            type: string
-          nullable: true
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
 
     SiteUplinkType:
       type: string
@@ -21161,8 +21279,8 @@ components:
       type: object
       description: >-
         Full-replace (PUT) semantics for descriptive fields: omitting one clears
-        it (labels omitted → empty map). `status` is the exception — an omitted
-        status leaves the current lifecycle unchanged.
+        it. `status`, `labels` and `annotations` are the exceptions: omitting
+        one leaves it unchanged.
       properties:
         burstableResourcePolicy:
           $ref: "#/components/schemas/WorkloadResourceClassPolicy"
@@ -21193,10 +21311,9 @@ components:
           type: string
           nullable: true
         labels:
-          type: object
-          additionalProperties:
-            type: string
-          nullable: true
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
 
     GuestIdentityObservation:
       type: object

@@ -65,6 +65,7 @@ extension AgentConfig {
         ["host_uplink", "bridge"],
         ["host_uplink", "physnet"],
         ["host_uplink", "path"],
+        ["host_uplink", "peered_gateway_witness"],
         ["frr", "manage"],
         ["ovn_uplink", "external_cidr"],
         ["ovn_uplink", "gateway"],
@@ -641,10 +642,13 @@ extension AgentConfig {
         let bridge = try await values.string("bridge")
         let physnet = try await values.string("physnet")
         let path = try await values.string("path")
-        guard
+        let witness = try await values.string("peered_gateway_witness")
+        // A witness is independent of the uplink target. Merely adding it
+        // must not replace an operator's autodetected bridge with br-ex.
+        let hasUplinkSettings =
             interface != nil || loopback != nil || loopback6 != nil || links != nil || bridge != nil
-                || physnet != nil || path != nil
-        else { return nil }
+            || physnet != nil || path != nil
+        guard hasUplinkSettings || witness != nil else { return nil }
 
         func invalid(_ reason: String) -> AgentConfigError { .invalidConfiguration("[host_uplink] \(reason)") }
         for (key, name) in [("interface", interface), ("bridge", bridge)] {
@@ -677,6 +681,12 @@ extension AgentConfig {
         guard loopback6 == nil || address6 != nil else {
             throw invalid("loopback6 '\(loopback6 ?? "")' is not an IPv6 address")
         }
+        let witnessAddress: IPv4Address? = witness.flatMap(IPv4Address.init).flatMap {
+            PeeredGatewayWitness.isUnicastRouterAddress($0) ? $0 : nil
+        }
+        guard witness == nil || witnessAddress != nil else {
+            throw invalid("peered_gateway_witness must be a unicast IPv4 router address")
+        }
         let parsedLinks = try (links ?? []).map { text in
             guard let link = UplinkLink(text) else {
                 throw invalid("links entry '\(text)' must be an interface name, or 'interface=neighbor address'")
@@ -691,8 +701,9 @@ extension AgentConfig {
         }
         return HostUplinkConfig(
             interface: interface, loopback: address, loopback6: address6, links: parsedLinks,
-            bridge: bridge ?? ovnUplink?.bridge ?? OVNUplinkConfig.defaultBridge,
-            physnet: physnet ?? ovnUplink?.physnet ?? OVNUplinkConfig.defaultPhysnet, path: parsedPath)
+            bridge: bridge ?? ovnUplink?.bridge ?? (hasUplinkSettings ? OVNUplinkConfig.defaultBridge : nil),
+            physnet: physnet ?? ovnUplink?.physnet ?? OVNUplinkConfig.defaultPhysnet, path: parsedPath,
+            peeredGatewayWitness: witnessAddress)
     }
 
     /// Settings that STR-443 removed. They get an error that says what replaced

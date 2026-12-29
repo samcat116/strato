@@ -235,12 +235,12 @@ export function SiteFormDialog({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-3">
               <WithInfo
-                label="Labels"
-                info="Keys and values are saved exactly as entered."
+                label="Annotations"
+                info="Notes about the site. They never decide access. Keys and values are saved exactly as entered."
               >
                 <p className="text-sm font-medium">
-                  Labels{" "}
-                  {form.labels.length === 0 && (
+                  Annotations{" "}
+                  {form.annotations.length === 0 && (
                     <span className="text-xs font-normal text-muted-foreground">
                       None configured.
                     </span>
@@ -254,30 +254,30 @@ export function SiteFormDialog({
                 onClick={() =>
                   setForm((current) => ({
                     ...current,
-                    labels: [...current.labels, { key: "", value: "" }],
+                    annotations: [...current.annotations, { key: "", value: "" }],
                   }))
                 }
                 disabled={mutationPending}
               >
                 <Plus className="h-3.5 w-3.5" />
-                Add Label
+                Add Annotation
               </Button>
             </div>
-            {form.labels.length > 0 && (
+            {form.annotations.length > 0 && (
               <div className="space-y-2">
-                {form.labels.map((label, index) => (
+                {form.annotations.map((annotation, index) => (
                   <div
                     key={index}
                     className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2"
                   >
                     <Input
-                      aria-label={`Label ${index + 1} key`}
+                      aria-label={`Annotation ${index + 1} key`}
                       placeholder="Key"
-                      value={label.key}
+                      value={annotation.key}
                       onChange={(event) =>
                         setForm((current) => ({
                           ...current,
-                          labels: current.labels.map((item, itemIndex) =>
+                          annotations: current.annotations.map((item, itemIndex) =>
                             itemIndex === index
                               ? { ...item, key: event.target.value }
                               : item
@@ -287,13 +287,13 @@ export function SiteFormDialog({
                       disabled={mutationPending}
                     />
                     <Input
-                      aria-label={`Label ${index + 1} value`}
+                      aria-label={`Annotation ${index + 1} value`}
                       placeholder="Value"
-                      value={label.value}
+                      value={annotation.value}
                       onChange={(event) =>
                         setForm((current) => ({
                           ...current,
-                          labels: current.labels.map((item, itemIndex) =>
+                          annotations: current.annotations.map((item, itemIndex) =>
                             itemIndex === index
                               ? { ...item, value: event.target.value }
                               : item
@@ -306,11 +306,11 @@ export function SiteFormDialog({
                       type="button"
                       variant="ghost"
                       size="icon"
-                      aria-label={`Remove label ${index + 1}`}
+                      aria-label={`Remove annotation ${index + 1}`}
                       onClick={() =>
                         setForm((current) => ({
                           ...current,
-                          labels: current.labels.filter(
+                          annotations: current.annotations.filter(
                             (_, itemIndex) => itemIndex !== index
                           ),
                         }))

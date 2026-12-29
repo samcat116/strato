@@ -428,8 +428,10 @@ organization as well, so an admin of the folder alone cannot raise the limit the
 organization set.
 
 **Labels and annotations.** Organizations, folders, projects, VMs, sandboxes,
-images, volumes, and all snapshots each carry both, as string maps with at most
-64 entries. Neither is inherited.
+images, volumes, all snapshots, networks, floating IPs, load balancers, security
+groups, DNS zones and records, service accounts, sites, and agents each carry
+both, as string maps with at most 64 entries. Neither is inherited. An agent
+enrolls without any, and gets them through `PATCH /api/agents/:id`.
 
 - *Labels* are meant for access decisions, so changing them takes
   `label:manage` (`admin`) on the resource, on top of its own update action.
@@ -439,7 +441,10 @@ images, volumes, and all snapshots each carry both, as string maps with at most
 - *Annotations* are free-form, and the resource's update action is enough to
   change them. **No policy may read an annotation**: anyone who can edit the
   resource can write one. A guest reads its VM's annotations as instance tags,
-  and never sees labels.
+  and never sees labels. What used to be a site's `labels` are its annotations.
+
+Neither is part of what an agent realizes, so changing them advances no
+generation and starts no operation.
 
 A copy starts with the labels and annotations of what it was made from, and that
 takes no permission. Without this, copying data would be a way around the access
