@@ -48,13 +48,15 @@ enum ObjectStorageRoles {
         of vmID: UUID, orMakeIn accountID: UUID, _ db: any Database
     ) async throws -> ObjectStorageRole {
         if let role = try await locked(of: vmID, in: db) {
-            if role.$account.id == accountID { return role }
-            guard try await ObjectStorageRoleBucket.query(on: db).filter(\.$role.$id == role.requireID()).count() == 0
-            else {
+            let hasGrants =
+                try await ObjectStorageRoleBucket.query(on: db).filter(\.$role.$id == role.requireID()).count() > 0
+            guard !hasGrants || role.$account.id == accountID else {
                 throw Abort(
                     .conflict, reason: "The VM has access to buckets of another site, and can use only one site's")
             }
-            // The agent deletes a role that it no longer hears of.
+            if hasGrants { return role }
+            // The agent deletes a role that it no longer hears of. Used again, it
+            // would let in credentials from before the access was taken away.
             try await role.delete(on: db)
         }
         guard
