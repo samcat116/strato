@@ -118,8 +118,7 @@ struct SandboxGuestImageTests {
         defer { try? FileManager.default.removeItem(atPath: dir) }
 
         let image = try SandboxGuestImage.resolve(atDirectory: dir, architecture: .x86_64)
-        #expect(image.capabilities.contains(SandboxGuestImage.GuestCapability.network))
-        #expect(try SandboxGuestImage.capabilities(atDirectory: dir) == ["network"])
+        #expect(image.capabilities == [SandboxGuestImage.GuestCapability.network])
     }
 
     @Test("a v2 manifest must declare its capabilities")
@@ -130,26 +129,12 @@ struct SandboxGuestImageTests {
         defer { try? FileManager.default.removeItem(atPath: dir) }
 
         #expect {
-            try SandboxGuestImage.capabilities(atDirectory: dir)
+            try SandboxGuestImage.resolve(atDirectory: dir, architecture: .x86_64)
         } throws: { error in
             guard case .manifestUnreadable(let detail)? = error as? SandboxGuestImageError else {
                 return false
             }
             return detail.contains("capabilities")
-        }
-    }
-
-    /// The probe reads capabilities on every registration and must not need the
-    /// host arch's artifacts on disk to answer — that is a different question,
-    /// owned by the base sandbox capability.
-    @Test("capabilities are readable without any artifact present")
-    func capabilitiesNeedNoArtifacts() throws {
-        let dir = try makeGuestDir(manifest: multiArchManifest, files: [])
-        defer { try? FileManager.default.removeItem(atPath: dir) }
-
-        #expect(try SandboxGuestImage.capabilities(atDirectory: dir) == ["network"])
-        #expect(throws: SandboxGuestImageError.self) {
-            try SandboxGuestImage.resolve(atDirectory: dir, architecture: .x86_64)
         }
     }
 

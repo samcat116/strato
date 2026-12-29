@@ -1,6 +1,6 @@
 import Fluent
-import Vapor
 import Foundation
+import Vapor
 
 /// Safety: this mutable Fluent model stays inside one logical operation; child tasks
 /// receive IDs or immutable snapshots and reload their own instance.
@@ -86,12 +86,15 @@ extension SCIMExternalID {
             .filter(\.$organization.$id == organizationID)
             .filter(\.$resourceType == resourceType.rawValue)
             .filter(\.$internalId == internalId)
+            .sort(\.$updatedAt, .descending)
             .first()
 
         return mapping?.externalId
     }
 
-    /// Create or update an external ID mapping
+    /// Create or update an external ID mapping. A resource has one external ID, so
+    /// the one it had before stops finding it: OIDC sign-in goes by it too.
+    ///
     /// Uses retry logic to handle race conditions where two requests try to create the same mapping concurrently.
     static func upsert(
         organizationID: UUID,
@@ -112,7 +115,7 @@ extension SCIMExternalID {
             {
                 existing.internalId = internalId
                 try await existing.save(on: db)
-                return
+                break
             }
 
             let mapping = SCIMExternalID(
@@ -121,7 +124,7 @@ extension SCIMExternalID {
             )
             do {
                 try await mapping.save(on: db)
-                return
+                break
             } catch {
                 guard !db.inTransaction, attempt < 3,
                     DatabaseTransactionFailure.uniqueConstraint(error)
@@ -130,6 +133,24 @@ extension SCIMExternalID {
                 // Reread the winner on the next attempt. Lookup/update errors
                 // are outside this catch and propagate without replay.
             }
+        }
+
+        // Two requests can get here with a new mapping each. Under the lock the
+        // second one finds that its own is gone, and leaves the first one's.
+        try await db.transaction { tx in
+            try await AdvisoryLock.acquireTransactionLock(.object(.scimExternalID, id: internalId), on: tx)
+            let current = try await SCIMExternalID.query(on: tx)
+                .filter(\.$organization.$id == organizationID)
+                .filter(\.$resourceType == resourceType.rawValue)
+                .filter(\.$internalId == internalId)
+                .all(\.$externalId)
+            guard current.contains(externalId) else { return }
+            try await SCIMExternalID.query(on: tx)
+                .filter(\.$organization.$id == organizationID)
+                .filter(\.$resourceType == resourceType.rawValue)
+                .filter(\.$internalId == internalId)
+                .filter(\.$externalId != externalId)
+                .delete()
         }
     }
 

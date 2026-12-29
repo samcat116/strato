@@ -42,6 +42,33 @@ import Testing
         }
     }
 
+    @Test(
+        "Text that other software refuses or reads differently is no address",
+        arguments: [
+            "010.0.0.0", "+10.0.0.0", "10.0.0.-0", "10.0.0", "10.0.0.0.", "10..0.0", "299.0.0.1", "10.0.0.0001", "",
+        ])
+    func rejectsLooseIPv4(text: String) {
+        #expect(IPv4Address(text) == nil)
+        #expect(IPv4CIDR("\(text)/8") == nil)
+    }
+
+    @Test(
+        "A prefix is plain digits after one slash",
+        arguments: ["/+24", "/024", "//24", "/24/", "/24/7", "/", "", "/129"])
+    func rejectsLoosePrefixes(suffix: String) {
+        #expect(IPv4CIDR("10.0.0.0" + suffix) == nil)
+        #expect(IPv6CIDR("fd00::" + suffix) == nil)
+        #expect(IPv6CIDR("fd00::+1" + suffix) == nil)
+    }
+
+    @Test func describesANetworkWithoutHostBits() {
+        #expect(IPv4CIDR("10.0.0.5/24")?.description == "10.0.0.0/24")
+        #expect(IPv4CIDR("10.0.0.5/0")?.description == "0.0.0.0/0")
+        #expect(IPv4CIDR("10.0.0.5/32")?.description == "10.0.0.5/32")
+        #expect(IPv6CIDR("FD00:0::5/64")?.description == "fd00::/64")
+        #expect(IPv6Address("fd00::+1") == nil)
+    }
+
     @Test func classifiesAddressKinds() {
         #expect(IPv6Address("::")?.isUnspecified == true)
         #expect(IPv6Address("::1")?.isLoopback == true)
