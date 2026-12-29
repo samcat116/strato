@@ -92,6 +92,10 @@ final class ObjectStorageGateway: Model, @unchecked Sendable {
     @OptionalField(key: "deployed_at")
     var deployedAt: Date?
 
+    /// Where clients found it when the cluster last ran it as it was wanted.
+    @OptionalField(key: "deployed_settings")
+    var deployedSettings: ObjectStorageGatewayAddress?
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -133,6 +137,11 @@ final class ObjectStorageGateway: Model, @unchecked Sendable {
         guard let observedAt, now.timeIntervalSince(observedAt) <= Self.observationStaleAfter else { return .unknown }
         return lastError == nil ? .ok : .error
     }
+}
+
+struct ObjectStorageGatewayAddress: Codable, Equatable, Sendable {
+    let endpoint: String
+    let caCertificates: String?
 }
 
 enum ObjectStorageGatewayHealth: String, Codable, Sendable {

@@ -22,7 +22,7 @@ struct CephObjectGatewayTests {
         hostname: String = "s3.example.com", certificate: String = "PEM", code: DesiredCephErasureCode? = nil
     ) -> DesiredCephObjectGateway {
         DesiredCephObjectGateway(
-            hostname: hostname, port: 443, virtualAddress: "10.0.0.50/24", certificateAndKey: certificate,
+            revision: 7, hostname: hostname, port: 443, virtualAddress: "10.0.0.50/24", certificateAndKey: certificate,
             accessKey: "ACCESS", secretKey: "SECRET", erasureCode: code)
     }
 
@@ -59,7 +59,7 @@ struct CephObjectGatewayTests {
         ceph.changes = []
         let first = try await apply(Self.gateway(), hosts: 4, passes: 1, to: reconciler)
         #expect(first.phase == "starting the S3 gateway")
-        #expect(first.controller.objectGateway == ObservedCephObjectGateway(isRunning: false))
+        #expect(first.controller.objectGateway == ObservedCephObjectGateway(revision: 7, isRunning: false))
         let nodes = "node-1,node-2,node-3"
         #expect(
             ceph.changes.dropLast() == [
@@ -88,7 +88,7 @@ struct CephObjectGatewayTests {
         #expect(running.optionalPhase == nil && running.optionalLastError == nil)
         #expect(
             running.controller.objectGateway
-                == ObservedCephObjectGateway(isRunning: true, hostnames: ["node-1", "node-2", "node-3"]))
+                == ObservedCephObjectGateway(revision: 7, isRunning: true, hostnames: ["node-1", "node-2", "node-3"]))
     }
 
     @Test("It isn't done before the gateway runs, and stays up while a host is away")
@@ -103,7 +103,7 @@ struct CephObjectGatewayTests {
         #expect(try await apply(Self.gateway(), to: reconciler).controller.objectGateway.isRunning)
         ceph.offline = ["node-1"]
         let without = try await apply(Self.gateway(), to: reconciler).controller.objectGateway
-        #expect(without == ObservedCephObjectGateway(isRunning: true, hostnames: ["node-2", "node-3"]))
+        #expect(without == ObservedCephObjectGateway(revision: 7, isRunning: true, hostnames: ["node-2", "node-3"]))
     }
 
     @Test("Only another host name makes the gateways start again")

@@ -1662,6 +1662,7 @@ extension Strato_Agent_V1_DesiredCephObjectGateway {
         try requireProtocolField(hasAccessKey)
         try requireProtocolField(hasSecretKey)
         if hasErasureCode { try erasureCode.validateProtocol() }
+        try requireProtocolField(hasRevision)
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1845,6 +1846,7 @@ extension Strato_Agent_V1_ObservedCephObjectGateway {
         try requireProtocolField(hasIsRunning)
         try requireProtocolField(hasHostnames)
         try hostnames.validateProtocol()
+        try requireProtocolField(hasRevision)
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {

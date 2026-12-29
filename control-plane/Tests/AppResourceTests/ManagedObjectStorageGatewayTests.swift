@@ -46,10 +46,22 @@ struct ManagedObjectStorageGatewayTests {
 
         func generation() async throws -> Int64 { try #require(try await fixture.desired(controller)).generation }
 
-        func report(_ gateway: ObservedCephObjectGateway?) async throws {
+        /// Has the storage controller tell about the gateway that it is to run, or one
+        /// with other settings.
+        func report(
+            isRunning: Bool, hostnames: [String] = [], lastError: String? = nil, revision: Int64? = nil
+        ) async throws {
+            var known = revision
+            if known == nil { known = try await wanted()?.revision }
+            let gateway = ObservedCephObjectGateway(
+                revision: try #require(known), isRunning: isRunning, hostnames: hostnames, lastError: lastError)
             try await fixture.reportController(controller, name: "a", osds: osds) {
                 $0.controller.optionalObjectGateway = gateway
             }
+        }
+
+        func reportWithoutGateway() async throws {
+            try await fixture.reportController(controller, name: "a", osds: osds)
         }
 
         var osds: [ObservedCephOsd] {
@@ -85,7 +97,7 @@ struct ManagedObjectStorageGatewayTests {
             let cluster = Cluster(fixture: fixture, hosts: hosts, controller: controller)
             if hasDisks {
                 for (name, agent) in hosts { try await fixture.addDisk("disk-\(name)", to: agent) }
-                try await cluster.report(nil)
+                try await cluster.reportWithoutGateway()
             }
             try await test(cluster)
         }
@@ -140,9 +152,9 @@ struct ManagedObjectStorageGatewayTests {
             }
 
             #expect(try await cluster.managers().isEmpty)
-            try await cluster.report(.init(isRunning: false))
+            try await cluster.report(isRunning: false)
             #expect(try await cluster.managers().isEmpty)
-            try await cluster.report(.init(isRunning: true, hostnames: ["a", "b"]))
+            try await cluster.report(isRunning: true, hostnames: ["a", "b"])
             let managers = try await cluster.managers()
             #expect(managers.count == 1)
             #expect(managers.first?.secretKey == wanted.secretKey)
@@ -154,7 +166,7 @@ struct ManagedObjectStorageGatewayTests {
             #expect(try await cluster.generation() == before + 1)
 
             // One that stops for a while is still managed, and still is where it was.
-            try await cluster.report(.init(isRunning: false, lastError: "No image"))
+            try await cluster.report(isRunning: false, lastError: "No image")
             #expect(try await cluster.managed().issue == "No image")
             #expect(try await cluster.managers().count == 1)
         }
@@ -165,7 +177,7 @@ struct ManagedObjectStorageGatewayTests {
         let first = try TestCertificate(for: ["s3.example.com"])
         try await withCluster { cluster in
             _ = try await cluster.put(request(first))
-            try await cluster.report(.init(isRunning: true, hostnames: ["a"]))
+            try await cluster.report(isRunning: true, hostnames: ["a"])
             let before = try #require(try await cluster.wanted())
             let generation = try await cluster.generation()
 
@@ -204,7 +216,7 @@ struct ManagedObjectStorageGatewayTests {
         let certificate = try TestCertificate(for: ["s3.example.com"])
         try await withCluster { cluster in
             _ = try await cluster.put(request(certificate))
-            try await cluster.report(.init(isRunning: true, hostnames: ["a"]))
+            try await cluster.report(isRunning: true, hostnames: ["a"])
             let external = UpsertObjectStorageGatewayRequest(
                 endpoint: "https://other.example.com", accessKey: "admin", secretKey: "secret")
             #expect(
@@ -236,7 +248,7 @@ struct ManagedObjectStorageGatewayTests {
             #expect(try reason(try await cluster.put(request(nil, layout: .replicated))).contains("can't change"))
             #expect(try await cluster.put(request(nil)).status == .accepted)
             #expect(try await cluster.managed().dataLayout == .erasure22)
-            try await cluster.report(.init(isRunning: true))
+            try await cluster.report(isRunning: true)
 
             // Three would be enough for the volumes.
             let host = try cluster.fixture.path("/hosts/\(cluster.hosts["d"]!)")
@@ -307,13 +319,21 @@ struct ManagedObjectStorageGatewayTests {
             _ = try await cluster.put(request(certificate))
             let path = try cluster.fixture.path("?leaveRunning=true")
             #expect(try reason(try await cluster.fixture.send(.DELETE, path)).contains("still being set up"))
-            try await cluster.report(.init(isRunning: true, hostnames: ["a"]))
+            try await cluster.report(isRunning: true, hostnames: ["a"])
             let key = try #require(try await cluster.wanted()).secretKey
 
+            // The cluster gets the first of these changes, and not the second.
+            _ = try await cluster.put(request(certificate, port: 8443))
+            let revision = try #require(try await cluster.wanted()).revision
+            try await cluster.report(isRunning: true, hostnames: ["a"])
+            _ = try await cluster.put(request(certificate, port: 9443))
+            try await cluster.report(isRunning: true, hostnames: ["a"], revision: revision)
+            #expect(try await !cluster.managed().isRunning)
             #expect(try await cluster.fixture.send(.DELETE, path).status == .noContent)
             let gateway = try await cluster.current()
             #expect(gateway.managed == nil)
-            #expect(gateway.endpoint == "https://s3.example.com")
+            #expect(gateway.endpoint == "https://s3.example.com:8443")
+            #expect(gateway.adminEndpoint == gateway.endpoint)
             #expect(try await cluster.managers().map(\.secretKey) == [key])
             #expect(try await StoredSecret.query(on: cluster.fixture.app.db).count() == 1)
         }

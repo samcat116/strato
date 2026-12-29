@@ -2370,6 +2370,13 @@ extension Strato_Agent_V1_DesiredCephObjectGateway {
             if let newValue { erasureCode = newValue } else { clearErasureCode() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRevision: Int64? {
+        get { hasRevision ? revision : nil }
+        set {
+            if let newValue { revision = newValue } else { clearRevision() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredCephErasureCode {
@@ -2692,6 +2699,13 @@ extension Strato_Agent_V1_ObservedCephObjectGateway {
         get { hasLastError ? lastError : nil }
         set {
             if let newValue { lastError = newValue } else { clearLastError() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRevision: Int64? {
+        get { hasRevision ? revision : nil }
+        set {
+            if let newValue { revision = newValue } else { clearRevision() }
         }
     }
 }

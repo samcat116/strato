@@ -50,10 +50,11 @@ public typealias DesiredCephObjectGateway = Strato_Agent_V1_DesiredCephObjectGat
 extension Strato_Agent_V1_DesiredCephObjectGateway {
 
     public init(
-        hostname: String, port: Int64, virtualAddress: String, certificateAndKey: String, accessKey: String,
-        secretKey: String, erasureCode: DesiredCephErasureCode? = nil
+        revision: Int64, hostname: String, port: Int64, virtualAddress: String, certificateAndKey: String,
+        accessKey: String, secretKey: String, erasureCode: DesiredCephErasureCode? = nil
     ) {
         self.init()
+        self.revision = revision
         self.hostname = hostname
         self.port = port
         self.virtualAddress = virtualAddress
@@ -225,8 +226,9 @@ extension Strato_Agent_V1_ObservedCephController {
 public typealias ObservedCephObjectGateway = Strato_Agent_V1_ObservedCephObjectGateway
 extension Strato_Agent_V1_ObservedCephObjectGateway {
 
-    public init(isRunning: Bool, hostnames: [String] = [], lastError: String? = nil) {
+    public init(revision: Int64, isRunning: Bool, hostnames: [String] = [], lastError: String? = nil) {
         self.init()
+        self.revision = revision
         self.isRunning = isRunning
         self.hostnames.values = hostnames
         self.optionalLastError = lastError

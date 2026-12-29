@@ -393,7 +393,8 @@ In the web UI, it is **Private object storage** in a network's settings. With th
 
 A gateway that Strato runs stops when you remove it, so its projects' space has to be deleted first.
 The cluster keeps the gateway's pools. If Strato [forgets the cluster](./ceph.md#remove-the-cluster), the
-gateway goes on, and Strato treats it as one of your own.
+gateway goes on, and Strato treats it as one of your own. If the cluster hadn't got your last change to
+it yet, Strato goes back to the address that the gateway still has.
 
 For your own gateway, `DELETE /api/sites/{id}/object-storage` makes Strato forget it and its key. It is
 refused while projects have space there. If the gateway is gone for good, add `?abandonAccounts=true`: Strato

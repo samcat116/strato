@@ -8447,6 +8447,17 @@ public nonisolated struct Strato_Agent_V1_DesiredCephObjectGateway: Sendable {
   /// Clears the value of `erasureCode`. Subsequent reads from it will return its default value.
   public mutating func clearErasureCode() {self._erasureCode = nil}
 
+  /// Goes up with every change to these settings.
+  /// Required:
+  public var revision: Int64 {
+    get {_revision ?? 0}
+    set {_revision = newValue}
+  }
+  /// Returns true if `revision` has been explicitly set.
+  public var hasRevision: Bool {self._revision != nil}
+  /// Clears the value of `revision`. Subsequent reads from it will return its default value.
+  public mutating func clearRevision() {self._revision = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -8458,6 +8469,7 @@ public nonisolated struct Strato_Agent_V1_DesiredCephObjectGateway: Sendable {
   fileprivate var _accessKey: String? = nil
   fileprivate var _secretKey: String? = nil
   fileprivate var _erasureCode: Strato_Agent_V1_DesiredCephErasureCode? = nil
+  fileprivate var _revision: Int64? = nil
 }
 
 /// Splits each object into parts on different hosts. Any `data_parts` of them are
@@ -9140,6 +9152,17 @@ public nonisolated struct Strato_Agent_V1_ObservedCephObjectGateway: Sendable {
   /// Clears the value of `lastError`. Subsequent reads from it will return its default value.
   public mutating func clearLastError() {self._lastError = nil}
 
+  /// The `DesiredCephObjectGateway.revision` that this is about.
+  /// Required:
+  public var revision: Int64 {
+    get {_revision ?? 0}
+    set {_revision = newValue}
+  }
+  /// Returns true if `revision` has been explicitly set.
+  public var hasRevision: Bool {self._revision != nil}
+  /// Clears the value of `revision`. Subsequent reads from it will return its default value.
+  public mutating func clearRevision() {self._revision = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -9147,6 +9170,7 @@ public nonisolated struct Strato_Agent_V1_ObservedCephObjectGateway: Sendable {
   fileprivate var _isRunning: Bool? = nil
   fileprivate var _hostnames: Strato_Agent_V1_ObservedCephObjectGatewayHostnamesSection? = nil
   fileprivate var _lastError: String? = nil
+  fileprivate var _revision: Int64? = nil
 }
 
 /// Collection presence is separate from its contents; the enclosing field
@@ -27521,7 +27545,7 @@ nonisolated extension Strato_Agent_V1_DesiredCephController: SwiftProtobuf.Messa
 
 nonisolated extension Strato_Agent_V1_DesiredCephObjectGateway: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredCephObjectGateway"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}hostname\0\u{1}port\0\u{3}virtual_address\0\u{3}certificate_and_key\0\u{3}access_key\0\u{3}secret_key\0\u{3}erasure_code\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}hostname\0\u{1}port\0\u{3}virtual_address\0\u{3}certificate_and_key\0\u{3}access_key\0\u{3}secret_key\0\u{3}erasure_code\0\u{1}revision\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -27536,6 +27560,7 @@ nonisolated extension Strato_Agent_V1_DesiredCephObjectGateway: SwiftProtobuf.Me
       case 5: try { try decoder.decodeSingularStringField(value: &self._accessKey) }()
       case 6: try { try decoder.decodeSingularStringField(value: &self._secretKey) }()
       case 7: try { try decoder.decodeSingularMessageField(value: &self._erasureCode) }()
+      case 8: try { try decoder.decodeSingularInt64Field(value: &self._revision) }()
       default: break
       }
     }
@@ -27567,6 +27592,9 @@ nonisolated extension Strato_Agent_V1_DesiredCephObjectGateway: SwiftProtobuf.Me
     try { if let v = self._erasureCode {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
     } }()
+    try { if let v = self._revision {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 8)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -27578,6 +27606,7 @@ nonisolated extension Strato_Agent_V1_DesiredCephObjectGateway: SwiftProtobuf.Me
     if lhs._accessKey != rhs._accessKey {return false}
     if lhs._secretKey != rhs._secretKey {return false}
     if lhs._erasureCode != rhs._erasureCode {return false}
+    if lhs._revision != rhs._revision {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -28247,7 +28276,7 @@ nonisolated extension Strato_Agent_V1_ObservedCephController: SwiftProtobuf.Mess
 
 nonisolated extension Strato_Agent_V1_ObservedCephObjectGateway: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedCephObjectGateway"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}is_running\0\u{1}hostnames\0\u{3}last_error\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}is_running\0\u{1}hostnames\0\u{3}last_error\0\u{1}revision\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -28258,6 +28287,7 @@ nonisolated extension Strato_Agent_V1_ObservedCephObjectGateway: SwiftProtobuf.M
       case 1: try { try decoder.decodeSingularBoolField(value: &self._isRunning) }()
       case 2: try { try decoder.decodeSingularMessageField(value: &self._hostnames) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self._lastError) }()
+      case 4: try { try decoder.decodeSingularInt64Field(value: &self._revision) }()
       default: break
       }
     }
@@ -28277,6 +28307,9 @@ nonisolated extension Strato_Agent_V1_ObservedCephObjectGateway: SwiftProtobuf.M
     try { if let v = self._lastError {
       try visitor.visitSingularStringField(value: v, fieldNumber: 3)
     } }()
+    try { if let v = self._revision {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 4)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -28284,6 +28317,7 @@ nonisolated extension Strato_Agent_V1_ObservedCephObjectGateway: SwiftProtobuf.M
     if lhs._isRunning != rhs._isRunning {return false}
     if lhs._hostnames != rhs._hostnames {return false}
     if lhs._lastError != rhs._lastError {return false}
+    if lhs._revision != rhs._revision {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
