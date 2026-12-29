@@ -84,7 +84,7 @@ final class SiteTests {
                             _ = try await SiteController().assignAgent(req: req)
                         }
                         Issue.record("Expected site authorization error")
-                    } catch let abort as Abort {
+                    } catch let abort as any AbortError {
                         #expect(abort.status == status)
                         #expect(abort.reason == reason)
                     }

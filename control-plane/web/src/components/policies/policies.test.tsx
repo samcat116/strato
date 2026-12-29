@@ -13,6 +13,7 @@ const mayShare = vi.hoisted(() => ({ value: true }));
 const api = vi.hoisted(() => ({
   list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), preview: vi.fn(), lookUp: vi.fn(),
 }));
+const explain = vi.hoisted(() => vi.fn());
 const billing = vi.hoisted(() => ({ type: "project" as const, id: "p-1", name: "billing" }));
 const web = vi.hoisted(() => ({
   type: "virtual_machine" as const, id: "vm-1", name: "web-1", project: "billing",
@@ -23,9 +24,22 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(search.value),
 }));
 vi.mock("@/lib/api/access-policies", () => ({ accessPoliciesApi: api }));
+vi.mock("@/lib/api/authorization", () => ({ authorizationApi: { explain } }));
+vi.mock("@/providers", () => ({ useOrganization: () => ({ currentOrg: { id: "org" } }) }));
 vi.mock("@/lib/hooks", async (original) => ({
   ...(await original<object>()),
   usePermissions: () => ({ permissions: { set_policy: mayShare.value } }),
+  useActionCatalog: () => ({
+    data: [
+      {
+        service: "vm",
+        actions: ["vm:restart", "vm:create"].map((action) => ({
+          action, service: "vm", resourceTypes: action === "vm:create" ? ["project"] : ["project", "virtual_machine"],
+          roles: [], membershipDerived: false,
+        })),
+      },
+    ],
+  }),
 }));
 vi.mock("@/providers/confirmation-provider", () => ({ confirmAction: vi.fn() }));
 vi.mock("@/components/layout/org-access-page", () => ({
@@ -258,5 +272,32 @@ describe("the access of a place", () => {
     show(<PlaceAccess type="virtual_machine" id="vm-1" />);
     expect(await screen.findByText(/You may not see who can reach this VM/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Create Policy" })).not.toBeInTheDocument();
+  });
+
+  it("answers whether somebody may do something here, and names the policy that stops them", async () => {
+    api.list.mockResolvedValue([]);
+    explain.mockResolvedValue({
+      allowed: false,
+      explanation: {
+        permission: "vm:restart", cause: "blocked", policies: [{ kind: "policy", id: "2", name: "freeze" }],
+      },
+    });
+    show(<PlaceAccess type="virtual_machine" id="vm-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Check Access" }));
+    pick("Whose access to check", "web");
+    const permission = screen.getByRole("combobox", { name: "Permission to check" });
+    fireEvent.focus(permission);
+    // Creating is a permission of the project, not of one VM.
+    expect(screen.queryByRole("option", { name: /vm:create/ })).not.toBeInTheDocument();
+    pick("Permission to check", "vm:restart");
+
+    expect(await screen.findByText("No, not allowed")).toBeInTheDocument();
+    expect(screen.getByText(/This blocks it/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "freeze" })).toHaveAttribute("href", "/access/policies/2");
+    expect(explain).toHaveBeenCalledWith(
+      { key: "answer", action: "vm:restart", node: { type: "virtual_machine", id: "vm-1" } },
+      { type: "virtual_machine", id: "vm-1" },
+      expect.anything()
+    );
   });
 });

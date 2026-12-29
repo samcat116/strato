@@ -13021,6 +13021,13 @@ components:
         reason:
           type: string
           description: A human-readable explanation.
+        refusal:
+          allOf:
+            - $ref: "#/components/schemas/AccessExplanation"
+          description: >-
+            Which permission a `403` was about, and why the caller doesn't have
+            it. Left out when the caller may not see the resource, and when
+            something else than a permission is in the way.
 
     HealthStatus:
       type: object
@@ -22957,11 +22964,15 @@ components:
             $ref: "#/components/schemas/IAMActionCheckItem"
         principal:
           allOf:
-            - $ref: "#/components/schemas/IAMPrincipalRef"
+            - $ref: "#/components/schemas/AccessPolicyName"
           description: >-
             When present, the checks are evaluated for this principal instead
-            of the caller. Requires admin on each named node or a container
-            above it.
+            of the caller. A VM or sandbox goes by its own ID. Requires admin on
+            each named node or a container above it.
+        explain:
+          type: boolean
+          default: false
+          description: Also say why, in `explanations`.
 
     IAMActionCheckResponse:
       type: object
@@ -22972,6 +22983,56 @@ components:
           description: One boolean per submitted check, keyed by its `key`.
           additionalProperties:
             type: boolean
+        explanations:
+          type: object
+          description: >-
+            Why, for each check that can be explained to the caller. Only with
+            `explain`. A refusal at a resource the caller may not see has none,
+            and neither has a group, which never makes a request itself.
+          additionalProperties:
+            $ref: "#/components/schemas/AccessExplanation"
+
+    AccessExplanation:
+      type: object
+      description: Why a check came out the way it did.
+      required: [permission, cause, policies]
+      properties:
+        permission:
+          type: string
+          description: The permission that the check was about, e.g. `vm:restart`.
+        cause:
+          $ref: "#/components/schemas/AccessExplanationCause"
+        policies:
+          type: array
+          description: >-
+            The policies that allow it, or the ones that block it. Empty when the
+            caller may not read the policies there.
+          items:
+            $ref: "#/components/schemas/AccessExplanationPolicy"
+
+    AccessExplanationCause:
+      type: string
+      description: >-
+        `policy`: a policy allows it. `membership`: everyone in the organization
+        may. `system_administrator`: allowed for a system administrator, or
+        refused to anyone else. `no_policy`: no policy allows it. `blocked`: a
+        policy or guardrail blocks it. `credential`: the API key or CLI session
+        doesn't cover it. `inactive`: the account is disabled or doesn't exist.
+      enum: [policy, membership, system_administrator, no_policy, blocked, credential, inactive]
+
+    AccessExplanationPolicy:
+      type: object
+      required: [kind, id, name]
+      properties:
+        kind:
+          type: string
+          description: "`custom_policy` is Cedar text from the custom policies page."
+          enum: [policy, guardrail, custom_policy]
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
 
     IAMWhoCanRequest:
       type: object
