@@ -17,12 +17,16 @@ export interface LabelSelection<T> {
   cell: (item: T) => ReactNode;
 }
 
-/** Which of `targets` the user may label. */
+/** Which of `targets` the user may label, which takes updating them as well. */
 function useLabelPermissions(targets: MetadataTarget[]) {
   const { permissions } = usePermissions(
-    targets.map(({ node }) => ({ key: `label:${node.id}`, action: "label:manage", node }))
+    targets.flatMap(({ node, action }) =>
+      ["label:manage", action].map((one) => ({ key: `${one}:${node.id}`, action: one, node }))
+    )
   );
-  return { permissions, allowed: targets.filter(({ node }) => permissions[`label:${node.id}`]) };
+  const may = ({ node, action }: MetadataTarget) =>
+    permissions[`label:manage:${node.id}`] && permissions[`${action}:${node.id}`];
+  return { may, allowed: targets.filter(may) };
 }
 
 const checkbox = "size-4 align-middle accent-primary";
@@ -42,7 +46,7 @@ export function useLabelSelection<T>(
 ): LabelSelection<T> {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [open, setOpen] = useState(false);
-  const { permissions, allowed } = useLabelPermissions(items.map(target));
+  const { may, allowed } = useLabelPermissions(items.map(target));
   const pageChosen = allowed.length > 0 && allowed.every(({ node }) => selected.has(node.id));
   // The other pages are asked about only once they can be selected.
   const all = allItems.map(target);
@@ -113,10 +117,11 @@ export function useLabelSelection<T>(
       ),
     },
     cell: (item) => {
-      const { node, name } = target(item);
+      const one = target(item);
+      const { node, name } = one;
       return (
         <TableCell className="w-8">
-          {permissions[`label:${node.id}`] && (
+          {may(one) && (
             <input
               type="checkbox"
               aria-label={`Select ${name}`}
