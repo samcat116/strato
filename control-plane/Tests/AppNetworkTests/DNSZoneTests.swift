@@ -1434,6 +1434,10 @@ final class DNSZoneTests {
             let network = try await builder.createNetwork(name: "own-net", project: ownProject)
             let outsiderToken = try await outsider.generateAPIKey(on: app.db)
 
+            struct ErrorBody: Content {
+                let error: Bool
+                let reason: String
+            }
             var answers: [String] = []
             for zoneID in [zone.id, UUID()] {
                 let response = try await app.sendRequest(.PUT, "/api/networks/\(try network.requireID())") { req in
@@ -1442,8 +1446,11 @@ final class DNSZoneTests {
                 }
                 #expect(response.status == .forbidden)
                 #expect(!response.body.string.contains(zone.name))
-                answers.append(response.body.string.replacingOccurrences(of: zoneID.uuidString, with: "ID"))
+                let body = try response.content.decode(ErrorBody.self)
+                #expect(body.error)
+                answers.append(body.reason.replacingOccurrences(of: zoneID.uuidString, with: "ID"))
             }
+            // JSON object key order is not part of the response contract.
             #expect(answers[0] == answers[1])
         }
     }
