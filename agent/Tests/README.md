@@ -19,3 +19,28 @@ Shared fakes and fixtures live beside their domain tests. Domain XML golden
 files live in `StratoAgentTests/Goldens/DomainXML`.
 Some Linux driver suites require their named host tools or services and report
 those requirements in the test source.
+
+
+### Peered gateway witness (opt-in, isolated Linux)
+
+`OVNGatewayHostsTests.realPeeredWitnessGatesMove` combines a disposable OVN
+northbound database with a synthetic independent ARP router on a veth pair.
+The ordinary tests inject witness results; this opt-in fixture exercises the
+actual `NetworkServiceLinux.peeredUpstreamAnswers` host observation and raw
+packet path, cuts and restores the dedicated local test link, and drives the
+gateway-watch entry point with simulated BFD reachability.
+
+Run the following **only in a disposable Docker container, with its own
+network namespace (never host networking), NET_ADMIN and NET_RAW**. Install
+iproute2, python3, ovsdb-server and the OVN northbound schema, then run:
+
+```bash
+STRATO_TEST_PEERED_ISOLATED_CONTAINER=1 \
+  bash agent/Tests/peered-gateway-witness-fixture.sh \
+  swift test --package-path agent --filter OVNGatewayHostsTests
+```
+
+The harness refuses to reuse existing interfaces, creates a private veth pair
+and removes it on exit. This tests local L2 evidence plus database decisions,
+not OVN BFD, actual remote power failure, guest traffic or the dual-host
+peered dataplane. Those require a separate disposable lab acceptance run.

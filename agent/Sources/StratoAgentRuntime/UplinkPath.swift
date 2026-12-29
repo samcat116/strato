@@ -73,9 +73,13 @@ struct OVNUplinkPath: UplinkPath {
                 continuation.resume(
                     with: Result {
                         let answered = try probe(
-                            Array(witness.addresses), on: witness.interface,
-                            request: { ARPProbe.upstreamRequest(for: $0, from: $1) },
-                            isReply: { ARPProbe.isUpstreamReply($0, from: $1, to: $2) })
+                            [witness.address], on: witness.interface,
+                            request: {
+                                ARPProbe.upstreamRequest(for: $0, from: $1, sourceAddress: witness.sourceAddress)
+                            },
+                            isReply: {
+                                ARPProbe.isUpstreamReply($0, from: $1, to: $2, sourceAddress: witness.sourceAddress)
+                            })
                         return !answered.isEmpty
                     })
             }

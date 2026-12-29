@@ -419,6 +419,14 @@ log_level = "info"
 #                                    # routes, but a BGP site needs them named. FRR
 #                                    # peers over the link, or with =ADDRESS
 # path = "kernel"                    # how traffic leaves the host; the only choice
+#
+# Optional two-host peered-site takeover protection. Name an independent router
+# directly on the actual peering subnet, not a peer/VIP or management router.
+# When configured, no fresh ARP reply means no takeover; if omitted, the legacy
+# tunnel-only behavior (including local-cutoff ambiguity) remains enabled.
+# Configure each possible controller only after testing the failure domain.
+# See docs/deployment/agents.md#peered-gateway-witness.
+# peered_gateway_witness = "192.0.2.1"
 
 # Per-network DNS resolver (Linux, network_mode = "ovn" only)
 #

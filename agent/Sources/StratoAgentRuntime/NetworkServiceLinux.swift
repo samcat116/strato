@@ -50,6 +50,8 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     var isUnreachableGatewayInUse = false
     /// Logs withheld peered takeovers once; the witness is retried every watch pass.
     var isPeeredGatewayTakeoverWithheld = false
+    /// Unconfigured sites retain historical takeover behavior, with a warning.
+    var didWarnPeeredWitnessDisabled = false
     /// Whether BGP connects this host to an upstream router, if FRR says.
     let hasUpstreamSession: @Sendable () async -> Bool?
     /// Keeps VMs away from this host's own services at a routed site (STR-444).

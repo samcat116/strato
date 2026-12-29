@@ -23,11 +23,15 @@ public struct HostUplinkConfig: Sendable, Equatable {
     public let physnet: String
     /// How outside traffic leaves the host at a routed site (STR-441).
     public let path: HostUplinkPath
+    /// Optional independent router on the actual peering LAN. Required only
+    /// when an operator enables the two-host peered takeover witness.
+    public let peeredGatewayWitness: IPv4Address?
 
     public init(
         interface: String? = nil, loopback: IPv4Address? = nil, loopback6: IPv6Address? = nil,
         links: [UplinkLink] = [], bridge: String = OVNUplinkConfig.defaultBridge,
-        physnet: String = OVNUplinkConfig.defaultPhysnet, path: HostUplinkPath = .kernel
+        physnet: String = OVNUplinkConfig.defaultPhysnet, path: HostUplinkPath = .kernel,
+        peeredGatewayWitness: IPv4Address? = nil
     ) {
         self.interface = interface
         self.loopback = loopback
@@ -36,6 +40,7 @@ public struct HostUplinkConfig: Sendable, Equatable {
         self.bridge = bridge
         self.physnet = physnet
         self.path = path
+        self.peeredGatewayWitness = peeredGatewayWitness
     }
 }
 

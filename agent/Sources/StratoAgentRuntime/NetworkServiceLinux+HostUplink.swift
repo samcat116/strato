@@ -311,11 +311,14 @@ extension NetworkServiceLinux {
     /// this host takes another host's gateway. Failure to observe or probe it
     /// supplies no evidence that this host can take traffic.
     func peeredUpstreamAnswers(networkController: String) async -> Bool {
-        guard let site = siteUplink, site.uplinkType == .peered else { return false }
+        guard let site = siteUplink, site.uplinkType == .peered,
+            let configuredAddress = hostUplink?.peeredGatewayWitness
+        else { return false }
         do {
             guard
                 let witness = PeeredGatewayWitness(
-                    site: site, networkController: networkController, host: try await observeRouting(guestDevices: []))
+                    site: site, networkController: networkController, host: try await observeRouting(guestDevices: []),
+                    configuredAddress: configuredAddress)
             else { return false }
             return try await OVNUplinkPath.upstreamAnswers(witness)
         } catch {

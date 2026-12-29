@@ -1007,14 +1007,21 @@ fails over by itself.
   - At a BGP site, it asks FRR whether this host still has a session. Without one,
     this host is the one that is cut off, so the other host gets the gateways.
   - At a peered site the BGP session is with the other host, not an independent
-    router. Before the controller takes another host's gateway, it requires a fresh ARP
-    reply from an independent IPv4 default router on the peering LAN. When no
-    such router is configured or reachable, the binding stays where it is and
-    the agent retries. A router's ARP reply proves local L2 reachability, not
-    end-to-end routing or the other host's death; peer-only partitions are
-    still ambiguous. A site with no suitable default router needs an operator
-    to resolve the ambiguity rather than assuming a lost tunnel means a dead
-    host.
+    router. For the optional takeover protection, configure an independent
+    IPv4 router as `[host_uplink] peered_gateway_witness` on each possible
+    network controller. It must be directly attached to the actual peering
+    LAN, independent of both Strato hosts and their shared address; a default
+    route is neither required nor inferred. The agent requires a fresh ARP
+    reply addressed to its own peering IPv4 address and MAC before taking
+    another host's unreachable gateway. If the configured witness is invalid,
+    cannot be observed, or does not answer, the binding stays where it is and
+    the agent retries, even if the remote host has genuinely failed.
+    Without this setting, historical tunnel-only failover remains enabled
+    (the agent warns), including the ambiguity of a locally cut-off host.
+    A router's ARP reply proves local L2 reachability, not end-to-end routing
+    or the other host's death; peer-only partitions are still ambiguous.
+    See [peered gateway witness](../deployment/agents.md#peered-gateway-witness)
+    for prerequisites and testing before enabling this protection.
   - On two KVM hosts at a LAN site, a power cut of the gateway host interrupted
     traffic for 5 seconds and a normal shutdown for 8. See
     [measured outages](#measured-outages-at-a-bgp-site) for a BGP site.

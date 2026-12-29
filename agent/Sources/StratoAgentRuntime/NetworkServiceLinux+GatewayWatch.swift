@@ -20,6 +20,7 @@ extension NetworkServiceLinux {
         watchedGateways = [:]
         settledGatewayHosts = nil
         isPeeredGatewayTakeoverWithheld = false
+        didWarnPeeredWitnessDisabled = false
     }
 
     #if os(Linux)
@@ -43,6 +44,7 @@ extension NetworkServiceLinux {
             return
         }
         settledGatewayHosts = nil
+        warnIfPeeredWitnessDisabled()
         let local = try await localChassisSystemID()
         try await ensureGatewayProbe(hosts: hosts.union([local]))
         guard gatewayWatchTask == nil else { return }
@@ -52,6 +54,16 @@ extension NetworkServiceLinux {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
+    }
+
+    private func warnIfPeeredWitnessDisabled() {
+        guard siteUplink?.uplinkType == .peered, hostUplink?.peeredGatewayWitness == nil,
+            !didWarnPeeredWitnessDisabled
+        else { return }
+        didWarnPeeredWitnessDisabled = true
+        logger.warning(
+            "Peered gateway takeover has no independent witness; legacy tunnel-only failover remains enabled. Set [host_uplink] peered_gateway_witness on the peering LAN."
+        )
     }
 
     func ensureGatewayProbe(hosts: Set<String>) async throws {
@@ -145,9 +157,11 @@ extension NetworkServiceLinux {
         // The BGP sessions of a peered site are between its hosts, not with
         // an independent router. Loss of the peer's tunnels proves neither
         // that the peer is dead nor that this controller can take its traffic.
-        // Keep the binding until the controller receives an upstream answer.
+        // If configured, keep the binding until the controller receives an
+        // upstream answer. Without opt-in preserve existing site behavior.
         var withheldPeeredTakeover = false
-        if let site = siteUplink, site.uplinkType == .peered,
+        warnIfPeeredWitnessDisabled()
+        if let site = siteUplink, site.uplinkType == .peered, hostUplink?.peeredGatewayWitness != nil,
             moves.contains(where: { $0.to == networkController && hosts[$0.from] == .unreachable })
         {
             let epoch = topologyEpoch
@@ -165,7 +179,8 @@ extension NetworkServiceLinux {
         }
         if withheldPeeredTakeover, !isPeeredGatewayTakeoverWithheld {
             logger.warning(
-                "Leaving the peered gateway on its current host: no answer from an independent IPv4 default router on the peering LAN"
+                "Leaving the peered gateway on its current host: configured independent router is invalid, unreachable, or did not answer on the peering LAN",
+                metadata: ["witness": .string(hostUplink?.peeredGatewayWitness?.description ?? "unknown")]
             )
         }
         isPeeredGatewayTakeoverWithheld = withheldPeeredTakeover

@@ -79,7 +79,11 @@ final class OVNGatewayHostsTests {
 
     /// Settings under which the chassis `ovn-<name>` of each host can be a gateway.
     private func site(_ names: String..., type: SiteUplinkType = .lan) -> DesiredSiteUplink {
-        let hosts = names.map { SiteUplinkHost(agentId: UUID(), name: $0, chassisName: "ovn-\($0)") }
+        let hosts = names.enumerated().map { index, name in
+            SiteUplinkHost(
+                agentId: UUID(), name: name, chassisName: "ovn-\(name)",
+                address: type == .peered ? "192.0.2.\(10 + index)" : nil)
+        }
         return DesiredSiteUplink(
             type: type, gatewayCIDR: "203.0.113.1/24", asNumber: type == .bgp ? 64512 : nil, addressPools: [],
             gatewayHosts: hosts.map { SiteUplinkGatewayHost(agentId: UUID(uuidString: $0.agentID)!, name: $0.name) },
@@ -87,7 +91,7 @@ final class OVNGatewayHostsTests {
             hosts: hosts + [
                 SiteUplinkHost(agentId: UUID(), name: "other", chassisName: "ovn-other"),
                 SiteUplinkHost(agentId: UUID(), name: "new", chassisName: nil),
-            ])
+            ], sharedAddress: type == .peered ? "192.0.2.254" : nil)
     }
 
     /// Chassis by falling priority, with the rows that belong to nothing.
@@ -144,12 +148,12 @@ final class OVNGatewayHostsTests {
     /// An agent on the host `ovn-nc`, at a site with two gateway hosts. It is one of
     /// them itself, unless `first` says otherwise, and `ovn-b` is the other one.
     private func withTwoHosts(
-        first: String = "nc", type: SiteUplinkType = .lan,
+        first: String = "nc", type: SiteUplinkType = .lan, hostUplink: HostUplinkConfig? = nil,
         hasUpstreamSession: @escaping @Sendable () async -> Bool? = { nil },
         _ body: (NetworkServiceLinux, OVNManager) async throws -> Void
     ) async throws {
         try await withNorthbound { northbound in
-            let agent = try await northbound.agent(hasUpstreamSession: hasUpstreamSession)
+            let agent = try await northbound.agent(hostUplink: hostUplink, hasUpstreamSession: hasUpstreamSession)
             try await agent.ensureRouter(router)
             try await agent.ensureExternalSwitch(for: router, physnet: "physnet-strato")
             try await agent.ensureGatewayPort(for: router, mac: "0a:00:00:00:00:01", cidrs: ["203.0.113.17/24"])
@@ -207,6 +211,74 @@ final class OVNGatewayHostsTests {
         }
     }
 
+    @Test(
+        "Real peering-interface ARP gates an OVN gateway move after local link loss",
+        .enabled(if: ProcessInfo.processInfo.environment["STRATO_TEST_PEERED_WITNESS_FIXTURE"] == "1"))
+    func realPeeredWitnessGatesMove() async throws {
+        let address = try #require(IPv4Address("192.0.2.1"))
+        let hosts = [
+            SiteUplinkHost(agentId: UUID(), name: "nc", chassisName: "ovn-nc", address: "192.0.2.10"),
+            SiteUplinkHost(agentId: UUID(), name: "b", chassisName: "ovn-b", address: "192.0.2.11"),
+        ]
+        let site = DesiredSiteUplink(
+            type: .peered, gatewayCIDR: "203.0.113.1/24", addressPools: [],
+            gatewayHosts: hosts.map { SiteUplinkGatewayHost(agentId: UUID(uuidString: $0.agentID)!, name: $0.name) },
+            hosts: hosts, sharedAddress: "192.0.2.254")
+        try await withTwoHosts(type: .peered, hostUplink: HostUplinkConfig(peeredGatewayWitness: address)) {
+            agent, manager in
+            await agent.setSiteUplink(site)
+            // The fixture controls only a dedicated ephemeral pair in a
+            // non-host-network container. Never change a real host's links.
+            try #require(FileManager.default.fileExists(atPath: "/.dockerenv"))
+            try #require(await agent.peeredUpstreamAnswers(networkController: "ovn-nc"))
+            let start = ContinuousClock.now
+            try await agent.checkGateways(
+                networkController: "ovn-nc", up: ["ovn-b"], at: start, inUse: { _ in [] })
+            #expect(try await order(manager).chassis == ["ovn-b"])
+
+            func setLink(_ state: String) async throws {
+                _ = try await agent.run("ip", ["link", "set", "strato-wit-a", state])
+            }
+            do {
+                try await setLink("down")
+                #expect(await !agent.peeredUpstreamAnswers(networkController: "ovn-nc"))
+                try await agent.checkGateways(
+                    networkController: "ovn-nc", up: [], at: start + .seconds(5), inUse: { _ in [] })
+                #expect(try await order(manager).chassis == ["ovn-b"])
+                #expect(await agent.isPeeredGatewayTakeoverWithheld)
+                try await setLink("up")
+                #expect(await agent.peeredUpstreamAnswers(networkController: "ovn-nc"))
+                // Simulate remote BFD still down after the local link returns:
+                // the genuine packet reply, not a mocked bool, admits takeover.
+                try await agent.checkGateways(
+                    networkController: "ovn-nc", up: [], at: start + .seconds(6), inUse: { _ in [] })
+                #expect(try await order(manager).chassis == ["ovn-nc"])
+            } catch {
+                try? await setLink("up")
+                throw error
+            }
+        }
+    }
+
+    @Test("Unconfigured peered sites retain ordinary takeover without an implicit witness")
+    func unconfiguredPeeredSiteStillFailsOver() async throws {
+        try await withTwoHosts(type: .peered) { agent, manager in
+            let start = ContinuousClock.now
+            try await agent.checkGateways(
+                networkController: "ovn-nc", up: ["ovn-b"], at: start, inUse: { _ in [] })
+            #expect(try await order(manager).chassis == ["ovn-b"])
+            try await agent.checkGateways(
+                networkController: "ovn-nc", up: [], at: start + .seconds(5),
+                peeredUpstream: {
+                    Issue.record("No witness was configured; it must not be queried")
+                    return false
+                },
+                inUse: { _ in [] })
+            #expect(try await order(manager).chassis == ["ovn-nc"])
+            #expect(await agent.didWarnPeeredWitnessDisabled)
+        }
+    }
+
     @Test("A network controller that BGP cuts off doesn't take the gateway over, and gives it back if it did")
     func cutOffNetworkController() async throws {
         let upstream = Upstream()
@@ -233,7 +305,9 @@ final class OVNGatewayHostsTests {
 
     @Test("A cut-off peered controller leaves the remote gateway and retries until its own router answers")
     func peeredGatewayNeedsWitness() async throws {
-        try await withTwoHosts(type: .peered) { agent, manager in
+        let address = try #require(IPv4Address("192.0.2.1"))
+        try await withTwoHosts(type: .peered, hostUplink: HostUplinkConfig(peeredGatewayWitness: address)) {
+            agent, manager in
             let start = ContinuousClock.now
             func check(_ up: Set<String>, at seconds: Int, witness: Bool) async throws -> [String] {
                 try await agent.checkGateways(

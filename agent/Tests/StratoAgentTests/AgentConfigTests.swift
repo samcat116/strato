@@ -1310,12 +1310,28 @@ struct AgentConfigTests {
         }
     }
 
+    @Test("A peered gateway witness is explicit and works without another host uplink setting")
+    func peeredGatewayWitnessConfig() async throws {
+        let config = try await loadConfig(
+            toml: """
+                control_plane_url = "ws://toml:8080/agent/ws"
+
+                [host_uplink]
+                peered_gateway_witness = "192.0.2.1"
+                """)
+        #expect(config.hostUplink?.peeredGatewayWitness == IPv4Address("192.0.2.1"))
+        let baseline = try await loadConfig(toml: "control_plane_url = \"ws://toml:8080/agent/ws\"")
+        #expect(baseline.hostUplink?.peeredGatewayWitness == nil)
+    }
+
     @Test(
         "[host_uplink] refuses values that cannot work",
         arguments: [
             #"path = "ovs""#, #"interface = "enp2s0; reboot""#, #"interface = "a-name-that-is-too-long""#,
             #"bridge = "-br""#, #"physnet = "a:b""#, #"loopback = "10.255.0.11/32""#,
-            #"loopback6 = "10.255.0.11""#, #"links = ["enp1s0f0=router"]"#, #"links = ["enp1s0f0="]"#,
+            #"loopback6 = "10.255.0.11""#, #"peered_gateway_witness = "router""#,
+            #"peered_gateway_witness = "224.0.0.1""#, #"peered_gateway_witness = "0.0.0.0""#,
+            #"peered_gateway_witness = "127.0.0.1""#, #"links = ["enp1s0f0=router"]"#, #"links = ["enp1s0f0="]"#,
             #"links = ["enp1s0f0", "enp1s0f0=192.0.2.1"]"#,
             "interface = \"enp2s0\"\nlinks = [\"enp2s0\"]",
         ])
