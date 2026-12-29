@@ -95,6 +95,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         "/api/sites",
         "/api/quotas",
         "/api/iam",
+        "/api/policies",
         "/api/hierarchy",
         "/api/audit-events",
         "/api/label-changes",

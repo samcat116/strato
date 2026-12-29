@@ -220,6 +220,7 @@ struct CurrentSchemaBaselineTests {
             try await AddLabelsToNetworkResources().prepare(on: app.db)
             try await RecordLabelChanges().prepare(on: app.db)
             try await CreateLabelKeyLocks().prepare(on: app.db)
+            try await LockPoliciesLosingNames().prepare(on: app.db)
             try await CreateObjectStorageGateways().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,

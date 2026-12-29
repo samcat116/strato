@@ -215,7 +215,7 @@ enum IAMDecisionEngine {
         // the node that excludes it.
         let credentialRestricted = restriction.map { !$0.permits(action: action, chain: slice.chain) } ?? false
 
-        let policies = CedarPolicyMatches(slice: slice, action: action, compiled: built.conditionalPolicyIDs)
+        let policies = CedarPolicyMatches(slice: slice, action: action, compiled: built.conditionalPolicies)
 
         let verdict: CedarCheckDecision
         do {
