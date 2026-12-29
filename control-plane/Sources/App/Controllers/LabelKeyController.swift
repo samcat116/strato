@@ -81,22 +81,26 @@ struct LabelKeyController: RouteCollection {
         }
         let carried = try await OwnLabels.carried(
             by: req.requireActingPrincipal(), for: container, cache: req.iamCache, on: req.db)
-        // What a block refuses isn't offered: forms fill these in by themselves, and
-        // such a label would make them fail.
-        let offered = try await PolicyUsage.asking {
-            var offered: CarriedLabels = [:]
-            for (key, values) in carried {
-                for value in values {
-                    let decision = try await req.decision(
-                        IAMRoleRegistry.labelAction, on: container, newLabels: [key: value])
-                    if !decision.isBlocked { offered[key, default: []].insert(value) }
-                }
+        func isBlocked(_ labels: [String: String]) async throws -> Bool {
+            try await PolicyUsage.asking {
+                try await req.decision(IAMRoleRegistry.labelAction, on: container, newLabels: labels).isBlocked
             }
-            return offered
+        }
+        // What a block refuses isn't offered, since it would make the form fail.
+        var offered: CarriedLabels = [:]
+        for (key, values) in carried {
+            for value in values where try await !isBlocked([key: value]) {
+                offered[key, default: []].insert(value)
+            }
         }
         let matched = try await OwnLabels.keys(of: offered, matchedIn: container, on: req.db)
+        // With several values, only the user knows which one is meant. A block can
+        // also refuse labels only together, and then the user has to choose too.
+        var prefilled = offered.filter { matched.contains($0.key) && $0.value.count == 1 }.compactMapValues(\.first)
+        if prefilled.count > 1, try await isBlocked(prefilled) { prefilled = [:] }
         let items = offered.sorted { $0.key < $1.key }.map {
-            OwnLabelListResponse.Item(key: $0, values: $1.sorted(), usedInPolicies: matched.contains($0))
+            OwnLabelListResponse.Item(
+                key: $0, values: $1.sorted(), usedInPolicies: matched.contains($0), prefill: prefilled[$0] != nil)
         }
         return OwnLabelListResponse(items: items.filter(\.usedInPolicies) + items.filter { !$0.usedInPolicies })
     }
@@ -186,6 +190,9 @@ struct OwnLabelListResponse: Content {
         /// Whether a policy that applies in the project matches the label, so
         /// that a new resource is covered only with it.
         let usedInPolicies: Bool
+        /// Whether a form can set the label by itself, along with the others that
+        /// have this. The user can still take it out.
+        let prefill: Bool
     }
 
     let items: [Item]
