@@ -146,6 +146,7 @@ struct ObjectStorageBucketTests {
             gatewayId: Self.gatewayID, generation: 1, endpoint: "https://s3.example.com",
             adminEndpoint: "http://10.0.0.9:7480",
             accessKey: "AK", secretKey: "very-secret",
+            clusterId: "cluster-1",
             accounts: [
                 DesiredObjectAccount(
                     accountId: "RGW00000000000000001", tenant: "k3mt9", name: "strato-p", generation: 1,
