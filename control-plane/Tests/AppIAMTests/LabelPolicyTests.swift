@@ -507,9 +507,9 @@ struct LabelPolicyTests {
                 ["place": "project/Shop", "labels": ["class=restricted", "same team"]],
                 ["place": "project/Shop", "labels": ["class=secret"]],
             ]
-            let other = try await plan([lookalike])
-            #expect(other.fingerprint != first.fingerprint)
-            #expect(other.changes[0].fields.map(\.after) != first.changes[0].fields.map(\.after))
+            let alike = try await plan([lookalike])
+            #expect(alike.fingerprint != first.fingerprint)
+            #expect(alike.changes[0].fields.map(\.after) != first.changes[0].fields.map(\.after))
             let applied = try await fixture.send(
                 .POST, "/api/policies/apply",
                 [
