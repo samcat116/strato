@@ -429,6 +429,45 @@ struct LabelPolicyTests {
         }
     }
 
+    @Test("A block doesn't look at the labels of another organization's group, also when the group is asked about")
+    func sameLabelBlockForAnotherOrganization() async throws {
+        try await withFixture { fixture in
+            let db = fixture.app.db
+            let other = Organization(name: "Other", description: "")
+            try await other.save(on: db)
+            let group = App.Group(name: "Partners", description: "", organizationID: try other.requireID())
+            group.labels = ["team": "payments"]
+            try await group.save(on: db)
+            let partner = try await TestDataBuilder(db: db).createUser(username: "partner", email: "p@example.com")
+            try await UserGroup(userID: partner.requireID(), groupID: group.requireID()).save(on: db)
+            try await RoleBinding(
+                principalType: .group, principalID: group.requireID(), role: .editor,
+                nodeType: .project, nodeID: fixture.project.requireID()
+            ).save(on: db)
+            func groupReach() async throws -> [String] {
+                var names: [String] = []
+                for name in fixture.vms.keys.sorted()
+                where try await WhoCanService.can(
+                    principalType: .group, principalID: group.requireID(), action: "vm:restart",
+                    node: fixture.node(name), app: fixture.app, on: db)
+                {
+                    names.append(name)
+                }
+                return names
+            }
+            let caller = IAMPrincipal.user(try partner.requireID())
+            #expect(try await fixture.reach(caller).count == 3)
+            #expect(try await groupReach().count == 3)
+
+            // Here the group carries no team, so the block covers whatever has one.
+            try await fixture.add(
+                "own", "block", ["vm:restart"],
+                ["everyone": true, "unlabeled": "block", "where": [fixture.shop(["sameLabels": ["team"]])]])
+            #expect(try await fixture.reach(caller).isEmpty)
+            #expect(try await groupReach().isEmpty)
+        }
+    }
+
     // MARK: - Saving
 
     @Test("Labels that mean nothing or contradict each other are refused")
