@@ -1,5 +1,6 @@
 import Foundation
 import NIOHTTP1
+import Vapor
 
 /// What the preview listener changes in requests and responses.
 ///
@@ -25,7 +26,8 @@ struct SandboxPreviewRewriting: Sendable {
     /// Cookies ignore ports, so a preview on Strato's own host name is sent
     /// Strato's session cookie too.
     private static let privateCookies: Set<String> = [
-        "vapor-session", DeviceSessionMiddleware.cookie, cookieName(isSecure: true), cookieName(isSecure: false),
+        Application.sessionCookieName(isSecure: true), Application.sessionCookieName(isSecure: false),
+        DeviceSessionMiddleware.cookie, cookieName(isSecure: true), cookieName(isSecure: false),
     ]
 
     static func cookies(in headers: HTTPHeaders) -> [(name: String, value: String)] {

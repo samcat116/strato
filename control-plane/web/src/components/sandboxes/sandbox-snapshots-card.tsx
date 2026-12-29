@@ -103,7 +103,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         node: { type: "sandbox_snapshot" as const, id: snapshot.id },
       },
       {
-        key: `download:${snapshot.id}`,
+        key: `export:${snapshot.id}`,
         action: "sandbox:export",
         node: { type: "sandbox_snapshot" as const, id: snapshot.id },
       },
@@ -365,23 +365,25 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={
-                        snapshot.status !== "ready" || isExporting
-                      }
-                      onClick={() => exportSnapshot(snapshot)}
-                      title="Copy this snapshot to object storage, so that other agents can use it and it survives losing this one"
-                    >
-                      {exportingId === snapshot.id ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <CloudUpload className="h-4 w-4" />
-                      )}
-                      Export
-                    </Button>
-                    {snapshot.exportedAt && permissions[`download:${snapshot.id}`] && (
+                    {permissions[`export:${snapshot.id}`] && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={
+                          snapshot.status !== "ready" || isExporting
+                        }
+                        onClick={() => exportSnapshot(snapshot)}
+                        title="Copy this snapshot to object storage, so that other agents can use it and it survives losing this one"
+                      >
+                        {exportingId === snapshot.id ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <CloudUpload className="h-4 w-4" />
+                        )}
+                        Export
+                      </Button>
+                    )}
+                    {snapshot.exportedAt && permissions[`export:${snapshot.id}`] && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button
@@ -406,15 +408,19 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                         </DropdownMenuContent>
                       </DropdownMenu>
                     )}
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={snapshot.status !== "ready"}
-                      onClick={() => beginFork(snapshot)}
-                    >
-                      <GitFork className="h-4 w-4" />
-                      Fork
-                    </Button>
+                    {/* A fork gives away what a download does, so it takes
+                        the same permission. */}
+                    {permissions[`export:${snapshot.id}`] && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={snapshot.status !== "ready"}
+                        onClick={() => beginFork(snapshot)}
+                      >
+                        <GitFork className="h-4 w-4" />
+                        Fork
+                      </Button>
+                    )}
                     {permissions.restore && permissions[`restore:${snapshot.id}`] && (
                       <Button
                         size="sm"

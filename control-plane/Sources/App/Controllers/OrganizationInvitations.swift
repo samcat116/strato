@@ -13,6 +13,24 @@ extension OrganizationController {
         }
     }
 
+    static func account(withEmail email: String, on db: any Database) async throws -> User {
+        guard let user = try await User.query(on: db).filter(\.$email == email).first() else {
+            throw Abort(.notFound, reason: "User not found")
+        }
+        return user
+    }
+
+    /// Whom an invitation to an email address would reach. People enter their
+    /// own address and Strato doesn't check it, so the inviter has to recognize
+    /// the account (#1951).
+    func invitableAccount(req: Request) async throws -> InvitableAccountResponse {
+        let orgID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
+        try await OrganizationAccessService.requireAdmin(organizationID: orgID, on: req)
+        let user = try await Self.account(withEmail: req.query.get(at: "email"), on: req.db)
+        return InvitableAccountResponse(
+            accountID: try user.requireID(), username: user.username, displayName: user.displayName)
+    }
+
     /// Asks for a person: machines aren't invited to organizations, a role is
     /// all they need.
     func myInvitations(req: Request) async throws -> [OrganizationInvitationResponse] {
@@ -46,7 +64,7 @@ extension OrganizationController {
         return try pending.map {
             OrganizationInvitationResponse(
                 id: try $0.requireID(), organizationID: $0.$organization.id,
-                organizationName: $0.organization.name, userEmail: $0.user.email,
+                organizationName: $0.organization.name, username: $0.user.username, userEmail: $0.user.email,
                 roleDisplayName: $0.roleID.map(names.displayName(forRoleID:)), expiresAt: $0.expiresAt)
         }
     }
@@ -64,16 +82,23 @@ extension OrganizationController {
             else {
                 throw Abort(.notFound, reason: "Invitation not found or expired")
             }
-            // The inviter may have lost authority while the invitation was pending.
+            // The inviter may have lost authority while the invitation was
+            // pending, over members or over the role they offered.
             guard let inviter = try await User.find(invite.invitedBy, on: db),
-                inviter.disabledAt == nil, !inviter.scimProvisioned || inviter.scimActive,
-                try await IAMAuthorizer.authorize(
-                    userID: invite.invitedBy, action: "org:update", node: node,
-                    context: IAMCheckContext(path: req.url.path, method: req.method.rawValue, requestID: req.id),
-                    state: IAMRequestAuthState(), app: req.application, db: db
-                ).allowed
+                inviter.disabledAt == nil, !inviter.scimProvisioned || inviter.scimActive
             else {
                 throw Abort(.forbidden, reason: "Inviter can no longer manage this organization")
+            }
+            for action in invite.roleID == nil ? ["org:update"] : ["org:update", "iam:setPolicy"] {
+                guard
+                    try await IAMAuthorizer.authorize(
+                        userID: invite.invitedBy, action: action, node: node,
+                        context: IAMCheckContext(path: req.url.path, method: req.method.rawValue, requestID: req.id),
+                        state: IAMRequestAuthState(), app: req.application, db: db
+                    ).allowed
+                else {
+                    throw Abort(.forbidden, reason: "Inviter can no longer manage this organization")
+                }
             }
 
             try await Self.requireNonMember(userID, organizationID: orgID, on: db)
@@ -82,7 +107,7 @@ extension OrganizationController {
                 _ = try await MemberRoleResolver.resolve(roleID, scopeNode: node, on: db)
                 try await RoleBindingService.insertExclusiveGrant(
                     principalType: .user, principalID: userID, roleID: roleID,
-                    node: node, createdBy: invite.invitedBy, on: db)
+                    node: node, createdBy: invite.invitedBy, origin: .invitation, on: db)
             }
             try await User.query(on: db)
                 .filter(\.$id == userID)

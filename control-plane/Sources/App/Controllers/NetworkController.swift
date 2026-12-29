@@ -393,8 +393,14 @@ struct NetworkController: RouteCollection {
             requestedPrimaryZoneName = nil
             network.$primaryDNSZone.id = nil
         } else if let zoneID = request.primaryDnsZoneId {
-            guard let zone = try await DNSZone.find(zoneID, on: req.db) else {
-                throw Abort(.badRequest, reason: "DNS zone \(zoneID) does not exist")
+            // One answer for a missing zone and a forbidden one, and before
+            // anything that names the zone: it may be another tenant's.
+            guard let zone = try await DNSZone.find(zoneID, on: req.db),
+                try await req.can("dns:update", on: IAMNode(type: .dnsZone, id: zoneID))
+            else {
+                throw Abort(
+                    .forbidden,
+                    reason: "DNS zone \(zoneID) does not exist, or you don't have permission to modify it")
             }
             requestedPrimaryZoneName = zone.name
             let attached = try await DNSZoneNetwork.query(on: req.db)
@@ -405,10 +411,6 @@ struct NetworkController: RouteCollection {
                 throw Abort(
                     .conflict,
                     reason: "DNS zone '\(zone.name)' is not attached to this network; attach it first")
-            }
-            let allowed = try await req.can("dns:update", on: IAMNode(type: .dnsZone, id: zoneID))
-            guard allowed else {
-                throw Abort(.forbidden, reason: "You don't have permission to modify this DNS zone")
             }
             try await DNSZoneService.assertPrimaryZoneAssignable(
                 zone: zone, networkID: networkID, on: req.db)
@@ -674,10 +676,17 @@ struct NetworkController: RouteCollection {
     ///
     /// `network:announce` is apart from `network:update`, because outside clients
     /// share one routing table: announcing a range takes it from every other
-    /// project at the site.
+    /// project at the site. That is for whoever runs the site to allow, so it is
+    /// asked on the site as well. A project's admins can write roles and policies
+    /// for their own project, but not for the site (#1947).
     @Sendable
     func setAnnouncement(req: Request) async throws -> NetworkResponse {
-        let networkID = try await fetchNetworkWithAction(req: req, action: "network:announce").requireID()
+        let existing = try await fetchNetworkWithAction(req: req, action: "network:announce")
+        let networkID = try existing.requireID()
+        guard try await req.can("network:announce", on: IAMNode(type: .site, id: existing.$site.id)) else {
+            throw Abort(
+                .forbidden, reason: "You don't have permission to announce networks at this network's site")
+        }
         let kind = try req.content.decode(SetNetworkAnnouncementRequest.self).type
         let (network, changed) = try await DatabaseTransactionRetry.run(on: req.db) { db in
             try await NetworkAnnouncementService.set(kind, networkID: networkID, on: db)
@@ -728,29 +737,31 @@ struct NetworkController: RouteCollection {
     func deleteNetwork(req: Request) async throws -> HTTPStatus {
         let network = try await fetchNetworkWithAction(req: req, action: "network:delete")
 
-        let interfaceCount = try await attachedInterfaceCount(for: network, on: req.db)
-        let loadBalancerCount = try await LoadBalancer.query(on: req.db)
-            .filter(\.$logicalNetwork.$id == network.requireID())
-            .count()
-        guard interfaceCount == 0 else {
-            throw Abort(
-                .conflict,
-                reason: "Network is in use by \(interfaceCount) interface(s); detach them first"
-            )
-        }
-        guard loadBalancerCount == 0 else {
-            throw Abort(
-                .conflict,
-                reason: "Network is in use by \(loadBalancerCount) load balancer(s); delete them first"
-            )
-        }
-
         let networkID = try network.requireID()
         try await DatabaseTransactionRetry.run(on: req.db) { db in
             try await QuotaEnforcementService.lockProjectNetworkMutations(
                 projectID: network.$project.id, on: db)
             guard let current = try await LogicalNetwork.find(networkID, on: db) else {
                 throw Abort(.notFound, reason: "Network no longer exists")
+            }
+            // Load balancer admission takes the same project lock. Count
+            // after acquiring it so a create that commits while this request
+            // waits cannot be silently cascaded by the network delete.
+            let interfaceCount = try await attachedInterfaceCount(for: current, on: db)
+            let loadBalancerCount = try await LoadBalancer.query(on: db)
+                .filter(\.$logicalNetwork.$id == networkID)
+                .count()
+            guard interfaceCount == 0 else {
+                throw Abort(
+                    .conflict,
+                    reason: "Network is in use by \(interfaceCount) interface(s); detach them first"
+                )
+            }
+            guard loadBalancerCount == 0 else {
+                throw Abort(
+                    .conflict,
+                    reason: "Network is in use by \(loadBalancerCount) load balancer(s); delete them first"
+                )
             }
             try await current.delete(on: db)
             try await QuotaEnforcementService.release(for: current, on: db)

@@ -402,7 +402,7 @@ VM reboot.
 ### Placement
 
 `VolumeService.selectAndReserveVolumeAgent` places a `local` volume on an online, QEMU-capable
-agent whose committed disk availability can hold the requested virtual size, and reserves that
+agent that [serves the volume's project](./scheduler.md#who-an-agent-serves) and whose committed disk availability can hold the requested virtual size, and reserves that
 capacity atomically in the coordination store.
 
 - Create selects and reserves an agent before it accepts, and commits the replica row in the same

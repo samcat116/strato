@@ -174,6 +174,20 @@ extension ImageArtifact {
         let errorMessage: String?
     }
 
+    /// Where the file came from, without what may grant access to it: the user
+    /// info, the query (a presigned URL's signature) and the fragment. For
+    /// responses and logs; the import itself uses the stored URL.
+    static func publicSourceURL(_ sourceURL: String) -> String {
+        guard var components = URLComponents(string: sourceURL) else {
+            return String(sourceURL.prefix { $0 != "?" && $0 != "#" })
+        }
+        components.user = nil
+        components.password = nil
+        components.query = nil
+        components.fragment = nil
+        return components.string ?? ""
+    }
+
     func asPublic() -> Public {
         Public(
             id: self.id,
@@ -184,7 +198,7 @@ extension ImageArtifact {
             size: self.size,
             checksum: self.checksum,
             status: self.status,
-            sourceURL: self.sourceURL,
+            sourceURL: self.sourceURL.map(Self.publicSourceURL),
             downloadProgress: self.downloadProgress,
             errorMessage: self.errorMessage
         )

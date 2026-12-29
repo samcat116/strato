@@ -62,9 +62,10 @@ struct CedarCheckDecision: Equatable, Sendable {
     /// matched; an allow names the tier of its permit; a deny nothing decided
     /// is the default deny.
     ///
-    /// Authored policies (issue #606) name their own tier, `policy`, on either
-    /// side of the decision: an authored forbid that denied, or an authored
-    /// permit that allowed. A guardrail forbid still outranks an authored one
+    /// Policies (#2002) and authored policies (issue #606) name their own tier,
+    /// `policy`, on either side of the decision: a block or authored forbid that
+    /// denied, or an allow or authored permit that allowed. A role binding that
+    /// no policy owns yet is a `grant`. A guardrail forbid still outranks an authored one
     /// in attribution — the guardrail check above runs first — because a
     /// tier-2 ceiling is the stronger statement about why the request failed.
     ///
@@ -132,6 +133,10 @@ actor CedarPolicySetCache {
         /// validate and were left out entirely. Loud in logs — an authored
         /// policy that permits or forbids nothing is the safe failure.
         let skippedAuthoredPolicies: [SkippedAuthoredPolicy]
+        /// The policies whose condition this build can decide (#2002). A policy
+        /// with a condition that isn't here can't be evaluated: see
+        /// `CedarPolicyMatches`.
+        let conditionalPolicyIDs: Set<UUID>
         let artifact: any CedarCompiledPolicySet
         let builtAt: Date
     }
@@ -184,8 +189,11 @@ actor CedarPolicySetCache {
             let roles = roleRows.compactMap(RoleDescriptor.init(row:))
                 .sorted { $0.id.uuidString < $1.id.uuidString }
 
+            // A policy that blocks is also stored as a guardrail, which only
+            // servers from before policies compile (#2002).
             let guardrails = try await Guardrail.query(on: db)
                 .filter(\.$enabled == true)
+                .filter(\.$policyID == nil)
                 .all()
 
             let schemaText = CedarSchemaBuilder.schemaText(roles: roles)
@@ -256,6 +264,25 @@ actor CedarPolicySetCache {
                     ])
             }
 
+            // Policies with a condition (#2002). The rest are data and never get here.
+            var conditionalPolicies: [ConditionalPolicyDescriptor] = []
+            for policy in try await ConditionalPolicyDescriptor.all(on: db) {
+                guard let issue = engine.policyIssue(schemaText: schemaText, policy: policy.source) else {
+                    conditionalPolicies.append(policy)
+                    continue
+                }
+                logger.error(
+                    policy.effect == .allow
+                        ? "The condition of a policy can't be compiled; the policy gives nothing"
+                        : "The condition of a policy can't be compiled; the policy blocks without it",
+                    metadata: [
+                        "policy_id": .string(policy.id.uuidString),
+                        "policy_name": .string(policy.name),
+                        "reason": .string(issue),
+                    ])
+            }
+            let conditionalSources = conditionalPolicies.map(\.source)
+
             let staticText = CedarPolicyAssembler.staticPolicyText(roles: compilableRoles)
             let authoredText = CedarPolicyAssembler.authoredPolicyText(compilablePolicies)
             let authoredSources = CedarPolicyAssembler.authoredPolicySources(compilablePolicies)
@@ -285,13 +312,14 @@ actor CedarPolicySetCache {
             // authored), forbids last (guardrails). Cedar semantics do not
             // depend on order — a forbid wins wherever it sits — so this is a
             // readability choice for the assembled-set text.
-            let policyText = [staticText, authoredText, compiledGuardrails.policyText]
+            let conditionalText = conditionalSources.map(\.text).joined(separator: "\n\n")
+            let policyText = [staticText, authoredText, conditionalText, compiledGuardrails.policyText]
                 .filter { !$0.isEmpty }
                 .joined(separator: "\n")
             let artifact = try engine.compile(
                 schemaText: schemaText,
                 policies: CedarPolicyAssembler.staticPolicies(roles: compilableRoles)
-                    + authoredSources + compiledGuardrails.policies)
+                    + authoredSources + conditionalSources + compiledGuardrails.policies)
 
             current = Built(
                 version: version,
@@ -303,6 +331,7 @@ actor CedarPolicySetCache {
                 skippedRolePolicies: skippedRolePolicies,
                 authoredPolicyCount: authoredSources.count,
                 skippedAuthoredPolicies: skippedAuthoredPolicies,
+                conditionalPolicyIDs: Set(conditionalPolicies.map(\.id)),
                 artifact: artifact,
                 builtAt: Date()
             )
