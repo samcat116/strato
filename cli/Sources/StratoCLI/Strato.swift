@@ -32,10 +32,11 @@ struct Strato: AsyncParsableCommand {
             StorageDeviceCommand.self,
             CephCommand.self,
             ServiceAccountCommand.self,
+            PolicyCommand.self,
             IAMCommand.self,
             GuardrailCommand.self,
             RoleCommand.self,
-            PolicyCommand.self,
+            CustomPolicyCommand.self,
             AuditCommand.self,
             WebhookCommand.self,
         ]
