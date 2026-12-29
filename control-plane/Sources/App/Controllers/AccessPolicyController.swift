@@ -305,7 +305,11 @@ struct AccessPolicyController: RouteCollection {
     }
 
     /// GET /api/policies/:policyID
-    func get(req: Request) async throws -> Policy { try await show(find(req).policy.requireID(), req: req) }
+    func get(req: Request) async throws -> Policy {
+        // What was asked about is what is shown, also if the policy moves meanwhile.
+        let current = try await find(req)
+        return try await show(current.policy, names: current.names, req: req)
+    }
 
     /// POST /api/policies
     func create(req: Request) async throws -> Response {
@@ -439,9 +443,13 @@ struct AccessPolicyController: RouteCollection {
         guard let policy = try await AccessPolicy.find(id, on: req.db) else {
             throw Abort(.notFound, reason: "Policy not found")
         }
-        let names = try await AccessPolicyStore.names(of: [id], on: req.db)
-        let readable = try await Self.readable(names.values, known: [], req: req)
-        return try await Self.render([policy], names: names, readable: readable, req: req)[0]
+        return try await show(
+            policy, names: AccessPolicyStore.names(of: [id], on: req.db)[id] ?? .init(), req: req)
+    }
+
+    private func show(_ policy: AccessPolicy, names: AccessPolicyStore.Names, req: Request) async throws -> Policy {
+        let readable = try await Self.readable([names], known: [], req: req)
+        return try await Self.render([policy], names: [policy.requireID(): names], readable: readable, req: req)[0]
     }
 
     /// The places that the caller was only told the number of. A list of places
