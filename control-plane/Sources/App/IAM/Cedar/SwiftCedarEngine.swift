@@ -137,16 +137,20 @@ struct SwiftCedarEngine: CedarEngine {
     private func splitJobs(
         _ policies: [(text: String, policy: CedarPolicy.Policy)]
     ) throws -> [String: [(action: String, policies: CedarPolicy.PolicySet)]] {
-        func names(_ text: String, _ job: String) -> Bool { text.contains(CedarText.stringLiteral(job)) }
         let jobs = IAMRoleRegistry.splitActions
-        let naming = policies.filter { policy in jobs.keys.contains { names(policy.text, $0) } }
+        let named = try policies.map { text, policy in
+            // Reading the parsed policy is slow, so only where the text may name a job:
+            // there, a comment or an escaped letter can mislead.
+            guard text.contains("\\") || jobs.keys.contains(where: text.contains) else { return Set<String>() }
+            return try CedarAuthoredPolicyInspector.namedActions(in: policy).intersection(jobs.keys)
+        }
+        let naming = zip(policies, named).filter { !$1.isEmpty }
         // The bulk names no job at all, so it is shared.
-        let others = try CedarPolicy.PolicySet(
-            policies: policies.filter { policy in !jobs.keys.contains { names(policy.text, $0) } }.map(\.policy))
+        let others = try CedarPolicy.PolicySet(policies: zip(policies, named).filter(\.1.isEmpty).map(\.0.policy))
         return try Dictionary(
             uniqueKeysWithValues: jobs.map { job, wider in
-                let own = naming.filter { names($0.text, job) }.map(\.policy)
-                let rest = naming.filter { !names($0.text, job) }.map(\.policy)
+                let own = naming.filter { $1.contains(job) }.map(\.0.policy)
+                let rest = naming.filter { !$1.contains(job) }.map(\.0.policy)
                 return (
                     job,
                     [

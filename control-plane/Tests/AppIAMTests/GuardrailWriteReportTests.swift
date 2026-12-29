@@ -141,6 +141,26 @@ final class GuardrailWriteReportTests {
         }
     }
 
+    @Test(
+        "A ceiling on one job of a wider permission is reported, and so is one on the wider permission",
+        arguments: ["org:readAuditLog", "org:update"])
+    func splitPermission(_ action: String) async throws {
+        try await withApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let tree = try await buildTree(builder, prefix: "Split")
+            let user = try await builder.createUser(username: "split", email: "split@example.com")
+            _ = try await GuardrailStore.create(
+                name: "no-audit-log", description: nil, effect: nil, node: tree.orgNode, actions: [action],
+                principalMatch: .any, resourceMatch: .any, createdBy: nil, on: app.db)
+            let found = try await ceilings(
+                app,
+                ProposedBinding(principalType: .user, principalID: user.id!, role: .admin, node: tree.orgNode))
+            let taken = try #require(found.first).ceilingedActions
+            #expect(taken.contains("org:readAuditLog"))
+            #expect(taken.contains("org:update") == (action == "org:update"))
+        }
+    }
+
     @Test("A ceiling on an unrelated action set narrows nothing")
     func nonOverlappingActionsAreClean() async throws {
         try await withApp { app in
