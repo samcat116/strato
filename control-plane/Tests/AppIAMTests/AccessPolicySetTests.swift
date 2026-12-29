@@ -172,7 +172,7 @@ struct AccessPolicySetTests {
             let files = try #require(raw["policies"] as? [[String: Any]])
             let plan = try await fixture.apply(files)
             #expect(plan.changes.count == files.count && plan.changes.allSatisfy { $0.kind == .takeOver })
-            #expect(plan.changes.allSatisfy(\.fields.isEmpty))
+            #expect(plan.changes.allSatisfy { $0.fields.isEmpty })
             #expect(plan.access.isEmpty)
             for id in [allow, block] {
                 let policy = try #require(try await AccessPolicy.find(id, on: fixture.app.db))
@@ -319,8 +319,8 @@ struct AccessPolicySetTests {
             for (bad, status): ([String: Any], HTTPStatus) in [
                 (Self.file("bad", ["vm:nothing"]), .badRequest), (Self.file("bad", who: ["user/nobody"]), .badRequest),
                 (Self.file("bad", where: ["project/Nowhere"]), .badRequest), (Self.file("bad", who: []), .badRequest),
-                (Self.file("bad", ["until": "2020-01-01T00:00:00Z"]), .badRequest),
-                (Self.file("bad", ["when": "resource.nothing == 1"]), .badRequest),
+                (Self.file("bad").merging(["until": "2020-01-01T00:00:00Z"]) { $1 }, .badRequest),
+                (Self.file("bad").merging(["when": "resource.nothing == 1"]) { $1 }, .badRequest),
                 (Self.file("bad", ["network:announce"]), .forbidden), (next, .badRequest),
             ] {
                 let refused = try await fixture.refusal([next, bad])
