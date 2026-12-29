@@ -51,6 +51,7 @@ public struct SPIRENodeDependencyModule: NodeDependencyModule {
     private let source: SPIREIdentitySource
     private let installMode: AgentInstallMode
     private let version: @Sendable () async -> String?
+    private let runningVersion: @Sendable () async -> String?
     private let svid: @Sendable () async -> SPIREIdentityHealth
     private let now: @Sendable () -> Date
 
@@ -59,6 +60,7 @@ public struct SPIRENodeDependencyModule: NodeDependencyModule {
         source: SPIREIdentitySource = .workloadAPI,
         installMode: AgentInstallMode = .supervisedBinary,
         version: @escaping @Sendable () async -> String?,
+        runningVersion: @escaping @Sendable () async -> String? = { nil },
         svid: @escaping @Sendable () async -> SPIREIdentityHealth,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
@@ -66,13 +68,20 @@ public struct SPIRENodeDependencyModule: NodeDependencyModule {
         self.source = source
         self.installMode = installMode
         self.version = version
+        self.runningVersion = runningVersion
         self.svid = svid
         self.now = now
     }
 
     public func inspect() async -> NodeDependencyInspection {
+        // File/container identity sources are not supervised here. The
+        // local service is the only thing this daemon probe can identify.
+        let isLocal = source == .workloadAPI && !installMode.isContainer
+        async let observedVersion = isLocal ? runningVersion() : nil
         let inspection = await inspectService()
-        return inspection.judged(by: .spireAgent, version: inspection.installedVersion)
+        let running = inspection.supervisorState == .active ? await observedVersion : nil
+        return inspection.judged(by: .spireAgent, version: running ?? inspection.installedVersion)
+            .reportingRunningVersion(running, software: "SPIRE agent")
     }
 
     private func inspectService() async -> NodeDependencyInspection {
@@ -312,6 +321,8 @@ public struct OVNOVSNodeDependencyModule: NodeDependencyModule {
     private let systemd: any SystemdControlling
     private let ovsVersion: @Sendable () async -> String?
     private let ovnVersion: @Sendable () async -> String?
+    private let ovsRunningVersion: @Sendable () async -> String?
+    private let ovnRunningVersion: @Sendable () async -> String?
     private let centralVersion: @Sendable () async -> String?
     private let functional: @Sendable () async -> NodeDependencyFunctionalHealth
 
@@ -320,12 +331,16 @@ public struct OVNOVSNodeDependencyModule: NodeDependencyModule {
         systemd: any SystemdControlling,
         ovsVersion: @escaping @Sendable () async -> String?,
         ovnVersion: @escaping @Sendable () async -> String?,
+        ovsRunningVersion: @escaping @Sendable () async -> String? = { nil },
+        ovnRunningVersion: @escaping @Sendable () async -> String? = { nil },
         centralVersion: @escaping @Sendable () async -> String? = { nil },
         functional: @escaping @Sendable () async -> NodeDependencyFunctionalHealth
     ) {
         self.systemd = systemd
         self.ovsVersion = ovsVersion
         self.ovnVersion = ovnVersion
+        self.ovsRunningVersion = ovsRunningVersion
+        self.ovnRunningVersion = ovnRunningVersion
         self.centralVersion = centralVersion
         self.functional = functional
     }
@@ -338,8 +353,10 @@ public struct OVNOVSNodeDependencyModule: NodeDependencyModule {
         async let installedOVS = ovsVersion()
         async let installedOVN = ovnVersion()
         async let live = functional()
-        let (ovsSupervisor, ovnSupervisor, ovs, ovn, health) = await (
-            ovsUnit, ovnUnit, installedOVS, installedOVN, live
+        async let runningOVS = ovsRunningVersion()
+        async let runningOVN = ovnRunningVersion()
+        let (ovsSupervisor, ovnSupervisor, ovs, ovn, health, ovsRunning, ovnRunning) = await (
+            ovsUnit, ovnUnit, installedOVS, installedOVN, live, runningOVS, runningOVN
         )
         let supervisors = [ovsSupervisor.supervisorState, ovnSupervisor.supervisorState]
         let aggregate: NodeDependencySupervisorState = {
@@ -353,6 +370,13 @@ public struct OVNOVSNodeDependencyModule: NodeDependencyModule {
         let combinedVersion = [ovs.map { "OVS \($0)" }, ovn.map { "OVN \($0)" }]
             .compactMap { $0 }.joined(separator: ", ")
 
+        let runningVersions = [ovsRunning.map { "OVS \($0)" }, ovnRunning.map { "OVN \($0)" }]
+            .compactMap { $0 }.joined(separator: ", ")
+        let daemonVersion = runningVersions.isEmpty ? nil : runningVersions
+        let comparisons = [
+            DependencyRunningVersion(software: "OVS", installed: ovs, running: ovsRunning),
+            DependencyRunningVersion(software: "OVN controller", installed: ovn, running: ovnRunning),
+        ]
         if ovs == nil || ovn == nil {
             return NodeDependencyInspection(
                 supervisorState: aggregate,
@@ -360,7 +384,8 @@ public struct OVNOVSNodeDependencyModule: NodeDependencyModule {
                 compatibility: .unknown, functionalState: .unhealthy,
                 reason: .init(
                     code: .missingBinary,
-                    message: "OVS or OVN version executable is missing or returned malformed output"))
+                    message: "OVS or OVN version executable is missing or returned malformed output")
+            ).reportingRunningVersion(daemonVersion, comparisons: comparisons)
         }
         if aggregate != .active {
             return NodeDependencyInspection(
@@ -370,7 +395,8 @@ public struct OVNOVSNodeDependencyModule: NodeDependencyModule {
                     code: aggregate == .missing
                         ? .missingUnit
                         : aggregate == .failed ? .failedUnit : .inactiveUnit,
-                    message: "OVS/OVN supervisor is \(aggregate.protocolValue)"))
+                    message: "OVS/OVN supervisor is \(aggregate.protocolValue)")
+            ).reportingRunningVersion(daemonVersion, comparisons: comparisons)
         }
         let central = health.state == .healthy ? await centralVersion() : nil
         return NodeDependencyInspection(
@@ -378,8 +404,9 @@ public struct OVNOVSNodeDependencyModule: NodeDependencyModule {
             compatibility: .compatible, functionalState: health.state,
             reason: health.reason
         )
-        .judged(by: .ovnHost, version: ovn)
+        .judged(by: .ovnHost, version: ovnRunning ?? ovn)
         .judged(by: .ovnCentral, version: central)
+        .reportingRunningVersion(daemonVersion, comparisons: comparisons)
     }
 }
 
@@ -413,8 +440,7 @@ public struct CephClientNodeDependencyModule: NodeDependencyModule {
     /// placement closed on a QEMU-configured attach host with a reachable older
     /// daemon. A Firecracker-only host uses krbd and must not lose Ceph merely
     /// because an installed but unused libvirt daemon is older.
-    public static let minimumNamespacedRBDLibvirtVersion = LibvirtProbe.Version(
-        major: 11, minor: 6, patch: 0)
+    public static let minimumNamespacedRBDLibvirtVersion = HostSoftwareCatalog.minimumNamespacedRBDLibvirt
 
     public let id = NodeDependencyID.cephClient
     public let role = NodeDependencyRole.storage

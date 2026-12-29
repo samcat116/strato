@@ -137,7 +137,11 @@ from the fixed vocabulary below **or** a hand-written Cedar `forbid`
   existing guardrail or authored policy is therefore asked at its node first,
   then at each container above it, and last as `platform:manageRules` on the
   platform. A rule reaches no higher than its own node, so it cannot close that
-  way (`Request.requireRuleAdministration`). The admin removes the rule first
+  way (`Request.requireRuleAdministration`). For ancestor recovery, the
+  credential must cover the requested rule action on the rule's actual node;
+  only the principal's authority is checked at the ancestor. The separate
+  platform recovery action still requires `platform:manageRules` on the platform.
+  The admin removes the rule first
   and then does whatever it forbade. If the rule also hides the project from
   them, they need the API for this: `GET /api/iam/guardrails` and
   `GET /api/iam/policies` with the project's ID.
