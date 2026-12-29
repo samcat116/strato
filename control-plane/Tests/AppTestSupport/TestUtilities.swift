@@ -1439,7 +1439,7 @@ package func agentKey(_ name: String) -> String {
 /// Role bindings on anything below a project, as `type user-or-other-id`.
 /// Creating a resource must leave none behind (STR-582).
 package func grantsOnSingleResources(on db: any Database) async throws -> [String] {
-    let containers: [IAMNodeType] = [.organization, .organizationalUnit, .project]
+    let containers: [IAMNodeType] = [.platform, .organization, .organizationalUnit, .project]
     return try await RoleBinding.query(on: db)
         .filter(\.$nodeType !~ containers.map(\.rawValue))
         .all()

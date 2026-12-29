@@ -41,7 +41,7 @@ extension Request {
             return nodes.isEmpty
                 ? platform : platform.union(try await ruleAdministration(of: nodes, write: write, asking: asking))
         }
-        guard !nodes.isEmpty else { return [] }
+        // Asked even about nothing, so that an empty list counts as decided.
         var allowed = try await ask(write ? "iam:setPolicy" : "iam:readPolicy", Array(nodes), iamAuthState)
         let rest = nodes.subtracting(allowed)
         guard !rest.isEmpty else { return allowed }
