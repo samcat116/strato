@@ -12,7 +12,7 @@ export default function RolesPage() {
     <OrgAccessPage
       title="Roles"
       permission="iam:setPolicy"
-      info="Named sets of actions. Give one to a member here or on a project."
+      info="Named sets of actions, from before there were policies."
     >
       {({ orgId, canManage }) => (
         <>

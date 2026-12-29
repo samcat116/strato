@@ -59,6 +59,17 @@ enum CedarEntityType: String, CaseIterable, Sendable {
     var nodeType: IAMNodeType? {
         IAMNodeType.allCases.first { $0.cedarEntityType == self }
     }
+
+    /// Who a policy can name with this type, or nil for a type that never acts.
+    var principalType: IAMPrincipalType? {
+        switch self {
+        case .user: .user
+        case .group: .group
+        case .serviceAccount: .serviceAccount
+        case .workload: .workload
+        default: nil
+        }
+    }
 }
 
 extension IAMNodeType {

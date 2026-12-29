@@ -194,15 +194,23 @@ enum AccessPolicyStore {
         let wanted = try bindings(for: policy, names)
         let kept = Set(old.map(Pair.init)), pairs = Set(wanted.map(Pair.init))
         try await wanted.filter { !kept.contains(Pair($0)) }.create(on: db)
-        if let row = wanted.first {
-            try await RoleBinding.query(on: db).filter(\.$policyID == id)
-                .set(\.$roleID, to: row.roleID).set(\.$condition, to: row.condition)
-                .set(\.$expiresAt, to: row.expiresAt)
-                .update()
-        }
+        try await refreshRows(of: policy, on: db)
         let gone = old.filter { !pairs.contains(Pair($0)) }.compactMap(\.id)
         if !gone.isEmpty { try await RoleBinding.query(on: db).filter(\.$id ~~ gone).delete() }
     }
+
+    /// Makes the rows of an allow say what a server from before policies needs to
+    /// know about it now, without a change to who or where.
+    static func refreshRows(of policy: AccessPolicy, on db: any Database) async throws {
+        let role = policy.roleForOlderServers
+        try await RoleBinding.query(on: db).filter(\.$policyID == policy.requireID())
+            .set(\.$roleID, to: role ?? RoleBinding.noRoleID)
+            .set(\.$condition, to: role == nil ? skippedByOlderServers : nil)
+            .set(\.$expiresAt, to: policy.endsAt)
+            .update()
+    }
+
+    private static let skippedByOlderServers = "see the policy"
 
     /// Who each policy names, and where. A kind of name or place that this build
     /// doesn't know is left out.
@@ -310,7 +318,7 @@ enum AccessPolicyStore {
                     principalType: principal.type, principalID: principal.id, roleID: role ?? RoleBinding.noRoleID,
                     nodeType: place.type, nodeID: place.id, expiresAt: policy.endsAt, createdBy: policy.createdBy,
                     policyID: id)
-                if role == nil { binding.condition = "see the policy" }
+                if role == nil { binding.condition = skippedByOlderServers }
                 return binding
             }
         }

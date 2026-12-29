@@ -9547,11 +9547,11 @@ paths:
     post:
       operationId: createGuardrail
       summary: Create a guardrail
+      deprecated: true
       description: >-
-        Writes a ceiling on what grants beneath the node can reach. The
-        guardrail row and the policy-set version bump commit in one
-        transaction, and the change is announced to the other replicas.
-        Admin-gated on the node the guardrail attaches to.
+        Guardrails are replaced by policies, so this refuses to add one
+        (`410`). Add a policy instead, with `POST /api/policies`. The ones that
+        exist keep working, and can still be changed and deleted.
       tags: [IAM]
       requestBody:
         required: true
@@ -9569,6 +9569,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "410": { $ref: "#/components/responses/Gone" }
   /api/iam/guardrails/{guardrailID}:
     parameters:
       - $ref: "#/components/parameters/GuardrailID"
@@ -9650,15 +9651,11 @@ paths:
     post:
       operationId: createRole
       summary: Create a role
+      deprecated: true
       description: >-
-        Defines a role owned by an organization or project. Send **either**
-        `actions` — the server generates the canonical Cedar permit — **or**
-        `cedarText` for the conditions an action list cannot express. Advanced
-        text must keep the role shape: a permit, an unconstrained principal
-        scope, an enumerable action scope drawn from the action catalog, and a
-        condition on this role's own grants fields. The row and the policy-set
-        version bump commit in one transaction. Platform-owned (seeded) roles
-        cannot be created here.
+        Custom roles are replaced by policies, so this refuses to add one
+        (`410`). Add a policy instead, with `POST /api/policies`. The ones that
+        exist keep working, and can still be changed and deleted.
       tags: [IAM]
       requestBody:
         required: true
@@ -9678,6 +9675,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
   /api/iam/roles/validate:
     post:
       operationId: validateRole
@@ -10143,15 +10141,11 @@ paths:
     post:
       operationId: createPolicy
       summary: Create an authored policy
+      deprecated: true
       description: >-
-        Stores a permit or forbid written directly in Cedar, owned by an
-        organization or project. The effect is read off the parsed text, not
-        sent by the client. The resource scope must name a concrete entity
-        (`resource == X` or `resource in X`) inside the owner's subtree —
-        containment is checked against the resource tree, and applies equally
-        to forbids. An unconditional forbid for all principals that could
-        cover `iam:setPolicy` is rejected with `400`. The server compiles the
-        candidate before committing the row and policy-set version together.
+        Policies with fields replace the ones written in Cedar, so this refuses to add one
+        (`410`). Add a policy instead, with `POST /api/policies`. The ones that
+        exist keep working, and can still be changed and deleted.
       tags: [IAM]
       requestBody:
         required: true
@@ -10171,6 +10165,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
   /api/iam/policies/validate:
     post:
       operationId: validatePolicy
@@ -13217,6 +13212,12 @@ components:
             $ref: "#/components/schemas/Error"
     Conflict:
       description: The request conflicts with current state.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Gone:
+      description: This was replaced. The reason says what to use instead.
       content:
         application/json:
           schema:

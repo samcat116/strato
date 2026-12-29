@@ -123,6 +123,21 @@ enum CedarPolicyInspector {
         return CedarRoleInspection(actions: actions)
     }
 
+    /// What a role's text asks for beyond holding the role, as one expression. Nil
+    /// when it asks for nothing.
+    static func condition(cedarText: String, roleID: UUID) throws -> String? {
+        var est = try parse(cedarText, roleID: roleID)
+        let gate = try canonicalGrantsCondition(roleID: roleID)
+        var clauses = est["conditions"]?.arrayValue ?? []
+        clauses.removeAll {
+            $0.objectValue?["kind"]?.stringValue == "when" && $0.objectValue?["body"] == gate
+        }
+        est["conditions"] = .array(clauses)
+        return RuleConversion.joined(
+            [CedarAuthoredPolicyInspector.resourceCondition(est)].compactMap(\.self)
+                + (try CedarAuthoredPolicyInspector.conditions(est)))
+    }
+
     // MARK: - Parsing
 
     /// The policy's EST (Cedar's JSON policy format) as a version-tolerant JSON

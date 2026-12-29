@@ -29,6 +29,7 @@ final class RoleEndpointTests {
         let app = try await Application.makeForTesting()
         do {
             try await configure(app)
+            app.acceptsOlderRules = true
 
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(

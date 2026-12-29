@@ -262,6 +262,121 @@ enum CedarAuthoredPolicyInspector {
         }
     }
 
+    // MARK: - Taking a text apart
+
+    /// A text as the fields of a policy (#2011). Together they say what it says.
+    struct Parts: Equatable, Sendable {
+        enum Principal: Equatable, Sendable {
+            /// Everyone, or every principal of one Cedar type.
+            case everyone(only: String?)
+            case named(IAMPrincipal, only: String?)
+            case unreadable
+        }
+
+        enum Resource: Equatable, Sendable {
+            /// A place with what is in it, and what the text says about it beyond that.
+            case resource(IAMNode, condition: String?)
+            case unreadable
+        }
+
+        let effect: IAMPolicyEffect
+        let principal: Principal
+        let actions: AuthoredActionScope
+        let resource: Resource
+        /// One Cedar expression for each `when` and `unless`.
+        let conditions: [String]
+    }
+
+    static func parts(cedarText: String) throws -> Parts {
+        let est = try parse(cedarText, policyID: "parts")
+        guard let effect = est["effect"]?.stringValue.flatMap(IAMPolicyEffect.init(rawValue:)) else {
+            throw CedarAuthoredPolicyTextError.unknownEffect(est["effect"]?.stringValue ?? "unknown")
+        }
+        return Parts(
+            effect: effect, principal: principalPart(est), actions: actionScope(est), resource: resourcePart(est),
+            conditions: try conditions(est))
+    }
+
+    private static func principalPart(_ est: [String: JSONValue]) -> Parts.Principal {
+        guard let scope = est["principal"]?.objectValue, let op = scope["op"]?.stringValue else { return .unreadable }
+        let only = op == "is" ? scope["entity_type"]?.stringValue : nil
+        let named = op == "is" ? scope["in"]?.objectValue?["entity"] : scope["entity"]
+        switch op {
+        case "All": return .everyone(only: nil)
+        case "is" where scope["in"] == nil: return only.map { .everyone(only: $0) } ?? .unreadable
+        case "==", "in", "is":
+            guard let entity = entityScope(named), let type = entity.type.principalType else { return .unreadable }
+            // Nobody acts as a group, so this would match nobody.
+            if op == "==", type == .group { return .unreadable }
+            return .named(IAMPrincipal(type: type, id: entity.id), only: only)
+        default: return .unreadable
+        }
+    }
+
+    private static func resourcePart(_ est: [String: JSONValue]) -> Parts.Resource {
+        guard let entity = resourceScope(est), let type = entity.type.nodeType else { return .unreadable }
+        let op = est["resource"]?.objectValue?["op"]?.stringValue
+        // A policy covers what is in its place too, which `==` doesn't.
+        let isWhole = op != "==" || CedarSchemaBuilder.descendantTypes(of: entity.type) == [entity.type]
+        return .resource(
+            IAMNode(type: type, id: entity.id),
+            condition: op == "is" || !isWhole ? resourceCondition(est, within: false) : nil)
+    }
+
+    /// What a text's resource scope asks for, as an expression. Nil when it asks
+    /// for nothing.
+    ///
+    /// - Parameter within: whether to say what the resource must be in, which a
+    ///   policy has a field for.
+    static func resourceCondition(_ est: [String: JSONValue], within: Bool = true) -> String? {
+        guard let scope = est["resource"]?.objectValue, let op = scope["op"]?.stringValue else { return nil }
+        func literal(_ entity: JSONValue?) -> String {
+            let (type, id) = (entity?.objectValue?["type"]?.stringValue, entity?.objectValue?["id"]?.stringValue)
+            return "\(type ?? "")::\(CedarText.stringLiteral(id ?? ""))"
+        }
+        switch op {
+        case "==": return "resource == \(literal(scope["entity"]))"
+        case "in": return within ? "resource in \(literal(scope["entity"]))" : nil
+        case "is":
+            let type = "resource is \(scope["entity_type"]?.stringValue ?? "")"
+            guard within, let container = scope["in"]?.objectValue?["entity"] else { return type }
+            return "\(type) in \(literal(container))"
+        default: return nil
+        }
+    }
+
+    /// Each `when` and `unless` of a text as an expression that must hold.
+    static func conditions(_ est: [String: JSONValue]) throws -> [String] {
+        try (est["conditions"]?.arrayValue ?? []).map { clause in
+            guard let kind = clause.objectValue?["kind"]?.stringValue, let body = clause.objectValue?["body"] else {
+                throw CedarAuthoredPolicyTextError.unparseable("a condition can't be read")
+            }
+            let text = try expression(body)
+            return kind == "unless" ? "!(\(text))" : text
+        }
+    }
+
+    /// The Cedar text of one expression. Cedar only writes whole policies, so this
+    /// has it write one and takes the frame off.
+    private static func expression(_ body: JSONValue) throws -> String {
+        let everything = JSONValue.object(["op": .string("All")])
+        let policy = JSONValue.object([
+            "effect": .string("permit"), "principal": everything, "action": everything, "resource": everything,
+            "conditions": .array([.object(["kind": .string("when"), "body": body])]),
+        ])
+        let (start, end) = ("permit(principal, action, resource) when { ", " };")
+        do {
+            let json = String(decoding: try JSONEncoder().encode(policy), as: UTF8.self)
+            let text = try CedarPolicy.Policy.fromJSON(json, id: "expression").text
+            guard text.hasPrefix(start), text.hasSuffix(end) else {
+                throw CedarAuthoredPolicyTextError.unparseable("a condition can't be written as text")
+            }
+            return String(text.dropFirst(start.count).dropLast(end.count))
+        } catch let error as CedarError {
+            throw CedarAuthoredPolicyTextError.unparseable("\(error)")
+        }
+    }
+
     /// A transfer must account for references to individual resources too.
     static func referencedNodes(cedarText: String, policyID: String) throws -> Set<IAMNode> {
         let est = try parse(cedarText, policyID: policyID)

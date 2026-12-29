@@ -49,7 +49,7 @@ control plane doing IPAM. See [networking](../architecture/networking.md).
 
 - **WebAuthn/Passkeys** for passwordless human login, plus API keys for
   automation and optional OIDC/SCIM federation
-- **Built-in Cedar-based IAM**: roles, guardrails, and decision logs over an
+- **Built-in Cedar-based IAM**: policies, labels, and decision logs over an
   organization → folder → project hierarchy — no external authorization
   service to run
 - **SPIFFE/SPIRE mTLS** as the only agent authentication path. Enrollment

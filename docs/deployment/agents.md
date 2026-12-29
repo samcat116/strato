@@ -524,7 +524,7 @@ curl -X POST https://strato.example.com/api/agents/<agent-id>/actions/renew-cred
 ```
 
 This needs the `agent:renewCredentials` permission. System admins have it, and
-other people only through a custom role that grants it, because the result gives
+other people only through a policy that allows it, because the result gives
 access to the configuration of everything placed on the node.
 
 Run the returned `bootstrapCommand` on that node within an hour. It replaces the
@@ -647,7 +647,7 @@ What an update does to the host:
 `{"artifactUrl": "...", "sha256": "<hex>"}` skips artifact resolution and hands
 the agent exactly that file. An explicit artifact is arbitrary code that the
 host runs as the agent, so it needs the `agent:updateArtifact` permission.
-System admins have it; others only through a custom role that grants it.
+System admins have it; others only through a policy that allows it.
 
 - The URL must be reachable *from the agent host*. A `file:///path/on/the/host`
   URL works for an artifact that is already on the node.

@@ -151,6 +151,7 @@ struct PolicyController: RouteCollection {
         let owner = try IAMPolicySetOwner(creating: payload.ownerType, id: payload.ownerId, kind: .policy)
         try await owner.requireExists(on: req.db)
         try await owner.requirePolicyAdmin(write: true, req: req)
+        try req.application.requireAcceptsOlderRules(.policy)
 
         let id = payload.id ?? UUID()
         let prepared = try await PolicyStore.prepare(

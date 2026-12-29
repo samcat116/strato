@@ -1,9 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { Plus } from "lucide-react";
-import { PageActions } from "@/components/layout/org-access-page";
-import { Button } from "@/components/ui/button";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import {
   Card,
@@ -12,6 +9,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { useRoles } from "@/lib/hooks";
+import { ReplacedByPolicies } from "./older-rules";
 import { RolesTable } from "./roles-table";
 import { RoleFormDialog } from "./role-form-dialog";
 import type { IAMRole, IAMRoleOwnerType } from "@/types/api";
@@ -19,7 +17,7 @@ import type { IAMRole, IAMRoleOwnerType } from "@/types/api";
 interface RolesSectionProps {
   ownerType: IAMRoleOwnerType;
   ownerId: string;
-  /** Whether the current user can create/edit/delete roles (owner admin). */
+  /** Whether the current user can edit and delete roles (owner admin). */
   canManage: boolean;
   /** Set where the page has other sections, so this one needs its own title. */
   embedded?: boolean;
@@ -33,42 +31,27 @@ export function RolesSection({
 }: RolesSectionProps) {
   const { data: roles = [], isLoading, isLoadingError, error, refetch } = useRoles(ownerType, ownerId);
 
-  const [formOpen, setFormOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<IAMRole | null>(null);
+  const custom = roles.filter((role) => !role.managed);
 
-  const handleCreate = () => {
-    setEditingRole(null);
-    setFormOpen(true);
-  };
-
-  const handleEdit = (role: IAMRole) => {
-    setEditingRole(role);
-    setFormOpen(true);
-  };
-
-  const createButton = canManage && (
-    <Button size={embedded ? "sm" : "default"} onClick={handleCreate}>
-      <Plus />
-      Create Role
-    </Button>
-  );
+  // Nothing new can be added here, so an empty list has nothing to say.
+  if (embedded && custom.length === 0 && !error) return null;
 
   return (
     <>
-      {!embedded && <PageActions>{createButton}</PageActions>}
       <Card className="bg-card border-border">
         {embedded && (
-          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+          <CardHeader>
             <CardTitle
               className="text-lg font-semibold text-foreground"
-              info="Named sets of actions. Give one to a member here or on a project below."
+              info="Named sets of actions, from before there were policies."
             >
-              Roles
+              Custom Roles
             </CardTitle>
-            {createButton}
           </CardHeader>
         )}
         <CardContent>
+          {custom.length > 0 && <ReplacedByPolicies what="Custom roles" />}
           {!canManage && (
             <p className="text-sm text-muted-foreground mb-4">
               You need admin rights here to change them.
@@ -83,21 +66,22 @@ export function RolesSection({
           <RolesTable
             ownerType={ownerType}
             ownerId={ownerId}
-            roles={roles}
+            roles={embedded ? custom : roles}
             isLoading={isLoading}
             canManage={canManage}
-            onEdit={handleEdit}
+            onEdit={setEditingRole}
           />
         </CardContent>
       </Card>
 
-      <RoleFormDialog
-        ownerType={ownerType}
-        ownerId={ownerId}
-        open={formOpen}
-        onOpenChange={setFormOpen}
-        role={editingRole}
-      />
+      {editingRole && (
+        <RoleFormDialog
+          ownerType={ownerType}
+          ownerId={ownerId}
+          role={editingRole}
+          onClose={() => setEditingRole(null)}
+        />
+      )}
     </>
   );
 }

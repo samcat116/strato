@@ -22,7 +22,7 @@ features:
     details: Leverages Swift's performance and safety for both Control Plane (Vapor) and Agent components
   - icon: 🔒
     title: Secure by Design
-    details: WebAuthn/Passkeys authentication and a built-in Cedar-based IAM system with roles, guardrails, and decision logs
+    details: WebAuthn/Passkeys authentication and a built-in Cedar-based IAM system with policies, labels, and decision logs
   - icon: ⚡
     title: Hardware Accelerated
     details: KVM acceleration on supported Linux hypervisor nodes

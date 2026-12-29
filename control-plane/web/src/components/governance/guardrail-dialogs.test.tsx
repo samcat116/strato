@@ -1,11 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CreateGuardrailDialog } from "./create-guardrail-dialog";
 import { EditGuardrailDialog } from "./edit-guardrail-dialog";
 import type { Guardrail } from "./guardrail-match-fields";
 
-const { create, update } = vi.hoisted(() => ({
-  create: vi.fn(),
+const { update } = vi.hoisted(() => ({
   update: vi.fn(),
 }));
 
@@ -27,7 +25,6 @@ vi.mock("@/lib/hooks", () => ({
   }),
 }));
 vi.mock("@/lib/hooks/use-governance", () => ({
-  useCreateGuardrail: () => ({ mutateAsync: create }),
   useUpdateGuardrail: () => ({ mutateAsync: update }),
 }));
 
@@ -63,30 +60,6 @@ afterEach(() => {
 });
 
 describe("guardrail dialogs", () => {
-  it("creates a limit on one group in one environment", async () => {
-    create.mockResolvedValue(undefined);
-    render(
-      <CreateGuardrailDialog
-        projectId="p-1"
-        projectName="Web"
-        onOpenChange={vi.fn()}
-      />
-    );
-    fill("Name", "contractors-out");
-    fill("Applies To", "group");
-    fill("Group", "g-1");
-    fill("On", "environment");
-    fill("Environment", "production");
-    fireEvent.click(screen.getByRole("button", { name: "Create Guardrail" }));
-    await waitFor(() => expect(create).toHaveBeenCalled());
-    expect(create.mock.calls[0][0]).toMatchObject({
-      name: "contractors-out",
-      actions: [],
-      principalMatch: { kind: "group", id: "g-1" },
-      resourceMatch: { kind: "environment", value: "production" },
-    });
-  });
-
   it("turns a guardrail off without resending its matches", async () => {
     expect(
       await saveEdit(guardrail, () =>

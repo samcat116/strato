@@ -36,7 +36,7 @@ Browser revocation is epoch-based. Each user carries a `session_epoch`, stamped 
 
 ## API
 
-Management endpoints are organization-scoped. Reads decide `ssf:read` and mutations `ssf:manage` on the organization. The `admin` role carries both; a custom role can grant either.
+Management endpoints are organization-scoped. Reads decide `ssf:read` and mutations `ssf:manage` on the organization. The `admin` role carries both; a policy can allow either on its own.
 
 ```
 GET/POST           /api/organizations/:organizationID/ssf-streams

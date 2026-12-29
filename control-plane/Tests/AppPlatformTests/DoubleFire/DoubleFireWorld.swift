@@ -50,6 +50,7 @@ struct DoubleFireWorld: Sendable {
     private static func build() async throws -> DoubleFireWorld {
         let database = try await PostgresTestDatabases.shared.createSharedDatabase()
         let app = try await Application.makeForTesting(database: database, owningDatabase: false)
+        app.acceptsOlderRules = true
         try await DoubleFireOutside().connect(app)
         let builder = DoubleFireWorldBuilder(app: app)
         do {

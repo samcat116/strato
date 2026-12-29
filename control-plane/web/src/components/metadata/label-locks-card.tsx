@@ -54,7 +54,7 @@ export function LabelLocksCard({
   const handleUnlock = async (lock: LabelLock) => {
     const confirmed = await confirmAction({
       title: "Unlock label",
-      description: `Unlock "${lock.key}" at ${lock.place.name}? Whoever may change labels on something below it can then change this one too, also where an access rule depends on it.`,
+      description: `Unlock "${lock.key}" at ${lock.place.name}? Whoever may change labels on something below it can then change this one too, also where a policy depends on it.`,
       confirmLabel: "Unlock",
     });
     if (!confirmed) return;
@@ -71,7 +71,7 @@ export function LabelLocksCard({
       <CardHeader>
         <CardTitle
           className="text-lg font-semibold"
-          info="Below the place where a label is locked, setting, changing or removing it takes the permission to change labels at that place. Lock the labels that access rules depend on. Copies keep them."
+          info="Below the place where a label is locked, setting, changing or removing it takes the permission to change labels at that place. Lock the labels that policies depend on. Copies keep them."
         >
           Locked Labels
         </CardTitle>
@@ -181,7 +181,7 @@ function LockLabelDialog({
             <option
               key={suggestion.key}
               value={suggestion.key}
-              label={suggestion.usedInRules ? `${suggestion.key} (used by access rules)` : undefined}
+              label={suggestion.usedInRules ? `${suggestion.key} (used by policies)` : undefined}
             />
           ))}
         </datalist>

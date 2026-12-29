@@ -237,6 +237,7 @@ struct GuardrailController: RouteCollection {
         let payload = try req.content.decodeValidated(CreateGuardrailRequest.self)
         let node = try IAMNode(resourceType: payload.nodeType, resourceId: payload.nodeId)
         try await req.authorize("iam:setPolicy", on: node, Self.deniedReason)
+        try req.application.requireAcceptsOlderRules(.guardrail)
 
         // Two input modes, mirroring roles (#605): the structured matchers (the
         // builder assembles the forbid) or a hand-written `cedarText`. Both at

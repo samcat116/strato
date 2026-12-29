@@ -58,7 +58,7 @@ export function RolesTable({
       columns={["Name", "Description", "Actions granted"]}
       isLoading={isLoading}
       isEmpty={roles.length === 0}
-      emptyMessage="No custom roles yet. The built-in viewer, operator, editor and admin roles are always available."
+      emptyMessage="No roles."
     >
       {roles.map((role) => {
         const isPending = pendingId === role.id;

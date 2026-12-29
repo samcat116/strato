@@ -110,6 +110,7 @@ struct LabelAccessTests {
 
     private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
         try await withTestApp { app in
+            app.acceptsOlderRules = true
             // Which grants a guardrail narrows isn't the subject here.
             app.guardrailAnalyzer = PermissiveGuardrailAnalyzer()
             let builder = TestDataBuilder(db: app.db)

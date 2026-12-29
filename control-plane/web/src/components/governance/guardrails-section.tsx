@@ -1,11 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ReplacedByPolicies } from "@/components/iam/older-rules";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
@@ -16,7 +16,6 @@ import {
   useProjectGuardrails,
 } from "@/lib/hooks/use-governance";
 import { confirmAction } from "@/providers/confirmation-provider";
-import { CreateGuardrailDialog } from "./create-guardrail-dialog";
 import { EditGuardrailDialog } from "./edit-guardrail-dialog";
 import type { Guardrail } from "./guardrail-match-fields";
 import { nodeTypeLabel } from "./iam-nodes";
@@ -35,7 +34,6 @@ export function GuardrailsSection({
   projectId: string;
   projectName: string;
 }) {
-  const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<Guardrail | null>(null);
   const query = useProjectGuardrails(projectId);
   const remove = useDeleteGuardrail();
@@ -61,21 +59,21 @@ export function GuardrailsSection({
     }
   };
 
+  // Nothing new can be added here, so an empty list has nothing to say.
+  if (query.data && guardrails.length === 0) return null;
+
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between space-y-0">
+      <CardHeader>
         <CardTitle
           className="text-lg font-semibold"
           info={`Limits set on ${projectName}, including the ones it inherits.`}
         >
           Guardrails
         </CardTitle>
-        <Button size="sm" onClick={() => setCreateOpen(true)}>
-          <Plus className="h-4 w-4" />
-          Create Guardrail
-        </Button>
       </CardHeader>
       <CardContent className="space-y-4">
+        <ReplacedByPolicies what="Guardrails" />
         <QueryErrorNotice
           resource="guardrails"
           error={query.error}
@@ -86,8 +84,8 @@ export function GuardrailsSection({
           <ResourceTable
             columns={["Name", "Forbidden Actions", "Set On", "Applies To", "Status"]}
             isLoading={query.isLoading}
-            isEmpty={guardrails.length === 0}
-            emptyMessage="No guardrails apply to this project."
+            isEmpty={false}
+            emptyMessage=""
           >
             {guardrails.map((guardrail) => (
               <TableRow key={guardrail.id}>
@@ -147,13 +145,6 @@ export function GuardrailsSection({
         )}
       </CardContent>
 
-      {createOpen && (
-        <CreateGuardrailDialog
-          projectId={projectId}
-          projectName={projectName}
-          onOpenChange={setCreateOpen}
-        />
-      )}
       {editing && (
         <EditGuardrailDialog
           key={editing.id}

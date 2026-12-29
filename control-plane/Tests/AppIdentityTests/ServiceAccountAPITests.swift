@@ -414,6 +414,7 @@ final class ServiceAccountAPITests {
             // iam:setPolicy). This is the same bindable-role vocabulary the
             // VM instance-identity UI consumes.
             var roleID: UUID!
+            app.acceptsOlderRules = true
             try await app.test(.POST, "/api/iam/roles") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: env.adminToken)
                 try req.content.encode(

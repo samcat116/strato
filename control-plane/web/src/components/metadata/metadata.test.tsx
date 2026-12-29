@@ -179,7 +179,7 @@ describe("MetadataCard", () => {
     expect(options("Label 1 value")).toEqual(["db", "web"]);
   });
 
-  it("keeps labels that others locked, and says which keys access rules read", async () => {
+  it("keeps labels that others locked, and says which keys policies read", async () => {
     const lock = (canManage: boolean) => ({
       id: `lock-${canManage}`,
       key: "class",
@@ -197,7 +197,7 @@ describe("MetadataCard", () => {
     expect(screen.getByLabelText("Label 1 value")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Remove label 1" })).toBeDisabled();
     expect(screen.getByText(/Changing it takes permission there/)).toBeInTheDocument();
-    expect(screen.getByText("Used by access rules.")).toBeInTheDocument();
+    expect(screen.getByText("Used by policies.")).toBeInTheDocument();
     expect(screen.getByLabelText("Label 2 value")).toBeEnabled();
 
     // A key that rules read as a label is no use as an annotation.

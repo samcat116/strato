@@ -6114,7 +6114,8 @@ export interface paths {
         put?: never;
         /**
          * Create a guardrail
-         * @description Writes a ceiling on what grants beneath the node can reach. The guardrail row and the policy-set version bump commit in one transaction, and the change is announced to the other replicas. Admin-gated on the node the guardrail attaches to.
+         * @deprecated
+         * @description Guardrails are replaced by policies, so this refuses to add one (`410`). Add a policy instead, with `POST /api/policies`. The ones that exist keep working, and can still be changed and deleted.
          */
         post: operations["createGuardrail"];
         delete?: never;
@@ -6169,7 +6170,8 @@ export interface paths {
         put?: never;
         /**
          * Create a role
-         * @description Defines a role owned by an organization or project. Send **either** `actions` — the server generates the canonical Cedar permit — **or** `cedarText` for the conditions an action list cannot express. Advanced text must keep the role shape: a permit, an unconstrained principal scope, an enumerable action scope drawn from the action catalog, and a condition on this role's own grants fields. The row and the policy-set version bump commit in one transaction. Platform-owned (seeded) roles cannot be created here.
+         * @deprecated
+         * @description Custom roles are replaced by policies, so this refuses to add one (`410`). Add a policy instead, with `POST /api/policies`. The ones that exist keep working, and can still be changed and deleted.
          */
         post: operations["createRole"];
         delete?: never;
@@ -6442,7 +6444,8 @@ export interface paths {
         put?: never;
         /**
          * Create an authored policy
-         * @description Stores a permit or forbid written directly in Cedar, owned by an organization or project. The effect is read off the parsed text, not sent by the client. The resource scope must name a concrete entity (`resource == X` or `resource in X`) inside the owner's subtree — containment is checked against the resource tree, and applies equally to forbids. An unconditional forbid for all principals that could cover `iam:setPolicy` is rejected with `400`. The server compiles the candidate before committing the row and policy-set version together.
+         * @deprecated
+         * @description Policies with fields replace the ones written in Cedar, so this refuses to add one (`410`). Add a policy instead, with `POST /api/policies`. The ones that exist keep working, and can still be changed and deleted.
          */
         post: operations["createPolicy"];
         delete?: never;
@@ -14783,6 +14786,15 @@ export interface components {
         };
         /** @description The request conflicts with current state. */
         Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description This was replaced. The reason says what to use instead. */
+        Gone: {
             headers: {
                 [name: string]: unknown;
             };
@@ -26011,6 +26023,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            410: components["responses"]["Gone"];
         };
     };
     getGuardrail: {
@@ -26145,6 +26158,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
         };
     };
     validateRole: {
@@ -26651,6 +26665,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
         };
     };
     validatePolicy: {

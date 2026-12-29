@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   platformOperationsApi,
-  type IAMGuardrailCreateRequest,
   type IAMGuardrailUpdateRequest,
 } from "@/lib/api/platform-services";
 import { useInvalidatingMutation } from "./use-invalidating-mutation";
@@ -88,14 +87,6 @@ export function useProjectGuardrails(projectId: string) {
       );
     },
   });
-}
-
-export function useCreateGuardrail() {
-  return useInvalidatingMutation(
-    (data: IAMGuardrailCreateRequest) =>
-      platformOperationsApi.createGuardrail(data),
-    guardrailInvalidations
-  );
 }
 
 export function useUpdateGuardrail() {

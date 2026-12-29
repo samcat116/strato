@@ -15,7 +15,6 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  useCreatePolicy,
   useUpdatePolicy,
   useValidatePolicy,
   iamErrorMessage,
@@ -30,35 +29,25 @@ import type {
 interface PolicyFormDialogProps {
   ownerType: IAMRoleOwnerType;
   ownerId: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  /** When provided, edits this policy instead of creating one. */
-  policy?: IAMPolicy | null;
+  policy: IAMPolicy;
+  onClose: () => void;
 }
-
-const SAMPLE = `forbid(
-  principal,
-  action in [Action::"vm:delete"],
-  resource
-)
-when { resource.environment == "production" };`;
 
 export function PolicyFormDialog({
   ownerType,
   ownerId,
-  open,
-  onOpenChange,
   policy,
+  onClose,
 }: PolicyFormDialogProps) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="bg-card border-border text-foreground sm:max-w-2xl">
         <PolicyForm
-          key={policy?.id ?? "new"}
+          key={policy.id}
           ownerType={ownerType}
           ownerId={ownerId}
-          policy={policy ?? null}
-          onClose={() => onOpenChange(false)}
+          policy={policy}
+          onClose={onClose}
         />
       </DialogContent>
     </Dialog>
@@ -73,22 +62,20 @@ function PolicyForm({
 }: {
   ownerType: IAMRoleOwnerType;
   ownerId: string;
-  policy: IAMPolicy | null;
+  policy: IAMPolicy;
   onClose: () => void;
 }) {
-  const isEdit = !!policy;
-  const createPolicy = useCreatePolicy(ownerType, ownerId);
   const updatePolicy = useUpdatePolicy(ownerType, ownerId);
   const validatePolicy = useValidatePolicy();
-  const isPending = createPolicy.isPending || updatePolicy.isPending;
+  const isPending = updatePolicy.isPending;
 
-  const [name, setName] = useState(policy?.name ?? "");
-  const [description, setDescription] = useState(policy?.description ?? "");
-  const [cedarText, setCedarText] = useState(policy?.cedarText ?? "");
-  const [enabled, setEnabled] = useState(policy?.enabled ?? true);
+  const [name, setName] = useState(policy.name);
+  const [description, setDescription] = useState(policy.description ?? "");
+  const [cedarText, setCedarText] = useState(policy.cedarText);
+  const [enabled, setEnabled] = useState(policy.enabled);
 
   const [validEffect, setValidEffect] = useState<IAMPolicyEffect | null>(
-    policy?.effect ?? null
+    policy.effect
   );
   const [cedarError, setCedarError] = useState<string | null>(null);
 
@@ -98,7 +85,7 @@ function PolicyForm({
         ownerType,
         ownerId,
         cedarText,
-        id: policy?.id,
+        id: policy.id,
       });
       setValidEffect(res.effect);
       setCedarError(null);
@@ -122,35 +109,15 @@ function PolicyForm({
     }
 
     try {
-      if (isEdit && policy) {
-        await updatePolicy.mutateAsync({
-          policyId: policy.id,
-          data: {
-            name: trimmedName,
-            description: description.trim(),
-            cedarText,
-            enabled,
-          },
-        });
-        toast.success(`Updated ${trimmedName}`);
-      } else {
-        await createPolicy.mutateAsync({
-          name: trimmedName,
-          description: description.trim() || undefined,
-          ownerType,
-          ownerId,
-          cedarText,
-          enabled,
-        });
-        toast.success(`Created ${trimmedName}`);
-      }
+      await updatePolicy.mutateAsync({
+        policyId: policy.id,
+        data: { name: trimmedName, description: description.trim(), cedarText, enabled },
+      });
+      toast.success(`Updated ${trimmedName}`);
       onClose();
     } catch (error) {
       toast.error(
-        iamErrorMessage(
-          error,
-          isEdit ? "Failed to update policy" : "Failed to create policy"
-        )
+        iamErrorMessage(error, "Failed to update policy")
       );
     }
   };
@@ -159,7 +126,7 @@ function PolicyForm({
     <>
       <DialogHeader>
         <DialogTitle info="Cedar policies apply alongside roles. A permit gives access. A forbid takes it away, even if a role gives it.">
-          {isEdit ? "Edit policy" : "Create policy"}
+          Edit policy
         </DialogTitle>
       </DialogHeader>
 
@@ -221,7 +188,6 @@ function PolicyForm({
                 setValidEffect(null);
                 setCedarError(null);
               }}
-              placeholder={SAMPLE}
               rows={10}
               spellCheck={false}
               disabled={isPending} className="font-mono text-xs resize-y"
@@ -286,12 +252,10 @@ function PolicyForm({
             {isPending ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                {isEdit ? "Saving…" : "Creating…"}
+                Saving…
               </>
-            ) : isEdit ? (
-              "Save changes"
             ) : (
-              "Create policy"
+              "Save changes"
             )}
           </Button>
         </DialogFooter>

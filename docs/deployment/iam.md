@@ -1,8 +1,8 @@
 # IAM & Access Configuration
 
 This page covers the operator settings that decide who can sign in and how
-programmatic clients authenticate. The policy model — Cedar roles, bindings,
-guardrails, and the org → folder → project hierarchy — is in
+programmatic clients authenticate. The model behind it, with policies and the
+org → folder → project hierarchy, is in
 [IAM architecture](../architecture/iam.md).
 
 ## Self-registration
@@ -314,16 +314,63 @@ who is system admin until a date isn't one there.
 read it should use `GET /api/users`, which also knows system admins with an end
 date.
 
+## After updating: turn older rules into policies
+
+Custom roles, guardrails and custom policies written in Cedar are now policies.
+The ones you have keep working, and you can still change or delete them, but
+nobody can add new ones: the API answers `410` and the forms are gone. In a later
+release they stop working, so convert them once every control plane server is
+updated:
+
+```bash
+docker compose run --rm bootstrap convert-rules --env production
+```
+
+That changes nothing. It lists each rule and what becomes of it:
+
+- **`becomes the policy`**: a guardrail becomes a block in the same place, a custom
+  policy an allow or a block. The lines below it show the whole policy. It is set
+  where the rule was set, so the same people can change it. If the rule's text names
+  a smaller place, the condition does too.
+- **`copied into 12 policies`**: a custom role is written out in every policy that
+  uses it, and the role goes. From then on, changing one of those policies changes
+  only that one. Before, changing the role changed all of them.
+- **`REMOVED`**: the rule decides nothing, for example a role that nobody has. The
+  line says why.
+- **`BY HAND`**: a policy can't say this, for example that everyone is allowed
+  something. The line says what to do instead. The rule stays and keeps working.
+
+The command then makes the policies as a trial, asks who can do what before and
+after, and undoes them. If one answer differs, it lists it and converts nothing. In
+a large installation it asks about a sample. When you agree with the list, convert
+the rules:
+
+```bash
+docker compose run --rm bootstrap convert-rules --apply --env production
+```
+
+There is no command to undo this, so make a database backup first. A server that
+isn't updated yet doesn't know what the converted policies allow and refuses it
+there. Blocks hold on every server.
+
+Scripts that use `/api/iam/roles`, `/api/iam/guardrails` or `/api/iam/policies`, or
+`strato role`, `strato guardrail` and `strato custom-policy`, need
+[policies](../guide/cli.md#give-access-with-policies) instead. In access decisions,
+`policy-<id>` takes the place of `role-<id>` and `guardrail-<id>`.
+
 ## Decide access by label
 
-An authored guardrail or policy can read the labels of the resource it is asked
-about. This one keeps everyone from deleting VMs labeled `class=production` in an
-organization:
+A policy can cover only what has a label. This one keeps everyone from deleting
+VMs labeled `class=production` in an organization:
 
-```
-forbid(principal, action == Action::"vm:delete",
-       resource in Organization::"6f1c2f0e-8a3b-4f57-9c1d-2b7a90c4e8d1")
-when { resource.hasTag("class") && resource.getTag("class").contains("production") };
+```yaml
+name: keep-production
+block: [vm:delete]
+who: everyone
+where:
+  - organization: acme
+    label: class=production
+unlabeled: allow
 ```
 
 Labels aren't inherited, so label the VMs, not their project. Before you rely on a
@@ -335,11 +382,11 @@ curl -fsS "$STRATO_URL/api/iam/label-coverage?nodeType=organization&nodeId=$ORG&
 ```
 
 Project admins may change labels in their project, which would let them get around
-such a rule. When you create a guardrail on an organization or folder, or a policy
-there that blocks, Strato therefore locks the label keys that it reads: from then
-on, only people with `label:manage` at that place can set, change or remove them.
-Find the locks under **Locked Labels** in the organization's settings and on each
-folder's page. See [labels in rules](../architecture/iam.md#labels-in-rules) for the details.
+such a policy. When you save one that blocks at an organization or folder, Strato
+therefore locks the label keys that it depends on: from then on, only people with
+`label:manage` at that place can set, change or remove them. Find the locks under
+**Locked Labels** in the organization's settings and on each folder's page. See
+[labels in rules](../architecture/iam.md#labels-in-rules) for the details.
 
 ## Programmatic credentials
 

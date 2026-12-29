@@ -428,6 +428,7 @@ final class InputSizeBoundTests {
     @Test("IAM writes reject empty and oversized names before PostgreSQL")
     func iamWriteBoundaries() async throws {
         try await withApp { app, _, org, _, _, token in
+            app.acceptsOlderRules = true
             app.guardrailAnalyzer = PermissiveGuardrailAnalyzer()
             let orgID = try org.requireID()
             let cedarText =
