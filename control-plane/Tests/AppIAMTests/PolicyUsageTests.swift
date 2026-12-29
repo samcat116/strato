@@ -247,7 +247,8 @@ struct PolicyUsageTests {
 
             // Without `volume:read` the volume couldn't stay in the policy, and the
             // organization needs its administrator.
-            let volume = try await fixture.builder.createVolume(name: "data", project: fixture.project)
+            let volume = try await fixture.builder.createVolume(
+                name: "data", project: fixture.project, createdBy: fixture.member)
             let both = try await fixture.send(
                 .POST, "/api/policies",
                 [
