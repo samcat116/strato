@@ -12,9 +12,10 @@ import {
   type ObjectStorageKey,
   type ObjectStorageSpace,
 } from "@/lib/api/object-storage";
+import { sitesApi } from "@/lib/api/sites";
 import * as hooks from "@/lib/hooks";
 import * as confirmation from "@/providers/confirmation-provider";
-import type { Site } from "@/types/api";
+import type { CephCluster, Site } from "@/types/api";
 import {
   BucketFormDialog,
   CreateKeyDialog,
@@ -266,9 +267,121 @@ describe("a site's gateway", () => {
   });
 
   it("registers one where there is none", async () => {
+    vi.spyOn(sitesApi, "getCephCluster").mockRejectedValue(new ApiError(404, "Not found"));
     vi.spyOn(objectStorageGatewaysApi, "get").mockRejectedValue(new ApiError(404, "Not found"));
     show(<GatewayDialog site={sites[0]} onClose={() => {}} />);
     expect(await screen.findByRole("button", { name: "Register Gateway" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove Gateway" })).toBeNull();
+  });
+
+  describe("on the site's own Ceph cluster", () => {
+    const host = (name: string) => ({ name, disks: [{ state: "up" }] });
+    const cluster = {
+      managed: true,
+      management: { pool: { name: "strato" }, hosts: ["a", "b", "c", "d"].map(host) },
+    } as unknown as CephCluster;
+    const managed = {
+      ...gateway,
+      health: "unknown",
+      lastError: null,
+      managed: {
+        hostname: "s3.example.com",
+        port: 443,
+        virtualAddress: "10.0.0.50",
+        dataLayout: "erasure-2-2",
+        hostnames: [],
+        isRunning: false,
+        issue: "The storage controller is offline",
+        certificateExpiresAt: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+      },
+    } as ObjectStorageGateway;
+
+    it("is offered first where the cluster can hold data", async () => {
+      vi.spyOn(objectStorageGatewaysApi, "get").mockRejectedValue(new ApiError(404, "Not found"));
+      vi.spyOn(sitesApi, "getCephCluster").mockResolvedValue(cluster);
+      const save = vi.spyOn(objectStorageGatewaysApi, "saveManaged").mockResolvedValue(managed);
+      show(<GatewayDialog site={sites[0]} onClose={() => {}} />);
+      expect(await screen.findByLabelText("Runs on")).toHaveValue("managed");
+      expect(screen.getByRole("option", { name: /needs 6 hosts/ })).toBeDisabled();
+      type("Host name", "s3.example.com");
+      type("Address", "10.0.0.50");
+      type("How objects are kept", "erasure-2-2");
+      type("Certificate", "CERTIFICATE\n");
+      type("Private key", "KEY\n");
+      press("Set Up Gateway");
+      await waitFor(() =>
+        expect(save).toHaveBeenCalledWith("s1", {
+          hostname: "s3.example.com",
+          port: 443,
+          virtualAddress: "10.0.0.50",
+          certificate: "CERTIFICATE",
+          privateKey: "KEY",
+          caCertificates: undefined,
+          dataLayout: "erasure-2-2",
+        })
+      );
+    });
+
+    it("keeps objects the way the cluster did for the gateway before", async () => {
+      vi.spyOn(objectStorageGatewaysApi, "get").mockRejectedValue(new ApiError(404, "Not found"));
+      vi.spyOn(sitesApi, "getCephCluster").mockResolvedValue({
+        ...cluster,
+        management: { ...cluster.management!, objectDataLayout: "erasure-2-2" },
+      });
+      const save = vi.spyOn(objectStorageGatewaysApi, "saveManaged").mockResolvedValue(managed);
+      show(<GatewayDialog site={sites[0]} onClose={() => {}} />);
+      const layout = await screen.findByLabelText("How objects are kept");
+      expect(layout).toHaveValue("erasure-2-2");
+      expect(layout).toBeDisabled();
+      type("Host name", "s3.example.com");
+      type("Address", "10.0.0.50");
+      type("Certificate", "CERTIFICATE");
+      type("Private key", "KEY");
+      press("Set Up Gateway");
+      await waitFor(() => expect(save).toHaveBeenCalled());
+      expect(save.mock.calls[0][1]).toMatchObject({ dataLayout: "erasure-2-2" });
+    });
+
+    it("can also be somebody else's gateway", async () => {
+      vi.spyOn(objectStorageGatewaysApi, "get").mockRejectedValue(new ApiError(404, "Not found"));
+      vi.spyOn(sitesApi, "getCephCluster").mockResolvedValue(cluster);
+      show(<GatewayDialog site={sites[0]} onClose={() => {}} />);
+      await screen.findByLabelText("Runs on");
+      type("Runs on", "external");
+      expect(screen.getByRole("button", { name: "Register Gateway" })).toBeEnabled();
+      expect(screen.getByLabelText("Endpoint")).toBeInTheDocument();
+    });
+
+    it("says what is wrong while the gateway goes on running", async () => {
+      vi.spyOn(objectStorageGatewaysApi, "get").mockResolvedValue({
+        ...managed,
+        health: "ok",
+        managed: { ...managed.managed!, isRunning: true },
+      });
+      vi.spyOn(sitesApi, "getCephCluster").mockResolvedValue(cluster);
+      show(<GatewayDialog site={sites[0]} onClose={() => {}} />);
+      expect(await screen.findByText("The storage controller is offline")).toBeInTheDocument();
+      expect(screen.queryByText(/The cluster is setting it up/)).toBeNull();
+    });
+
+    it("says what it waits for, and keeps the certificate when it changes", async () => {
+      vi.spyOn(objectStorageGatewaysApi, "get").mockResolvedValue(managed);
+      vi.spyOn(sitesApi, "getCephCluster").mockResolvedValue(cluster);
+      const save = vi.spyOn(objectStorageGatewaysApi, "saveManaged").mockResolvedValue(managed);
+      show(<GatewayDialog site={sites[0]} onClose={() => {}} />);
+      expect(await screen.findByText("The storage controller is offline")).toBeInTheDocument();
+      expect(screen.getByText(/The certificate ends on/)).toHaveClass("text-destructive");
+      expect(screen.queryByLabelText("Runs on")).toBeNull();
+      expect(screen.getByLabelText("How objects are kept")).toBeDisabled();
+      type("Port", "8443");
+      press("Save Changes");
+      await waitFor(() => expect(save).toHaveBeenCalled());
+      expect(save.mock.calls[0][1]).toMatchObject({
+        port: 8443,
+        dataLayout: "erasure-2-2",
+        certificate: undefined,
+        privateKey: undefined,
+      });
+    });
   });
 });

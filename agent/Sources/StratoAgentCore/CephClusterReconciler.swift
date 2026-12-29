@@ -66,12 +66,15 @@ public protocol CephClusterHosting: Sendable {
     /// that never held any data.
     func removeCluster(fsid: String) async throws
 
-    /// Runs `ceph` or `rbd` as the cluster's administrator, once for each command,
+    /// Runs `ceph`, `rbd` or `radosgw-admin` as the cluster's administrator, once for each command,
     /// and returns what each printed.
     func read(_ commands: [[String]], fsid: String) async throws -> [Data]
     /// Runs one that changes something. It finds `input` in the file at
     /// `CephClusterHost.inputPath`.
     func change(_ command: [String], input: String?, fsid: String) async throws
+    /// Why the cluster's S3 gateway doesn't serve with these settings yet, or nil
+    /// when it does.
+    func problem(serving gateway: DesiredCephObjectGateway) async -> String?
 }
 
 /// What `cephadm bootstrap` needs to know.
@@ -449,7 +452,9 @@ public actor CephClusterReconciler {
             fsid: fsid, orchestratorKey: look.orchestratorKey, monEndpoints: look.monEndpoints, status: look.status,
             hosts: hosts.sorted { $0.hostname < $1.hostname }, osds: osds,
             pool: look.pools.first { $0.name == controller.optionalPool?.name }, clients: clients.sorted(),
-            version: version, upgrade: outcome.upgrade ?? (outcome.work == nil ? last?.optionalUpgrade : nil))
+            version: version, upgrade: outcome.upgrade ?? (outcome.work == nil ? last?.optionalUpgrade : nil),
+            objectGateway: controller.hasObjectGateway
+                ? outcome.objectGateway ?? last?.optionalObjectGateway : nil)
     }
 
     private func ensureCluster(
