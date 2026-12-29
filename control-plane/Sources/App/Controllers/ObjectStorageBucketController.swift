@@ -20,9 +20,8 @@ struct ObjectStorageBucketController: RouteCollection {
         var query = try ObjectStorageBucket.query(on: req.db).filter(req.metadataFilters()).with(\.$gateway)
             .sort(\.$name).sort(\.$id)
         if let projectID = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:)) {
-            guard try await req.can("project:read", on: IAMNode(type: .project, id: projectID)) else {
-                throw Abort(.forbidden, reason: "You don't have access to this project")
-            }
+            try await req.authorize(
+                "project:read", on: IAMNode(type: .project, id: projectID), "You don't have access to this project")
             query = query.filter(\.$project.$id == projectID)
         } else if let candidates = try await ProjectVisibility.leafCandidates(
             action: "bucket:read", leafType: .bucket, on: req)
@@ -129,9 +128,8 @@ struct ObjectStorageBucketController: RouteCollection {
     }
 
     private func requirePublishing(on node: IAMNode, _ req: Request) async throws {
-        guard try await req.can("bucket:publish", on: node) else {
-            throw Abort(.forbidden, reason: "Opening a bucket to the public takes the action 'bucket:publish'")
-        }
+        try await req.authorize(
+            "bucket:publish", on: node, "Opening a bucket to the public takes the action 'bucket:publish'")
     }
 
     private func response(
