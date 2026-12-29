@@ -5,13 +5,14 @@ extension VMController {
     /// Retry only a failed create whose placement never committed. The existing
     /// NICs, IP allocations, boot volume and identity remain authoritative.
     func retryPlacement(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Retrying VM placement")
+        _ = try req.requireActingUser("Retrying VM placement")
+        let actor = try req.requireMutationActor()
         let vmID = try req.requireUUIDParameter("vmID", reason: "Invalid VM ID")
         let vm = try await req.authorizedVM(vmID, action: "vm:start")
         let failedGenerationAtRead = vm.failedGeneration
         let app = req.application
         let accepted = try await req.resourceMutation.accept(
-            .create, on: vm, actor: .user(try user.requireID()),
+            .create, on: vm, actor: actor,
             dispatch: .placement { db in
                 let placementDeadline = vm.convergenceDeadline
                 do {

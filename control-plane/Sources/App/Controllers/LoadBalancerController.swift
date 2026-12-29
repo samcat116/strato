@@ -63,7 +63,7 @@ struct LoadBalancerController: RouteCollection {
 
     @Sendable
     func create(req: Request) async throws -> LoadBalancerResponse {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let request = try req.content.decodeValidated(CreateLoadBalancerRequest.self)
         let name = request.name
         let healthCheck = request.healthCheck ?? .disabled
@@ -80,7 +80,7 @@ struct LoadBalancerController: RouteCollection {
             projectID: projectID,
             on: req.db)
 
-        let creatorID = try user.requireID()
+        let creatorID = req.actingUserID
         let loadBalancer: LoadBalancer
         do {
             loadBalancer = try await DatabaseTransactionRetry.run(on: req.db) { db in

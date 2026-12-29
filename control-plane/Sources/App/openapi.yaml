@@ -21829,6 +21829,11 @@ components:
         subject:
           type: string
           description: The principal the check was made for.
+        subjectName:
+          type: string
+          description: >-
+            The name of the service account, VM, sandbox or workload in
+            `subject`. Absent for a person and for a machine that is gone.
         action:
           type: string
           description: The canonical action Cedar evaluated.

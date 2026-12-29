@@ -78,7 +78,7 @@ final class WebhookSubscription: Model, @unchecked Sendable {
         eventTypes: [WebhookEventType],
         signingSecret: String,
         isActive: Bool = true,
-        createdByID: UUID
+        createdByID: UUID?
     ) {
         self.id = id
         self.$organization.id = organizationID

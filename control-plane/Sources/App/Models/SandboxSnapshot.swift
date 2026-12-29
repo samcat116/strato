@@ -205,7 +205,7 @@ final class SandboxSnapshot: Model, @unchecked Sendable {
         agentId: String?,
         captureMode: SandboxSnapshotMode = .resume,
         expiresAt: Date? = nil,
-        createdByID: UUID
+        createdByID: UUID?
     ) {
         self.id = id
         self.name = name

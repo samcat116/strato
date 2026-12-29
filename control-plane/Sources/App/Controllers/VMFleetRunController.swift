@@ -175,8 +175,9 @@ struct VMFleetRunController: RouteCollection {
                 do {
                     let vmID = current.entries[index].vmID
                     _ = try await req.authorizedVM(vmID, action: "vm:read")
+                    let vm = try await req.authorizedVM(vmID, action: "vm:runCommand")
                     let execution = try await VMController().acceptRunCommand(
-                        req: req, vmID: vmID,
+                        req: req, vm: vm,
                         run: VMRunCommandRequest(command: current.command), on: db, recordAudit: false)
                     // Queue deadlines are separate from a dispatched child's capture budget.
                     execution.deadline = now.date.addingTimeInterval(7200)
@@ -184,9 +185,11 @@ struct VMFleetRunController: RouteCollection {
                     audits.append(
                         GuestExecutionAuditContext(
                             resourceID: execution.vmID,
-                            organizationID: execution.organizationID, userID: execution.actorID,
+                            organizationID: execution.organizationID,
+                            userID: execution.actorType == .user ? execution.actorID : nil,
                             username: execution.actorUsername, apiKeyID: execution.apiKeyID,
                             sourceIP: execution.sourceIP, adminBypass: execution.adminBypass,
+                            actorMetadata: await execution.auditActorMetadata(on: db),
                             correlationID: try execution.requireID().uuidString, argv: current.command))
                     current.entries[index].operationID = try execution.requireID()
                     current.entries[index].state = "queued"

@@ -98,7 +98,7 @@ enum GuestIdentityAudit {
         record.metadata = [
             "outcome": change.rawValue, "trustDomain": trustDomain, "bundleSequence": String(bundleSequence),
         ]
-        attribute(&record, to: req)
+        await attribute(&record, to: req)
         await req.audit.record(record)
     }
 
@@ -112,19 +112,19 @@ enum GuestIdentityAudit {
         record.resourceType = resourceType(of: subject.kind)
         record.resourceID = subject.guestID.uuidString
         record.metadata = subject.metadata.merging(metadata) { $1 }
-        if let req { attribute(&record, to: req) }
+        if let req { await attribute(&record, to: req) }
         await app.audit.record(record)
     }
 
-    private static func attribute(_ record: inout AuditRecord, to req: Request) {
-        let user = req.auth.get(User.self)
-        record.userID = user?.id
-        record.username = user?.username ?? req.authenticatedWorkload?.spiffeID.uri
+    private static func attribute(_ record: inout AuditRecord, to req: Request) async {
+        record.userID = req.actingUserID
+        record.username = req.auditUsername
         record.apiKeyID = req.apiKey?.id
         record.method = req.method.rawValue
         record.path = req.url.path
         record.sourceIP = req.auditClientIP
         record.metadata = (record.metadata ?? [:]).merging(["correlationID": correlationID(of: req)]) { $1 }
+            .merging(await req.auditActorMetadata()) { $1 }
     }
 
     static func resourceType(of kind: GuestCertificatePolicy.GuestKind) -> String {

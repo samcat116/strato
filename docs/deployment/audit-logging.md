@@ -13,7 +13,10 @@ Authorization decisions have their own log; see
 
 Each audit event captures:
 
-- the actor (user, username snapshot, API key) and the organization;
+- the actor (user, username snapshot, API key) and the organization. A service
+  account or a workload has no user: `username` holds the SPIFFE ID it
+  authenticated with, and the metadata adds `actorType` (`service_account` or
+  `workload`), `actorId` and `actorName`;
 - the HTTP method, path, and status;
 - a parsed resource reference (type, id, action — for example `vms` /
   `<uuid>` / `start`);

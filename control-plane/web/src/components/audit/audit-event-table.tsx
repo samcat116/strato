@@ -99,7 +99,10 @@ export function AuditEventTable({
     >
       {events.map((event) => {
         const resource = resourceLabel(event);
-        const actor = event.username ?? event.userID;
+        // A machine has no user, and its username is the SPIFFE ID it signed in
+        // with. Newer events also hold the name people know it by.
+        const machineName = event.userID ? undefined : event.metadata?.actorName;
+        const actor = machineName ?? event.username ?? event.userID;
         const eventLabel = EXECUTION_EVENT_LABELS[event.eventType];
         const argv = eventLabel ? executionArguments(event) : undefined;
         const outcome = event.metadata?.outcome;
@@ -174,7 +177,12 @@ export function AuditEventTable({
                       {actor}
                     </button>
                   ) : (
-                    <span className="text-foreground/80">{actor}</span>
+                    <span
+                      className="text-foreground/80"
+                      title={machineName ? event.username : undefined}
+                    >
+                      {actor}
+                    </span>
                   )}
                   {event.apiKeyID && (
                     <KeyRound

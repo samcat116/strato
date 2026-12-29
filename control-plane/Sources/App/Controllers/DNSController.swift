@@ -94,7 +94,7 @@ struct DNSController: RouteCollection {
     /// POST /api/dns-zones
     @Sendable
     func createZone(req: Request) async throws -> DNSZoneResponse {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let request = try req.content.decodeValidated(CreateDNSZoneRequest.self)
 
         let project = try await req.authorizedProjectForCreate(
@@ -107,7 +107,7 @@ struct DNSController: RouteCollection {
             name: name,
             description: request.description?.trimmingCharacters(in: .whitespacesAndNewlines).nilWhenEmpty,
             projectID: projectID,
-            createdByID: try user.requireID()
+            createdByID: req.actingUserID
         )
         do {
             try await zone.save(on: req.db)
@@ -336,7 +336,7 @@ struct DNSController: RouteCollection {
     /// POST /api/dns-zones/:zoneId/records
     @Sendable
     func createRecord(req: Request) async throws -> DNSRecordResponse {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let zone = try await fetchZone(req: req, action: "dns:create")
         let zoneID = try zone.requireID()
         let request = try req.content.decodeValidated(CreateDNSRecordRequest.self)
@@ -352,7 +352,7 @@ struct DNSController: RouteCollection {
             value: value,
             ttl: ttl,
             view: request.view ?? .both,
-            createdByID: try user.requireID()
+            createdByID: req.actingUserID
         )
         let affectedNetworkIDs = try await DNSZoneService.attachedNetworkIDs(zoneID, on: req.db)
         do {
