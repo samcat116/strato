@@ -301,4 +301,118 @@ final class SCIMFilterTests: BaseTestCase {
                 ])
         }
     }
+
+    // MARK: - Identifiers
+
+    @Test("Resources are found by their own ID and by the identity provider's")
+    func identifierFilters() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let org = try await builder.createOrganization(name: "Org A")
+            let other = try await builder.createOrganization(name: "Org B")
+            let orgID = try org.requireID()
+            let alice = try await createUser(builder, username: "alice", displayName: "Alice", org: org)
+            let bob = try await createUser(builder, username: "bob", displayName: "Bob", org: org)
+            let ops = try await builder.createGroup(name: "Ops", description: "", organization: org)
+            _ = try await builder.createGroup(name: "Design", description: "", organization: org)
+            let aliceID = try alice.requireID()
+            let bobID = try bob.requireID()
+            let opsID = try ops.requireID()
+            try await ops.addMember(aliceID, on: app.db)
+            // The same ID for a user, for a group, and in another directory.
+            for (organizationID, type, internalID) in [
+                (orgID, SCIMExternalID.ResourceType.user, aliceID),
+                (orgID, .group, opsID), (try other.requireID(), .user, bobID),
+            ] {
+                try await SCIMExternalID.upsert(
+                    organizationID: organizationID, resourceType: type, externalId: "ext-1",
+                    internalId: internalID, on: app.db)
+            }
+
+            func users(_ filter: String) async throws -> [String] {
+                try await UserSCIMHandler(db: app.db, organizationID: orgID).search(
+                    query: SCIMServerQuery(filter: try SCIMFilterParser.parse(filter)), context: makeContext()
+                ).Resources.map(\.userName).sorted()
+            }
+            func groups(_ filter: String) async throws -> [String] {
+                try await GroupSCIMHandler(db: app.db, organizationID: orgID).search(
+                    query: SCIMServerQuery(filter: try SCIMFilterParser.parse(filter)), context: makeContext()
+                ).Resources.map(\.displayName).sorted()
+            }
+
+            #expect(try await users("externalId eq \"ext-1\"") == ["alice"])
+            #expect(try await users("externalId eq \"ext-2\"").isEmpty)
+            #expect(try await users("externalId ne \"ext-1\"") == ["bob"])
+            #expect(try await users("externalId pr") == ["alice"])
+            #expect(try await users("id eq \"\(bobID)\"") == ["bob"])
+            #expect(try await users("id eq \"nobody\"").isEmpty)
+            #expect(try await users("active eq true") == ["alice", "bob"])
+            #expect(try await users("active ne true").isEmpty)
+            #expect(try await groups("externalId eq \"ext-1\"") == ["Ops"])
+            #expect(try await groups("id eq \"\(opsID)\"") == ["Ops"])
+            #expect(try await groups("members eq \"\(aliceID)\"") == ["Ops"])
+            #expect(try await groups("members eq \"\(bobID)\"").isEmpty)
+        }
+    }
+
+    /// The answer to a filter that is left out holds everybody, and an identity
+    /// provider takes the first of them for the account it asked about.
+    @Test("A filter that can't be evaluated is refused rather than left out")
+    func unsupportedFiltersAreRefused() async throws {
+        try await withTestApp { app in
+            let org = try await TestDataBuilder(db: app.db).createOrganization(name: "Org A")
+            let filters: [SCIMFilterExpression] = [
+                .attribute("nickName", .equal, .string("x")), .present("nickName"),
+                .attribute("displayName", .greaterThan, .string("x")),
+                .attribute("externalId", .contains, .string("x")), .attribute("id", .startsWith, .string("x")),
+                .logical(.and, .present("displayName"), .attribute("meta.version", .equal, .string("x"))),
+            ]
+            for filter in filters + [.attribute("active", .equal, .string("maybe")), .present("title")] {
+                await #expect(throws: SCIMServerError.self, "\(filter)") {
+                    try await UserSCIMHandler(db: app.db, organizationID: org.requireID()).search(
+                        query: SCIMServerQuery(filter: filter), context: makeContext())
+                }
+            }
+            for filter in filters + [.attribute("members", .notEqual, .string("x"))] {
+                await #expect(throws: SCIMServerError.self, "\(filter)") {
+                    try await GroupSCIMHandler(db: app.db, organizationID: org.requireID()).search(
+                        query: SCIMServerQuery(filter: filter), context: makeContext())
+                }
+            }
+        }
+    }
+
+    @Test("Pages follow one order and say how many resources they hold")
+    func pagesAreStable() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let org = try await builder.createOrganization(name: "Org A")
+            let names = (0..<5).map { "user\($0)" }
+            for name in names {
+                let user = try await createUser(builder, username: name, displayName: name, org: org)
+                _ = try await builder.createGroup(name: name, description: "", organization: org)
+                // An update moves a row within the table, and so within an unsorted answer.
+                if name == "user0" { continue }
+                let first = try #require(try await User.query(on: app.db).filter(\.$username == "user0").first())
+                first.displayName = "Renamed after \(user.username)"
+                try await first.save(on: app.db)
+            }
+            var users: [String] = []
+            var groups: [String] = []
+            var sizes: [Int?] = []
+            for start in [1, 3, 5] {
+                let query = SCIMServerQuery(startIndex: start, count: 2)
+                let page = try await UserSCIMHandler(db: app.db, organizationID: org.requireID())
+                    .search(query: query, context: makeContext())
+                #expect(page.totalResults == 5)
+                users += page.Resources.map(\.userName)
+                sizes.append(page.itemsPerPage)
+                groups += try await GroupSCIMHandler(db: app.db, organizationID: org.requireID())
+                    .search(query: query, context: makeContext()).Resources.map(\.displayName)
+            }
+            #expect(users == names)
+            #expect(groups == names)
+            #expect(sizes == [2, 2, 1])
+        }
+    }
 }
