@@ -52,7 +52,8 @@ struct PolicyFileSet {
             let name: String
             let kind: Kind
             /// Every field of a policy that is added or removed, and the fields that
-            /// differ of one that changes.
+            /// differ of one that changes. `locked labels` is no field: it has the label
+            /// keys that this locks where the policy applies.
             let fields: [Field]
 
             enum Kind: String, Codable {
@@ -99,6 +100,8 @@ struct PolicyFileSet {
         let kind: Plan.Change.Kind
         let before: AccessPolicyDraft?
         let after: AccessPolicyDraft?
+        /// The label keys that it locks, by place.
+        var locks: [IAMNode: Set<String>] = [:]
     }
 
     // MARK: - Plan and apply
@@ -169,7 +172,10 @@ struct PolicyFileSet {
         for draft in drafts {
             guard let existing = current[draft.name] else {
                 let checked = try await blaming(draft.name) { try await check(draft) }
-                steps.append(Step(name: draft.name, kind: .add, before: nil, after: checked.draft))
+                steps.append(
+                    Step(
+                        name: draft.name, kind: .add, before: nil, after: checked.draft, locks: checked.labelLocks)
+                )
                 writes.append(.create(UUID(), checked))
                 continue
             }
@@ -186,7 +192,9 @@ struct PolicyFileSet {
             let replaced = before.effect == draft.effect ? existing : nil
             let checked = try await blaming(draft.name) { try await check(draft, replacing: replaced) }
             steps.append(
-                Step(name: draft.name, kind: isMember ? .change : .takeOver, before: before, after: checked.draft))
+                Step(
+                    name: draft.name, kind: isMember ? .change : .takeOver, before: before, after: checked.draft,
+                    locks: checked.labelLocks))
             if let replaced {
                 writes.append(.update(replaced, checked))
             } else {
@@ -208,7 +216,7 @@ struct PolicyFileSet {
         return Prepared(
             plan: try await describe(
                 steps, same: same,
-                fingerprint: fingerprint(drafts, current: Array(current.values))),
+                fingerprint: fingerprint(drafts, current: Array(current.values), locks: steps)),
             writes: writes, members: Set(members.compactMap(\.id)),
             read: current.values.reduce(into: [:]) { $0[$1.id] = $1 })
     }
@@ -315,7 +323,9 @@ struct PolicyFileSet {
 
     // MARK: - Describing
 
-    private func fingerprint(_ drafts: [AccessPolicyDraft], current: [AccessPolicyWriter.Current]) -> String {
+    private func fingerprint(
+        _ drafts: [AccessPolicyDraft], current: [AccessPolicyWriter.Current], locks steps: [Step]
+    ) -> String {
         let files = drafts.map { draft in
             [
                 draft.name, draft.description ?? "", draft.effect.rawValue, "\(draft.everyone)",
@@ -324,10 +334,14 @@ struct PolicyFileSet {
         }
         // With the names, which change without a new revision when someone leaves.
         let policies = current.map { [$0.id.uuidString, "\($0.revision)"] + Self.parts(of: $0.names) }
+        // A key that was unlocked since would be locked again.
+        let locks = steps.flatMap { step in
+            step.locks.map { place, keys in ["locks", step.name, "\(place.type.rawValue):\(place.id)"] + keys.sorted() }
+        }
         var hash = SHA256()
         // JSON, so that no value can pass for two.
         for part in [[name, organizationID.uuidString]]
-            + (files + policies).sorted(by: { $0.lexicographicallyPrecedes($1) })
+            + (files + policies + locks).sorted(by: { $0.lexicographicallyPrecedes($1) })
         {
             hash.update(data: (try? JSONEncoder().encode(part)) ?? Data())
         }
@@ -352,12 +366,13 @@ struct PolicyFileSet {
             set: name, fingerprint: fingerprint,
             changes: steps.sorted { $0.name < $1.name }.map { step in
                 let (before, after) = (words.fields(of: step.before), words.fields(of: step.after))
+                let locked = step.locks.values.reduce(into: Set<String>()) { $0.formUnion($1) }.sorted()
                 return .init(
                     name: step.name, kind: step.kind,
                     fields: Words.order.compactMap { field in
                         let (old, new) = (before[field] ?? [], after[field] ?? [])
                         return old == new ? nil : .init(field: field, before: old, after: new)
-                    })
+                    } + (locked.isEmpty ? [] : [.init(field: "locked labels", before: [], after: locked)]))
             },
             unchanged: same.count, access: Array(access.prefix(Self.maximumAccessRows)),
             moreAccess: max(0, access.count - Self.maximumAccessRows))
