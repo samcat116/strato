@@ -441,10 +441,13 @@ struct AccessPolicyEndpointTests {
         try await withFixture { fixture in
             let (app, organizationID) = (fixture.app, try fixture.organization.requireID())
             let memberID = try fixture.member.user.requireID()
-            let whom = [Self.ref("group", fixture.group.id), Self.ref("user", memberID)]
+            // Made again in the task, which can't share it.
+            @Sendable func whom() -> [[String: Any]] {
+                [Self.ref("group", fixture.group.id), Self.ref("user", memberID)]
+            }
             let policy = try await fixture.add([
                 "name": "viewers", "effect": "allow", "permissions": ["viewer"],
-                "who": namedBefore ? whom : [whom[0]], "where": [Self.ref("project", fixture.project.id)],
+                "who": namedBefore ? whom() : [whom()[0]], "where": [Self.ref("project", fixture.project.id)],
             ])
 
             let saving = try await app.db.transaction { db -> Task<TestingHTTPResponse, any Error> in
@@ -456,7 +459,9 @@ struct AccessPolicyEndpointTests {
                 let saving = Task {
                     try await fixture.send(
                         .PATCH, "/\(policy.id)",
-                        ["revision": policy.revision].merging(namedBefore ? ["name": "readers"] : ["who": whom]) { $1 })
+                        ["revision": policy.revision].merging(namedBefore ? ["name": "readers"] : ["who": whom()]) {
+                            $1
+                        })
                 }
                 var waiting = 0
                 for _ in 0..<400 where waiting == 0 {
