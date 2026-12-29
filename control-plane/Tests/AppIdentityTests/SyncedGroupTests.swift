@@ -55,6 +55,12 @@ struct SyncedGroupTests {
             return Dictionary(uniqueKeysWithValues: members.map { ($0.username, $0.source) })
         }
 
+        /// Whom nobody can remove by hand.
+        func managed() async throws -> Set<String> {
+            let members = try await send(.GET, "\(path)/members").content.decode([GroupMemberResponse].self)
+            return Set(members.filter(\.managed).map(\.username))
+        }
+
         func join(_ name: String, source: App.UserGroup.Source?) async throws {
             try await App.UserGroup(userID: id(name), groupID: group.requireID(), source: source).save(on: app.db)
         }
@@ -193,6 +199,60 @@ struct SyncedGroupTests {
             #expect(manager.type == .signIn && manager.provider == "Okta" && manager.active)
             provider.enabled = false
             try await provider.save(on: fixture.app.db)
+            #expect(try await fixture.remove("alice") == .ok)
+        }
+    }
+
+    @Test("With two sign-in providers, only the one that is on decides about its people")
+    func providerTurnedOff() async throws {
+        try await withFixture { fixture in
+            let providers = [try await fixture.provider("Okta"), try await fixture.provider("Entra")]
+            for (name, provider) in zip(["alice", "bob"], providers) {
+                let person = fixture.people[name]!
+                person.linkToOIDCProvider(try provider.requireID(), subject: name)
+                try await person.save(on: fixture.app.db)
+                try await fixture.join(name, source: .signIn)
+            }
+            #expect(try await fixture.managed() == ["alice", "bob"])
+
+            providers[0].enabled = false
+            try await providers[0].save(on: fixture.app.db)
+            #expect(try await fixture.managed() == ["bob"])
+            #expect(try await fixture.remove("alice") == .ok)
+            #expect(try await fixture.add("alice").status == .ok)
+            #expect(try await fixture.remove("bob") == .conflict)
+            let refused = try await fixture.add("bob")
+            #expect(refused.status == .conflict && refused.body.string.contains("'Entra'"))
+        }
+    }
+
+    @Test("When the sync of a group ends, sign-in goes on deciding about its own people")
+    func syncEndedButSignIn() async throws {
+        try await withFixture(synced: true) { fixture in
+            let token = try await fixture.scimToken()
+            let provider = try await fixture.provider()
+            let alice = fixture.people["alice"]!
+            alice.linkToOIDCProvider(try provider.requireID(), subject: "alice")
+            try await alice.save(on: fixture.app.db)
+            try await fixture.join("alice", source: .signIn)
+            try await fixture.join("bob", source: .scim)
+            #expect(try await fixture.shown().managedBy?.type == .scim)
+            #expect(try await fixture.managed() == ["alice", "bob"])
+
+            token.isActive = false
+            try await token.save(on: fixture.app.db)
+            let manager = try #require(try await fixture.shown().managedBy)
+            #expect(manager.type == .signIn && manager.active)
+            #expect(try await fixture.managed() == ["alice"])
+            #expect(try await fixture.remove("alice") == .conflict)
+            #expect(try await fixture.remove("bob") == .ok)
+            #expect(try await fixture.add("carol").status == .ok)
+
+            // With neither, it is as before: a synced group whose sync has ended.
+            provider.enabled = false
+            try await provider.save(on: fixture.app.db)
+            let last = try #require(try await fixture.shown().managedBy)
+            #expect(last.type == .scim && !last.active)
             #expect(try await fixture.remove("alice") == .ok)
         }
     }
