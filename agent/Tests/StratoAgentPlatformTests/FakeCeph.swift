@@ -83,6 +83,16 @@ final class FakeCeph {
     var versions = ["20.2.6"]
     var upgrade: [String: Any]?
     var outdatedDaemons: [String] = []
+    /// The hosts of each part of the S3 gateway, by service.
+    var gatewayServices: [String: [String]] = [:]
+    /// What each of them was last told, by the name of the setting.
+    var gatewaySettings: [String: [String: Any]] = [:]
+    /// Whether its daemons take a while to start.
+    var gatewayStartsLater = false
+    var applications: [String: [String]] = [:]
+    var profiles: [String: String] = [:]
+    /// What came with the last change of a kind, by the change.
+    var inputs: [String: String] = [:]
     /// What changed it, without the program's name.
     var changes: [String] = []
 
@@ -162,6 +172,16 @@ final class FakeCeph {
                 osds.filter { !$0.isDestroyed }.map {
                     ["daemon_type": "osd", "daemon_id": "\($0.id)", "hostname": $0.host, "created": $0.created]
                 } + busy.map { ["daemon_type": "crash", "daemon_id": $0, "hostname": $0] }
+                + gatewayServices.flatMap { service, hosts in
+                    hosts.flatMap { host in
+                        (service.hasPrefix("rgw") ? ["rgw"] : ["haproxy", "keepalived"]).map {
+                            [
+                                "daemon_type": $0, "daemon_id": "strato.\(host).abc", "hostname": host,
+                                "service_name": service, "status": gatewayStartsLater || offline.contains(host) ? 0 : 1,
+                            ]
+                        }
+                    }
+                }
         case "orch upgrade status":
             guard let upgrade else { return Data("\nThere are no upgrades in progress currently.".utf8) }
             json = upgrade
@@ -183,9 +203,21 @@ final class FakeCeph {
                         "spec": ["data_devices": ["paths": paths], "objectstore": "bluestore"],
                     ]
                 }
+                + gatewayServices.map { service, hosts in
+                    [
+                        "service_type": service.components(separatedBy: ".")[0], "service_id": "strato",
+                        "service_name": service, "placement": ["hosts": hosts], "spec": gatewaySettings[service] ?? [:],
+                    ]
+                }
         case "osd pool ls":
-            json = pools.map {
-                ["pool_name": $0, "size": sizes[$0] ?? 3, "application_metadata": $1 ? ["rbd": [:]] : [:]]
+            json = pools.map { name, isInitialized in
+                [
+                    "pool_name": name, "size": sizes[name] ?? 3, "erasure_code_profile": profiles[name] ?? "",
+                    "application_metadata": Dictionary(
+                        uniqueKeysWithValues: ((isInitialized ? ["rbd"] : []) + (applications[name] ?? [])).map {
+                            ($0, [String: String]())
+                        }),
+                ]
             }
         case let groups where groups.hasPrefix("pg ls-by-pool"):
             let count = copies ?? sizes[command[3]] ?? 3
@@ -232,6 +264,10 @@ final class FakeCeph {
 
     func apply(_ command: [String], input: String?) throws {
         let words = Array(command.dropFirst())
+        guard command != CephObjectGatewayPlan.administratorCommand else {
+            inputs["administrator"] = input
+            return changes.append("radosgw-admin user")
+        }
         if words.starts(with: ["orch", "host", "drain", "stop"]) {
             hosts = hosts.map { ($0.name, $0.address, $0.name == words[4] ? ["_admin"] : $0.labels) }
             for index in osds.indices where osds[index].host == words[4] { osds[index].isQueued = false }
@@ -241,6 +277,8 @@ final class FakeCeph {
         } else if words.starts(with: ["orch", "host", "rm"]) {
             hosts.removeAll { $0.name == words[3] }
             if words.contains("--offline") { osds.removeAll { $0.host == words[3] } }
+        } else if words.starts(with: ["orch", "rm"]), gatewayServices[words[2]] != nil {
+            gatewayServices[words[2]] = nil
         } else if words.starts(with: ["orch", "rm"]) {
             disks[String(words[2].dropFirst("osd.strato-".count))] = nil
         } else if words.starts(with: ["orch", "osd", "rm", "stop"]) {
@@ -279,6 +317,14 @@ final class FakeCeph {
             for text in input!.components(separatedBy: "\n---\n") {
                 let spec = try JSONDecoder().decode(CephServiceSpec.self, from: Data(text.utf8))
                 let hosts = spec.placement!.hosts!
+                if ["rgw", "ingress"].contains(spec.service_type) {
+                    let name = "\(spec.service_type).\(spec.service_id!)"
+                    let whole = try JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
+                    gatewayServices[name] = hosts
+                    gatewaySettings[name] = whole["spec"] as? [String: Any]
+                    changes.append("\(name) on \(hosts.joined(separator: ","))")
+                    continue
+                }
                 changes.append("\(spec.service_type) on \(hosts.joined(separator: ","))")
                 if spec.service_type == "mon" {
                     monitors = hosts
@@ -296,7 +342,17 @@ final class FakeCeph {
             networks = words[4]
         } else if words.starts(with: ["osd", "pool", "create"]) {
             pools[words[3]] = false
-            sizes[words[3]] = Int(words.last!)
+            if words[4] == "erasure" { profiles[words[3]] = words[5] } else { sizes[words[3]] = Int(words.last!) }
+        } else if words.starts(with: ["osd", "pool", "application", "enable"]) {
+            applications[words[4], default: []].append(words[5])
+        } else if words.starts(with: ["osd", "erasure-code-profile", "set"]) {
+            // Nothing else shows it.
+        } else if words.starts(with: ["config", "assimilate-conf"]) {
+            inputs["configuration"] = input
+        } else if words.starts(with: ["orch", "restart"]) {
+            guard gatewayServices[words[2]] != nil else {
+                throw CephClusterError.commandFailed("No daemons exist under service name")
+            }
         } else if words.starts(with: ["osd", "pool", "set"]) {
             sizes[words[3]] = Int(words[5])
         } else if words.starts(with: ["pool", "init"]) {

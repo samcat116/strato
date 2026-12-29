@@ -653,9 +653,9 @@ stops if a pool row has any other mode or backing; resolve such rows by hand.
 
 ## Object storage gateways
 
-A site can have one S3 gateway: a Ceph Object Gateway that an operator
-[registered](../deployment/object-storage.md) (`object_storage_gateways`). Projects get accounts on
-it, which own their buckets.
+A site can have one S3 gateway (`object_storage_gateways`): a Ceph Object Gateway that an operator
+[registered](../deployment/object-storage.md), or one that the site's own Ceph cluster
+[runs](#gateways-that-strato-runs). Projects get accounts on it, which own their buckets.
 
 One agent of the site manages the gateway, over HTTP alone, so it needs no Ceph software.
 `ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v5`. The number
@@ -670,6 +670,25 @@ it at the same time:
   has not heard from it for five minutes.
 - An agent stops working on the gateway four minutes after the last sync, or the last poll that
   brought nothing new. It checks this before each change.
+
+### Gateways that Strato runs
+
+A `managed` gateway is a part of the site's managed Ceph cluster, so its storage controller sets it
+up (`CephClusterConfigurator+Gateway.swift`, ADR 0025). Projects' accounts and buckets on it are managed as on any other, by the agent that
+`ObjectStorageAuthority` picks.
+
+- **Desired state.** The cluster's plan has the gateway's ID and the generation of its settings, so a
+  change raises the cluster's generation. `ManagedCephCluster.desired` adds the settings and the keys.
+  If one of those can't be read, the whole cluster is left out of the message: a gateway that is
+  missing from it is one to stop.
+- **Services.** cephadm runs `rgw.strato` and `ingress.strato` (HAProxy and Keepalived) on the hosts
+  with monitors. The agent keeps a digest of the settings it applied in the cluster's
+  `strato/object-gateway` key, and applies them again when that or the hosts differ.
+- **Start.** Nobody is told to manage the gateway before the storage controller has seen it running once
+  (`deployed_at`).
+- **Pools.** `default.rgw.buckets.data` is made before the first gateway starts, because Ceph can't change
+  how a pool keeps objects. No code path deletes the gateway's pools.
+- **Lock order.** The cluster's row, the site's membership, then the gateway's row.
 
 ### Accounts
 

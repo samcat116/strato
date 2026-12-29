@@ -371,5 +371,6 @@ extension Application {
         migrations.add(CreateObjectStorageRoles())
         migrations.add(AddObjectStorageUsage())
         migrations.add(AddPrivateObjectStorage())
+        migrations.add(AddManagedObjectStorageGateways())
     }
 }

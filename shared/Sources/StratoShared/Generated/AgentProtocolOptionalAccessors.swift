@@ -2311,6 +2311,82 @@ extension Strato_Agent_V1_DesiredCephController {
             if let newValue { upgrade = newValue } else { clearUpgrade() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalObjectGateway: Strato_Agent_V1_DesiredCephObjectGateway? {
+        get { hasObjectGateway ? objectGateway : nil }
+        set {
+            if let newValue { objectGateway = newValue } else { clearObjectGateway() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredCephObjectGateway {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalHostname: String? {
+        get { hasHostname ? hostname : nil }
+        set {
+            if let newValue { hostname = newValue } else { clearHostname() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPort: Int64? {
+        get { hasPort ? port : nil }
+        set {
+            if let newValue { port = newValue } else { clearPort() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalVirtualAddress: String? {
+        get { hasVirtualAddress ? virtualAddress : nil }
+        set {
+            if let newValue { virtualAddress = newValue } else { clearVirtualAddress() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCertificateAndKey: String? {
+        get { hasCertificateAndKey ? certificateAndKey : nil }
+        set {
+            if let newValue { certificateAndKey = newValue } else { clearCertificateAndKey() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAccessKey: String? {
+        get { hasAccessKey ? accessKey : nil }
+        set {
+            if let newValue { accessKey = newValue } else { clearAccessKey() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSecretKey: String? {
+        get { hasSecretKey ? secretKey : nil }
+        set {
+            if let newValue { secretKey = newValue } else { clearSecretKey() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalErasureCode: Strato_Agent_V1_DesiredCephErasureCode? {
+        get { hasErasureCode ? erasureCode : nil }
+        set {
+            if let newValue { erasureCode = newValue } else { clearErasureCode() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredCephErasureCode {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalDataParts: Int64? {
+        get { hasDataParts ? dataParts : nil }
+        set {
+            if let newValue { dataParts = newValue } else { clearDataParts() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCodingParts: Int64? {
+        get { hasCodingParts ? codingParts : nil }
+        set {
+            if let newValue { codingParts = newValue } else { clearCodingParts() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredCephDeparture {
@@ -2585,6 +2661,37 @@ extension Strato_Agent_V1_ObservedCephController {
         get { hasUpgrade ? upgrade : nil }
         set {
             if let newValue { upgrade = newValue } else { clearUpgrade() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalObjectGateway: Strato_Agent_V1_ObservedCephObjectGateway? {
+        get { hasObjectGateway ? objectGateway : nil }
+        set {
+            if let newValue { objectGateway = newValue } else { clearObjectGateway() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_ObservedCephObjectGateway {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalIsRunning: Bool? {
+        get { hasIsRunning ? isRunning : nil }
+        set {
+            if let newValue { isRunning = newValue } else { clearIsRunning() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalHostnames: Strato_Agent_V1_ObservedCephObjectGatewayHostnamesSection? {
+        get { hasHostnames ? hostnames : nil }
+        set {
+            if let newValue { hostnames = newValue } else { clearHostnames() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalLastError: String? {
+        get { hasLastError ? lastError : nil }
+        set {
+            if let newValue { lastError = newValue } else { clearLastError() }
         }
     }
 }

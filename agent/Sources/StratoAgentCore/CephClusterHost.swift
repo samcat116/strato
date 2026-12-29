@@ -199,6 +199,7 @@ public struct CephClusterHost: CephClusterHosting {
     /// The command without its options.
     private static func name(of command: [String]) -> String {
         guard command != CephClusterSettings.identitiesCommand else { return "ceph auth ls" }
+        guard command != CephObjectGatewayPlan.administratorCommand else { return "radosgw-admin user create" }
         return command.prefix { !$0.hasPrefix("-") }.prefix(5).joined(separator: " ")
     }
 

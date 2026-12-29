@@ -1,15 +1,94 @@
 # Object Storage
 
-Strato can use a Ceph Object Gateway (RGW) that you already run as the S3 service of a site. You
-register it once, and one of the site's agents looks after it from then on.
+A site's S3 service is a Ceph Object Gateway (RGW). Strato can run it on the site's own
+[Ceph cluster](./ceph.md), or use one that you already run. Either way, one of the site's agents looks
+after what projects have on it.
 
 Projects then reserve space on it, which counts against their quota, and make buckets and access keys in it.
 
-In the web UI, a site administrator registers the gateway under **Infrastructure > Sites**, in the
-site's menu at **S3 gateway**. Projects find everything else under **Storage > Buckets**. This page
+In the web UI, a site administrator registers a gateway that you run under **Infrastructure > Sites**, in
+the site's menu at **S3 gateway**. Projects find everything else under **Storage > Buckets**. This page
 shows the API, which the `strato` CLI covers too.
 
-## Requirements
+## Run it on the site's own Ceph cluster
+
+Each host with one of the cluster's monitors, at most three, then runs a gateway. Clients use one
+address, which moves to another of these hosts when the one that has it fails. HAProxy there spreads
+the requests over the gateways that answer.
+
+You need:
+
+- A cluster that Strato runs, with [disks in it](./ceph.md#give-it-disks), and current agents. With
+  three copies, disks on three hosts.
+- An unused IP address in the network that the cluster's hosts share. The hosts with monitors must be in
+  the same network segment, because the address moves with VRRP (IP protocol 112) between them.
+- A DNS name, and its TLS certificate with the private key.
+- A free port for the gateway on these hosts, 443 unless you choose another. They also use 7480 and 1967,
+  and each has to reach the others' port 7480.
+- Access from the hosts to `quay.io`, where Ceph gets HAProxy and Keepalived.
+- `STRATO_SECRET_ENCRYPTION_KEY` on the control plane, which stores the keys.
+
+```bash
+jq -n --rawfile certificate fullchain.pem --rawfile key privkey.pem '{
+    hostname: "s3.example.com", virtualAddress: "10.0.0.50",
+    certificate: $certificate, privateKey: $key
+  }' | curl -X PUT "$STRATO/api/sites/$SITE/object-storage/managed" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d @-
+```
+
+Then point `hostname` at `virtualAddress` in your DNS. Strato doesn't do that.
+
+| Field | Meaning |
+| --- | --- |
+| `hostname`, `port` | Where S3 clients find the gateway. The port is 443 unless you say otherwise |
+| `virtualAddress` | The address that moves between the hosts, without a prefix length |
+| `certificate`, `privateKey` | For `hostname`, as PEM: first the gateway's own certificate, then those between it and its authority. The key is encrypted at rest and never shown again |
+| `caCertificates` | PEM certificates that the site's agents have to trust, if a private CA signed the gateway's |
+| `dataLayout` | How the cluster keeps objects, see below |
+
+The answer comes before the gateway runs. `GET /api/sites/{id}/object-storage` then has `managed`, where
+`isRunning` turns on after a few minutes, and `issue` says what is in the way. After that,
+[`health`](#check-that-it-works) tells whether an agent can use it. Projects can already reserve space, which
+they get once the gateway runs.
+
+Strato makes up the administrator's key itself, sets up temporary credentials for VMs and a usage log, and
+turns the Swift API off. Of the steps below, you only need the one that lets the gateway
+[check VMs' tokens](#prepare-the-gateway-for-it): it has to reach Strato, whose certificate must be from a
+public authority, because the gateway's containers trust no other.
+
+### How objects are kept
+
+| `dataLayout` | What it does | Disks on | Space used for 1 GB |
+| --- | --- | --- | --- |
+| `replicated` | As many copies as the cluster keeps of volumes | three hosts, or one with a single copy | 3 GB, or 1 GB |
+| `erasure-2-2` | Splits each object into two parts and adds two | four hosts | 2 GB |
+| `erasure-4-2` | Splits each object into four parts and adds two | six hosts | 1.5 GB |
+
+With the last two, any two hosts can be lost without losing objects. Clients can go on writing while one
+is away. Small objects take more space than the table says. The choice is final for the cluster, also
+if you remove the gateway and set it up again.
+
+### Change it
+
+The same request changes the settings. What you leave out of `certificate`, `privateKey` and `dataLayout`
+stays. `caCertificates` and `port` go back to their defaults. When the name or the
+certificate changes, the gateways restart, and clients may have to repeat a request.
+
+Strato doesn't renew the certificate. `managed.certificateExpiresAt` says when it ends. Send the new one
+before that, for example from a hook of your ACME client.
+
+Upgrading Ceph also upgrades the gateways. When you take a host out of the cluster, another one takes its
+gateway over.
+
+The usage log grows. Delete old entries from time to time, on the storage controller:
+
+```bash
+cephadm shell -- radosgw-admin usage trim --end-date "$(date -d '30 days ago' +%F)"
+```
+
+The rest of this page is the same for both kinds of gateway, except for how you register your own.
+
+## Requirements for your own gateway
 
 - Ceph 19.2 (Squid) or later. Earlier releases have no accounts, which keep projects apart.
 - The site's agents can reach the gateway over HTTP or HTTPS. They need no Ceph software.
@@ -18,7 +97,7 @@ shows the API, which the `strato` CLI covers too.
 
 Use HTTPS. Over plain HTTP, anyone on the way can read objects.
 
-## Prepare the gateway
+## Prepare your own gateway
 
 Create a user for Strato, and keep the `access_key` and `secret_key` that it prints:
 
@@ -301,8 +380,12 @@ In the web UI, it is **Private object storage** in a network's settings. With th
 
 ## Remove it
 
-`DELETE /api/sites/{id}/object-storage` makes Strato forget the gateway and its key. It is refused
-while projects have space there. If the gateway is gone for good, add `?abandonAccounts=true`: Strato
+A gateway that Strato runs stops when you remove it, so its projects' space has to be deleted first.
+The cluster keeps the gateway's pools. If Strato [forgets the cluster](./ceph.md#remove-the-cluster), the
+gateway goes on, and Strato treats it as one of your own.
+
+For your own gateway, `DELETE /api/sites/{id}/object-storage` makes Strato forget it and its key. It is
+refused while projects have space there. If the gateway is gone for good, add `?abandonAccounts=true`: Strato
 then forgets their accounts and buckets too and frees their quota, but deletes nothing on the gateway.
 Access keys that projects have for it then keep working there, and Strato can no longer revoke them.
 

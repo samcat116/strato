@@ -1639,6 +1639,7 @@ extension Strato_Agent_V1_DesiredCephController {
         if hasDepartures { try departures.validateProtocol() }
         if hasOsdRemovals { try osdRemovals.validateProtocol() }
         if hasUpgrade { try upgrade.validateProtocol() }
+        if hasObjectGateway { try objectGateway.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1648,6 +1649,33 @@ extension Strato_Agent_V1_DesiredCephController {
         if hasDepartures { try departures.normalizeProtocolValues() }
         if hasOsdRemovals { try osdRemovals.normalizeProtocolValues() }
         if hasUpgrade { try upgrade.normalizeProtocolValues() }
+        if hasObjectGateway { try objectGateway.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_DesiredCephObjectGateway {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasHostname)
+        try requireProtocolField(hasPort)
+        try requireProtocolField(hasVirtualAddress)
+        try requireProtocolField(hasCertificateAndKey)
+        try requireProtocolField(hasAccessKey)
+        try requireProtocolField(hasSecretKey)
+        if hasErasureCode { try erasureCode.validateProtocol() }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasErasureCode { try erasureCode.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_DesiredCephErasureCode {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasDataParts)
+        try requireProtocolField(hasCodingParts)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
     }
 }
 
@@ -1796,6 +1824,7 @@ extension Strato_Agent_V1_ObservedCephController {
         try requireProtocolField(hasClients)
         try clients.validateProtocol()
         if hasUpgrade { try upgrade.validateProtocol() }
+        if hasObjectGateway { try objectGateway.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1807,6 +1836,27 @@ extension Strato_Agent_V1_ObservedCephController {
         if hasPool { try pool.normalizeProtocolValues() }
         if hasClients { try clients.normalizeProtocolValues() }
         if hasUpgrade { try upgrade.normalizeProtocolValues() }
+        if hasObjectGateway { try objectGateway.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_ObservedCephObjectGateway {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasIsRunning)
+        try requireProtocolField(hasHostnames)
+        try hostnames.validateProtocol()
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasHostnames { try hostnames.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_ObservedCephObjectGatewayHostnamesSection {
+    public func validateProtocol() throws {
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
     }
 }
 

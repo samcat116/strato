@@ -43,6 +43,13 @@ struct CephClusterPlan: Codable, Equatable, Sendable {
         let attempt: Int64
     }
 
+    /// The site's S3 gateway.
+    struct ObjectGateway: Codable, Equatable, Sendable {
+        let id: UUID
+        /// The generation of its settings, which the plan leaves out.
+        let revision: Int64
+    }
+
     /// The one pool that holds the volumes of every project, each in a namespace
     /// of its own.
     static let poolName = "strato"
@@ -66,6 +73,13 @@ struct CephClusterPlan: Codable, Equatable, Sendable {
     var departures: [Departure] = []
     var removals: [Removal] = []
     var upgrade: Upgrade?
+    var objectGateway: ObjectGateway?
+    /// How objects are kept, since there first was a gateway. Their pool stays when
+    /// it is removed.
+    var objectLayout: ObjectStorageDataLayout?
+
+    /// On how many hosts Ceph needs disks for everything it keeps.
+    var hostCount: Int { max(replicaCount, objectLayout?.hostCount ?? 0) }
 
     /// A host that could belong to the cluster.
     struct Member {
@@ -154,6 +168,8 @@ extension CephClusterPlan {
         departures = try container.decodeIfPresent([Departure].self, forKey: .departures) ?? []
         removals = try container.decodeIfPresent([Removal].self, forKey: .removals) ?? []
         upgrade = try container.decodeIfPresent(Upgrade.self, forKey: .upgrade)
+        objectGateway = try container.decodeIfPresent(ObjectGateway.self, forKey: .objectGateway)
+        objectLayout = try container.decodeIfPresent(ObjectStorageDataLayout.self, forKey: .objectLayout)
     }
 }
 
@@ -214,6 +230,9 @@ extension ManagedCephCluster {
                 next.upgrade = nil
             }
         }
+        let gateway = try await ManagedObjectStorageGateway.gateway(of: cluster, on: db)
+        next.objectGateway = try gateway.map { .init(id: try $0.requireID(), revision: $0.generation) }
+        next.objectLayout = gateway?.dataLayout ?? next.objectLayout
         guard next != current else { return false }
         cluster.plan = next
         advance(cluster, at: instant)

@@ -93,6 +93,7 @@ struct CurrentSchemaBaselineTests {
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
+            try await AddManagedObjectStorageGateways().revert(on: app.db)
             try await AddPrivateObjectStorage().revert(on: app.db)
             try await AddObjectStorageUsage().revert(on: app.db)
             try await CreateObjectStorageRoles().revert(on: app.db)
@@ -233,6 +234,7 @@ struct CurrentSchemaBaselineTests {
             try await CreateObjectStorageRoles().prepare(on: app.db)
             try await AddObjectStorageUsage().prepare(on: app.db)
             try await AddPrivateObjectStorage().prepare(on: app.db)
+            try await AddManagedObjectStorageGateways().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -315,11 +317,13 @@ struct CurrentSchemaBaselineTests {
             // two (eight columns, a key, two foreign keys, a unique, another index;
             // four columns, a key, two foreign keys, a unique, a check, another index).
             // What is measured on them adds six columns to accounts and three to buckets.
-            // Private object storage adds one to networks.
+            // Private object storage adds one to networks. Gateways on a site's own
+            // cluster add six columns, a foreign key and a unique, and replace the check
+            // on secrets once more.
             #expect(upgradedCounts.tables == 106)
-            #expect(upgradedCounts.columns == 1431)
-            #expect(upgradedCounts.constraints == 540)
-            #expect(upgradedCounts.indexes == 380)
+            #expect(upgradedCounts.columns == 1437)
+            #expect(upgradedCounts.constraints == 542)
+            #expect(upgradedCounts.indexes == 381)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 50)
             #expect(upgradedCounts.functions == baselineCounts.functions + 10)
@@ -367,6 +371,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddManagedObjectStorageGateways().revert(on: app.db)
             try await AddPrivateObjectStorage().revert(on: app.db)
             try await AddObjectStorageUsage().revert(on: app.db)
             try await CreateObjectStorageRoles().revert(on: app.db)
@@ -467,6 +472,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await AddManagedObjectStorageGateways().revert(on: app.db)
             try await AddPrivateObjectStorage().revert(on: app.db)
             try await AddObjectStorageUsage().revert(on: app.db)
             try await CreateObjectStorageRoles().revert(on: app.db)

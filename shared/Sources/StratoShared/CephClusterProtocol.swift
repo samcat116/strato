@@ -27,7 +27,8 @@ extension Strato_Agent_V1_DesiredCephController {
     public init(
         containerImage: String, clusterNetwork: String? = nil, needsBootstrap: Bool, hosts: [DesiredCephHost] = [],
         pool: DesiredCephPool? = nil, clients: [DesiredCephClient] = [], departures: [DesiredCephDeparture] = [],
-        osdRemovals: [DesiredCephOsdRemoval] = [], upgrade: DesiredCephUpgrade? = nil
+        osdRemovals: [DesiredCephOsdRemoval] = [], upgrade: DesiredCephUpgrade? = nil,
+        objectGateway: DesiredCephObjectGateway? = nil
     ) {
         self.init()
         self.needsBootstrap = needsBootstrap
@@ -39,6 +40,39 @@ extension Strato_Agent_V1_DesiredCephController {
         self.departures.values = departures
         self.osdRemovals.values = osdRemovals
         self.optionalUpgrade = upgrade
+        self.optionalObjectGateway = objectGateway
+    }
+
+}
+
+/// The S3 gateway that a cluster runs (#1679).
+public typealias DesiredCephObjectGateway = Strato_Agent_V1_DesiredCephObjectGateway
+extension Strato_Agent_V1_DesiredCephObjectGateway {
+
+    public init(
+        hostname: String, port: Int64, virtualAddress: String, certificateAndKey: String, accessKey: String,
+        secretKey: String, erasureCode: DesiredCephErasureCode? = nil
+    ) {
+        self.init()
+        self.hostname = hostname
+        self.port = port
+        self.virtualAddress = virtualAddress
+        self.certificateAndKey = certificateAndKey
+        self.accessKey = accessKey
+        self.secretKey = secretKey
+        self.optionalErasureCode = erasureCode
+    }
+
+}
+
+/// How objects are split over a cluster's hosts.
+public typealias DesiredCephErasureCode = Strato_Agent_V1_DesiredCephErasureCode
+extension Strato_Agent_V1_DesiredCephErasureCode {
+
+    public init(dataParts: Int64, codingParts: Int64) {
+        self.init()
+        self.dataParts = dataParts
+        self.codingParts = codingParts
     }
 
 }
@@ -168,7 +202,8 @@ extension Strato_Agent_V1_ObservedCephController {
     public init(
         fsid: String, orchestratorKey: String, monEndpoints: [String], status: ObservedCephStatus? = nil,
         hosts: [ObservedCephHost] = [], osds: [ObservedCephOsd] = [], pool: ObservedCephPool? = nil,
-        clients: [String] = [], version: String? = nil, upgrade: ObservedCephUpgrade? = nil
+        clients: [String] = [], version: String? = nil, upgrade: ObservedCephUpgrade? = nil,
+        objectGateway: ObservedCephObjectGateway? = nil
     ) {
         self.init()
         self.fsid = fsid
@@ -181,6 +216,20 @@ extension Strato_Agent_V1_ObservedCephController {
         self.clients.values = clients
         self.optionalVersion = version
         self.optionalUpgrade = upgrade
+        self.optionalObjectGateway = objectGateway
+    }
+
+}
+
+/// How the S3 gateway of a cluster is.
+public typealias ObservedCephObjectGateway = Strato_Agent_V1_ObservedCephObjectGateway
+extension Strato_Agent_V1_ObservedCephObjectGateway {
+
+    public init(isRunning: Bool, hostnames: [String] = [], lastError: String? = nil) {
+        self.init()
+        self.isRunning = isRunning
+        self.hostnames.values = hostnames
+        self.optionalLastError = lastError
     }
 
 }
