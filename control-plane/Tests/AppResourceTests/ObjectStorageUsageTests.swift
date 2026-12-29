@@ -66,6 +66,21 @@ struct ObjectStorageUsageTests {
         }
     }
 
+    @Test("A reservation can't become smaller than what is stored in it")
+    func shrinking() async throws {
+        try await withObjectStorageSpace { space in
+            let path =
+                "/api/projects/\(try space.fixture.project.requireID())/object-storage/"
+                + "\(try space.fixture.site.requireID())"
+            #expect(try await space.send(.PUT, path, #"{"reservedGB":3}"#).status == .ok)
+            try await report(space, at: Date(), 2 << 30)
+            let refused = try await space.send(.PUT, path, #"{"reservedGB":1}"#)
+            #expect(refused.status == .conflict)
+            #expect(try refused.content.decode(ErrorBody.self).reason.contains("stores 2.0 GB"))
+            #expect(try await space.send(.PUT, path, #"{"reservedGB":2}"#).status == .ok)
+        }
+    }
+
     @Test("A Ceph cluster that is nearly full takes no new buckets and no more space")
     func nearlyFull() async throws {
         try await withObjectStorageSpace { space in

@@ -6,8 +6,9 @@ import Vapor
 
 /// What the gateway said is in accounts and buckets.
 ///
-/// Quotas count reserved space only. This is to look at, and nothing is decided by
-/// it: the gateway itself holds a project to what it has reserved.
+/// Quotas count reserved space only, and the gateway itself holds a project to that.
+/// So this is mostly to look at. It only keeps a reservation from shrinking below
+/// what is there.
 enum ObjectStorageUsage {
     /// From when on a project is told that its space runs out.
     static let nearlyFullRatio = 0.8

@@ -29,6 +29,11 @@ final class ObjectStorageAccount: Model, @unchecked Sendable {
     @Field(key: "reserved_bytes")
     var reservedBytes: Int64
 
+    /// The most that the gateway may still let the project store. More than
+    /// `reservedBytes` after that shrank, until an agent has told the gateway.
+    @Field(key: "allowed_bytes")
+    var allowedBytes: Int64
+
     @Field(key: "generation")
     var generation: Int64
 
@@ -83,6 +88,7 @@ final class ObjectStorageAccount: Model, @unchecked Sendable {
         self.accountID = Self.newAccountID()
         self.tenant = tenant
         self.reservedBytes = reservedBytes
+        self.allowedBytes = reservedBytes
         self.generation = 1
         self.observedGeneration = 0
     }

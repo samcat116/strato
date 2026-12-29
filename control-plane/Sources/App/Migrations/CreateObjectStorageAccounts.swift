@@ -6,7 +6,12 @@ import SQLKit
 struct CreateObjectStorageAccounts: AsyncMigration {
     func prepare(on database: any Database) async throws {
         guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
-        try await sql.raw("ALTER TABLE object_storage_gateways ADD COLUMN cluster_id text").run()
+        try await sql.raw(
+            """
+            ALTER TABLE object_storage_gateways
+                ADD COLUMN cluster_id text, ADD COLUMN managed_until timestamp with time zone
+            """
+        ).run()
         try await sql.raw(
             """
             CREATE TABLE object_storage_tenants (
@@ -28,6 +33,7 @@ struct CreateObjectStorageAccounts: AsyncMigration {
                 account_id text NOT NULL,
                 tenant text NOT NULL,
                 reserved_bytes bigint NOT NULL,
+                allowed_bytes bigint NOT NULL,
                 generation bigint NOT NULL,
                 observed_generation bigint NOT NULL,
                 last_error text,
@@ -58,6 +64,8 @@ struct CreateObjectStorageAccounts: AsyncMigration {
         ).run()
         try await sql.raw("DROP TABLE object_storage_accounts").run()
         try await sql.raw("DROP TABLE object_storage_tenants").run()
-        try await sql.raw("ALTER TABLE object_storage_gateways DROP COLUMN cluster_id").run()
+        try await sql.raw(
+            "ALTER TABLE object_storage_gateways DROP COLUMN managed_until, DROP COLUMN cluster_id"
+        ).run()
     }
 }
