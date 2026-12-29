@@ -264,7 +264,9 @@ struct ProjectMemberController: RouteCollection {
                 let current = try await RoleBindingService.activeResourceBindings(in: projectID, on: db)
                     .filter(\.$id == id).first(), try ResourceBinding(current) == binding
             else { throw Abort(.notFound, reason: "Resource binding not found") }
-            try await current.delete(on: db)
+            try RoleBindingService.refuseShared(
+                [current], shared: try await AccessPolicyStore.shared(among: [current], on: db))
+            try await RoleBinding.query(on: db).filter(\.$id == id).delete()
         }
         if external {
             await CrossOrgBindingGate.recordCrossOrgEvent(

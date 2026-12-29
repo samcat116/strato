@@ -22,7 +22,7 @@ it works.
    access.
 
    At a site of type BGP, Strato can give your router that route. Someone with the
-   `network:announce` permission, such as a system administrator, turns it on for
+   `network:announce` permission on the network and its site, such as a system administrator, turns it on for
    each network: with **Announce** on the Networks page, or with
    `strato network announcement enable <network-id>`. Nothing has to be added to
    your router, as long as it accepts private ranges from the site's hosts. A

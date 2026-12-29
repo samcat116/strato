@@ -41,22 +41,33 @@ enum MachineAccessAudit {
         let bindings = try await RoleBinding.query(on: db)
             .filter(\.$principalType ~~ [IAMPrincipalType.serviceAccount.rawValue, IAMPrincipalType.workload.rawValue])
             .active()
+            .join(AccessPolicy.self, on: \RoleBinding.$policyID == \AccessPolicy.$id, method: .left)
             .sort(\.$id)
             .all()
         let roles = Dictionary(
             uniqueKeysWithValues: try await IAMRoleDefinition.query(on: db)
                 .filter(\.$id ~~ Array(Set(bindings.map(\.roleID)))).all()
                 .map { (try $0.requireID(), $0) })
-        return bindings.compactMap { binding in
-            guard let role = roles[binding.roleID],
-                let type = IAMPrincipalType(rawValue: binding.principalType),
+        return try bindings.compactMap { binding in
+            let name: String
+            let actions: Set<String>
+            if let role = roles[binding.roleID] {
+                (name, actions) = (role.name, Set(role.actions))
+            } else if binding.policyID != nil {
+                let policy = try binding.joined(AccessPolicy.self)
+                name = policy.name
+                actions = Set(policy.permissions.flatMap { PolicyPermission($0).actions })
+            } else {
+                return nil
+            }
+            guard let type = IAMPrincipalType(rawValue: binding.principalType),
                 let nodeType = IAMNodeType(rawValue: binding.nodeType)
             else { return nil }
             return Finding(
                 machine: IAMPrincipal(type: type, id: binding.principalID),
-                roleName: role.name,
+                roleName: name,
                 node: IAMNode(type: nodeType, id: binding.nodeID),
-                newActions: Set(role.actions).subtracting(alreadyAllowed).sorted())
+                newActions: actions.subtracting(alreadyAllowed).sorted())
         }
     }
 }

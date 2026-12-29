@@ -38,6 +38,7 @@ export function NetworkTable({
             { key: `read:${network.id}`, action: "network:read", node: { type: "network", id: network.id } },
             { key: `update:${network.id}`, action: "network:update", node: { type: "network", id: network.id } },
             { key: `announce:${network.id}`, action: "network:announce", node: { type: "network", id: network.id } },
+            { key: `announceAt:${network.id}`, action: "network:announce", node: { type: "site", id: network.siteId } },
             { key: `delete:${network.id}`, action: "network:delete", node: { type: "network", id: network.id } },
           ]
         : []
@@ -231,6 +232,7 @@ export function NetworkTable({
               )}
               {/* Without an uplink address of its own the server would refuse. */}
               {permissions[`announce:${network.id}`] &&
+                permissions[`announceAt:${network.id}`] &&
                 (network.announcement || network.uplinkAddress) && (
                   <RowAction
                     icon={RadioTower}

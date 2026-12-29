@@ -207,28 +207,36 @@ struct DNSController: RouteCollection {
     /// DELETE /api/dns-zones/:zoneId
     @Sendable
     func deleteZone(req: Request) async throws -> HTTPStatus {
-        let zone = try await fetchZone(req: req, action: "dns:delete")
-        let zoneID = try zone.requireID()
+        let zoneID = try await fetchZone(req: req, action: "dns:delete").requireID()
 
-        // Attachments are the zone's blast radius: deleting one that networks
-        // still resolve would silently stop answering for every VM on them.
-        // Detach first, so losing resolution is always an explicit act.
-        let attachments = try await DNSZoneNetwork.query(on: req.db)
-            .filter(\.$zone.$id == zoneID)
-            .count()
-        guard attachments == 0 else {
-            throw Abort(
-                .conflict,
-                reason: "DNS zone is attached to \(attachments) network(s); detach them first")
-        }
+        let zone = try await req.db.transaction { db in
+            // Attach/detach and record writes use network rows before this
+            // zone lock. Deletion must not acquire network rows after the
+            // zone lock: it may proceed only if the fresh attachment set is empty.
+            try await DNSZoneService.lockZone(zoneID, on: db)
+            guard let current = try await DNSZone.find(zoneID, on: db) else {
+                throw Abort(.notFound, reason: "DNS zone not found")
+            }
 
-        try await req.db.transaction { db in
+            // Attachments are the zone's blast radius: deleting one that networks
+            // still resolve would silently stop answering for every VM on them.
+            // Detach first, so losing resolution is always an explicit act.
+            let attachments = try await DNSZoneNetwork.query(on: db)
+                .filter(\.$zone.$id == zoneID)
+                .count()
+            guard attachments == 0 else {
+                throw Abort(
+                    .conflict,
+                    reason: "DNS zone is attached to \(attachments) network(s); detach them first")
+            }
+
             // Records cascade with the zone; bindings have no FK to the
             // resources they protect, so the zone's node bindings *and* its
             // records' are dropped here (STR-137) — before the delete, which
             // takes the record rows the sweep reads with it.
             try await ResourceBindingCleanup.revokeBindings(forDeletedDNSZone: zoneID, on: db)
-            try await zone.delete(on: db)
+            try await current.delete(on: db)
+            return current
         }
 
         req.logger.info(
@@ -474,18 +482,22 @@ struct DNSController: RouteCollection {
     /// resolve this zone", optionally also making it the network's primary.
     @Sendable
     func attachNetwork(req: Request) async throws -> DNSZoneResponse {
-        let zone = try await fetchZone(req: req, action: "dns:attach")
-        let zoneID = try zone.requireID()
+        let authorizedZone = try await fetchZone(req: req, action: "dns:attach")
+        let zoneID = try authorizedZone.requireID()
         let request = try req.content.decode(AttachDNSZoneRequest.self)
 
-        _ = try await Self.authorizedNetwork(req: req, id: request.networkId, zone: zone)
+        _ = try await Self.authorizedNetwork(req: req, id: request.networkId, zone: authorizedZone)
         let networkID = request.networkId
 
-        try await req.db.transaction { db in
+        let zone = try await req.db.transaction { db in
             try await DNSZoneService.lockNetworks([networkID], on: db)
             // Network rows are always locked before the zone advisory lock so
             // record writes and detach cannot deadlock with attachment changes.
             try await DNSZoneService.lockZone(zoneID, on: db)
+            // Deletion may have won admission while this request waited.
+            guard let zone = try await DNSZone.find(zoneID, on: db) else {
+                throw Abort(.notFound, reason: "DNS zone not found")
+            }
             guard let network = try await LogicalNetwork.find(networkID, on: db) else {
                 throw Abort(.notFound, reason: "Network not found")
             }
@@ -520,6 +532,7 @@ struct DNSController: RouteCollection {
             if !alreadyAttached || promoting {
                 try await DNSZoneService.advanceNetworkGenerations([networkID], on: db)
             }
+            return zone
         }
 
         await req.application.agentService.syncDesiredStateToFleet()
