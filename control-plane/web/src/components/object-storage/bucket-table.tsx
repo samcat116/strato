@@ -10,6 +10,7 @@ import {
   metadataTargets,
   useLabelSelection,
 } from "@/components/metadata";
+import { AccessAction } from "@/components/policies";
 import { Badge } from "@/components/ui/badge";
 import { CopyButton } from "@/components/ui/copy-button";
 import { ResourceTable } from "@/components/ui/resource-table";
@@ -154,6 +155,7 @@ export function BucketTable({
             <TableCell className="text-foreground/80">{describeExpiration(bucket)}</TableCell>
             <TableCell className="text-right">
               <MetadataRowAction target={metadataTargets.bucket(bucket)} />
+              <AccessAction type="bucket" id={bucket.id} name={bucket.name} />
               {permissions[`update:${bucket.id}`] && (
                 <RowAction
                   icon={Pencil}
