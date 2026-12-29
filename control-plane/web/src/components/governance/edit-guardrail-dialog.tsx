@@ -31,6 +31,7 @@ export function EditGuardrailDialog({
   const [enabled, setEnabled] = useState(guardrail.enabled);
   const [match, setMatch] = useState(() => guardrailMatchDraft(guardrail));
   const [cedarText, setCedarText] = useState(guardrail.cedarText ?? "");
+  const [lockLabels, setLockLabels] = useState(true);
   const update = useUpdateGuardrail();
 
   const values = {
@@ -40,6 +41,8 @@ export function EditGuardrailDialog({
   };
   const [initial] = useState(values);
   const inherited = guardrail.node.type !== "project";
+  // Left out, the server locks the labels that the new text reads.
+  const keepUnlocked = guardrail.authored && inherited && !lockLabels;
 
   return (
     <FormDialog
@@ -58,7 +61,10 @@ export function EditGuardrailDialog({
       onSubmit={() =>
         update.mutateAsync({
           id: guardrail.id,
-          data: changedFields(initial, values),
+          data: {
+            ...changedFields(initial, values),
+            ...(keepUnlocked && { lockLabelKeys: [] }),
+          },
         })
       }
     >
@@ -87,6 +93,15 @@ export function EditGuardrailDialog({
         </Field>
       ) : (
         <GuardrailMatchFields value={match} onChange={setMatch} />
+      )}
+      {guardrail.authored && inherited && (
+        <CheckboxField
+          id="guardrail-lock-labels"
+          label="Lock the labels it reads"
+          info="Labels that this change makes the policy read are locked where it is set, so that nobody below can change them to get around it."
+          checked={lockLabels}
+          onCheckedChange={setLockLabels}
+        />
       )}
       <CheckboxField
         id="guardrail-enabled"

@@ -9,6 +9,7 @@ struct ImageCommand: AsyncParsableCommand {
         abstract: "Manage VM images (project-scoped).",
         subcommands: [
             List.self, Get.self, Create.self, Update.self, Delete.self, Status.self, Download.self, Artifact.self,
+            LabelsCommand<ImageMetadataTarget>.self,
         ],
         defaultSubcommand: List.self
     )
@@ -17,6 +18,7 @@ struct ImageCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List images in a project.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @OptionGroup var paging: ListOptions
 
         @Option(name: .long, help: "Project id (defaults to the context's project).")
@@ -29,7 +31,8 @@ struct ImageCommand: AsyncParsableCommand {
                 let client = environment.makeClient()
                 let images = try await paging.collect(id: { $0.id }) { limit, offset in
                     let page = try await client.listImages(
-                        path: .init(projectID: projectID), query: .init(limit: limit, offset: offset)
+                        path: .init(projectID: projectID),
+                        query: .init(filter: filters.query, limit: limit, offset: offset)
                     ).ok.body.json
                     return (page.items, page.total, page.offset)
                 }
@@ -83,6 +86,8 @@ struct ImageCommand: AsyncParsableCommand {
                                 .compactMap { $0 }.joined(separator: " "),
                         ])
                     }
+                    table.addRow(["labels", formatMetadata(image.labels?.additionalProperties)])
+                    table.addRow(["annotations", formatMetadata(image.annotations?.additionalProperties)])
                     table.addRow(["created", formatDate(image.createdAt)])
                     return table
                 }

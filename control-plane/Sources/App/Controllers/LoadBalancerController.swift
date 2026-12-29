@@ -30,7 +30,8 @@ struct LoadBalancerController: RouteCollection {
         let paging = try ListPaging.decode(from: req)
         let requestedProjectId = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
 
-        var query = LoadBalancer.query(on: req.db)
+        var query = try LoadBalancer.query(on: req.db)
+            .filter(req.metadataFilters())
             .with(\.$logicalNetwork)
             .sort(\.$name)
             .sort(\.$id)
@@ -79,7 +80,7 @@ struct LoadBalancerController: RouteCollection {
             on: req.db)
 
         let labels = try await req.authorizedInitialLabels(
-            request.labels, in: IAMNode(type: .project, id: projectID))
+            request.labels, in: IAMNode(type: .project, id: projectID), creatingWith: "loadbalancer:create")
         let networkID = try network.requireID()
         let creatorID = req.actingUserID
         let loadBalancer: LoadBalancer
@@ -100,9 +101,8 @@ struct LoadBalancerController: RouteCollection {
                     protocolName: request.protocol,
                     healthCheck: healthCheck,
                     createdByID: creatorID)
-                row.labels = labels
                 row.annotations = request.annotations ?? [:]
-                try await row.save(on: db)
+                try await row.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
                 return row
             }
         } catch let error as IPAMService.IPAMError {
@@ -144,13 +144,12 @@ struct LoadBalancerController: RouteCollection {
                 if let name { current.name = name }
                 if let protocolName = request.protocol { current.protocolName = protocolName }
                 if let healthCheck = request.healthCheck { current.healthCheck = healthCheck }
-                if let labels { current.labels = labels }
                 if let annotations = request.annotations { current.annotations = annotations }
                 if realizedChange {
                     current.observedState = .pending
                     current.lastError = nil
                 }
-                try await current.save(on: db)
+                try await current.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
                 if realizedChange { try await Self.bumpGeneration(of: id, on: db) }
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {

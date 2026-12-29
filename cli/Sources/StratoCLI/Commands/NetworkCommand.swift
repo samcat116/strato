@@ -9,7 +9,7 @@ struct NetworkCommand: AsyncParsableCommand {
         abstract: "Manage logical networks.",
         subcommands: [
             List.self, Get.self, Create.self, Update.self, Announcement.self, Delete.self, Acl.self, AclCreate.self,
-            AclDelete.self, AclRuleCreate.self, AclRuleDelete.self,
+            AclDelete.self, AclRuleCreate.self, AclRuleDelete.self, LabelsCommand<NetworkMetadataTarget>.self,
         ],
         defaultSubcommand: List.self
     )
@@ -18,6 +18,7 @@ struct NetworkCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List networks.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @OptionGroup var paging: ListOptions
         @Option(name: .long, help: "Filter by project id.", transform: listFilterID) var project: String?
 
@@ -27,7 +28,7 @@ struct NetworkCommand: AsyncParsableCommand {
                 let client = environment.makeClient()
                 let networks = try await paging.collect(id: { $0.id }) { limit, offset in
                     let page = try await client.listNetworks(
-                        query: .init(projectId: project, limit: limit, offset: offset)
+                        query: .init(filter: filters.query, projectId: project, limit: limit, offset: offset)
                     ).ok.body.json
                     return (page.items, page.total, page.offset)
                 }
@@ -100,6 +101,8 @@ struct NetworkCommand: AsyncParsableCommand {
                         table.addRow(["announced outside", "yes"])
                     }
                     table.addRow(["attached NICs", String(network.attachedInterfaceCount)])
+                    table.addRow(["labels", formatMetadata(network.labels?.additionalProperties)])
+                    table.addRow(["annotations", formatMetadata(network.annotations?.additionalProperties)])
                     table.addRow(["created", formatDate(network.createdAt)])
                     return table
                 }
@@ -137,6 +140,7 @@ struct NetworkCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Create a network.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var metadataOptions: NewMetadataOptions
         @OptionGroup var connectivity: ConnectivityOptions
 
         @Argument(help: "Network name.")
@@ -204,7 +208,8 @@ struct NetworkCommand: AsyncParsableCommand {
                             projectId: try resolveProject(project, environment: env), dhcpEnabled: dhcp,
                             dnsServers: dnsServers.isEmpty ? nil : dnsServers, domainName: domainName,
                             leaseTime: connectivity.leaseTime, externalAccess: connectivity.externalAccess,
-                            metadataEnabled: metadata, resolverEnabled: resolver, siteId: site))
+                            metadataEnabled: metadata, resolverEnabled: resolver, siteId: site,
+                            labels: try metadataOptions.labels, annotations: try metadataOptions.annotations))
                 ).ok.body.json
                 switch global.output {
                 case .table:

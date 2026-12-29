@@ -26,8 +26,14 @@ struct HierarchySnapshot {
     /// nested tree needs the ancestors: a flat list of folders has nothing to
     /// connect, so it shows `decidedFolders` and no more.
     var decidedFolders: [OrganizationalUnit] {
-        guard let decidedFolderIDs else { return folders }
-        return folders.filter { folder in folder.id.map(decidedFolderIDs.contains) ?? false }
+        folders.filter(isDecided)
+    }
+
+    /// Whether the caller may read the folder itself, rather than only seeing
+    /// its name on the way to something inside it.
+    func isDecided(_ folder: OrganizationalUnit) -> Bool {
+        guard let decidedFolderIDs else { return true }
+        return folder.id.map(decidedFolderIDs.contains) ?? false
     }
 
     private let decidedFolderIDs: Set<UUID>?

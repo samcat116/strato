@@ -5,7 +5,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
+import { ResourceListControls, useLabeledResourceList } from "@/components/ui/resource-list-controls";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { SnapshotTable, CreateSnapshotDialog } from "@/components/volumes";
@@ -35,7 +35,7 @@ export default function SnapshotsPage() {
       }))
   );
   const canCreateSnapshot = Object.values(permissions).some(Boolean);
-  const list = useResourceList(snapshots, (snapshot) => `${snapshot.name} ${snapshot.description ?? ""} ${snapshot.status}`);
+  const list = useLabeledResourceList(snapshots, (snapshot) => `${snapshot.name} ${snapshot.description ?? ""} ${snapshot.status}`);
 
   return (
     <PageShell>
@@ -77,6 +77,7 @@ export default function SnapshotsPage() {
               <ResourceListControls label="snapshots" {...list.controls} />
               <SnapshotTable
                 snapshots={list.pageItems}
+                allItems={list.filteredItems}
                 volumes={volumes}
                 isLoading={volumesLoading || snapshotsLoading || projectsLoading}
                 onRefresh={invalidateVolumes}

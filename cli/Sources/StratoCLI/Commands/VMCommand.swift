@@ -13,7 +13,7 @@ struct VMCommand: AsyncParsableCommand {
             Resume.self,
             Migrate.self, Migrations.self, CancelMigration.self, Exec.self, Run.self,
             RunResults.self, Update.self, Logs.self, Status.self, OperationsHistory.self, RetryPlacement.self,
-            Interfaces.self, Metadata.self, Sessions.self, Snapshot.self,
+            Interfaces.self, Metadata.self, Sessions.self, Snapshot.self, LabelsCommand<VMMetadataTarget>.self,
         ],
         defaultSubcommand: List.self
     )
@@ -22,6 +22,7 @@ struct VMCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List virtual machines.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @OptionGroup var paging: ListOptions
         @Option(name: .long, help: "Filter by organization id.", transform: listFilterID) var org: String?
 
@@ -33,7 +34,8 @@ struct VMCommand: AsyncParsableCommand {
                 if paging.offset == 0 && paging.limit == nil {
                     vms = try await collectCursorItems { cursor in
                         let page = try await client.listVMs(
-                            query: .init(organizationId: org, limit: listPageLimit, cursor: cursor)
+                            query: .init(
+                                filter: filters.query, organizationId: org, limit: listPageLimit, cursor: cursor)
                         ).ok.body.json
                         guard page.total == nil && page.offset == nil else {
                             throw CLIError.unexpectedResponse("Expected cursor-based VM pagination.")
@@ -43,7 +45,7 @@ struct VMCommand: AsyncParsableCommand {
                 } else {
                     vms = try await paging.collect(id: { $0.id }) { limit, offset in
                         let page = try await client.listVMs(
-                            query: .init(organizationId: org, limit: limit, offset: offset)
+                            query: .init(filter: filters.query, organizationId: org, limit: limit, offset: offset)
                         ).ok.body.json
                         return (page.items, page.total, page.offset)
                     }
@@ -113,6 +115,8 @@ struct VMCommand: AsyncParsableCommand {
                             : !recent ? "Unknown" : observation?.reachable == true ? "Reachable" : "Unreachable"
                     table.addRow(["guest-agent reachability", reachability])
                     table.addRow(["identity daemon", identityDaemonState(of: vm, now: Date())])
+                    table.addRow(["labels", formatMetadata(vm.labels?.additionalProperties)])
+                    table.addRow(["annotations", formatMetadata(vm.annotations?.additionalProperties)])
                     table.addRow(["created", formatDate(vm.createdAt)])
                     return table
                 }
@@ -124,6 +128,7 @@ struct VMCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Create a virtual machine.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var metadataOptions: NewMetadataOptions
 
         @Argument(help: "VM name.")
         var name: String
@@ -272,7 +277,9 @@ struct VMCommand: AsyncParsableCommand {
                         .init(
                             resourceClass: try parseResourceClassReference(
                                 site: resourceClassSite, classID: resourceClassId),
-                            name: name, hostname: hostname, description: description, imageId: image,
+                            name: name, hostname: hostname, description: description,
+                            labels: try metadataOptions.labels, annotations: try metadataOptions.annotations,
+                            imageId: image,
                             projectId: try resolveProject(project, environment: env),
                             poolId: pool, blockMode: requestedBlockMode,
                             environment: environment, cpu: cpu, memory: memory, disk: disk,

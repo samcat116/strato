@@ -11,6 +11,8 @@ const { push, updateAccount, register, permissions, toastError } = vi.hoisted(()
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: {} }) }));
+vi.mock("@/lib/hooks/use-label-keys", () => ({ useLabelKeys: () => [] }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: toastError } }));
 vi.mock("@/lib/hooks", () => ({ usePermissions: () => ({ permissions }) }));
 vi.mock("@/lib/hooks/use-project-integrations", () => ({
@@ -61,9 +63,12 @@ describe("ServiceAccountsSection", () => {
       />
     );
     expect(screen.getByText("deploy-bot")).toBeTruthy();
-    expect(
-      screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))
-    ).toEqual(["Policies for deploy-bot"]);
+    // Whoever sees the account may read its labels.
+    expect(screen.getAllByRole("button")).toEqual([
+      screen.getByRole("button", { name: "Filter by Label" }),
+      screen.getByRole("button", { name: "Labels and annotations of deploy-bot" }),
+      screen.getByRole("button", { name: "Policies for deploy-bot" }),
+    ]);
   });
 
   it("edits the description and can clear it", async () => {

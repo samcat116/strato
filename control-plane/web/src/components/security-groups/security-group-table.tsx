@@ -2,6 +2,12 @@
 
 import { AccessAction } from "@/components/policies";
 import { RowAction } from "@/components/ui/row-action";
+import {
+  LabelBadges,
+  MetadataRowAction,
+  metadataTargets,
+  useLabelSelection,
+} from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { errorMessage } from "@/lib/errors";
 
@@ -18,6 +24,8 @@ import type { ActionCheckItem, SecurityGroup } from "@/types/api";
 
 interface SecurityGroupTableProps {
   groups: SecurityGroup[];
+  /** The whole filtered list, when `groups` is one page of it. */
+  allItems?: SecurityGroup[];
   isLoading?: boolean;
   onRefresh?: () => void;
   onEdit?: (group: SecurityGroup) => void;
@@ -26,6 +34,7 @@ interface SecurityGroupTableProps {
 
 export function SecurityGroupTable({
   groups,
+  allItems,
   isLoading,
   onRefresh,
   onEdit,
@@ -57,8 +66,11 @@ export function SecurityGroupTable({
     }
   };
 
+  const selection = useLabelSelection(groups, metadataTargets.securityGroup, allItems);
+
   return (
     <ResourceTable
+      selection={selection.table}
       columns={["Name", "Description", "Rules", "Attachments"]}
       isLoading={isLoading}
       isEmpty={groups.length === 0}
@@ -74,6 +86,7 @@ export function SecurityGroupTable({
             : undefined;
         return (
           <TableRow key={group.id}>
+            {selection.cell(group)}
             <TableCell>
               <span className="font-medium text-foreground">{group.name}</span>
               {group.isDefault && (
@@ -84,6 +97,7 @@ export function SecurityGroupTable({
                   default
                 </Badge>
               )}
+              <LabelBadges labels={group.labels} />
             </TableCell>
             <TableCell className="text-foreground/80">
               {group.description || "—"}
@@ -95,6 +109,7 @@ export function SecurityGroupTable({
               {group.attachmentCount}
             </TableCell>
             <TableCell className="text-right">
+              <MetadataRowAction target={metadataTargets.securityGroup(group)} />
               <AccessAction type="security_group" id={group.id} name={group.name} />
               {permissions[`update:${group.id}`] && (
                 <RowAction

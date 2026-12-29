@@ -5,22 +5,34 @@ import StratoShared
 import Vapor
 
 /// Comma-separated intersecting filters, or an explicit semicolon-separated
-/// list. Environment/tag selectors require a project to keep resolution bounded
+/// list. `label:` and `annotation:` terms are `MetadataFilter`s, and `tag:` is
+/// the older name of `annotation:`; all of them can be repeated. Selecting by
+/// environment, label or annotation requires a project to keep resolution bounded
 /// to a tenant subtree. Unknown/duplicate filters fail closed.
 struct VMFleetSelector: Sendable {
     var projectID: UUID?
     var environment: String?
-    var tag: (String, String)?
+    var metadata: [MetadataFilter] = []
     var ids: [UUID]?
 
     init(_ raw: String) throws {
         guard raw.utf8.count <= 8192, !raw.isEmpty else { throw Abort(.badRequest, reason: "Invalid selector") }
         var seen = Set<String>()
         for term in raw.split(separator: ",", omittingEmptySubsequences: false) {
+            if let filter = try MetadataFilter(parsing: term) {
+                metadata.append(filter)
+                continue
+            }
             let pair = term.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             guard pair.count == 2, !pair[1].isEmpty else { throw Abort(.badRequest, reason: "Invalid selector term") }
             let key = String(pair[0])
-            guard seen.insert(key.hasPrefix("tag:") ? "tag" : key).inserted else {
+            if key.hasPrefix("tag:"), key.count > 4 {
+                metadata.append(
+                    MetadataFilter(
+                        kind: .annotation, key: String(key.dropFirst(4)), condition: .equals(String(pair[1]))))
+                continue
+            }
+            guard seen.insert(key).inserted else {
                 throw Abort(.badRequest, reason: "Duplicate selector filter")
             }
             switch key {
@@ -42,16 +54,17 @@ struct VMFleetSelector: Sendable {
                     return id
                 }
                 guard Set(ids!).count == ids!.count else { throw Abort(.badRequest, reason: "Duplicate VM ID") }
-            default:
-                guard key.hasPrefix("tag:"), key.count > 4 else {
-                    throw Abort(.badRequest, reason: "Unknown selector filter")
-                }
-                tag = (String(key.dropFirst(4)), String(pair[1]))
+            default: throw Abort(.badRequest, reason: "Unknown selector filter")
             }
         }
-        guard (ids != nil && seen.count == 1) || (ids == nil && projectID != nil) else {
+        guard metadata.count <= MetadataFilter.maxCount else {
+            throw Abort(.badRequest, reason: "At most \(MetadataFilter.maxCount) filters can be combined")
+        }
+        guard (ids != nil && seen.count == 1 && metadata.isEmpty) || (ids == nil && projectID != nil) else {
             throw Abort(
-                .badRequest, reason: "Use ids=<uuid;uuid> or project=<uuid>[,environment=<name>][,tag:<key>=<value>]")
+                .badRequest,
+                reason: "Use ids=<uuid;uuid> or project=<uuid>[,environment=<name>][,label:<key>=<value>]"
+                    + "[,annotation:<key>=<value>]")
         }
     }
 }
@@ -83,39 +96,25 @@ struct VMFleetRunController: RouteCollection {
         var run = VMRunCommandRequest(command: body.command)
         try run.validate()
         let selector = try VMFleetSelector(body.selector)
-        var query = VM.query(on: req.db)
-        var hasReadableExplicitTargets = true
+        var ids: [UUID]?
         if let projectID = selector.projectID {
             guard try await req.can("project:read", on: IAMNode(type: .project, id: projectID)) else {
                 throw Abort(.notFound, reason: "Project not found")
             }
-            query = query.filter(\.$project.$id == projectID)
-        } else if let ids = selector.ids {
+        } else if let named = selector.ids {
             // Authorize opaque IDs before loading VM rows across projects.
-            let readable = try await req.canFilter("vm:read", on: ids.map { IAMNode(type: .virtualMachine, id: $0) })
-            let permittedIDs = ids.filter { readable.contains(IAMNode(type: .virtualMachine, id: $0)) }
-            hasReadableExplicitTargets = !permittedIDs.isEmpty
-            query = query.filter(\.$id ~~ permittedIDs)
+            let readable = try await req.canFilter("vm:read", on: named.map { IAMNode(type: .virtualMachine, id: $0) })
+            ids = named.filter { readable.contains(IAMNode(type: .virtualMachine, id: $0)) }
         }
-        if let environment = selector.environment { query = query.filter(\.$environment == environment) }
-        // A `tag:` selector matches annotations, which is what VM tags became.
-        // Apply it in SQL, before the target limit; an annotation is never an IAM claim.
-        if let (key, value) = selector.tag {
-            let tagJSON = String(decoding: try JSONEncoder().encode([key: value]), as: UTF8.self)
-            query = query.filter(.sql(embed: "annotations @> \(bind: tagJSON)::jsonb"))
-        }
-        let vms = hasReadableExplicitTargets ? try await query.sort(\.$id).limit(Self.maxTargets + 1).all() : []
+        let vms = ids?.isEmpty == true ? [] : try await Self.readableTargets(of: selector, ids: ids, on: req)
         guard vms.count <= Self.maxTargets else {
             throw Abort(.badRequest, reason: "Selector exceeds 100 VMs; narrow it")
         }
         let nodes = vms.compactMap { $0.id.map { IAMNode(type: .virtualMachine, id: $0) } }
-        let readable = try await req.canFilter("vm:read", on: nodes)
         let allowed = try await req.canFilter("vm:runCommand", on: nodes)
         var entries = vms.compactMap { vm -> VMFleetEntry? in
             guard let id = vm.id else { return nil }
             let node = IAMNode(type: .virtualMachine, id: id)
-            // An explicit unreadable/missing ID has the same opaque outcome.
-            guard readable.contains(node) else { return nil }
             return VMFleetEntry(
                 vmID: id, name: vm.name, state: allowed.contains(node) ? "ready" : "skipped",
                 reason: allowed.contains(node) ? nil : "Not authorized to run commands")
@@ -133,6 +132,34 @@ struct VMFleetRunController: RouteCollection {
             command: run.command, entries: entries, deadline: now.date.addingTimeInterval(600))
         try await fleet.create(on: req.db)
         return try await response(fleet, on: req.db)
+    }
+
+    /// The VMs that `selector` finds and the caller can read, up to one more than
+    /// a run can have. Only those count toward the limit, so that the refusal
+    /// doesn't say how many VMs match that the caller can't see.
+    private static func readableTargets(
+        of selector: VMFleetSelector, ids: [UUID]?, on req: Request
+    ) async throws -> [VM] {
+        var found: [VM] = []
+        var last: UUID?
+        while found.count <= maxTargets {
+            let query = VM.query(on: req.db).sort(\.$id).limit(maxTargets + 1)
+            if let projectID = selector.projectID { query.filter(\.$project.$id == projectID) }
+            if let ids { query.filter(\.$id ~~ ids) }
+            if let environment = selector.environment { query.filter(\.$environment == environment) }
+            if let last { query.filter(\.$id > last) }
+            // In SQL, before the target limit. Matching is no access decision.
+            try query.filter(selector.metadata)
+            let vms = try await query.all()
+            let visible = try await req.canFilter(
+                "vm:read", on: vms.compactMap { $0.id.map { IAMNode(type: .virtualMachine, id: $0) } })
+            found += vms.filter { vm in
+                vm.id.map { visible.contains(IAMNode(type: .virtualMachine, id: $0)) } ?? false
+            }
+            last = vms.last?.id
+            if vms.count <= maxTargets { break }
+        }
+        return Array(found.prefix(maxTargets + 1))
     }
 
     private func owned(req: Request, on db: any Database) async throws -> VMFleetRun {

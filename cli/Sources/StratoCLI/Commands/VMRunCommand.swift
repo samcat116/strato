@@ -8,7 +8,11 @@ extension VMCommand {
         static let configuration = CommandConfiguration(
             abstract: "Run a recorded command across a confirmed VM selector.")
         @OptionGroup var global: GlobalOptions
-        @Option(name: .long, help: "project=<uuid>[,environment=<name>][,tag:<key>=<value>] or ids=<uuid;uuid>.")
+        @Option(
+            name: .long,
+            help: ArgumentHelp(
+                "project=<uuid>[,environment=<name>][,label:<key>=<value>][,annotation:<key>=<value>] "
+                    + "or ids=<uuid;uuid>."))
         var selector: String
         @Flag(name: .long, help: "Confirm the printed target list without prompting.") var yes = false
         @Flag(name: .long, help: "Return the saved run ID after confirmation; commands continue in the background.")

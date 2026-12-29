@@ -5,6 +5,12 @@ import Link from "next/link";
 import { Link2, Trash2, Unlink } from "lucide-react";
 import { toast } from "sonner";
 
+import {
+  LabelBadges,
+  MetadataRowAction,
+  metadataTargets,
+  useLabelSelection,
+} from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { AccessAction } from "@/components/policies";
 import { RowAction } from "@/components/ui/row-action";
@@ -22,6 +28,8 @@ import type { VM } from "@/types/api";
 
 interface FloatingIPTableProps {
   floatingIPs: FloatingIP[];
+  /** The whole filtered list, when `floatingIPs` is one page of it. */
+  allItems?: FloatingIP[];
   pools: FloatingIPPool[];
   vms: VM[];
   loadBalancers: LoadBalancer[];
@@ -32,6 +40,7 @@ interface FloatingIPTableProps {
 
 export function FloatingIPTable({
   floatingIPs,
+  allItems,
   pools,
   vms,
   loadBalancers,
@@ -98,8 +107,11 @@ export function FloatingIPTable({
     );
   };
 
+  const selection = useLabelSelection(floatingIPs, metadataTargets.floatingIP, allItems);
+
   return (
     <ResourceTable
+      selection={selection.table}
       columns={["Address", "Attached To", "Network", "Pool"]}
       isLoading={isLoading}
       isEmpty={floatingIPs.length === 0}
@@ -120,8 +132,10 @@ export function FloatingIPTable({
         const busy = busyId === address.id;
         return (
           <TableRow key={address.id}>
+            {selection.cell(address)}
             <TableCell className="font-mono font-medium">
               {address.address}
+              <LabelBadges labels={address.labels} />
             </TableCell>
             <TableCell>
               {attached ? (
@@ -151,6 +165,7 @@ export function FloatingIPTable({
               {pools.find((pool) => pool.id === address.poolId)?.name ?? "—"}
             </TableCell>
             <TableCell className="text-right">
+              <MetadataRowAction target={metadataTargets.floatingIP(address)} />
               <AccessAction type="floating_ip" id={address.id} name={address.address} />
               {!attached && permissions[`attach:${address.id}`] && (
                 <RowAction

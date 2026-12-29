@@ -96,6 +96,8 @@ struct CurrentSchemaBaselineTests {
             try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
+            try await CreateLabelKeyLocks().revert(on: app.db)
+            try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
             try await CreatePolicies().revert(on: app.db)
@@ -218,6 +220,8 @@ struct CurrentSchemaBaselineTests {
             try await CreatePolicies().prepare(on: app.db)
             try await AddLabelsToStorageResources().prepare(on: app.db)
             try await AddLabelsToNetworkResources().prepare(on: app.db)
+            try await RecordLabelChanges().prepare(on: app.db)
+            try await CreateLabelKeyLocks().prepare(on: app.db)
             try await LockPoliciesLosingNames().prepare(on: app.db)
             try await CreatePolicyUsage().prepare(on: app.db)
             try await CreateGroupMachines().prepare(on: app.db)
@@ -285,18 +289,24 @@ struct CurrentSchemaBaselineTests {
             // #2002 adds the policies and their entries, and the policy of a role
             // binding and of a guardrail. Deleting the last binding or entry of a
             // policy deletes it, which takes two triggers and their functions.
+            // The history of labels adds one table (12 columns, a key, a check, two
+            // indexes), its append-only trigger, two triggers on each of the 19
+            // tables with labels (deferred, so each is a constraint too), and three
+            // functions.
+            // The locks on label keys add one table (six columns, a key, two foreign
+            // keys, two unique indexes).
             // #2039 adds one table (three columns, primary key, foreign key) and
             // one policies column.
             // #2007 adds one table (five columns, primary key, three foreign keys, a
             // check, two unique constraints and two indexes).
             // #2003 adds a user_groups column with a check.
-            #expect(upgradedCounts.tables == 98)
-            #expect(upgradedCounts.columns == 1327)
-            #expect(upgradedCounts.constraints == 466)
-            #expect(upgradedCounts.indexes == 353)
+            #expect(upgradedCounts.tables == 100)
+            #expect(upgradedCounts.columns == 1345)
+            #expect(upgradedCounts.constraints == 509)
+            #expect(upgradedCounts.indexes == 359)
             #expect(upgradedCounts.enums == baselineCounts.enums)
-            #expect(upgradedCounts.triggers == baselineCounts.triggers + 9)
-            #expect(upgradedCounts.functions == baselineCounts.functions + 7)
+            #expect(upgradedCounts.triggers == baselineCounts.triggers + 48)
+            #expect(upgradedCounts.functions == baselineCounts.functions + 10)
             let logs = try await MigrationLog.query(on: app.db).sort(\.$batch).all()
             #expect(logs.first?.name == CurrentSchemaBaseline().name)
             #expect(logs.count > 1, "the equivalence check must exercise the forward chain")
@@ -344,6 +354,8 @@ struct CurrentSchemaBaselineTests {
             try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
+            try await CreateLabelKeyLocks().revert(on: app.db)
+            try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
             try await CreatePolicies().revert(on: app.db)
@@ -438,6 +450,8 @@ struct CurrentSchemaBaselineTests {
             try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
+            try await CreateLabelKeyLocks().revert(on: app.db)
+            try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
             try await CreatePolicies().revert(on: app.db)
