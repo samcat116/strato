@@ -83,8 +83,8 @@ export const floatingIPsApi = {
   deletePool: (id: string) => api.delete<void>(`/api/floating-ip-pools/${id}`),
   list: (projectId: string, signal?: AbortSignal) =>
     listAllPages<FloatingIP>("/api/floating-ips", { project_id: projectId }, signal),
-  allocate: (data: CreateFloatingIPRequest) =>
-    api.post<FloatingIP>("/api/floating-ips", data),
+  allocate: (data: CreateFloatingIPRequest, key: string) =>
+    api.post<FloatingIP>("/api/floating-ips", data, undefined, key),
   release: (id: string) => api.delete<void>(`/api/floating-ips/${id}`),
   attach: (id: string, target: AttachFloatingIPRequest) =>
     api.post<FloatingIP>(`/api/floating-ips/${id}/attach`, target),
