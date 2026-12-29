@@ -557,7 +557,8 @@ without `label:manage`:
   action that matches the label.
 
 `GET /api/projects/:projectID/own-labels` lists them, without those that a block of
-`label:manage` refuses. `usedInPolicies` marks the
+`label:manage` refuses. For a DNS record, `dns_zone_id` names its zone, so that
+policies on the zone count too. `usedInPolicies` marks the
 keys that a policy in the project matches with one of the caller's values. The
 create forms fill those in, or ask when there are several values.
 
