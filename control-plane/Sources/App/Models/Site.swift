@@ -95,12 +95,13 @@ final class Site: Model, Content, @unchecked Sendable {
     @OptionalField(key: "region_code")
     var regionCode: String?
 
-    /// Free-form operator labels — the escape hatch that keeps the next
-    /// "can we add field X to sites" from needing a migration. Intended for
-    /// grouping, cost attribution, and future scheduler affinity/anti-affinity
-    /// rules. Empty map (never null) when unset.
+    /// See `LabeledResource`.
     @Field(key: "labels")
     var labels: [String: String]
+
+    /// See `LabeledResource`.
+    @Field(key: "annotations")
+    var annotations: [String: String]
 
     /// The agent that authors the site's shared OVN NB topology. Claimed by the
     /// site's first OVN-capable member (`SiteNetworkAuthority.designateIfUnset`)
@@ -202,6 +203,7 @@ final class Site: Model, Content, @unchecked Sendable {
         locationLabel: String? = nil,
         regionCode: String? = nil,
         labels: [String: String] = [:],
+        annotations: [String: String] = [:],
         networkControllerAgentID: UUID? = nil,
         organizationScope: OrganizationScope? = nil
     ) {
@@ -214,6 +216,7 @@ final class Site: Model, Content, @unchecked Sendable {
         self.locationLabel = locationLabel
         self.regionCode = regionCode
         self.labels = labels
+        self.annotations = annotations
         self.$networkControllerAgent.id = networkControllerAgentID
         self.$organization.id = organizationScope?.organizationID
         self.$organizationalUnit.id = organizationScope?.organizationalUnitID
@@ -288,6 +291,7 @@ struct SiteResponse: Content {
     let locationLabel: String?
     let regionCode: String?
     let labels: [String: String]
+    let annotations: [String: String]
     let networkControllerAgentId: UUID?
     /// The designated controller's heartbeat-derived status; nil when the site
     /// designates none. Reported the moment the heartbeat lapses, so the site
@@ -326,6 +330,7 @@ struct SiteResponse: Content {
         self.locationLabel = site.locationLabel
         self.regionCode = site.regionCode
         self.labels = site.labels
+        self.annotations = site.annotations
         self.networkControllerAgentId = site.$networkControllerAgent.id
         self.organizationId = site.$organization.id
         self.organizationalUnitId = site.$organizationalUnit.id
@@ -347,6 +352,7 @@ struct CreateSiteRequest: Content, ValidatedRequestBody {
     let locationLabel: String?
     let regionCode: String?
     let labels: [String: String]?
+    let annotations: [String: String]?
 
     init(
         name: String,
@@ -358,7 +364,8 @@ struct CreateSiteRequest: Content, ValidatedRequestBody {
         longitude: Double? = nil,
         locationLabel: String? = nil,
         regionCode: String? = nil,
-        labels: [String: String]? = nil
+        labels: [String: String]? = nil,
+        annotations: [String: String]? = nil
     ) {
         self.name = name
         self.description = description
@@ -370,18 +377,24 @@ struct CreateSiteRequest: Content, ValidatedRequestBody {
         self.locationLabel = locationLabel
         self.regionCode = regionCode
         self.labels = labels
+        self.annotations = annotations
     }
 
     mutating func validate() throws {
         name = try Validate.name(name)
         try Validate.text(description)
+        try Validate.labels(labels, annotations: annotations)
     }
 }
 
 /// Full-replace (PUT) semantics for descriptive fields: `description`,
-/// `networkControllerAgentId`, the location fields, and `labels` are all
-/// applied as given, so omitting one clears it (labels omitted → empty map).
-/// Avoids the absent-vs-null decoding ambiguity a PATCH would need.
+/// `networkControllerAgentId`, and the location fields are all applied as
+/// given, so omitting one clears it. Avoids the absent-vs-null decoding
+/// ambiguity a PATCH would need.
+///
+/// `labels` and `annotations` work as on every other type: omitting one keeps
+/// it, and an empty object clears it. Clearing labels takes a permission, which
+/// leaving out a field must not ask for.
 ///
 /// `status` is the deliberate exception: it has no natural "cleared" value and
 /// resetting a drained/maintenance site to `active` on an unrelated edit would
@@ -397,6 +410,7 @@ struct UpdateSiteRequest: Content, ValidatedRequestBody {
     let locationLabel: String?
     let regionCode: String?
     let labels: [String: String]?
+    let annotations: [String: String]?
 
     init(
         burstableResourcePolicy: WorkloadResourceClassPolicy? = nil,
@@ -407,7 +421,8 @@ struct UpdateSiteRequest: Content, ValidatedRequestBody {
         longitude: Double? = nil,
         locationLabel: String? = nil,
         regionCode: String? = nil,
-        labels: [String: String]? = nil
+        labels: [String: String]? = nil,
+        annotations: [String: String]? = nil
     ) {
         self.burstableResourcePolicy = burstableResourcePolicy
         self.description = description
@@ -418,10 +433,12 @@ struct UpdateSiteRequest: Content, ValidatedRequestBody {
         self.locationLabel = locationLabel
         self.regionCode = regionCode
         self.labels = labels
+        self.annotations = annotations
     }
 
     mutating func validate() throws {
         try Validate.text(description)
+        try Validate.labels(labels, annotations: annotations)
         if let policy = burstableResourcePolicy, policy.kind != .burstable {
             throw Abort(.badRequest, reason: "The guaranteed resource class is immutable")
         }

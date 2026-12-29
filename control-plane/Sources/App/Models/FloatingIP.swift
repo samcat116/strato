@@ -45,6 +45,14 @@ final class FloatingIP: Model, @unchecked Sendable {
     @OptionalParent(key: "created_by_id")
     var createdBy: User?
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -69,6 +77,8 @@ final class FloatingIP: Model, @unchecked Sendable {
         self.$interface.id = interfaceID
         self.$loadBalancer.id = loadBalancerID
         self.$createdBy.id = createdByID
+        self.labels = [:]
+        self.annotations = [:]
     }
 }
 
@@ -76,11 +86,27 @@ extension FloatingIP: Content {}
 
 // MARK: - DTOs
 
-struct CreateFloatingIPRequest: Content {
+struct CreateFloatingIPRequest: Content, ValidatedRequestBody {
     let poolId: UUID
     /// Required by project resolution; optional at decode time so the API can
     /// return a useful error.
     let projectId: UUID?
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
+
+    mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
+    }
+}
+
+/// An address and its pool never change, so these two are all an update holds.
+struct UpdateFloatingIPRequest: Content, ValidatedRequestBody {
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
+
+    mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
+    }
 }
 
 struct AttachFloatingIPRequest: Content {
@@ -105,6 +131,8 @@ struct FloatingIPResponse: Content {
     /// label present only when the caller eager-loaded the relation (issue #765).
     let networkId: UUID?
     let networkName: String?
+    let labels: [String: String]
+    let annotations: [String: String]
     let createdAt: Date?
 
     init(
@@ -124,6 +152,8 @@ struct FloatingIPResponse: Content {
         self.networkName =
             interface?.$logicalNetwork.value?.name
             ?? loadBalancer?.$logicalNetwork.value?.name
+        self.labels = floatingIP.labels
+        self.annotations = floatingIP.annotations
         self.createdAt = floatingIP.createdAt
     }
 }
