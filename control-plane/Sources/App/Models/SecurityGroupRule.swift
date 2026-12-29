@@ -103,4 +103,11 @@ final class SecurityGroupRule: Model, @unchecked Sendable {
         self.log = log
         self.ruleDescription = description
     }
+
+    /// Whether both rules do exactly the same, whatever their descriptions say.
+    func isSameRule(as other: SecurityGroupRule) -> Bool {
+        direction == other.direction && ethertype == other.ethertype && protocolName == other.protocolName
+            && portRangeMin == other.portRangeMin && portRangeMax == other.portRangeMax
+            && remoteCIDR == other.remoteCIDR && $remoteGroup.id == other.$remoteGroup.id && log == other.log
+    }
 }

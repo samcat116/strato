@@ -118,6 +118,23 @@ package actor PostgresTestDatabases {
         return name
     }
 
+    /// Mint a database that outlives the calling test: a seeded template that
+    /// every case of a parameterized test clones. The next run's sweep drops it.
+    package func createSharedDatabase() async throws -> String {
+        let name = try await createDatabaseForTest()
+        await PostgresFixtureScope.current?.release(database: name)
+        return name
+    }
+
+    /// Clone `source` for one test. Nothing may be connected to `source`.
+    package func cloneDatabaseForTest(_ source: String) async throws -> String {
+        let scope = try PostgresFixtureScope.requireCurrent()
+        let name = "strato_test_db_\(testProcessID)_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        try await run(#"CREATE DATABASE "\#(name)" TEMPLATE "\#(source)""#)
+        await scope.register(database: name)
+        return name
+    }
+
     /// Destroy one test's clone. Best effort — leftovers are swept by the
     /// next run's buildTemplate().
     package func dropDatabase(_ name: String) async {

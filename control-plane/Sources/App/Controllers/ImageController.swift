@@ -180,7 +180,7 @@ struct ImageController: RouteCollection {
         image.labels = labels
         image.annotations = createRequest.annotations ?? [:]
         let artifact = try await req.db.transaction { db -> ImageArtifact in
-            try await image.save(labelsBy: req.requireMutationActor(), on: db)
+            try await Self.save(image, by: req.requireMutationActor(), on: db)
 
             let imageID = try image.requireID()
             let artifactID = UUID()
@@ -255,6 +255,15 @@ struct ImageController: RouteCollection {
         return trimmed
     }
 
+    /// Saves an image, and answers a name that is taken with a conflict.
+    private static func save(_ image: Image, by actor: MutationActor, on db: any Database) async throws {
+        do {
+            try await image.save(labelsBy: actor, on: db)
+        } catch  where DatabaseTransactionFailure.uniqueConstraint(error) == "uq:images.project_id+images.name" {
+            throw Abort(.conflict, reason: "An image named '\(image.name)' already exists in this project")
+        }
+    }
+
     private func createEmpty(
         req: Request,
         projectID: UUID,
@@ -275,7 +284,7 @@ struct ImageController: RouteCollection {
         image.labels = try await req.authorizedInitialLabels(
             createRequest.labels, in: IAMNode(type: .project, id: projectID))
         image.annotations = createRequest.annotations ?? [:]
-        try await image.save(labelsBy: req.requireMutationActor(), on: req.db)
+        try await Self.save(image, by: req.requireMutationActor(), on: req.db)
 
         req.logger.info(
             "Empty image shell created",
@@ -294,9 +303,12 @@ struct ImageController: RouteCollection {
     ) async throws -> ImageResponse {
         let store = req.application.imageObjectStore
 
-        // Create a temporary image record first to get an ID
+        // Create a temporary image record first to get an ID. Its name has to
+        // be unique, or a project could only take one upload at a time.
+        let uploadID = UUID()
         let tempImage = Image(
-            name: "Uploading...",
+            id: uploadID,
+            name: "Uploading \(uploadID.uuidString)",
             description: "",
             projectID: projectID,
             status: .uploading,
@@ -432,7 +444,7 @@ struct ImageController: RouteCollection {
             format: format, storedSize: size, headerBytes: upload.headerBytes)
 
         do {
-            try await tempImage.save(labelsBy: req.requireMutationActor(), on: req.db)
+            try await Self.save(tempImage, by: req.requireMutationActor(), on: req.db)
 
             // Register the uploaded file as this image's disk-image artifact so the
             // typed artifact set is the source of truth for what an agent fetches.
@@ -782,6 +794,11 @@ struct ImageController: RouteCollection {
         imageID: UUID, kind: ArtifactKind, with artifact: ImageArtifact, on db: any Database
     ) async throws -> ArtifactReplacement {
         try await db.transaction { db in
+            // One replacement of an image at a time, so that the second of two
+            // uploads replaces the first one's artifact.
+            guard try await Image.lockRow(imageID, on: db) else {
+                throw Abort(.notFound, reason: "Image not found")
+            }
             var replacedID: UUID?
             var cleanup: ImageObjectCleanup.Intent?
             if let existing = try await ImageArtifact.query(on: db)
@@ -862,7 +879,7 @@ struct ImageController: RouteCollection {
         }
         if let annotations = updateRequest.annotations { image.annotations = annotations }
 
-        try await image.save(labelsBy: req.requireMutationActor(), on: req.db)
+        try await Self.save(image, by: req.requireMutationActor(), on: req.db)
         try await image.recomputeStatus(on: req.db)
 
         req.logger.info("Image updated", metadata: ["image_id": .string(imageID.uuidString)])

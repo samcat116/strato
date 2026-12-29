@@ -2221,6 +2221,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
   /api/projects/{projectID}/images/{imageID}:
     parameters:
@@ -3700,6 +3701,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/security-groups/{securityGroupId}/rules/{ruleId}:
     parameters:
       - $ref: "#/components/parameters/SecurityGroupID"
@@ -9580,6 +9582,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/organizations/{organizationID}/oidc-providers/{providerID}:
     parameters:
       - name: organizationID
@@ -10539,6 +10542,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/organizations/{organizationID}/ssf-streams/{streamID}:
     parameters:
       - name: organizationID
@@ -10791,6 +10795,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/organizations/{organizationID}/webhooks/{webhookID}:
     parameters:
       - name: organizationID
