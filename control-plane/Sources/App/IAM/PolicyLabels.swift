@@ -183,6 +183,11 @@ struct StoredPolicyLabels: Codable, Equatable, Sendable {
         if named.isEmpty, places.isEmpty { return nil }
     }
 
+    /// The keys it matches on, on either side.
+    var keys: Set<String> {
+        places.reduce(into: Set(named.map(\.key))) { $0.formUnion($1.labels.map(\.key) + $1.same) }
+    }
+
     var narrowing: PolicyNarrowing {
         places.reduce(into: PolicyNarrowing(unlabeled: unlabeled)) { narrowing, place in
             narrowing.places[IAMNode(type: place.type, id: place.id), default: []].insert(
