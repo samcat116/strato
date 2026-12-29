@@ -155,7 +155,8 @@ With the CLI: `strato object-storage gateway set` and `gateway get`.
 - `unknown`: no agent has looked at these settings yet, or not for 15 minutes.
   `managingAgentIssue` says whether that is because no agent can.
 
-If the managing agent goes offline, another one of the site takes over after five minutes.
+If the managing agent goes offline, another one of the site takes over after five minutes. That is also
+so if you force it offline or remove it, because it may still be working on the gateway.
 
 ## Reserve space for a project
 
@@ -169,15 +170,18 @@ curl -X PUT "$STRATO/api/projects/$PROJECT/object-storage/$SITE" \
 The project gets an account on the gateway that can hold that much. `status` in the answer, and in
 `GET` on the same path, is `ready` once the gateway has it. If it is `error`, `lastError` says why,
 and the agent tries again every minute. The same request with another size changes the reservation.
-A size below what the project already stores is accepted, but the gateway then refuses new objects.
+A size below what the project stores is refused. Strato measures that every five minutes, so after you
+delete objects it takes a moment until you can make the reservation smaller.
 
 All reserved space counts against the project's quotas, used or not. A quota limits it with
-`maxObjectStorageGB`; without that there is no limit. An environment's quota can't limit it, because
+`maxObjectStorageGB`; without that there is no limit. After you make a reservation smaller, the old size
+counts until the gateway holds the project to the new one. An environment's quota can't limit it, because
 the space belongs to the whole project.
 
 `DELETE` on the path gives the space up. The entry disappears, and its quota is free again, once the
 gateway has deleted the account. It is refused while there are buckets. A project can't be deleted, or
-moved to another organization, while it has object storage.
+moved to another organization, while it has object storage. Within the organization
+it takes its space along, if the site serves the new place and the quotas there allow it.
 
 With the CLI: `strato object-storage reserve`, `get`, `list` and `release`.
 
@@ -388,7 +392,6 @@ For your own gateway, `DELETE /api/sites/{id}/object-storage` makes Strato forge
 refused while projects have space there. If the gateway is gone for good, add `?abandonAccounts=true`: Strato
 then forgets their accounts and buckets too and frees their quota, but deletes nothing on the gateway.
 Access keys that projects have for it then keep working there, and Strato can no longer revoke them.
-Strato forgets the projects one by one, so if this request fails, send it again to finish.
 
 The gateway and everything in it stay as they are. Delete the user there if nothing else uses it. A
 site can't be deleted while it has a gateway.

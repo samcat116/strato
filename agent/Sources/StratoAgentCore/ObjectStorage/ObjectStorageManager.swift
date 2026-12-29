@@ -187,9 +187,13 @@ public actor ObjectStorageManager {
     ) async throws -> ObservedObjectStorage {
         let release = try await client.check()
         let cluster = try await client.clusterID()
-        if let expected = settings.optionalClusterID, expected != cluster {
-            throw ObjectGatewayError.otherCluster(cluster)
+        // Accounts wait until the control plane knows which cluster they are on. The
+        // address may lead to another one by the time that it hears of them.
+        guard let expected = settings.optionalClusterID else {
+            return ObservedObjectStorage(
+                gatewayId: settings.gatewayID, generation: settings.generation, release: release, clusterId: cluster)
         }
+        guard expected == cluster else { throw ObjectGatewayError.otherCluster(cluster) }
         let deadline = now() + Self.emptyingTime
         managers = [:]
         defer { managers = [:] }

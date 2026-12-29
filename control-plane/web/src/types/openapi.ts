@@ -24015,7 +24015,7 @@ export interface operations {
     deleteSiteObjectStorage: {
         parameters: {
             query?: {
-                /** @description Also forgets the projects' space, which stays on the gateway with all its data. For a gateway that won't come back. Refused for one that Strato runs. Projects are forgotten one by one, so after an error some may be gone already. Ask again to finish. */
+                /** @description Also forgets the projects' space, which stays on the gateway with all its data. For a gateway that won't come back. Refused for one that Strato runs. */
                 abandonAccounts?: boolean;
             };
             header?: never;

@@ -147,7 +147,19 @@ struct ObjectStorageAccountTests {
             let refused = try await reserve(fixture, 12)
             #expect(refused.status == .forbidden)
             #expect(try refused.content.decode(ErrorBody.self).reason.contains("'tight'"))
+            try await report(fixture, try await desired(fixture, agent), from: agent)
+
+            // The gateway lets the project store more until it hears of less.
             #expect(try await reserve(fixture, 4).status == .ok)
+            #expect(try await reserved() == 10 << 30)
+            try await report(fixture, try await desired(fixture, agent), from: agent, problem: "It is down")
+            #expect(try await reserved() == 10 << 30)
+            #expect(try await reserve(fixture, 7).status == .ok)
+            let wanted = try await desired(fixture, agent)
+            #expect(try await reserve(fixture, 4).status == .ok)
+            try await report(fixture, wanted, from: agent)
+            #expect(try await reserved() == 10 << 30)
+            try await report(fixture, try await desired(fixture, agent), from: agent)
             #expect(try await reserved() == 4 << 30)
 
             _ = try await fixture.send(.DELETE, path(fixture))
@@ -184,6 +196,47 @@ struct ObjectStorageAccountTests {
             _ = try await fixture.send(.DELETE, path(fixture))
             try await report(fixture, try await desired(fixture, agent), from: agent)
             #expect(try await fixture.send(.DELETE, project).status == .noContent)
+        }
+    }
+
+    @Test("Space moves with its project within the organization, where the site and the quotas allow it")
+    func movesWithin() async throws {
+        try await withGateway { fixture, agent in
+            let db = fixture.app.db
+            let organization = try #require(try await Organization.find(fixture.project.$organization.id, on: db))
+            func folder(_ name: String, limit: Int64) async throws -> UUID {
+                let folder = try await fixture.builder.createOU(name: name, description: "", organization: organization)
+                try await ResourceQuota(
+                    name: name, organizationalUnitID: folder.requireID(), maxVCPUs: 9, maxMemory: 9 << 30,
+                    maxStorage: 9 << 30, maxVMs: 9, maxObjectStorage: limit << 30
+                ).save(on: db)
+                return try folder.requireID()
+            }
+            func move(to folder: UUID) async throws -> TestingHTTPResponse {
+                try await fixture.send(
+                    .POST, "/api/projects/\(fixture.project.requireID())/transfer",
+                    body: ["organizationalUnitId": folder.uuidString])
+            }
+            let small = try await folder("small", limit: 4)
+            let big = try await folder("big", limit: 5)
+            _ = try await reserve(fixture, 5)
+            let refused = try await move(to: small)
+            #expect(refused.status == .forbidden)
+            #expect(try refused.content.decode(ErrorBody.self).reason.contains("'small'"))
+            #expect(try await move(to: big).status == .ok)
+            let quota = try await ResourceQuota.query(on: db).filter(\.$name == "big").first()
+            #expect(quota?.reservedObjectStorage == 5 << 30)
+
+            // A site of that folder only.
+            let site = try #require(try await Site.find(fixture.site.requireID(), on: db))
+            site.$organization.id = nil
+            site.$organizationalUnit.id = big
+            try await site.save(on: db)
+            let other = try await folder("other", limit: 9)
+            let left = try await move(to: other)
+            #expect(left.status == .conflict)
+            #expect(try left.content.decode(ErrorBody.self).reason.contains("doesn't serve"))
+            #expect(try await desired(fixture, agent).accounts.values.count == 1)
         }
     }
 
@@ -234,6 +287,10 @@ struct ObjectStorageAccountTests {
             #expect(try await fixture.send(.PUT, sitePath(fixture), body: moved).status == .ok)
             #expect(try await desired(fixture, agent).clusterID == "cluster-1")
 
+            let organization = try #require(
+                try await Organization.find(fixture.project.$organization.id, on: fixture.app.db))
+            let other = try await fixture.builder.createProject(name: "B", description: "", organization: organization)
+            _ = try await reserve(fixture, 1, project: other)
             let path = try sitePath(fixture) + "?abandonAccounts=true"
             #expect(try await fixture.send(.DELETE, path).status == .noContent)
             #expect(try await ObjectStorageAccount.query(on: fixture.app.db).count() == 0)

@@ -288,7 +288,9 @@ extension AgentService {
         }
         if let storage = report.optionalObjectStorage {
             do {
-                try await ObjectStorageSync.record(storage, from: agent, at: instant, on: db)
+                if try await ObjectStorageSync.record(storage, from: agent, at: instant, on: db) {
+                    await syncDesiredState(agentId: report.agentID)
+                }
             } catch {
                 app.logger.error(
                     "Failed to record what an agent reported about its site's object storage: \(error)",

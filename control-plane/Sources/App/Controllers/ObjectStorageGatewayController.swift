@@ -98,29 +98,21 @@ struct ObjectStorageGatewayController: RouteCollection {
     func delete(req: Request) async throws -> HTTPStatus {
         let siteID = try await req.authorizedSite(action: "site:manage").requireID()
         let abandonsAccounts = try req.query.get(Bool?.self, at: "abandonAccounts") ?? false
-        if abandonsAccounts, try await Self.gateway(of: siteID, on: req.db)?.managed == true {
-            // The pools would keep everything, and nobody could reach it.
-            throw Abort(
-                .conflict,
-                reason: "This gateway stops when it is removed, so projects' space on it can't be abandoned. Delete it "
-                    + "instead")
-        }
-        if abandonsAccounts, let id = try await Self.gateway(of: siteID, on: req.db)?.requireID() {
-            // One transaction each, as every project has its own lock.
-            for account in try await ObjectStorageAccount.query(on: req.db).filter(\.$gateway.$id == id).all() {
-                try await DatabaseTransactionRetry.run(on: req.db) { db in
-                    try await ObjectStorageAccounts.forget(
-                        account.requireID(), projectID: account.$project.id, in: db)
-                }
-            }
-        }
-        let (agent, wasManaged) = try await req.db.transaction { db in
+        let (agent, wasManaged) = try await DatabaseTransactionRetry.run(on: req.db) { db in
             // Also without a gateway on it. The cluster comes first wherever both
-            // are locked.
-            let cluster = try await ManagedCephCluster.locked(at: siteID, on: db)
+            // are locked. No cluster has a part in a gateway that is abandoned.
+            let cluster = try await abandonsAccounts ? nil : ManagedCephCluster.locked(at: siteID, on: db)
             guard let id = try await Self.gateway(of: siteID, on: db)?.requireID(),
-                let gateway = try await ObjectStorageAuthority.locked(id, on: db)
+                let gateway = try await abandonsAccounts
+                    ? ObjectStorageAccounts.abandonAll(on: id, in: db) : ObjectStorageAuthority.locked(id, on: db)
             else { throw Self.missing }
+            guard !abandonsAccounts || !gateway.managed else {
+                // The pools would keep everything, and nobody could reach it.
+                throw Abort(
+                    .conflict,
+                    reason: "This gateway stops when it is removed, so projects' space on it can't be abandoned. "
+                        + "Delete it instead")
+            }
             guard try await gateway.isUnused(on: db) else {
                 throw Abort(
                     .conflict,
