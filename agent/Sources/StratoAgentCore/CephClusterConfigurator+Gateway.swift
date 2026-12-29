@@ -44,16 +44,30 @@ struct CephObjectGatewayPlan {
     let wanted: DesiredCephObjectGateway
 
     /// Settings that the gateways read when they start.
-    var configuration: String {
-        """
-        [client.\(Self.gatewayService)]
-        rgw_dns_name = \(wanted.hostname)
-        rgw_enable_apis = s3, iam, sts, admin
-        rgw_s3_auth_use_sts = true
-        rgw_sts_key = \(sessionKey)
-        rgw_enable_usage_log = true
+    private var options: KeyValuePairs<String, String> {
+        [
+            "rgw_dns_name": wanted.hostname, "rgw_enable_apis": "s3, iam, sts, admin", "rgw_s3_auth_use_sts": "true",
+            "rgw_sts_key": sessionKey, "rgw_enable_usage_log": "true",
+        ]
+    }
 
-        """
+    var configuration: String {
+        "[client.\(Self.gatewayService)]\n" + options.map { "\($0.key) = \($0.value)\n" }.joined()
+    }
+
+    /// Takes the settings from a file, as one of them is a secret. Ceph keeps an
+    /// option that it already has and still reports success, so the old ones go
+    /// first. If this ends halfway, the next pass does it again.
+    var configurationCommand: [String] {
+        [
+            "sh", "-c",
+            """
+            for option in \(options.map(\.key).joined(separator: " ")); do
+                ceph --connect-timeout 20 config rm client.\(Self.gatewayService) $option || exit
+            done
+            ceph --connect-timeout 20 config assimilate-conf -i \(CephClusterHost.inputPath)
+            """,
+        ]
     }
 
     /// Encrypts the temporary credentials that the gateways hand out. All of them
@@ -158,9 +172,7 @@ extension CephClusterConfigurator {
             let part = CephObjectGatewayPlan.configurationPart
             let isConfigured = part(current) == part(mark)
             if !isConfigured {
-                try await host.change(
-                    ["ceph", "config", "assimilate-conf", "-i", CephClusterHost.inputPath], input: plan.configuration,
-                    fsid: fsid)
+                try await host.change(plan.configurationCommand, input: plan.configuration, fsid: fsid)
             }
             if current != mark {
                 try await host.change(

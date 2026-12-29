@@ -200,6 +200,9 @@ public struct CephClusterHost: CephClusterHosting {
     private static func name(of command: [String]) -> String {
         guard command != CephClusterSettings.identitiesCommand else { return "ceph auth ls" }
         guard command != CephObjectGatewayPlan.administratorCommand else { return "radosgw-admin user create" }
+        guard !command.contains(where: { $0.contains(" config assimilate-conf ") }) else {
+            return "ceph config assimilate-conf"
+        }
         return command.prefix { !$0.hasPrefix("-") }.prefix(5).joined(separator: " ")
     }
 
