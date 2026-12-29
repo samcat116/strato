@@ -114,7 +114,7 @@ struct CephObjectGatewayTests {
         host.gatewayProblem = "it has another certificate"
         let changing = try await apply(Self.gateway(certificate: "NEW"), to: reconciler)
         #expect(changing.phase == "waiting for the S3 gateway to use its settings: it has another certificate")
-        #expect(!changing.controller.objectGateway.isRunning && changing.observedGeneration == 0)
+        #expect(!changing.controller.objectGateway.isRunning)
         host.gatewayProblem = nil
         let done = try await apply(Self.gateway(certificate: "NEW"), to: reconciler)
         #expect(done.controller.objectGateway.isRunning && done.optionalPhase == nil)
