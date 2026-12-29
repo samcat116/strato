@@ -222,6 +222,58 @@ struct AccessPolicySetTests {
         }
     }
 
+    @Test("A plan shows the label keys that a block locks, and applying it locks them")
+    func locksLabels() async throws {
+        try await withFixture { fixture in
+            func block(_ condition: String, where place: String = "organization/Acme") -> [String: Any] {
+                [
+                    "name": "keep", "effect": "block", "permissions": ["vm:delete"], "everyone": true,
+                    "where": [place], "when": condition,
+                ]
+            }
+            func locks() async throws -> [String] {
+                try await LabelKeyLock.query(on: fixture.app.db).sort(\.$key).all().map(\.key)
+            }
+            func shown(_ plan: Plan) -> [[String]] {
+                plan.changes.flatMap(\.fields).filter { $0.field == "locked labels" }.map(\.after)
+            }
+            let first = [block(#"!resource.hasTag("class")"#)]
+            #expect(try await shown(fixture.plan(first)) == [["class"]])
+            #expect(try await locks().isEmpty)
+            try await fixture.apply(first)
+            #expect(try await locks() == ["class"])
+
+            // A change locks what it adds. A plan that would lock more than it said is outdated.
+            let second = [block(#"!resource.hasTag("class") || resource.hasTag("tier")"#)]
+            _ = try await LabelKeyLocks.lock(
+                ["tier"], at: IAMNode(type: .organization, id: try fixture.organization.requireID()), createdBy: nil,
+                on: fixture.app.db)
+            let plan = try await fixture.plan(second)
+            #expect(shown(plan).isEmpty)
+            try await LabelKeyLock.query(on: fixture.app.db).filter(\.$key == "tier").delete()
+            #expect(try await fixture.apply(second, fingerprint: plan.fingerprint) == .conflict)
+            #expect(try await shown(fixture.apply(second)) == [["tier"]])
+            #expect(try await locks() == ["class", "tier"])
+
+            // Someone who may set policies there but not change labels can't apply it.
+            _ = try await fixture.add(
+                "authors",
+                [
+                    "permissions": ["iam:setPolicy", "iam:readPolicy"],
+                    "where": [["type": "organization", "id": try fixture.organization.requireID().uuidString]],
+                ])
+            try await LabelKeyLock.query(on: fixture.app.db).delete()
+            let mia = try #require(try await User.query(on: fixture.app.db).filter(\.$username == "mia").first())
+            var renamed = first[0]
+            renamed["name"] = "keep-too"
+            let locked = try await fixture.refusal([renamed], set: "other", as: mia.generateAPIKey(on: fixture.app.db))
+            #expect(locked.status == .forbidden)
+            #expect(
+                locked.reason.hasPrefix("'keep-too'") && locked.reason.contains("'label:manage'")
+                    && !locked.reason.contains("lockLabelKeys"), "\(locked.reason)")
+        }
+    }
+
     @Test("Moving a permission to another policy shows no change of access")
     func movedPermission() async throws {
         try await withFixture { fixture in
