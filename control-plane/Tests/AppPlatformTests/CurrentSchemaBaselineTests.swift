@@ -289,9 +289,10 @@ struct CurrentSchemaBaselineTests {
             // one policies column.
             // #2007 adds one table (five columns, primary key, three foreign keys, a
             // check, two unique constraints and two indexes).
+            // #2003 adds a user_groups column with a check.
             #expect(upgradedCounts.tables == 98)
-            #expect(upgradedCounts.columns == 1326)
-            #expect(upgradedCounts.constraints == 465)
+            #expect(upgradedCounts.columns == 1327)
+            #expect(upgradedCounts.constraints == 466)
             #expect(upgradedCounts.indexes == 353)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 9)
