@@ -193,6 +193,32 @@ final class OVNTeardownFailureTests {
         }
     }
 
+    /// OVN allows two routers with one name, whether Strato made them or not
+    /// (#1877).
+    @Test("Routers that share a name fail the step instead of crashing the agent")
+    func duplicateRouterNames() async throws {
+        try await withConnectedService { service, northbound in
+            for name in ["twin", "twin", "lr-p", "lr-p"] { northbound.seed(table: FakeNorthbound.routers, name: name) }
+            northbound.seed(table: FakeNorthbound.routerPorts, name: "lrp-net")
+
+            func ensurePort(on router: String) async throws {
+                try await service.ensureRouterPort(
+                    name: "lrp-net", mac: "0a:00:00:00:00:01", cidrs: ["192.0.2.1/24"],
+                    switchName: "ls-net", switchPortName: "lsp-rtr-net", router: router)
+            }
+            let error = await #expect(throws: NetworkError.self) { try await ensurePort(on: "lr-p") }
+            #expect(error?.localizedDescription.contains("2 logical routers are named lr-p") == true)
+            #expect(northbound.names(in: FakeNorthbound.routerPorts) == ["lrp-net"])
+
+            // Another pair with one name is none of this port's business. The
+            // stub keeps no port lists, so the port counts as detached and the
+            // step gets as far as replacing it.
+            northbound.seed(table: FakeNorthbound.routers, name: "lr-q")
+            try? await ensurePort(on: "lr-q")
+            #expect(northbound.names(in: FakeNorthbound.routerPorts).isEmpty)
+        }
+    }
+
     // MARK: - Harness
 
     /// Runs `body` against a service connected to a fresh stub, then tears the
