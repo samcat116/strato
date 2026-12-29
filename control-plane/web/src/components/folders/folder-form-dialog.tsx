@@ -5,10 +5,10 @@ import { useState } from "react";
 import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
 import { changedFields } from "@/lib/changed-fields";
 import { useCreateFolder, useUpdateFolder } from "@/lib/hooks";
 import type { FolderNode } from "@/types/api";
+import { FolderLocationSelect } from "./folder-location-select";
 import type { FolderRow } from "./folder-tree";
 
 interface FolderFormDialogProps {
@@ -16,7 +16,7 @@ interface FolderFormDialogProps {
   organizationName: string;
   /** Edit this folder; omit to create one. */
   folder?: FolderNode;
-  /** Folders a new one can go in. */
+  /** Every folder in the organization, to choose a location from. */
   parents?: FolderRow[];
   /** The parent selected at first; empty for the top level. */
   initialParentId?: string;
@@ -88,20 +88,16 @@ export function FolderFormDialog({
         />
       </Field>
       {!folder && (
-        <Field id="folder-parent" label="Location">
-          <NativeSelect
-            id="folder-parent"
-            value={parentId}
-            onChange={(event) => setParentId(event.target.value)}
-          >
-            <option value="">{organizationName} (top level)</option>
-            {parents.map((row) => (
-              <option key={row.folder.id} value={row.folder.id}>
-                {row.path}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
+        <FolderLocationSelect
+          id="folder-parent"
+          label="Location"
+          organizationId={organizationId}
+          organizationName={organizationName}
+          rows={parents}
+          currentParentId={initialParentId}
+          value={parentId}
+          onChange={setParentId}
+        />
       )}
     </FormDialog>
   );

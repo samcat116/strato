@@ -78,7 +78,7 @@ struct VMFleetRunController: RouteCollection {
     }
 
     func prepare(req: Request) async throws -> VMFleetRunResponse {
-        let user = try req.requireActingUser("Preparing a fleet run")
+        let caller = try req.requireActingPrincipal()
         let body = try req.content.decode(VMFleetPrepareRequest.self)
         var run = VMRunCommandRequest(command: body.command)
         try run.validate()
@@ -129,17 +129,18 @@ struct VMFleetRunController: RouteCollection {
         guard !entries.isEmpty else { throw Abort(.badRequest, reason: "Selector matched no visible VMs") }
         let now = try await ClusterClock.read(on: req.db)
         let fleet = VMFleetRun(
-            actorID: try user.requireID(), apiKeyID: req.apiKey?.id,
+            caller: caller, apiKeyID: req.apiKey?.id,
             command: run.command, entries: entries, deadline: now.date.addingTimeInterval(600))
         try await fleet.create(on: req.db)
         return try await response(fleet, on: req.db)
     }
 
     private func owned(req: Request, on db: any Database) async throws -> VMFleetRun {
-        let user = try req.requireActingUser("Reading a fleet run")
+        let caller = try req.requireActingPrincipal()
         guard let id = req.parameters.get("runID", as: UUID.self),
             let fleet = try await VMFleetRun.query(on: db).filter(\.$id == id)
-                .filter(\.$actorID == user.requireID()).first(),
+                .filter(\.$actorType == MutationActor(principal: caller).type)
+                .filter(\.$actorID == caller.id).first(),
             fleet.apiKeyID == req.apiKey?.id
         else { throw Abort(.notFound, reason: "Fleet run not found") }
         return fleet
@@ -175,8 +176,9 @@ struct VMFleetRunController: RouteCollection {
                 do {
                     let vmID = current.entries[index].vmID
                     _ = try await req.authorizedVM(vmID, action: "vm:read")
+                    let vm = try await req.authorizedVM(vmID, action: "vm:runCommand")
                     let execution = try await VMController().acceptRunCommand(
-                        req: req, vmID: vmID,
+                        req: req, vm: vm,
                         run: VMRunCommandRequest(command: current.command), on: db, recordAudit: false)
                     // Queue deadlines are separate from a dispatched child's capture budget.
                     execution.deadline = now.date.addingTimeInterval(7200)

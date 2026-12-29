@@ -62,13 +62,9 @@ struct ResourceQuotaController: RouteCollection {
     /// both on `org:read` of the owning organization and no wider bound would
     /// survive that.
     func visibleQuotas(req: Request) async throws -> [ResourceQuotaResponse] {
-        let user = try req.auth.require(User.self)
-
         let level = req.query[String.self, at: "level"]
 
-        // Get all organizations the user belongs to
-        try await user.$organizations.load(on: req.db)
-        let organizationIDs = user.organizations.compactMap { $0.id }
+        let organizationIDs = try await req.callerOrganizationIDs()
 
         let ouIDs =
             organizationIDs.isEmpty
@@ -161,8 +157,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func show(req: Request) async throws -> ResourceQuotaResponse {
-        _ = try req.auth.require(User.self)
-
         let quotaID = try req.requireUUIDParameter("quotaID", reason: "Invalid quota ID")
 
         guard let quota = try await ResourceQuota.find(quotaID, on: req.db) else {
@@ -176,8 +170,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func update(req: Request) async throws -> ResourceQuotaResponse {
-        _ = try req.auth.require(User.self)
-
         let quotaID = try req.requireUUIDParameter("quotaID", reason: "Invalid quota ID")
 
         let updateRequest = try req.content.decodeValidated(UpdateResourceQuotaRequest.self)
@@ -338,8 +330,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func delete(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
-
         let quotaID = try req.requireUUIDParameter("quotaID", reason: "Invalid quota ID")
 
         guard let quota = try await ResourceQuota.find(quotaID, on: req.db) else {
@@ -373,8 +363,6 @@ struct ResourceQuotaController: RouteCollection {
     // MARK: - Organization Context Operations
 
     func indexForOrganization(req: Request) async throws -> [ResourceQuotaResponse] {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         // Verify user has access to organization
@@ -390,8 +378,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func createForOrganization(req: Request) async throws -> ResourceQuotaResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         let createRequest = try req.content.decodeValidated(CreateResourceQuotaRequest.self)
@@ -423,8 +409,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func indexForOU(req: Request) async throws -> [ResourceQuotaResponse] {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or folder ID")
         let ouID = try req.requireUUIDParameter("ouID", reason: "Invalid organization or folder ID")
 
@@ -450,8 +434,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func createForOU(req: Request) async throws -> ResourceQuotaResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or folder ID")
         let ouID = try req.requireUUIDParameter("ouID", reason: "Invalid organization or folder ID")
 
@@ -493,8 +475,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func indexForProject(req: Request) async throws -> [ResourceQuotaResponse] {
-        _ = try req.auth.require(User.self)
-
         let project = try await req.requireProject()
         let projectID = try project.requireID()
 
@@ -511,8 +491,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func createForProject(req: Request) async throws -> ResourceQuotaResponse {
-        _ = try req.auth.require(User.self)
-
         let project = try await req.requireProject()
         let projectID = try project.requireID()
 
@@ -554,8 +532,6 @@ struct ResourceQuotaController: RouteCollection {
     // MARK: - Usage Tracking
 
     func getUsage(req: Request) async throws -> QuotaUsageResponse {
-        _ = try req.auth.require(User.self)
-
         let quotaID = try req.requireUUIDParameter("quotaID", reason: "Invalid quota ID")
 
         guard let quota = try await ResourceQuota.find(quotaID, on: req.db) else {

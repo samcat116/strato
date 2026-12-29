@@ -268,8 +268,8 @@ that an earlier archive left there. `strato sandbox cp` takes care of that.
 The command installs the agent and its host dependencies, attests the host to
 SPIRE, and starts `strato-agent.service`. The agent then authenticates with an
 automatically rotating SVID, so restarts reconnect on their own. See
-[Deploying agents](../deployment/agents.md) for details, including running the
-agent in Docker.
+[Deploying agents](../deployment/agents.md) for host requirements and
+configuration details.
 
 ## Create your first VM
 

@@ -76,6 +76,8 @@ private actor CephCommandRecorder {
     private var imageMetadata: [String: [String: String]] = [:]
     private var replacement: (String, Data)?
     private(set) var probedBytes: Data?
+    func addImage(_ coordinate: String) { images.insert(coordinate) }
+    func removeImage(_ coordinate: String) { images.remove(coordinate) }
     func replaceBeforeProbe(path: String, bytes: Data) { replacement = (path, bytes) }
     private let sourceFormat: String
     private let allImagesExist: Bool
@@ -1551,6 +1553,20 @@ struct CephRBDStorageBackendTests {
         let otherVolume = "44444444-4444-4444-8444-444444444444"
         let otherAttachment = try await backend.createVolume(volumeId: otherVolume, sizeBytes: 1024, format: .raw)
         guard case .rbd = otherAttachment.value else { Issue.record("unrelated volume was blocked"); return }
+        // The blocked image can still be read, or the host could report no
+        // volumes at all (#1875).
+        #expect(try await backend.inspectVolume(volumeId: Self.volumeId) == nil)
+        await recorder.addImage("volumes/project-a/strato-volume-" + Self.volumeId)
+        let blocked = try #require(try await backend.inspectVolume(volumeId: Self.volumeId))
+        #expect(try await backend.volumeInfo(attachment: blocked).virtualSize > 0)
+        #expect(try await backend.restoredGeneration(volumeId: Self.volumeId) == 0)
+        await #expect(throws: SubprocessStagingBlockedError.self) {
+            try await backend.resizeVolume(attachment: blocked, newSizeBytes: 1 << 30)
+        }
+        await #expect(throws: SubprocessStagingBlockedError.self) {
+            try await backend.deleteVolume(volumeId: Self.volumeId)
+        }
+        await recorder.removeImage("volumes/project-a/strato-volume-" + Self.volumeId)
         // The controlled direct child is now killed; simulate established
         // operator recovery rather than treating age as permission to reuse.
         try FileManager.default.removeItem(atPath: marker)

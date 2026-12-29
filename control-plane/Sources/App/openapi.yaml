@@ -5106,8 +5106,8 @@ paths:
       operationId: createFolder
       summary: Create a folder
       description: >-
-        Requires `folder:create` on the organization, and on the parent folder
-        when one is given. Pass `parentOuId` to nest the folder; otherwise it
+        Requires `folder:create` on the parent folder, or on the organization
+        for a folder at the top level. Pass `parentOuId` to nest the folder; otherwise it
         is created at the top level. Names must be unique within
         the parent scope. Folders nest at most 32 levels deep; a create
         past that is rejected with 400. A parent whose stored chain loops
@@ -5156,8 +5156,8 @@ paths:
       operationId: updateFolder
       summary: Update a folder
       description: >-
-        Requires `folder:update` on the organization and on the folder. Only
-        `name` and `description` are mutable.
+        Requires `folder:update` on the folder. The parent doesn't change here;
+        use the move endpoint for that.
       tags: [Folders]
       requestBody:
         required: true
@@ -5181,7 +5181,7 @@ paths:
       operationId: deleteFolder
       summary: Delete a folder
       description: >-
-        Requires `folder:delete` on the organization and on the folder. The
+        Requires `folder:delete` on the folder. The
         folder must be empty: child folders or projects beneath it are
         rejected with 409.
       tags: [Folders]
@@ -5225,10 +5225,11 @@ paths:
       operationId: moveFolder
       summary: Move a folder
       description: >-
-        Requires `folder:update` on the organization and on the folder, and
-        `folder:create` on the destination. Reparents the folder (a null
-        `newParentOuId`
-        moves it to the top level) and rewrites the materialized paths and
+        Requires `folder:update` on the folder and on every place it leaves, and
+        `folder:create` on the destination. The places it leaves are its parent
+        folder (or the organization at the top level) and each folder further up
+        that isn't above the destination too. Reparents the folder (a null
+        `newParentOuId` moves it to the top level) and rewrites the materialized paths and
         depths of every descendant. Moving a folder under itself or into its
         own descendant is rejected with 400, as is a move that would leave any
         folder in the subtree more than 32 levels deep. Moves within an
@@ -5281,7 +5282,7 @@ paths:
       operationId: createChildFolder
       summary: Create a child folder
       description: >-
-        Requires `folder:create` on the organization and on the parent folder.
+        Requires `folder:create` on the parent folder.
         The parent is taken from the path; any
         `parentOuId` in the body is ignored. Names must be unique within the
         parent. Folders nest at most 32 levels deep; a create past that is
@@ -13086,11 +13087,21 @@ components:
         stderr. Omission selects raw for compatibility with browser terminals.
     LiveVMExecSession:
       type: object
-      required: [sessionId, userId, attachedAt, lastActivityAt, terminationRequested]
+      required: [sessionId, actorType, actorId, attachedAt, lastActivityAt, terminationRequested]
       properties:
         sessionId: { type: string, format: uuid }
-        userId: { type: string, format: uuid }
-        username: { type: string }
+        actorType:
+          type: string
+          enum: [user, service_account, workload]
+          description: Whether a person, a service account or a workload holds the session.
+        actorId: { type: string, format: uuid }
+        userId:
+          type: string
+          format: uuid
+          description: The same id as `actorId`, when a person holds the session.
+        username:
+          type: string
+          description: A username, or the SPIFFE ID a machine signed in with.
         attachedAt: { type: string, format: date-time }
         lastActivityAt: { type: string, format: date-time }
         terminationRequested: { type: boolean }

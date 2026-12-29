@@ -372,8 +372,46 @@ extension FirecrackerSandboxRuntime {
         socketDirectory + "/" + sandboxId + ".vsock"
     }
 
-    func removeArtifacts(_ sandboxId: String) {
-        try? FileManager.default.removeItem(atPath: sandboxDirectory(sandboxId))
+    /// Where a sandbox's checkpoints live inside its storage directory. They
+    /// outlive the microVM: only deleting the sandbox, or the checkpoint
+    /// itself, removes them.
+    static let snapshotsDirectoryName = "snapshots"
+    static let hibernationDirectoryName = "hibernation"
+
+    /// Remove what a microVM leaves in the sandbox's storage directory, for a
+    /// sandbox that is about to be created again or whose create failed.
+    ///
+    /// Its checkpoints stay, but a jailed Firecracker wrote their memory
+    /// files, so they are handed to the agent first: the jail uid may go to
+    /// another sandbox next.
+    func removeStorageKeepingCheckpoints(sandboxId: String) throws {
+        let directory = sandboxDirectory(sandboxId)
+        guard try pathExistsWithoutFollowingSymlinks(directory) else { return }
+        let kept: Set<String> = [Self.snapshotsDirectoryName, Self.hibernationDirectoryName]
+        for entry in try FileManager.default.contentsOfDirectory(atPath: directory) {
+            let path = directory + "/" + entry
+            if kept.contains(entry) {
+                try takeOwnership(ofTree: path)
+            } else {
+                try removePathForJailUIDRelease(path, description: "sandbox storage")
+            }
+        }
+        if try FileManager.default.contentsOfDirectory(atPath: directory).isEmpty {
+            try removePathForJailUIDRelease(directory, description: "sandbox storage")
+        }
+    }
+
+    /// Make the agent own a directory and everything in it, without following
+    /// symbolic links.
+    private func takeOwnership(ofTree root: String) throws {
+        let entries = FileManager.default.enumerator(atPath: root)?.compactMap { $0 as? String } ?? []
+        for path in [root] + entries.map({ root + "/" + $0 }) {
+            guard lchown(path, geteuid(), getegid()) == 0 else {
+                throw SandboxRuntimeError.jailSetupFailed(
+                    "could not take ownership of \(path) before releasing its uid/gid: "
+                        + String(cString: strerror(errno)))
+            }
+        }
     }
 }
 
