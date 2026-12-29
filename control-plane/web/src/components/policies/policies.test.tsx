@@ -249,6 +249,14 @@ describe("the policy editor", () => {
     expect(router.push).not.toHaveBeenCalled();
   });
 
+  it("says that a block for the same label keeps people out of what is theirs", async () => {
+    const own = policy({
+      effect: "block", everyone: true, who: [], where: [{ ...billing, sameLabels: ["team"] }], unlabeled: "allow",
+    });
+    show(<PolicyEditor organizationId="org" policy={own} />);
+    expect(await screen.findByText(/"Same team" blocks people from what has their own team/)).toBeInTheDocument();
+  });
+
   it("shows whom a block takes permissions from before it is saved", async () => {
     api.preview.mockResolvedValue({
       actions: ["vm:delete"], affected: [
@@ -332,7 +340,7 @@ describe("the list of policies", () => {
       policy({ id: "7", name: "busy", usageSince: ago(200), lastUsed: ago(1).slice(0, 10) }),
     ]);
     show(<PolicyList organizationId="org" />);
-    expect(await screen.findByText("Not enough history yet")).toBeInTheDocument();
+    expect(await screen.findByText("Not yet")).toBeInTheDocument();
     expect(screen.getByText(/^Not since/)).toBeInTheDocument();
     type(screen.getByRole("combobox", { name: "Show" }), "unused");
     const names = screen.getAllByRole("link", { name: /^(new|never|long-ago|busy)$/ });

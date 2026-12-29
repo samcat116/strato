@@ -214,7 +214,7 @@ where:
     label: class=internal
 ```
 
-`label` and `same-label` also take a list. A place can be there twice with different labels. A block with a label also needs `unlabeled: block` or `unlabeled: allow`.
+`label` and `same-label` also take a list. A place can be there twice with different labels. A block with a label also needs `unlabeled: block` or `unlabeled: allow`. A block with `same-label: team` keeps people out of what has their own team. To give each team only its own resources, use an allow with it.
 
 In a file, a day in `until` counts in full in UTC, so that it means the same on every computer.
 

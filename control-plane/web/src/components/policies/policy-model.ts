@@ -320,7 +320,7 @@ export function isUnused({ lastUsed, usageSince }: AccessPolicy): boolean {
 /** When a policy last allowed or blocked something. */
 export function lastUsedText({ lastUsed, usageSince }: AccessPolicy): string {
   if (lastUsed) return dayText(lastUsed);
-  if (!usageSince || !isLongAgo(usageSince)) return "Not enough history yet";
+  if (!usageSince || !isLongAgo(usageSince)) return "Not yet";
   return `Not since ${formatShortDate(usageSince)}`;
 }
 

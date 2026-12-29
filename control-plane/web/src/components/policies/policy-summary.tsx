@@ -51,6 +51,7 @@ export function PolicySummary({
   const blocks = draft.effect === "block";
   const narrowed = draft.where.filter(isNarrowed).length;
   const unlabeled = unlabeledOf(draft);
+  const same = [...new Set(draft.where.flatMap(({ sameLabels = [] }) => sameLabels))];
 
   return (
     <Card>
@@ -103,6 +104,12 @@ export function PolicySummary({
                   : unlabeled === "allow"
                     ? "and not for those that lack one."
                     : "and gives no permission to create new ones there."}
+              </p>
+            )}
+            {blocks && same.length > 0 && (
+              <p>
+                &quot;Same {same[0]}&quot; blocks people from what has their own {same[0]}. To keep
+                them out of everything else, allow it with &quot;Same {same[0]}&quot; instead.
               </p>
             )}
             {draft.when?.trim() && <p>It counts only when the condition is true.</p>}
