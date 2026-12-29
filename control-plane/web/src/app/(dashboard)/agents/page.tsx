@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
+import { ResourceListControls, useLabeledResourceList } from "@/components/ui/resource-list-controls";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import {
   AgentEnrollments,
@@ -27,7 +27,7 @@ export default function AgentsPage() {
   );
 
   const onlineCount = agents.filter((a) => a.isOnline).length;
-  const list = useResourceList(agents, (agent) => `${agent.name} ${agent.hostname} ${agent.status}`);
+  const list = useLabeledResourceList(agents, (agent) => `${agent.name} ${agent.hostname} ${agent.status}`);
 
   return (
     <PageShell>
@@ -57,7 +57,7 @@ export default function AgentsPage() {
 
       <div>
         <ResourceListControls label="agents" {...list.controls} />
-        <AgentTable agents={list.pageItems} isLoading={isLoading} />
+        <AgentTable agents={list.pageItems} allItems={list.filteredItems} isLoading={isLoading} />
       </div>
 
       {/* Not gated on `create`: a folder's manager sees that folder's rows. */}

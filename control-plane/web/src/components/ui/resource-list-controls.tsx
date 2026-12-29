@@ -1,9 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ComponentProps } from "react";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MetadataFilterBar } from "@/components/metadata/metadata-filter-bar";
+import {
+  formatMetadataFilter,
+  matchesFilters,
+  parseMetadataFilter,
+  type Metadata,
+  type MetadataFilter,
+} from "@/lib/metadata";
 
 const DEFAULT_PAGE_SIZE = 25;
 
@@ -69,6 +77,71 @@ export function useResourceList<T>(
       pageSize,
     },
     pageItems,
+    /** Everything the search leaves, on all pages. */
+    filteredItems,
+  };
+}
+
+function initialFilters(): MetadataFilter[] {
+  if (typeof window === "undefined") return [];
+  return new URLSearchParams(window.location.search)
+    .getAll("filter")
+    .flatMap((text) => parseMetadataFilter(text) ?? []);
+}
+
+/**
+ * Finding by label and annotation in a list with controls of its own; the rest
+ * use `useLabeledResourceList`. The filters are in the page's address, in the
+ * form the API takes them.
+ */
+export function useMetadataFilters<T extends Metadata>(items: T[]) {
+  const [filters, setFilters] = useState(initialFilters);
+  const matching = useMemo(
+    () => (filters.length > 0 ? items.filter((item) => matchesFilters(item, filters)) : items),
+    [items, filters]
+  );
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("filter");
+    for (const filter of filters) {
+      url.searchParams.append("filter", formatMetadataFilter(filter));
+    }
+    window.history.replaceState(window.history.state, "", url);
+  }, [filters]);
+
+  return {
+    matching,
+    /** The props of `MetadataFilterBar`. */
+    bar: {
+      filters,
+      onChange: setFilters,
+      items: items as Metadata[],
+    },
+  };
+}
+
+/** `useResourceList` for resources that can also be found by label. */
+export function useLabeledResourceList<T extends Metadata>(
+  items: T[],
+  searchText: (item: T) => string,
+  pageSize?: number
+) {
+  const { matching, bar } = useMetadataFilters(items);
+  const list = useResourceList(matching, searchText, pageSize);
+  return {
+    ...list,
+    controls: {
+      ...list.controls,
+      totalCount: items.length,
+      metadataFilter: {
+        ...bar,
+        onChange: (next: MetadataFilter[]) => {
+          bar.onChange(next);
+          list.controls.onPageChange(1);
+        },
+      },
+    },
   };
 }
 
@@ -82,6 +155,8 @@ interface ResourceListControlsProps {
   filteredCount: number;
   totalCount: number;
   pageSize: number;
+  /** From `useLabeledResourceList`: finding by label and annotation. */
+  metadataFilter?: ComponentProps<typeof MetadataFilterBar>;
 }
 
 export function ResourceListControls({
@@ -94,12 +169,13 @@ export function ResourceListControls({
   filteredCount,
   totalCount,
   pageSize,
+  metadataFilter,
 }: ResourceListControlsProps) {
   const first = filteredCount === 0 ? 0 : (page - 1) * pageSize + 1;
   const last = Math.min(page * pageSize, filteredCount);
 
-  return (
-    <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+  const controls = (
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="relative w-full sm:max-w-xs">
         <Search aria-hidden="true" className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
         <Input
@@ -139,6 +215,12 @@ export function ResourceListControls({
           </Button>
         </div>
       </div>
+    </div>
+  );
+  return (
+    <div className="mb-4 space-y-3">
+      {controls}
+      {metadataFilter && <MetadataFilterBar {...metadataFilter} />}
     </div>
   );
 }

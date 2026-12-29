@@ -6,6 +6,7 @@ import { Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
+import { LabelBadges, metadataTargets, useLabelSelection } from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
@@ -16,6 +17,8 @@ import { confirmAction } from "@/providers/confirmation-provider";
 
 interface DNSZoneTableProps {
   zones: DNSZone[];
+  /** The whole filtered list, when `zones` is one page of it. */
+  allItems?: DNSZone[];
   isLoading: boolean;
   onEdit: (zone: DNSZone) => void;
   onDeleted: () => void;
@@ -23,6 +26,7 @@ interface DNSZoneTableProps {
 
 export function DNSZoneTable({
   zones,
+  allItems,
   isLoading,
   onEdit,
   onDeleted,
@@ -57,8 +61,11 @@ export function DNSZoneTable({
     }
   };
 
+  const selection = useLabelSelection(zones, metadataTargets.dnsZone, allItems);
+
   return (
     <ResourceTable
+      selection={selection.table}
       columns={["Name", "Records", "Networks"]}
       isLoading={isLoading}
       isEmpty={zones.length === 0}
@@ -66,6 +73,7 @@ export function DNSZoneTable({
     >
       {zones.map((zone) => (
         <TableRow key={zone.id}>
+          {selection.cell(zone)}
           <TableCell>
             <Link
               href={`/dns-zones/${zone.id}`}
@@ -83,6 +91,7 @@ export function DNSZoneTable({
                 {zone.description}
               </p>
             )}
+            <LabelBadges labels={zone.labels} />
           </TableCell>
           <TableCell className="text-foreground/80">
             {zone.recordCount}

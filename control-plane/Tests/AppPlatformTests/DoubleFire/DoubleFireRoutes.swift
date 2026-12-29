@@ -657,6 +657,9 @@ extension DoubleFireRequest {
             {"name":"fresh","effect":"forbid","nodeType":"organization","nodeId":"{org}","actions":["vm:stop"],
              "principalMatch":{"kind":"group","id":"{spareGroup}"},"resourceMatch":{"kind":"any"}}
             """),
+        .init("POST /api/organizations/{org}/label-locks", #"{"key":"fresh"}"#),
+        .init("POST /api/organizations/{org}/label-locks", #"{"key":"fresh","folderId":"{folder}"}"#, note: "folder"),
+        .init("DELETE /api/organizations/{org}/label-locks/{labelLock}"),
         .init("PATCH /api/iam/guardrails/{guardrail}", #"{"description":"changed"}"#),
         .init("DELETE /api/iam/guardrails/{guardrail}"),
         .init(

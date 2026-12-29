@@ -23,8 +23,15 @@ import {
 import { DetailQueryError } from "@/components/ui/detail-query-error";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import {
+  LabelBadges,
+  MetadataCard,
+  MetadataRowAction,
+  metadataTargets,
+  useLabelSelection,
+} from "@/components/metadata";
+import {
   ResourceListControls,
-  useResourceList,
+  useLabeledResourceList,
 } from "@/components/ui/resource-list-controls";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
@@ -62,7 +69,12 @@ function RecordsCard({
 }) {
   const query = useDNSRecords(zone.id);
   const { data: records = [], isLoading } = query;
-  const list = useResourceList(records, searchText);
+  const list = useLabeledResourceList(records, searchText);
+  const selection = useLabelSelection(
+    list.pageItems,
+    metadataTargets.dnsRecord(zone),
+    list.filteredItems
+  );
   const [form, setForm] = useState<"create" | DNSRecord | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const { permissions } = usePermissions([
@@ -124,6 +136,7 @@ function RecordsCard({
         />
         <ResourceListControls label="records" {...list.controls} />
         <ResourceTable
+          selection={selection.table}
           columns={["Name", "Type", "Value", "TTL"]}
           isLoading={isLoading}
           isEmpty={list.pageItems.length === 0}
@@ -131,8 +144,10 @@ function RecordsCard({
         >
           {list.pageItems.map((record) => (
             <TableRow key={record.id}>
+              {selection.cell(record)}
               <TableCell className="font-mono font-medium">
                 {record.name}
+                <LabelBadges labels={record.labels} />
               </TableCell>
               <TableCell>
                 <Badge variant="outline">{record.type}</Badge>
@@ -142,6 +157,7 @@ function RecordsCard({
               </TableCell>
               <TableCell className="text-foreground/80">{record.ttl}</TableCell>
               <TableCell className="text-right">
+                <MetadataRowAction target={metadataTargets.dnsRecord(zone)(record)} />
                 {permissions[`update:${record.id}`] && (
                   <RowAction
                     icon={Pencil}
@@ -266,6 +282,7 @@ export function DNSZoneDetailPage({ id }: { id: string }) {
         }
       />
       <RecordsCard zone={zone} onChanged={refresh} />
+      <MetadataCard target={metadataTargets.dnsZone(zone)} />
       <DNSZoneOutsideCard zone={zone} onChanged={refresh} />
       <DNSZoneNetworksCard zone={zone} onChanged={refresh} />
       <DerivedRecordsCard zone={zone} />

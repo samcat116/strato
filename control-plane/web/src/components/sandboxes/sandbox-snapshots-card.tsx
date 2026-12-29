@@ -1,6 +1,14 @@
 "use client";
 
 import { ForkFields, forkPayload, type ForkOptions } from "./fork-options";
+import {
+  LabelBadges,
+  MetadataFields,
+  MetadataRowAction,
+  metadataTargets,
+  projectNode,
+  useMetadataDraft,
+} from "@/components/metadata";
 import { Field } from "@/components/ui/field";
 import { FormDialogFrame } from "@/components/ui/form-dialog";
 import { formatDateTime } from "@/lib/format-time";
@@ -74,6 +82,10 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
   const [copies, setCopies] = useState("1");
   const [options, setOptions] = useState<ForkOptions>({});
   const [forkEnv, setForkEnv] = useState("");
+  // A snapshot starts with the sandbox's labels and annotations, and a fork
+  // with the snapshot's.
+  const metadata = useMetadataDraft(sandbox);
+  const forkMetadata = useMetadataDraft();
   const { isLoading: isCreating, run: runCreate } = useAcceptedMutation();
   const { isLoading: isForking, run: runFork } = useAcceptedMutation();
   // Each of these runs one request at a time and drops a second one, so its
@@ -118,6 +130,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
 
   const setCreateOpen = (open: boolean) => {
     setShowCreate(open);
+    metadata.reset(sandbox);
     if (!open) {
       setSnapshotName("");
       setAfterSnapshot("resume");
@@ -126,12 +139,15 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
   };
 
   const submitCreate = async () => {
+    const changes = metadata.checkedChanges();
+    if (!changes) return;
     const trimmedName = snapshotName.trim();
     const payload = {
       name: trimmedName || undefined,
       stop: afterSnapshot !== "resume" || undefined,
       suspend: afterSnapshot === "suspend" || undefined,
       ttlSeconds: retentionSeconds(keepFor),
+      ...changes,
     };
 
     await runCreate({
@@ -161,6 +177,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     setCopies("1");
     setForkEnv("");
     setOptions({});
+    forkMetadata.reset(snapshot);
   };
 
   // Export records that the snapshot's artifacts should also exist in
@@ -246,11 +263,14 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     const base = name.trim();
     if (!selected || !base || !copiesAreValid) return;
 
+    const changes = forkMetadata.checkedChanges();
+    if (!changes) return;
     const env = parseEnv(forkEnv);
     const payload = {
       ...forkPayload(options, copyCount),
       name: base,
       ...(Object.keys(env).length > 0 ? { env } : {}),
+      ...changes,
     };
     let others: AcceptedMutation<Sandbox>[] = [];
     await runFork({
@@ -363,8 +383,12 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                         ? ` · Kept until ${formatDateTime(snapshot.expiresAt)}`
                         : ""}
                     </p>
+                    <LabelBadges labels={snapshot.labels} />
                   </div>
                   <div className="flex items-center gap-2">
+                    <MetadataRowAction
+                      target={metadataTargets.sandboxSnapshot(sandbox.id)(snapshot)}
+                    />
                     {permissions[`export:${snapshot.id}`] && (
                       <Button
                         size="sm"
@@ -512,6 +536,11 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
           </NativeSelect>
         </Field>
         <SnapshotRetentionField id="sandbox-snapshot-keep" value={keepFor} onChange={setKeepFor} />
+        <MetadataFields
+          draft={metadata}
+          node={projectNode(sandbox.projectId)}
+          labels={sandbox.labels}
+        />
       </FormDialogFrame>
 
       <FormDialogFrame
@@ -590,6 +619,14 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
             count={copiesAreValid ? copyCount : 0}
             options={options}
             setOptions={setOptions}
+          />
+        )}
+        {selected && (
+          <MetadataFields
+            columns
+            draft={forkMetadata}
+            node={projectNode(options.projectId ?? sandbox.projectId)}
+            labels={selected.labels}
           />
         )}
       </FormDialogFrame>

@@ -157,7 +157,7 @@ enum VMCreationWorkflow {
         )
         let projectId = try project.requireID()
         let labels = try await req.authorizedInitialLabels(
-            createRequest.labels, in: IAMNode(type: .project, id: projectId))
+            createRequest.labels, in: IAMNode(type: .project, id: projectId), creatingWith: "vm:create")
         let resourceClass = try await WorkloadResourceClassService.resolve(
             createRequest.resourceClass, project: project, req: req)
         let bootPool = try await StoragePool.resolveForCreate(
@@ -362,7 +362,6 @@ enum VMCreationWorkflow {
             metadataEnabled: metadataEnabled,
             metadataSource: metadataSource
         )
-        vm.labels = labels
         vm.annotations = createRequest.annotations ?? [:]
         vm.resourceClass = resourceClass
         vm.cmdline = cmdlineValue
@@ -478,7 +477,7 @@ enum VMCreationWorkflow {
                     )
 
                     // Save VM to database first to generate ID
-                    try await vm.save(on: db)
+                    try await vm.save(labelsBy: actor, authorized: labels, on: db)
 
                     // Generate unique paths and configurations using the generated ID
                     let vmID = try vm.requireID()

@@ -3,6 +3,7 @@
 import { useState, useMemo, useCallback } from "react";
 import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
+import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import {
   Dialog,
   DialogContent,
@@ -44,7 +45,7 @@ import { useProjectContext, NO_PROJECT_DESCRIPTION } from "@/providers";
 import type { HypervisorType, MetadataSource, VolumeBlockMode, WorkloadResourceClassReference } from "@/types/api";
 import { toast } from "sonner";
 
-type VMFormTab = "general" | "compute" | "networking" | "guest";
+type VMFormTab = "general" | "compute" | "networking" | "guest" | "labels";
 
 const GIB = 1024 ** 3;
 
@@ -86,6 +87,7 @@ export function CreateVMDialog({
   const [tab, setTab] = useState<VMFormTab>("general");
   const [hypervisor, setHypervisor] = useState<HypervisorType | "">("");
   const [quotaError, setQuotaError] = useState<string | null>(null);
+  const metadata = useMetadataDraft();
   const [formData, setFormData] = useState({
     name: "",
     hostname: "",
@@ -339,6 +341,12 @@ export function CreateVMDialog({
       }
     }
 
+    const changes = metadata.checkedChanges();
+    if (!changes) {
+      setTab("labels");
+      return;
+    }
+
     setQuotaError(null);
     const payload = {
       ...(formData.resourceClass ? { resourceClass: formData.resourceClass } : {}),
@@ -383,6 +391,7 @@ export function CreateVMDialog({
       // Keep the selected source explicit so the request matches what the
       // form showed. Paths that cannot reach IMDS record `iso`.
       metadataSource: metadataSourceForcedToISO ? "iso" as const : metadataSource,
+      ...changes,
     };
     // Creation is asynchronous: the server accepts the request and returns the
     // VM with the generation it is converging on, which the MutationWatcher
@@ -422,6 +431,7 @@ export function CreateVMDialog({
           userData: "",
         });
         setTab("general");
+        metadata.reset();
         setHypervisor("");
         setSecureBoot(false);
         setTpm(false);
@@ -510,6 +520,7 @@ export function CreateVMDialog({
                 )}
               </TabsTrigger>
               <TabsTrigger value="guest">Guest Setup</TabsTrigger>
+              <TabsTrigger value="labels">Labels</TabsTrigger>
             </TabsList>
 
             {/* A shared minimum height keeps the dialog still between tabs. */}
@@ -890,6 +901,14 @@ export function CreateVMDialog({
                 onUserDataChange={(userData) =>
                   setFormData({ ...formData, userData })
                 }
+              />
+            </TabsContent>
+
+            <TabsContent value="labels" className={TAB_PANEL}>
+              <MetadataFields
+                draft={metadata}
+                node={projectNode(projectId)}
+                note="The guest can read them as instance tags."
               />
             </TabsContent>
           </Tabs>

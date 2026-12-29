@@ -60,7 +60,7 @@ struct DNSController: RouteCollection {
     func visibleZones(req: Request) async throws -> [DNSZoneResponse] {
         let requestedProjectID = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
 
-        var query = DNSZone.query(on: req.db).sort(\.$name).sort(\.$id)
+        var query = try DNSZone.query(on: req.db).filter(req.metadataFilters()).sort(\.$name).sort(\.$id)
 
         // Project scoping runs for every caller, admins included: their
         // fleet-wide view comes from the tier-1 `platform-system-admin` policy
@@ -105,11 +105,11 @@ struct DNSController: RouteCollection {
             projectID: projectID,
             createdByID: req.actingUserID
         )
-        zone.labels = try await req.authorizedInitialLabels(
-            request.labels, in: IAMNode(type: .project, id: projectID))
+        let labels = try await req.authorizedInitialLabels(
+            request.labels, in: IAMNode(type: .project, id: projectID), creatingWith: "dns:create")
         zone.annotations = request.annotations ?? [:]
         do {
-            try await zone.save(on: req.db)
+            try await zone.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A DNS zone named '\(name)' already exists in this project")
         }
@@ -152,7 +152,7 @@ struct DNSController: RouteCollection {
         if let description = request.description {
             zone.zoneDescription = description.trimmingCharacters(in: .whitespacesAndNewlines).nilWhenEmpty
         }
-        try await req.applyLabels(
+        let labels = try await req.authorizedMetadataChange(
             request.labels, annotations: request.annotations, to: zone,
             at: IAMNode(type: .dnsZone, id: zone.requireID()))
         let renamed = zone.name != originalName
@@ -176,7 +176,7 @@ struct DNSController: RouteCollection {
                                 + "administrator has to turn that off first")
                     }
                 }
-                try await zone.save(on: db)
+                try await zone.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
 
                 // A search domain that still spells this primary zone is
                 // following it, so a rename has to move both columns together.
@@ -333,10 +333,12 @@ struct DNSController: RouteCollection {
     @Sendable
     func listRecords(req: Request) async throws -> PagedResponse<DNSRecordResponse> {
         let paging = try ListPaging.decode(from: req)
+        let filters = try req.metadataFilters()
         let zone = try await fetchZone(req: req, action: "dns:read")
         let zoneID = try zone.requireID()
         let records = try await DNSRecord.query(on: req.db)
             .filter(\.$zone.$id == zoneID)
+            .filter(filters)
             .sort(\.$name)
             .sort(\.$id)
             .all()
@@ -363,8 +365,8 @@ struct DNSController: RouteCollection {
             view: request.view ?? .both,
             createdByID: req.actingUserID
         )
-        record.labels = try await req.authorizedInitialLabels(
-            request.labels, in: IAMNode(type: .dnsZone, id: zoneID))
+        let labels = try await req.authorizedInitialLabels(
+            request.labels, in: IAMNode(type: .dnsZone, id: zoneID), creatingWith: "dns:create")
         record.annotations = request.annotations ?? [:]
         let affectedNetworkIDs = try await DNSZoneService.attachedNetworkIDs(zoneID, on: req.db)
         do {
@@ -394,7 +396,7 @@ struct DNSController: RouteCollection {
                 try await DNSZoneService.assertRRsetSettingsAgree(
                     zone: zone, name: name, type: request.type, ttl: record.ttl, view: record.view, on: db)
 
-                try await record.save(on: db)
+                try await record.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
                 try await DNSZoneService.advanceNetworkGenerations(affectedNetworkIDs, on: db)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
@@ -438,7 +440,7 @@ struct DNSController: RouteCollection {
         if let view = request.view {
             record.view = view
         }
-        try await req.applyLabels(
+        let labels = try await req.authorizedMetadataChange(
             request.labels, annotations: request.annotations, to: record,
             at: IAMNode(type: .dnsRecord, id: record.requireID()))
         let ttlOrViewChanged = request.ttl != nil || request.view != nil
@@ -453,7 +455,7 @@ struct DNSController: RouteCollection {
                 try await DNSZoneService.lockZone(zoneID, on: db)
                 try await DNSZoneService.assertAttachedNetworksUnchanged(
                     affectedNetworkIDs, zoneID: zoneID, on: db)
-                try await record.save(on: db)
+                try await record.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
                 if ttlOrViewChanged {
                     try await DNSZoneService.applyRRsetSettings(
                         zoneID: zoneID, name: record.name, type: record.type,
