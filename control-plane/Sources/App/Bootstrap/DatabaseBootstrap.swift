@@ -360,5 +360,6 @@ extension Application {
         migrations.add(AddLabelsToStorageResources())
         // #1913: ranges and addresses that were stored as typed.
         migrations.add(NormalizeStoredNetworkRanges())
+        migrations.add(AddLabelsToNetworkResources())
     }
 }

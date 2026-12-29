@@ -112,7 +112,7 @@ Use the following commands to find the relevant scope and inspect existing setti
 
 `strato org switch` changes the current organization on the server. Use `strato context set` to change local defaults. Organization member creation and updates require a `role` key. Supply a role UUID or use `{"role":null}` for bare membership. On update, null removes the existing role. To move a folder to the top level, use `{"newParentOuId":null}`.
 
-`site update` requires `--replace` because it replaces descriptive fields, labels and the network controller. Omitted values for those settings are cleared. To change only burstable settings, use [resource class configuration](./getting-started.md#edit-a-resource-class).
+`site update` requires `--replace` because it replaces descriptive fields and the network controller. Omitted values for those settings are cleared. Omitted labels and annotations are kept; an empty object clears them. To change only burstable settings, use [resource class configuration](./getting-started.md#edit-a-resource-class).
 
 When an agent removal or offline request reports `disconnectConfirmed: false`, the server saved the change but could not confirm the socket closed. Check agent state before taking further action.
 

@@ -1121,7 +1121,8 @@ balancer.
   advisory lock. Deleting a NIC detaches its floating IP; it does not release it.
 - **API.** `/api/floating-ip-pools` and `/api/floating-ips`, with
   `POST :id/attach` and `:id/detach`. The actions are `floatingip:create`,
-  `read`, `list`, `release`, `attach`, and `detach`.
+  `read`, `list`, `update`, `release`, `attach`, and `detach`. `PUT :id` changes
+  only labels and annotations.
 - **Attach** requires the NIC's network to have `externalAccess`, the pool and
   network to be at the same site, and at most one floating IP per NIC. It
   advances the network's `generation`.

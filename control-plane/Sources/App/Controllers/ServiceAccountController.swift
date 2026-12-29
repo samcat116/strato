@@ -36,15 +36,20 @@ struct ServiceAccountController: RouteCollection {
         /// The seeded roles the account holds on its project, from its active
         /// bindings (normally zero or one).
         let projectRoles: [String]
+        let labels: [String: String]
+        let annotations: [String: String]
         let createdAt: Date?
         let updatedAt: Date?
     }
 
     struct CreateServiceAccountRequest: Content, ValidatedRequestBody {
         var name: String
+        var labels: [String: String]? = nil
+        var annotations: [String: String]? = nil
         let description: String?
 
         mutating func validate() throws {
+            try Validate.labels(labels, annotations: annotations)
             name = try Validate.name(name)
             try Validate.text(description)
         }
@@ -52,8 +57,11 @@ struct ServiceAccountController: RouteCollection {
 
     struct UpdateServiceAccountRequest: Content, ValidatedRequestBody {
         let description: String?
+        var labels: [String: String]? = nil
+        var annotations: [String: String]? = nil
 
         mutating func validate() throws {
+            try Validate.labels(labels, annotations: annotations)
             try Validate.text(description)
         }
     }
@@ -139,6 +147,9 @@ struct ServiceAccountController: RouteCollection {
         }
 
         let account = ServiceAccount(name: name, description: body.description ?? "", projectID: projectID)
+        account.labels = try await req.authorizedInitialLabels(
+            body.labels, in: IAMNode(type: .project, id: projectID))
+        account.annotations = body.annotations ?? [:]
         do {
             try await account.save(on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
@@ -174,6 +185,9 @@ struct ServiceAccountController: RouteCollection {
         if let description = body.description {
             account.accountDescription = description
         }
+        try await req.applyLabels(
+            body.labels, annotations: body.annotations, to: account,
+            at: IAMNode(type: .serviceAccount, id: accountID))
         try await account.save(on: req.db)
         let roles = try await projectRolesByAccount(
             accountIDs: [accountID], projectID: account.$project.id, on: req.db)
@@ -360,6 +374,8 @@ struct ServiceAccountController: RouteCollection {
             description: account.accountDescription,
             projectId: projectID,
             projectRoles: projectRoles,
+            labels: account.labels,
+            annotations: account.annotations,
             createdAt: account.createdAt,
             updatedAt: account.updatedAt
         )
