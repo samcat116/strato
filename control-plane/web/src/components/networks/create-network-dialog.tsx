@@ -57,6 +57,7 @@ export function CreateNetworkDialog({
   const [externalAccess, setExternalAccess] = useState(true);
   const [metadataEnabled, setMetadataEnabled] = useState(true);
   const [resolverEnabled, setResolverEnabled] = useState(true);
+  const [privateObjectStorage, setPrivateObjectStorage] = useState(false);
   const [siteId, setSiteId] = useState("");
   const metadata = useMetadataDraft();
   const { data: sites, isLoading: sitesLoading } = useSites();
@@ -76,6 +77,7 @@ export function CreateNetworkDialog({
     setExternalAccess(true);
     setMetadataEnabled(true);
     setResolverEnabled(true);
+    setPrivateObjectStorage(false);
     setSiteId("");
     metadata.reset();
   };
@@ -128,6 +130,7 @@ export function CreateNetworkDialog({
         externalAccess,
         metadataEnabled,
         resolverEnabled,
+        privateObjectStorage,
         ...metadata.changes(),
       });
       toast.success(`Network "${name}" created`);
@@ -261,6 +264,8 @@ export function CreateNetworkDialog({
             onResolverEnabledChange={setResolverEnabled}
             metadataEnabled={metadataEnabled}
             onMetadataEnabledChange={setMetadataEnabled}
+            privateObjectStorage={privateObjectStorage}
+            onPrivateObjectStorageChange={setPrivateObjectStorage}
           />
           <MetadataFields columns draft={metadata} node={projectNode(projectId)} />
         </DialogForm>

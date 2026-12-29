@@ -146,6 +146,7 @@ struct DesiredStateAssembler {
         let identityTTLSeconds =
             identityAudiences.isEmpty
             ? nil : min(900, max(1, identityIssuance.maximumTTLSeconds))
+        let bucketAccess = try await ObjectStorageRoles.access(of: vms.compactMap(\.id), on: db)
         let volumeDiskAttachments = try await VolumeService.diskAttachments(
             for: vms.flatMap(\.volumes), accessibleFrom: agentId, on: db)
 
@@ -219,6 +220,7 @@ struct DesiredStateAssembler {
                 instanceSPIFFEID: vmRegistrations[vmId]?.spiffeID,
                 identityAudiences: identityAudiences,
                 identityTTLSeconds: identityTTLSeconds,
+                bucketAccess: bucketAccess[vmId],
                 siteResolverCapable: siteResolverCapable)
 
             // A zero nonce is "never asked for", and sending it would be a
@@ -581,7 +583,9 @@ struct DesiredStateAssembler {
             siteUplink: siteUplink,
             cephCluster: await cephCluster(for: agent, on: db),
             cephObserver: await cephObserver(for: agent, on: db),
-            objectStorage: await objectStorage(for: agent, on: db))
+            objectStorage: await objectStorage(for: agent, on: db),
+            privateObjectStorage: try await PrivateObjectStorage.desired(
+                for: networksByID.values, siteID: siteID, siteResolverCapable: siteResolverCapable, on: db))
         message.migrations.values = liveMigrations
         let traces = await requestTraces(for: message, to: agent, on: db)
         if !traces.isEmpty { message.requestTraces.values = traces }
@@ -687,7 +691,8 @@ struct DesiredStateAssembler {
     /// keeping its VMs from being synced.
     private func objectStorage(for agent: Agent, on db: any Database) async -> DesiredObjectStorage? {
         do {
-            return try await ObjectStorageSync.desired(for: agent, secrets: app.secretsEncryption, on: db)
+            return try await ObjectStorageSync.desired(
+                for: agent, secrets: app.secretsEncryption, issuer: app.identityTokenIssuer?.discovery.issuer, on: db)
         } catch {
             app.logger.error(
                 "Failed to assemble the object storage of a site: \(error)",

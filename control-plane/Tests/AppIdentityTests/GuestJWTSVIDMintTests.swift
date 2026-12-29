@@ -287,6 +287,44 @@ struct GuestJWTSVIDMintTests {
         }
     }
 
+    @Test("A host gets a token for the S3 gateway only while the VM has a bucket there")
+    func bucketAudience() async throws {
+        try await withRunningMintApp { app, port in
+            let fixture = try await fixture(on: app)
+            let vmID = try fixture.vm.requireID()
+            func status(_ audiences: [String]) async throws -> HTTPStatus {
+                try await mint(
+                    app: app, port: port, vmID: vmID.uuidString, request: GuestJWTSVIDRequest(audiences: audiences)
+                ).status
+            }
+            #expect(try await status([InstanceBucketAccess.audience]) == .forbidden)
+
+            let secret = StoredSecret(purpose: .objectStorageGatewayKey, encryptedValue: "x")
+            try await secret.save(on: app.db)
+            let gateway = ObjectStorageGateway(siteID: fixture.agent.$site.id, secretKeyRef: try secret.requireID())
+            (gateway.endpoint, gateway.adminEndpoint) = ("https://s3.example.com", "https://s3.example.com")
+            gateway.accessKey = "admin"
+            try await gateway.save(on: app.db)
+            let account = ObjectStorageAccount(
+                gatewayID: try gateway.requireID(), projectID: fixture.vm.$project.id, tenant: "tenant",
+                reservedBytes: 1)
+            try await account.save(on: app.db)
+            let request = CreateObjectStorageBucketRequest(
+                name: "assets", projectId: fixture.vm.$project.id, siteId: fixture.agent.$site.id, objectLock: nil,
+                versioning: nil, publicRead: nil, expirationDays: nil, noncurrentExpirationDays: nil)
+            let bucket = try ObjectStorageBucket(request, in: account)
+            try await bucket.save(on: app.db)
+            #expect(
+                try await ObjectStorageRoles.grant(.read, to: bucket.requireID(), for: fixture.vm, in: app.db))
+
+            #expect(try await status([InstanceBucketAccess.audience]) == .ok)
+            // That says nothing about others.
+            #expect(try await status([InstanceBucketAccess.audience, "strato-api"]) == .forbidden)
+            #expect(try await ObjectStorageRoles.revoke(bucket.requireID(), from: vmID, in: app.db))
+            #expect(try await status([InstanceBucketAccess.audience]) == .forbidden)
+        }
+    }
+
     @Test("Body and TTL validation fail before VM or SPIRE work")
     func validation() async throws {
         try await withRunningMintApp { app, port in

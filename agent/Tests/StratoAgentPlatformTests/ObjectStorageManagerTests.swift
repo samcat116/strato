@@ -1,5 +1,7 @@
 import Foundation
 import Logging
+import NIOCore
+import NIOPosix
 import StratoShared
 import Synchronization
 import Testing
@@ -51,12 +53,15 @@ final class ScriptedGateway: ObjectGatewayTransport {
         let script = script.withLock { $0 }
         if let failure = script.failure { throw failure }
         let (status, body) =
-            request.url.contains("/admin/user")
-            ? script.user
-            : request.url.contains("/admin/info")
-                ? (200, #"{"info":{"storage_backends":[{"name":"rados","cluster_id":"\#(script.cluster)"}]}}"#)
-                : request.url.contains("/admin/account")
-                    ? script.account ?? self.script.withLock { Self.account(request, &$0) } : script.root
+            request.url.contains("uid=")
+            // Nobody made users for the accounts.
+            ? (404, #"{"Code":"NoSuchUser"}"#)
+            : request.url.contains("/admin/user")
+                ? script.user
+                : request.url.contains("/admin/info")
+                    ? (200, #"{"info":{"storage_backends":[{"name":"rados","cluster_id":"\#(script.cluster)"}]}}"#)
+                    : request.url.contains("/admin/account")
+                        ? script.account ?? self.script.withLock { Self.account(request, &$0) } : script.root
         return ObjectGatewayHTTPResponse(status: status, server: script.server, body: Data(body.utf8))
     }
 
@@ -142,6 +147,11 @@ struct ObjectStorageManagerTests {
         #expect(
             try await outcome { $0.user = (403, #"{"Code":"AccessDenied"}"#) }.lastError
                 .contains("accounts=*;buckets=read;info=read;users=*"))
+        #expect(
+            try await outcome {
+                $0.user = (403, #"{"Code":"AccessDenied"}"#)
+                $0.root = (403, "<Error><Code>AccessDenied</Code></Error>")
+            }.lastError == ObjectGatewayError.unknownKeys.description)
         #expect(
             try await outcome {
                 $0.user = (200, #"{"caps":[{"type":"users","perm":"*"},{"type":"buckets","perm":"read"}]}"#)
@@ -351,6 +361,52 @@ struct ObjectStorageManagerTests {
     }
 }
 
+@Suite("Requests to a gateway")
+struct ObjectGatewayTransportTests {
+    /// Answers every request, except that it closes the connection instead of
+    /// answering the numbers in `drops`.
+    private final class Dropping: ChannelInboundHandler, Sendable {
+        typealias InboundIn = ByteBuffer
+        typealias OutboundOut = ByteBuffer
+        let drops: Set<Int>
+        let requests = Mutex(0)
+
+        init(drops: Set<Int>) { self.drops = drops }
+
+        func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+            let number = requests.withLock {
+                $0 += 1
+                return $0
+            }
+            guard !drops.contains(number) else { return context.close(promise: nil) }
+            let answer = ByteBuffer(string: "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok")
+            context.writeAndFlush(wrapOutboundOut(answer), promise: nil)
+        }
+    }
+
+    @Test("A request whose connection was closed is sent once more, not for ever")
+    func closedConnection() async throws {
+        let gateway = Dropping(drops: [2, 4, 5])
+        let listener = try await ServerBootstrap(group: .singletonMultiThreadedEventLoopGroup)
+            .childChannelInitializer { $0.pipeline.addHandler(gateway) }
+            .bind(host: "127.0.0.1", port: 0).get()
+        let port = try #require(listener.localAddress?.port)
+        let transport = try HTTPObjectGatewayTransport(caCertificates: nil)
+        func send() async throws -> Int {
+            try await transport.send(
+                ObjectGatewayHTTPRequest(method: "GET", url: "http://127.0.0.1:\(port)/", headers: [:], body: Data())
+            ).status
+        }
+        #expect(try await send() == 200)
+        #expect(try await send() == 200)
+        #expect(gateway.requests.withLock { $0 } == 3)
+        await #expect(throws: ObjectGatewayError.self) { _ = try await send() }
+        #expect(gateway.requests.withLock { $0 } == 5)
+        await transport.close()
+        try await listener.close().get()
+    }
+}
+
 /// Runs against a real gateway. `STRATO_TEST_RGW` holds its URL, and an
 /// administrator's access key and secret key, separated by spaces.
 @Suite("Ceph Object Gateway", .serialized, .enabled(if: RealGateway.settings != nil))
@@ -359,11 +415,13 @@ struct RealObjectGatewayTests {
     func check() async throws {
         let gateway = try RealGateway()
         #expect(try await gateway.client().check() != nil)
-        await #expect(throws: ObjectGatewayError.wrongSecretKey) {
-            _ = try await gateway.client(secretKey: "nonsense").check()
-        }
-        await #expect(throws: ObjectGatewayError.unknownAccessKey) {
-            _ = try await gateway.client(accessKey: "nobody").check()
+        for (client, reason) in [
+            (try gateway.client(secretKey: "nonsense"), ObjectGatewayError.wrongSecretKey),
+            (try gateway.client(accessKey: "nobody"), .unknownAccessKey),
+        ] {
+            let error = await #expect(throws: ObjectGatewayError.self) { _ = try await client.check() }
+            // With `rgw_s3_auth_use_sts`, it doesn't tell the two apart.
+            #expect(error == reason || error == .unknownKeys)
         }
         await #expect(throws: ObjectGatewayError.self) {
             _ = try await gateway.client(endpoint: "http://127.0.0.1:1").check()
@@ -424,6 +482,38 @@ struct RealGateway {
             administrator: S3Credentials(
                 accessKey: accessKey ?? administrator.accessKey, secretKey: secretKey ?? administrator.secretKey),
             transport: transport)
+    }
+
+    /// An account that is gone afterwards.
+    static func withAccount(
+        _ test: (RealGateway, ObjectGatewayClient, DesiredObjectAccount, S3Credentials) async throws -> Void
+    ) async throws {
+        let gateway = try RealGateway()
+        do {
+            try await gateway.withAccount(test)
+        } catch {
+            // One that is left open ends the whole test run.
+            await gateway.transport.close()
+            throw error
+        }
+        await gateway.transport.close()
+    }
+
+    private func withAccount(
+        _ test: (RealGateway, ObjectGatewayClient, DesiredObjectAccount, S3Credentials) async throws -> Void
+    ) async throws {
+        let client = client()
+        var account = DesiredObjectAccount(
+            accountId: "RGW8" + String(Int.random(in: 1_000_000_000_000_000...9_999_999_999_999_999)),
+            tenant: "stratotest", name: "strato-\(UUID().uuidString.lowercased())-000001", generation: 1,
+            maxBytes: 1 << 30, isDeleted: false)
+        try await client.realize(account)
+        let manager = try await client.manager(of: account)
+        #expect(try await client.manager(of: account).accessKey == manager.accessKey)
+        try await test(self, client, account, manager)
+        account.isDeleted = true
+        try await client.realize(account)
+        #expect(try await client.admin("GET", "/account", ["id": account.accountID]).status == 404)
     }
 }
 

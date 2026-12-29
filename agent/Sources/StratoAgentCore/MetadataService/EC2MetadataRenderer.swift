@@ -21,6 +21,11 @@ public enum EC2MetadataPath: Sendable, Equatable, Hashable {
 
     case index
     case hostname
+    /// Only there while the VM may use a bucket (#1682).
+    case iam
+    case securityCredentials
+    /// Not rendered from the snapshot, which has no credentials in it.
+    case roleCredentials(role: String)
     case instanceID
     case ipv6
     case localHostname
@@ -46,6 +51,8 @@ public enum EC2MetadataPath: Sendable, Equatable, Hashable {
         switch components {
         case []: return .index
         case ["hostname"]: return .hostname
+        case ["iam"]: return .iam
+        case ["iam", "security-credentials"]: return .securityCredentials
         case ["instance-id"]: return .instanceID
         case ["ipv6"]: return .ipv6
         case ["local-hostname"]: return .localHostname
@@ -64,6 +71,9 @@ public enum EC2MetadataPath: Sendable, Equatable, Hashable {
             break
         }
 
+        if components.count == 3, components.starts(with: ["iam", "security-credentials"]) {
+            return .roleCredentials(role: components[2])
+        }
         if components.count == 3, components[0] == "tags", components[1] == "instance" {
             return .instanceTag(key: components[2])
         }
@@ -265,6 +275,7 @@ public enum EC2MetadataRenderer {
         case .index:
             var keys = ["instance-id"]
             if metadata.hasHostname { keys += ["hostname", "local-hostname"] }
+            if metadata.hasBucketAccess { keys.append("iam/") }
             if primaryNIC?.hasIpAddress == true { keys.append("local-ipv4") }
             if primaryNIC?.hasIpv6Address == true { keys.append("ipv6") }
             if primaryNIC != nil { keys.append("mac") }
@@ -278,6 +289,12 @@ public enum EC2MetadataRenderer {
 
         case .hostname, .localHostname:
             return metadata.optionalHostname
+        case .iam:
+            return metadata.hasBucketAccess ? "security-credentials/" : nil
+        case .securityCredentials:
+            return metadata.optionalBucketAccess.map(role)
+        case .roleCredentials:
+            return nil
         case .instanceID:
             return metadata.instanceID
         case .ipv6:
@@ -371,6 +388,23 @@ public enum EC2MetadataRenderer {
             guard let data = try? encoder.encode(document) else { return nil }
             return String(decoding: data, as: UTF8.self)
         }
+    }
+
+    /// The name of the VM's role on its S3 gateway.
+    static func role(_ access: InstanceBucketAccess) -> String {
+        String(access.roleArn.split(separator: "/").last ?? "")
+    }
+
+    /// What S3 clients expect of an instance's role.
+    static func document(for credentials: TemporaryS3Credentials, at now: Date) -> String {
+        let fields = [
+            "Code": "Success", "Type": "AWS-HMAC", "LastUpdated": now.formatted(.iso8601),
+            "AccessKeyId": credentials.accessKey, "SecretAccessKey": credentials.secretKey,
+            "Token": credentials.sessionToken, "Expiration": credentials.expiresAt.formatted(.iso8601),
+        ]
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(fields)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
     private struct InstanceIdentityDocument: Encodable {

@@ -300,10 +300,19 @@ final class MetadataServerProcessHandle: MetadataServerHandle, Sendable {
             }
             for request in decoded {
                 Task { [weak self] in
-                    let svid = try? await minter.mint(
-                        vmId: request.vmId, audience: request.audience,
-                        ttlSeconds: request.ttlSeconds)
-                    self?.enqueue(MetadataIdentityResponse(requestId: request.requestId, svid: svid))
+                    let response: MetadataIdentityResponse
+                    switch request.subject {
+                    case .token(let audience, let ttlSeconds):
+                        response = MetadataIdentityResponse(
+                            requestId: request.requestId,
+                            svid: try? await minter.mint(
+                                vmId: request.vmId, audience: audience, ttlSeconds: ttlSeconds))
+                    case .bucketCredentials:
+                        response = MetadataIdentityResponse(
+                            requestId: request.requestId,
+                            credentials: try? await minter.bucketCredentials(vmId: request.vmId))
+                    }
+                    self?.enqueue(response)
                 }
             }
         }
