@@ -256,7 +256,9 @@ struct PolicyUsageTests {
             role.id = roleID
             role.cedarText = RoleDescriptor.canonicalPermitText(id: roleID, actions: role.actions)
             try await role.create(on: fixture.app.db)
-            try await sql.raw("UPDATE policies SET custom_role_id = \(bind: roleID) WHERE id = \(bind: id)").run()
+            try await sql.raw(
+                "UPDATE policies SET custom_role_id = \(bind: roleID), permissions = '{}' WHERE id = \(bind: id)"
+            ).run()
             let extended = try await usage(id)
             #expect(!extended.enoughHistory && extended.unused.isEmpty && extended.actions.count == 2)
             try await sql.raw(
