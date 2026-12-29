@@ -62,13 +62,9 @@ struct ResourceQuotaController: RouteCollection {
     /// both on `org:read` of the owning organization and no wider bound would
     /// survive that.
     func visibleQuotas(req: Request) async throws -> [ResourceQuotaResponse] {
-        let user = try req.auth.require(User.self)
-
         let level = req.query[String.self, at: "level"]
 
-        // Get all organizations the user belongs to
-        try await user.$organizations.load(on: req.db)
-        let organizationIDs = user.organizations.compactMap { $0.id }
+        let organizationIDs = try await req.callerOrganizationIDs()
 
         let ouIDs =
             organizationIDs.isEmpty
@@ -161,8 +157,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func show(req: Request) async throws -> ResourceQuotaResponse {
-        _ = try req.auth.require(User.self)
-
         let quotaID = try req.requireUUIDParameter("quotaID", reason: "Invalid quota ID")
 
         guard let quota = try await ResourceQuota.find(quotaID, on: req.db) else {
@@ -176,8 +170,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func update(req: Request) async throws -> ResourceQuotaResponse {
-        _ = try req.auth.require(User.self)
-
         let quotaID = try req.requireUUIDParameter("quotaID", reason: "Invalid quota ID")
 
         let updateRequest = try req.content.decodeValidated(UpdateResourceQuotaRequest.self)
@@ -338,8 +330,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func delete(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
-
         let quotaID = try req.requireUUIDParameter("quotaID", reason: "Invalid quota ID")
 
         guard let quota = try await ResourceQuota.find(quotaID, on: req.db) else {
@@ -373,8 +363,6 @@ struct ResourceQuotaController: RouteCollection {
     // MARK: - Organization Context Operations
 
     func indexForOrganization(req: Request) async throws -> [ResourceQuotaResponse] {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         // Verify user has access to organization
@@ -390,14 +378,12 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func createForOrganization(req: Request) async throws -> ResourceQuotaResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         let createRequest = try req.content.decodeValidated(CreateResourceQuotaRequest.self)
 
-        // Verify user has admin access to organization
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            "quota:manage", organizationID: organizationID, on: req)
 
         // Check for duplicate quota name within organization
         try await validateQuotaNameUniqueness(
@@ -423,8 +409,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func indexForOU(req: Request) async throws -> [ResourceQuotaResponse] {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or folder ID")
         let ouID = try req.requireUUIDParameter("ouID", reason: "Invalid organization or folder ID")
 
@@ -450,15 +434,14 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func createForOU(req: Request) async throws -> ResourceQuotaResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or folder ID")
         let ouID = try req.requireUUIDParameter("ouID", reason: "Invalid organization or folder ID")
 
         let createRequest = try req.content.decodeValidated(CreateResourceQuotaRequest.self)
 
-        // Verify user has admin access to organization
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        // Before the lookup, so nobody else learns which folders exist.
+        try await OrganizationAccessService.requireOrganizationAction(
+            "quota:manage", organizationID: organizationID, on: req)
 
         // Verify OU exists and belongs to organization
         guard let ou = try await OrganizationalUnit.find(ouID, on: req.db) else {
@@ -468,6 +451,7 @@ struct ResourceQuotaController: RouteCollection {
         if ou.$organization.id != organizationID {
             throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
         }
+        try await requireFolderQuotaAdmin(folderID: ouID, organizationID: organizationID, on: req)
 
         // Check for duplicate quota name within OU
         try await validateQuotaNameUniqueness(
@@ -493,8 +477,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func indexForProject(req: Request) async throws -> [ResourceQuotaResponse] {
-        _ = try req.auth.require(User.self)
-
         let project = try await req.requireProject()
         let projectID = try project.requireID()
 
@@ -511,8 +493,6 @@ struct ResourceQuotaController: RouteCollection {
     }
 
     func createForProject(req: Request) async throws -> ResourceQuotaResponse {
-        _ = try req.auth.require(User.self)
-
         let project = try await req.requireProject()
         let projectID = try project.requireID()
 
@@ -554,8 +534,6 @@ struct ResourceQuotaController: RouteCollection {
     // MARK: - Usage Tracking
 
     func getUsage(req: Request) async throws -> QuotaUsageResponse {
-        _ = try req.auth.require(User.self)
-
         let quotaID = try req.requireUUIDParameter("quotaID", reason: "Invalid quota ID")
 
         guard let quota = try await ResourceQuota.find(quotaID, on: req.db) else {
@@ -599,14 +577,25 @@ struct ResourceQuotaController: RouteCollection {
         }
     }
 
+    /// A folder's quota is a limit the organization puts on it. `quota:manage` is
+    /// therefore asked at the organization, so an admin of the folder alone can't
+    /// raise the limit, and at the folder, so a guardrail there counts.
+    private func requireFolderQuotaAdmin(folderID: UUID, organizationID: UUID, on req: Request) async throws {
+        try await OrganizationAccessService.requireOrganizationAction(
+            "quota:manage", organizationID: organizationID, on: req)
+        try await OrganizationAccessService.requireFolderAction(
+            "quota:manage", on: IAMNode(type: .organizationalUnit, id: folderID), req: req)
+    }
+
     private func verifyQuotaAdminAccess(quota: ResourceQuota, on req: Request) async throws {
         if let orgID = quota.$organization.id {
-            try await OrganizationAccessService.requireAdmin(organizationID: orgID, on: req)
+            try await OrganizationAccessService.requireOrganizationAction(
+                "quota:manage", organizationID: orgID, on: req)
         } else if let ouID = quota.$organizationalUnit.id {
             guard let ou = try await OrganizationalUnit.find(ouID, on: req.db) else {
                 throw Abort(.notFound, reason: "Folder not found")
             }
-            try await OrganizationAccessService.requireAdmin(organizationID: ou.$organization.id, on: req)
+            try await requireFolderQuotaAdmin(folderID: ouID, organizationID: ou.$organization.id, on: req)
         } else if let projectID = quota.$project.id {
             let project = try await req.requireProject(id: projectID)
             try await OrganizationAccessService.requireProjectQuotaAdmin(project: project, on: req)

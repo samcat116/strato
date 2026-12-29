@@ -37,9 +37,10 @@ extension AgentMaintenanceLoop {
                     volume.sourceSnapshotID == nil
                     ? agents : agents.filter { $0.id.map(exportCapable.contains) ?? false }
                 do {
+                    let agents = try await eligible.serving(projectID: volume.$project.id, on: db)
                     try await VolumeService.placeCephVolume(
                         volumeID: id, generation: volume.generation, sourceImageID: volume.$sourceImage.id,
-                        requiresIOLimits: volume.ioLimits != nil, pool: pool, agents: eligible,
+                        requiresIOLimits: volume.ioLimits != nil, pool: pool, agents: agents,
                         at: instant, on: db, app: app)
                 } catch {
                     app.logger.error("Ceph placement failed for volume \(id): \(error)")

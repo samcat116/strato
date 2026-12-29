@@ -3,8 +3,8 @@ import Foundation
 import Vapor
 
 /// A role grant: `principal` holds `roleID` on `node` (an org-tree node or an
-/// individual resource), optionally expiring. Conditions are reserved, not
-/// implemented — see `condition`.
+/// individual resource), optionally expiring. Each belongs to a policy, which
+/// says what it gives — see `policyID`.
 ///
 /// This table is the policy store for the Cedar-based evaluator (see
 /// docs/architecture/iam.md) — what grants evaluate from since the cutover
@@ -18,6 +18,10 @@ import Vapor
 final class RoleBinding: Model, @unchecked Sendable {
     static let schema = "role_bindings"
     static let conditionConstraintName = "ck_role_bindings_condition_unsupported"
+
+    /// The role of a pair whose policy no single role expresses. No role has
+    /// this id, so an older server finds nothing behind it.
+    static let noRoleID = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
 
     @ID(key: .id)
     var id: UUID?
@@ -39,16 +43,20 @@ final class RoleBinding: Model, @unchecked Sendable {
     @Field(key: "node_id")
     var nodeID: UUID
 
-    /// Reserved for the fixed condition vocabulary (`mfa`, `ip_range`,
-    /// `tags`/`environment`), to be stored as a JSON document.
+    /// The policy whose who and where this row is one pair of (#2002). The policy
+    /// decides what the pair gives. Nil only for a row that a server from before
+    /// policies wrote, until `PolicyLinker` finds it, and for a node that belongs
+    /// to no organization. Such a row gives its role.
+    @OptionalField(key: "policy_id")
+    var policyID: UUID?
+
+    /// Set when a server from before policies can't express what the policy
+    /// gives (`AccessPolicy.roleForOlderServers`). It skips a row with a
+    /// condition, so it gives less there and never more. The text is only for
+    /// people who read the table: the policy holds the real condition.
     ///
-    /// **Always nil.** Conditions are not implemented: nothing compiles one
-    /// into the Cedar `when` clause, so `EntitySliceLoader` skips a conditioned
-    /// binding entirely (fail-closed — it grants nothing, and looks live while
-    /// doing so). A `CHECK (condition IS NULL)` constraint enforces that at the
-    /// write boundary (`conditionConstraintName`, STR-108) and no
-    /// initializer here can set one; the column stays so implementing them
-    /// needs no schema change.
+    /// The database refuses one on a row without a policy
+    /// (`conditionConstraintName`), and the loader skips it (STR-108).
     @OptionalField(key: "condition")
     var condition: String?
 
@@ -74,9 +82,11 @@ final class RoleBinding: Model, @unchecked Sendable {
         nodeType: IAMNodeType,
         nodeID: UUID,
         expiresAt: Date? = nil,
-        createdBy: UUID? = nil
+        createdBy: UUID? = nil,
+        policyID: UUID? = nil
     ) {
         self.id = id
+        self.policyID = policyID
         self.principalType = principalType.rawValue
         self.principalID = principalID
         self.roleID = roleID

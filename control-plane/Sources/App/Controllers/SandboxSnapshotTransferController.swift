@@ -10,11 +10,10 @@ import Vapor
 /// Transfer routes are agent routes first: like image downloads (issue #493)
 /// they authenticate the SPIFFE SVID forwarded by the Envoy mTLS sidecar
 /// (`AgentMTLSAuthenticator`; see the `AuthorizationMiddleware` carve-out).
-/// Authorization is the same coarse model as image downloads: any enrolled
-/// agent identity may transfer any snapshot's artifacts, on the accepted
-/// premise that an enrolled agent is a trusted hypervisor node (narrowing to
-/// assignment-scoped access is issue #562's territory). Bytes flow through the
-/// control plane into `imageObjectStore` — agents never talk to the store
+/// An agent reaches only what its own desired state asks of it (#1945): it
+/// uploads the export of a snapshot it holds, once, and downloads a snapshot
+/// that a sandbox placed on it restores or was forked from. Bytes flow through
+/// the control plane into `imageObjectStore` — agents never talk to the store
 /// directly.
 ///
 /// The download also serves people (STR-400), under `sandbox:export` and the
@@ -36,10 +35,9 @@ extension SandboxController {
     /// `conditions`, which stay unconverged until every artifact has an
     /// integrity record the control plane computed itself.
     ///
-    /// Re-exporting is idempotent: uploads replace the objects at their
-    /// deterministic keys.
+    /// Exporting again is idempotent: a complete copy is kept as it is, and an
+    /// incomplete one is uploaded again to the same deterministic keys.
     func exportSnapshot(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
         let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
@@ -94,17 +92,17 @@ extension SandboxController {
     /// row for later download verification. The running export operation
     /// stamps `exportedAt` once every artifact has arrived.
     ///
-    /// A re-upload deliberately leaves an existing `exportedAt` alone.
-    /// Snapshot artifacts are immutable once `.ready` and every key is
-    /// deterministic, so a re-export replaces each object with identical bytes
-    /// and the previous export record keeps describing what is actually
-    /// stored. Clearing it per-PUT meant a re-export that died partway (agent
-    /// crash, expired budget) permanently demoted a snapshot that still had a
-    /// complete, valid copy — and the only documented recovery was another
-    /// re-export, which could fail the same way (issue #428 review).
+    /// Only the agent that holds the snapshot may upload, and only until the
+    /// copy is complete. After that the copy is final: other hosts restore and
+    /// fork from it, trusting the checksums recorded here, so nobody may replace
+    /// it, its own host included (#1945).
     func uploadSnapshotArtifact(req: Request) async throws -> HTTPStatus {
-        let (snapshot, kind) = try await authenticatedSnapshotArtifactRequest(req: req)
+        let (snapshot, kind, agentID) = try await authenticatedSnapshotArtifactRequest(req: req)
         let snapshotID = try snapshot.requireID()
+        guard snapshot.agentId == agentID, snapshot.exportDesired else {
+            throw Abort(.forbidden, reason: "No export of this snapshot is wanted from this agent")
+        }
+        guard !snapshot.isExported else { throw Self.exportComplete }
         let key = SandboxSnapshotObjectKey.artifact(
             projectId: snapshot.$project.id, snapshotId: snapshotID, kind: kind)
 
@@ -136,10 +134,6 @@ extension SandboxController {
         // is what makes `exportedAt` safe to authorize a cross-agent restore
         // against — and moving the check to the last PUT is what removes the
         // one remaining reason for the export RPC to exist.
-        // Only the *first* complete set stamps it, which is what keeps the
-        // re-upload contract this route already had: an existing `exportedAt`
-        // is left alone, so a re-export that dies partway cannot demote a
-        // snapshot whose stored copy is still complete and valid.
         let recorded = Set(artifacts.map(\.kind))
         if current.exportedAt == nil,
             SandboxSnapshotArtifactKind.knownCases.allSatisfy({ recorded.contains($0) })
@@ -167,13 +161,19 @@ extension SandboxController {
     /// never tried as a person's: it is a spoofing attempt, not a browser.
     func downloadSnapshotArtifact(req: Request) async throws -> Response {
         if AgentMTLSAuthenticator.hasClientCertificate(req) {
-            let (snapshot, kind) = try await authenticatedSnapshotArtifactRequest(req: req)
+            let (snapshot, kind, agentID) = try await authenticatedSnapshotArtifactRequest(req: req)
+            guard try await Self.agent(agentID, restoresFrom: snapshot.requireID(), on: req.db) else {
+                throw Abort(.forbidden, reason: "No sandbox on this agent restores from this snapshot")
+            }
             return try await streamArtifact(kind, of: snapshot, filename: kind.filename, req: req)
         }
 
+        // The middleware lets this path through for agents, so anybody can get
+        // here. Ask who it is before saying whether the snapshot exists.
+        _ = try req.requireActingPrincipal()
+
         // These files hold everything the guest had in memory, so reading a
         // snapshot isn't enough: it takes the action that makes the copy.
-        _ = try req.requireActingUser("Downloading a sandbox snapshot")
         // Reads usually leave no audit event. Taking a copy of a guest's
         // memory should, and so should trying to.
         req.alwaysAudited = true
@@ -208,17 +208,26 @@ extension SandboxController {
 
     /// Shared preflight for an agent's transfers in both directions:
     /// authenticate the caller's SVID from the forwarded client certificate,
-    /// then load the snapshot. Authentication first — an unauthenticated
-    /// caller learns nothing about which snapshot IDs exist.
+    /// find its agent, then load the snapshot. Authentication first — an
+    /// unauthenticated caller learns nothing about which snapshot IDs exist.
+    /// What the agent may do with the snapshot is for the caller to check.
     private func authenticatedSnapshotArtifactRequest(
         req: Request
-    ) async throws -> (SandboxSnapshot, SandboxSnapshotArtifactKind) {
+    ) async throws -> (SandboxSnapshot, SandboxSnapshotArtifactKind, agentID: String) {
         guard AgentMTLSAuthenticator.hasClientCertificate(req) else {
             throw Abort(
                 .unauthorized,
                 reason: "Snapshot artifact transfer requires agent mTLS authentication")
         }
         let agent = try await AgentMTLSAuthenticator.authenticateAgent(req: req)
+        // By the full identity, not the bare name: two organizations may each
+        // run an `agent-1`.
+        guard
+            let agentID = try await Agent.query(on: req.db)
+                .filter(\.$trustDomain == agent.identity.trustDomain)
+                .filter(\.$name == agent.identity.name)
+                .first()?.id
+        else { throw Abort(.forbidden, reason: "No agent is registered for this identity") }
         let (snapshot, kind) = try await requestedSnapshotArtifact(req: req)
         let snapshotID = try snapshot.requireID()
         req.logger.info(
@@ -229,7 +238,24 @@ extension SandboxController {
                 "kind": .string(kind.protocolValue),
                 "method": .string(req.method.rawValue),
             ])
-        return (snapshot, kind)
+        return (snapshot, kind, agentID.uuidString)
+    }
+
+    private static let exportComplete = Abort(
+        .conflict, reason: "The export of this snapshot is complete and can't be replaced")
+
+    /// Whether a sandbox placed on this agent was forked from the snapshot or is
+    /// to be rewound to it. These are the two cases in which
+    /// `DesiredStateAssembler` sends the agent the snapshot's download paths.
+    private static func agent(
+        _ agentID: String, restoresFrom snapshotID: UUID, on db: any Database
+    ) async throws -> Bool {
+        try await Sandbox.query(on: db)
+            .filter(\.$hypervisorId == agentID)
+            .group(.or) {
+                $0.filter(\.$restoredFromSnapshotId == snapshotID).filter(\.$restoreSnapshotID == snapshotID)
+            }
+            .first() != nil
     }
 
     /// The snapshot and artifact kind the path names.

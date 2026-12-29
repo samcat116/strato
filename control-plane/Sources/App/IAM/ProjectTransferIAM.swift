@@ -8,6 +8,64 @@ import Vapor
 /// administrator. A transfer must neither silently revoke grants nor carry them
 /// across a boundary without the destination's grant checks.
 enum ProjectTransferIAM {
+    /// Ancestry used for the authorization decisions. A transfer changes the
+    /// entire project subtree's inherited grants and ceilings, so a grant on
+    /// the project alone is not permission to leave its folders.
+    struct MoveAuthorization: Sendable {
+        let source: [IAMNode]
+        let destination: [IAMNode]
+    }
+
+    static func authorizeMove(
+        project: IAMNode, destination: IAMNode, destinationOrganization: UUID, on req: Request
+    ) async throws -> MoveAuthorization {
+        // The project permission was already decided by the caller. Use the
+        // same request-cached ancestry rather than authorizing a new location.
+        let source = try await IAMResourceTree.resolve(project, cache: req.iamCache, on: req.db)
+        let target = try await IAMResourceTree.resolve(destination, cache: req.iamCache, on: req.db)
+        guard source.leafResolved, source.chain.first == project, source.chain.last?.type == .organization,
+            target.leafResolved, target.chain.first == destination,
+            target.chain.last == IAMNode(type: .organization, id: destinationOrganization)
+        else { throw changedMoveHierarchy }
+
+        let retainedAncestors = Set(target.chain)
+        let leaving = source.chain.filter { $0.type == .organizationalUnit && !retainedAncestors.contains($0) }
+        if !leaving.isEmpty {
+            let permitted = try await req.canFilter("project:transfer", on: leaving)
+            guard permitted.count == leaving.count else {
+                throw Abort(.forbidden, reason: "Requires 'project:transfer' on every folder the project leaves")
+            }
+        }
+        return MoveAuthorization(source: source.chain, destination: target.chain)
+    }
+
+    /// After the project row and quota locks are held, pin both folder trees
+    /// against folder moves and compare the live chains with those authorized.
+    /// A folder move may already hold its tree lock while waiting to rewrite the
+    /// project's path. Never wait for that lock while holding the project row:
+    /// retry instead. The shared lock is held through the transfer commit.
+    static func lockAuthorizedMove(_ authorization: MoveAuthorization, on db: any Database) async throws {
+        guard let project = authorization.source.first,
+            let target = authorization.destination.first,
+            let sourceOrg = authorization.source.last,
+            let targetOrg = authorization.destination.last
+        else { throw changedMoveHierarchy }
+        let keys = Set([sourceOrg.id, targetOrg.id])
+            .map { AdvisoryLockKey.object(.folderTree, id: $0) }.sorted()
+        for key in keys {
+            guard try await AdvisoryLock.tryAcquireSharedTransactionLock(key, on: db) else {
+                throw changedMoveHierarchy
+            }
+        }
+        let live = try await IAMResourceTree.resolve([project, target], on: db)
+        guard live[project]?.chain == authorization.source, live[target]?.chain == authorization.destination
+        else { throw changedMoveHierarchy }
+    }
+
+    private static var changedMoveHierarchy: Abort {
+        Abort(.conflict, reason: "The project or destination hierarchy changed or is being moved. Reload and retry.")
+    }
+
     static func requireSafeMove(
         _ project: Project, to organizationID: UUID, on db: any Database
     ) async throws {
@@ -30,6 +88,17 @@ enum ProjectTransferIAM {
         }
         if try await RoleBindingService.activeResourceBindings(in: id, on: db).first() != nil {
             throw conflict("active resource role bindings listed at /api/projects/\(id)/resource-bindings")
+        }
+        let namedPlaces = AccessPolicyEntry.query(on: db)
+            .join(AccessPolicy.self, on: \AccessPolicyEntry.$policyID == \AccessPolicy.$id)
+            .filter(\.$kind == .where)
+            .group(.or) { active in
+                active.filter(AccessPolicy.self, \.$endsAt == nil)
+                active.filter(AccessPolicy.self, \.$endsAt > Date())
+            }
+            .filter(.sql(embed: "\(places(in: id, typeColumn: "entity_type", idColumn: "entity_id"))"))
+        if let block = try await namedPlaces.first() {
+            throw conflict("the project or its resources from the policy '\(try block.joined(AccessPolicy.self).name)'")
         }
         // Include disabled rows. A future enable must not revive a source grant.
         if try await IAMPolicy.query(on: db)
@@ -59,6 +128,26 @@ enum ProjectTransferIAM {
         if resolved.values.contains(where: { $0.chain.contains(node) }) {
             throw conflict("source organization policies, roles or guardrails referencing the project or its resources")
         }
+
+        // What is left has ended and gives nothing. It belongs to the old
+        // organization, which must not keep a policy about a place it no longer has.
+        guard let sql = db as? any SQLDatabase else {
+            throw Abort(.internalServerError, reason: "Project IAM writes require a SQL database")
+        }
+        try await sql.raw(
+            "DELETE FROM role_bindings WHERE \(places(in: id, typeColumn: "node_type", idColumn: "node_id"))"
+        ).run()
+        try await sql.raw(
+            "DELETE FROM policy_entries WHERE kind = 'where' AND \(places(in: id, typeColumn: "entity_type", idColumn: "entity_id"))"
+        ).run()
+    }
+
+    /// Whether a row names the project itself or a resource in it.
+    private static func places(in projectID: UUID, typeColumn: String, idColumn: String) -> SQLQueryString {
+        let resources = RoleBindingService.resourceTargets(in: projectID, typeColumn: typeColumn, idColumn: idColumn)
+        return """
+            ((\(ident: typeColumn) = 'project' AND \(ident: idColumn) = \(bind: projectID)) OR \(resources))
+            """
     }
 
     private static func conflict(_ reason: String) -> Abort {
@@ -127,6 +216,13 @@ enum ProjectTransferIAM {
         }
         for guardrail in guardrails {
             try collect(guardrail.cedarText ?? "", id: GuardrailRendering.policyID(guardrail.requireID()))
+        }
+        for policy in try await AccessPolicy.query(on: db)
+            .filter(\.$organizationID == organizationID).filter(\.$condition != nil).all()
+        {
+            guard let condition = policy.condition else { continue }
+            try collect(
+                "permit (principal, action, resource) when {\n\(condition)\n};", id: "the policy '\(policy.name)'")
         }
         return references
     }

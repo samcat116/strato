@@ -435,6 +435,33 @@ final class OIDCAuthFlowTests {
         }
     }
 
+    @Test("Signing in moves the browser to a new session and ends the one it came with")
+    func loginRenewsSession() async throws {
+        try await withFlowApp { app, org, provider, idp in
+            let login = try await startLogin(app: app, org: org, provider: provider)
+            let planted = SessionID(string: login.sessionCookie)
+            #expect(try await app.peekSession(planted) != nil)
+            let idToken = try await signIDToken(nonce: login.nonce)
+            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
+            idp.stub(urlContaining: jwksPath, json: jwksJSON())
+
+            var renewed: String?
+            try await callback(
+                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
+            ) { res in
+                renewed = res.headers.setCookie?["vapor-session"]?.string
+            }
+            let session = SessionID(string: try #require(renewed))
+            #expect(session != planted)
+            #expect(try await app.peekSession(planted) == nil)
+            let data = try #require(try await app.peekSession(session))
+            #expect(Session(id: session, data: data).authenticated(User.self) != nil)
+            // What logging out at the provider needs came along.
+            #expect(data["oidc_login_id_token"] == idToken)
+            #expect(data["oidc_state"] == nil)
+        }
+    }
+
     @Test("A second login with the same subject reuses the user instead of duplicating it")
     func testRepeatLoginIsIdempotent() async throws {
         try await withFlowApp { app, org, provider, idp in

@@ -61,16 +61,16 @@ struct UserController: RouteCollection {
     /// spent a full evaluation on each — a directory read that grew with the
     /// size of the whole platform for a caller who can only see themselves.
     func visibleUsers(req: Request) async throws -> [User.Public] {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         let visibility = try await UserDirectoryVisibility.resolve(on: req)
         var query = User.query(on: req.db)
             .sort(\.$username)
             .sort(\.$id)
         if let candidates = visibility.candidateUserIDs {
-            guard !candidates.isEmpty else { return [] }
+            guard !candidates.isEmpty else {
+                // A machine is in no organization, so there is nobody to ask about.
+                _ = try await visibility.readableUsers(among: [UUID](), on: req)
+                return []
+            }
             query = query.filter(\.$id ~~ candidates)
         }
         let users = try await query.all()
@@ -80,10 +80,6 @@ struct UserController: RouteCollection {
     }
 
     func show(req: Request) async throws -> User.Public {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
 
         try await req.authorize("user:read", on: IAMNode(type: .user, id: userID))
@@ -124,6 +120,11 @@ struct UserController: RouteCollection {
 
     func register(req: Request) async throws -> User.Public {
         let createUser = try req.content.decodeValidated(CreateUserRequest.self)
+
+        // The grant set below is worth an account, so nobody else may know its
+        // session. Before the account exists, because a failure after that
+        // would leave its name taken and nobody able to enroll.
+        if req.auth.get(User.self) == nil { try await req.renewSession() }
 
         // The bootstrap decision and the insert that invalidates it have to be
         // one atomic step. "No users exist" is a predicate over rows that do
@@ -288,10 +289,6 @@ struct UserController: RouteCollection {
     }
 
     func update(req: Request) async throws -> User.Public {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
 
         try await req.authorize("user:update", on: IAMNode(type: .user, id: userID))
@@ -360,10 +357,6 @@ struct UserController: RouteCollection {
     }
 
     func delete(req: Request) async throws -> HTTPStatus {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
 
         try await req.authorize("user:delete", on: IAMNode(type: .user, id: userID))
@@ -571,12 +564,15 @@ struct UserController: RouteCollection {
             return (credential, user)
         }
 
-        // Create session - log the user in automatically
-        req.auth.login(user)
-        // The one-shot enrollment grant from /api/users/register is spent; the
-        // session is now authenticated, which is the only way to add more.
-        req.session.data[Self.pendingEnrollmentUserKey] = nil
-        req.stampSessionEpoch(for: user)
+        // Log the user in automatically, unless they are adding a passkey to the
+        // account they are signed in to. The new session also drops the one-shot
+        // enrollment grant from /api/users/register; being signed in is now the
+        // only way to add more.
+        if req.session.authenticated(User.self) != id {
+            try await req.beginSession(for: user)
+        } else {
+            req.session.data[Self.pendingEnrollmentUserKey] = nil
+        }
         await req.recordAuthEvent(.register, user: user)
 
         return RegistrationFinishResponse(
@@ -739,8 +735,7 @@ struct UserController: RouteCollection {
         let user = credential.user
         try rejectDisabledAccount(user)
 
-        req.auth.login(user)
-        req.stampSessionEpoch(for: user)
+        try await req.beginSession(for: user)
         await req.recordAuthEvent(.register, user: user)
 
         // Admin-created accounts are org-managed by the admin (via the member
@@ -817,9 +812,7 @@ struct UserController: RouteCollection {
         }
         try rejectDisabledAccount(user)
 
-        // Create session
-        req.auth.login(user)
-        req.stampSessionEpoch(for: user)
+        try await req.beginSession(for: user)
         await req.recordAuthEvent(.login, user: user)
 
         return AuthenticationFinishResponse(
@@ -874,6 +867,7 @@ struct UserController: RouteCollection {
     }
 
     func getSession(req: Request) async throws -> SessionResponse {
+        // A person only: it answers with who signed in to this browser.
         let user = try req.auth.require(User.self)
 
         return SessionResponse(user: user.asPublic())

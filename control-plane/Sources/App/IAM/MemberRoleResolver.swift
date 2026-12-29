@@ -52,6 +52,8 @@ enum MemberRoleResolver {
 /// Batch-loaded role display names for grant listings.
 struct RoleDisplayNames {
     static let deletedRolePlaceholder = "(deleted role)"
+    /// For a grant whose policy no single role describes (`RoleBinding.noRoleID`).
+    static let policyPlaceholder = "(set by a policy)"
 
     private let namesByID: [UUID: String]
 
@@ -73,6 +75,7 @@ struct RoleDisplayNames {
     }
 
     func displayName(forRoleID id: UUID) -> String {
-        namesByID[id] ?? Self.deletedRolePlaceholder
+        if id == RoleBinding.noRoleID { return Self.policyPlaceholder }
+        return namesByID[id] ?? Self.deletedRolePlaceholder
     }
 }

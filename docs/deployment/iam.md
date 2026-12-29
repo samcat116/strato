@@ -61,6 +61,10 @@ authorization model:
 | `roleMappings` | `{claimValue, roleID}` pairs that grant other org roles, including custom ones, from IdP claims. |
 | `defaultRoleID` | Role for just-in-time provisioned users when no claim matches. Unset means bare organization membership. |
 
+Setting any of the last four, and every later change to a provider that has one,
+takes `iam:setPolicy` on the organization on top of `org:update`. The built-in
+`admin` role has both.
+
 ### Linking existing accounts
 
 A provider can link an existing account only when all of these hold:
@@ -91,6 +95,8 @@ grants; review those separately.
 
 From the organization's Members page, invite an existing account by email.
 
+- The dialog names the account that uses the address. Check that it is the person
+  you mean: people enter their own email address, and Strato doesn't verify it.
 - The invitee accepts or declines in **Profile** or during onboarding.
 - Admins can withdraw pending invitations on the Members page.
 - Invitations expire after seven days; periodic maintenance removes expired
@@ -101,7 +107,11 @@ From the organization's Members page, invite an existing account by email.
 ![A pending organization invitation in Profile with Accept and Decline actions](./organization-invitation.png)
 
 API clients should treat a `201` from
-`POST /api/organizations/{organizationID}/members` as a pending invitation. The
+`POST /api/organizations/{organizationID}/members` as a pending invitation. Send
+the confirmed `accountID` and `username` along with `userEmail`. The UUID
+prevents the invitation from going to another account even if the username and
+email have both been reused;
+`GET /api/organizations/{organizationID}/invitations/account?email=` looks it up. The
 invitee lists their invitations with `GET /api/organizations/invitations` and
 accepts one with
 `POST /api/organizations/{organizationID}/invitations/{invitationID}/accept`.
@@ -133,6 +143,51 @@ It prints the same list, removes the roles, and writes one
 `iam.creator_grants_removed` audit event per person. This cannot be undone.
 Creators of projects and organizations stay admins.
 
+## Before updating: check what machines may do
+
+Service accounts, VMs, and sandboxes used to be refused by most of the API,
+whatever their role said. A service account with the editor role could read,
+and little else. Now the role counts in full, as it does for people: editors
+create and delete, admins create projects, and **operators and above run
+commands in the sandboxes their role covers**. Commands in VMs still take a
+custom role, and one that a machine already holds now works too.
+
+List who that affects before you restart the control plane. Fetch the new
+release, but run only its command at first:
+
+```bash
+docker compose pull
+docker compose run --rm bootstrap machine-access --env production
+```
+
+Each line names a machine, its role, where it has it, and the permissions that
+are new to it. Machines that can run commands come first. The command removes
+nothing, but it brings the database up to date like any start of the new
+release. Lower or remove the roles that are too much, then start the control
+plane.
+
+Custom policies can allow machines too. The last line names the enabled ones.
+Check who they apply to.
+
+People with the admin role on a folder can do more as well: they rename and
+delete that folder and add folders inside it without a role on the
+organization. Moving a folder takes permission on the folder, on every place it
+leaves, and on the place it goes to.
+
+## After updating: roles become policies
+
+At its first start, the control plane gives every role a policy that says the
+same: this role, for this person or machine, in this place, until the same end.
+Nobody's access changes, and there is nothing to do. If a role can't be turned
+into a policy, it keeps working and the log names it.
+
+Access decisions in the log show the policy (`policy-<id>`, tier `policy`) where
+they showed the role before (`role-<id>`, tier `grant`). Adjust alerts and
+reports that look for those.
+
+You can update one control plane server after another. Servers that aren't
+updated yet keep reading and writing roles.
+
 ## Programmatic credentials
 
 | Credential | Prefix | Scope |
@@ -145,7 +200,8 @@ Creators of projects and organizations stay admins.
 restriction. A restriction limits the key to a set of actions (for example
 `vm:read`, `vm:*`, or `read` for every read action) and optionally to one
 project, folder, organization, or resource. See
-[Credential restrictions](../architecture/iam.md#credential-restrictions).
+[Credential restrictions](../architecture/iam.md#credential-restrictions). A key
+created with an expiring key expires no later than that key.
 
 **SCIM tokens.** Listing them needs `scim:read` and managing them
 `scim:manage`; the `admin` role carries both.

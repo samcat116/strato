@@ -182,20 +182,14 @@ enum SnapshotArtifactMutation {
     /// Accepts an export request: the placement fact "this snapshot should also
     /// exist in the control plane's object store".
     ///
-    /// Sticky, and generation-bumping. Sticky because a re-export after the
-    /// object store lost a copy is the same desire restated, not a new one;
-    /// generation-bumping because the agent's staleness guard drops any entry
+    /// Sticky, and generation-bumping. Sticky because exporting again is the
+    /// same desire restated, not a new one; generation-bumping because the agent's staleness guard drops any entry
     /// not newer than the last one it applied, so an export requested without a
     /// bump would be silently ignored.
     ///
-    /// The previous completion is deliberately **not** cleared. Clearing it
-    /// would make a re-export that died partway — agent crash, expired budget —
-    /// permanently demote a snapshot that still has a complete, valid copy, and
-    /// the only recovery would be another re-export that could fail the same
-    /// way (the issue #428 review's finding, which the per-PUT clear caused).
-    /// Every object key is deterministic and the artifacts are immutable once
-    /// `.ready`, so the recorded copy keeps describing what is actually stored
-    /// no matter how many times the upload is re-driven.
+    /// A previous completion stands. The artifacts are immutable once `.ready`,
+    /// so a complete copy needs no second upload, and the transfer route takes
+    /// none (#1945): the agent has nothing to do and the request converges.
     ///
     /// Pass the plain database, not a transaction: `accept` wakes the agent
     /// when its own transaction returns, and inside an outer one the agent
@@ -228,8 +222,8 @@ enum SnapshotArtifactMutation {
                 // draws its own storage from the project's pool (issue #428).
                 // Reserve it here, in the mutation's transaction, so a doomed
                 // export is rejected before it occupies an agent. Skip it when
-                // a complete copy already exists, since re-exporting overwrites
-                // the same keys and adds nothing.
+                // a complete copy already exists, since exporting again adds
+                // nothing.
                 if !current.isExported {
                     let project = try await current.project(on: transaction)
                     try await QuotaEnforcementService.reserveSnapshotStorage(

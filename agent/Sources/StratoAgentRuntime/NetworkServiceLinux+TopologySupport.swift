@@ -27,18 +27,26 @@ extension NetworkServiceLinux {
             name: name, mac: mac, networks: cidrs,
             ipv6_ra_configs: raConfigs,
             external_ids: ["strato-managed": "true"])
+        // OVN has no unique index on router names, and the list includes routers
+        // that Strato doesn't manage, so two rows can share a name (#1877).
+        let routers = try await ovnManager.getLogicalRouters()
+        let sameName = routers.filter { $0.name == router }
+        guard sameName.count <= 1 else {
+            // A port is attached by its router's name, so it would end up on
+            // every one of them. Which row to keep is not ours to guess.
+            throw NetworkError.ovnError(
+                "\(sameName.count) logical routers are named \(router) "
+                    + "(\(sameName.compactMap(\.uuid).sorted().joined(separator: ", "))); "
+                    + "remove the extra ones from the OVN northbound database")
+        }
         if let existing = try await ovnManager.getLogicalRouterPort(named: name) {
             guard let existingUUID = existing.uuid else {
                 throw NetworkError.ovnError("Logical router port \(name) has no UUID")
             }
-            let routerPortUUIDsByRouter = Dictionary(
-                uniqueKeysWithValues: try await ovnManager.getLogicalRouters().map {
-                    ($0.name, Set($0.ports ?? []))
-                })
             if Self.routerPortNeedsReparent(
                 portUUID: existingUUID,
                 desiredRouter: router,
-                routerPortUUIDsByRouter: routerPortUUIDsByRouter)
+                routers: routers.map { ($0.name, Set($0.ports ?? [])) })
             {
                 // The port name is stable across an external-access change,
                 // but its parent router is not. Delete-detach followed by the

@@ -40,10 +40,6 @@ struct ImageController: RouteCollection {
     /// Query params: limit/offset (optional) — select the page.
     func index(req: Request) async throws -> PagedResponse<ImageResponse> {
         let paging = try ListPaging.decode(from: req)
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         // Verify project exists and user has access
         let projectID = try await req.requireProject().requireID()
 
@@ -68,10 +64,6 @@ struct ImageController: RouteCollection {
     // MARK: - Get Image Details
 
     func show(req: Request) async throws -> ImageResponse {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         let projectID = try req.requireUUIDParameter("projectID", reason: "Invalid project or image ID")
         let imageID = try req.requireUUIDParameter("imageID", reason: "Invalid project or image ID")
 
@@ -99,8 +91,6 @@ struct ImageController: RouteCollection {
     // MARK: - Create Image (Upload or URL Fetch)
 
     func create(req: Request) async throws -> ImageResponse {
-        _ = try req.auth.require(User.self)
-
         // Verify project exists and user has create permission
         let projectID = try await req.requireProject().requireID()
 
@@ -217,7 +207,7 @@ struct ImageController: RouteCollection {
             "Image created for URL fetch",
             metadata: [
                 "image_id": .string(imageId),
-                "source_url": .string(sourceURL),
+                "source_url": .string(ImageArtifact.publicSourceURL(sourceURL)),
             ])
 
         // Queue the fetch asynchronously. If this process dies before the
@@ -467,9 +457,6 @@ struct ImageController: RouteCollection {
     /// QEMU boot disk. The image transitions to `.ready` once its artifact set
     /// satisfies at least one hypervisor.
     func uploadArtifact(req: Request) async throws -> ImageResponse {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
         let projectID = try req.requireUUIDParameter("projectID", reason: "Invalid project or image ID")
         let imageID = try req.requireUUIDParameter("imageID", reason: "Invalid project or image ID")
 
@@ -605,9 +592,6 @@ struct ImageController: RouteCollection {
     /// the artifact becomes `ready` (and the image bootable) once the download
     /// completes. Replaces any existing artifact of the same kind.
     func fetchArtifact(req: Request) async throws -> ImageResponse {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
         let projectID = try req.requireUUIDParameter("projectID", reason: "Invalid project or image ID")
         let imageID = try req.requireUUIDParameter("imageID", reason: "Invalid project or image ID")
 
@@ -692,7 +676,7 @@ struct ImageController: RouteCollection {
             metadata: [
                 "image_id": .string(imageID.uuidString),
                 "kind": .string(kind.protocolValue),
-                "source_url": .string(fetchRequest.sourceURL),
+                "source_url": .string(ImageArtifact.publicSourceURL(fetchRequest.sourceURL)),
             ])
 
         try await image.$artifacts.load(on: req.db)
@@ -704,9 +688,6 @@ struct ImageController: RouteCollection {
     /// Removes a single typed artifact from an image, deleting its stored file
     /// and recomputing whether the image is still bootable.
     func deleteArtifact(req: Request) async throws -> ImageResponse {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
         let projectID = try req.requireUUIDParameter("projectID", reason: "Invalid project, image, or artifact kind")
         let imageID = try req.requireUUIDParameter("imageID", reason: "Invalid project, image, or artifact kind")
         guard let kindString = req.parameters.get("kind")
@@ -802,10 +783,6 @@ struct ImageController: RouteCollection {
     // MARK: - Update Image
 
     func update(req: Request) async throws -> ImageResponse {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         let projectID = try req.requireUUIDParameter("projectID", reason: "Invalid project or image ID")
         let imageID = try req.requireUUIDParameter("imageID", reason: "Invalid project or image ID")
 
@@ -860,10 +837,6 @@ struct ImageController: RouteCollection {
     // MARK: - Delete Image
 
     func delete(req: Request) async throws -> HTTPStatus {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         let projectID = try req.requireUUIDParameter("projectID", reason: "Invalid project or image ID")
         let imageID = try req.requireUUIDParameter("imageID", reason: "Invalid project or image ID")
 
@@ -958,10 +931,9 @@ struct ImageController: RouteCollection {
                 req: req, imageID: imageID, projectID: projectID, artifactKind: artifactKind)
         }
 
-        // Fall back to user session authentication
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
+        // The middleware lets this path through for agents, so anybody can get
+        // here. Ask who it is before saying whether the image exists.
+        _ = try req.requireActingPrincipal()
 
         // Existence before permission: the evaluator resolves grants through
         // the image's ancestor chain, so a nonexistent image can only ever
@@ -1078,10 +1050,6 @@ struct ImageController: RouteCollection {
     // MARK: - Get Image Status
 
     func status(req: Request) async throws -> ImageStatusResponse {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         let projectID = try req.requireUUIDParameter("projectID", reason: "Invalid project or image ID")
         let imageID = try req.requireUUIDParameter("imageID", reason: "Invalid project or image ID")
 

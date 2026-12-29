@@ -9,7 +9,8 @@ import Vapor
 ///
 /// `SandboxPortFrame` describes what is said on it. It needs the permission
 /// that exec needs, because whoever can run commands in a sandbox can reach
-/// its ports already.
+/// its ports already. An open connection ends when its caller loses that
+/// permission.
 struct SandboxPortController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         let port = routes.grouped("api", "sandboxes", ":sandboxID", "ports", ":port")
@@ -31,19 +32,12 @@ struct SandboxPortController: RouteCollection {
     func connect(req: Request) async throws -> Response {
         // Checked before the upgrade, so that a refusal is an ordinary response.
         let target = try await authorizedPort(req)
-        guard req.headers[canonicalForm: "upgrade"].contains(where: { $0.lowercased() == "websocket" }) else {
-            throw Abort(.upgradeRequired, reason: "This endpoint only speaks WebSocket")
+        return try req.upgradeToWebSocket(
+            maxFrameSize: .init(integerLiteral: SandboxStreamLimits.maxDataBytes)
+        ) { websocket in
+            let client = WebSocketByteStream(websocket)
+            Task { await Self.serve(client, target: target, on: req) }
         }
-
-        let response = Response(status: .switchingProtocols)
-        response.upgrader = WebSocketUpgrader(
-            maxFrameSize: .init(integerLiteral: SandboxStreamLimits.maxDataBytes),
-            shouldUpgrade: { req.eventLoop.makeSucceededFuture([:]) },
-            onUpgrade: { websocket in
-                let client = WebSocketByteStream(websocket)
-                Task { await Self.serve(client, target: target, on: req) }
-            })
-        return response
     }
 
     /// How long the sandbox may take to accept what a client sent before it left.
@@ -61,6 +55,12 @@ struct SandboxPortController: RouteCollection {
                 await stream.close()
             }
             defer { departure.cancel() }
+            let stopWatchingAccess = req.watchAccess("sandbox:exec", on: IAMNode(type: .sandbox, id: target.sandboxID))
+            {
+                await client.fail(SandboxStreamError(.failed, "You no longer have access to this sandbox"))
+                await stream.close()
+            }
+            defer { stopWatchingAccess() }
             do {
                 try await client.start()
                 try await stream.relay(with: client)
@@ -120,14 +120,13 @@ extension SandboxPortController {
         else {
             throw Abort(.badRequest, reason: "The path must begin with a single / and be percent-encoded")
         }
-        let principal = try req.requireActingPrincipal()
-        guard let source = req.sandboxPreviewSource else {
+        _ = try req.requireActingPrincipal()
+        guard let signIn = req.signIn else {
             throw Abort(.unauthorized, reason: "This sign-in cannot open previews")
         }
         let pass = SandboxPreviewPass(
-            kind: .access, target: target, principalType: principal.type, principalID: principal.id,
-            sessionEpoch: principal.type == .user ? req.auth.get(User.self)?.sessionEpoch : nil,
-            source: source, credentialExpiresAt: req.tokenExpiresAt)
+            kind: .access, target: target, principalType: signIn.principalType, principalID: signIn.principalID,
+            sessionEpoch: signIn.sessionEpoch, source: signIn.source, credentialExpiresAt: req.tokenExpiresAt)
         let (token, expiresAt) = try previews.token(for: pass)
         return PreviewResponse(
             url: try previews.url(opening: pass, path: path), origin: previews.address.origin(of: target),

@@ -57,13 +57,14 @@ final class IAMDecisionLog: Model, @unchecked Sendable {
     var decision: String
 
     /// JSON array of the policy ids that determined Cedar's decision
-    /// (`role-editor`, `guardrail-<id>`, `platform-system-admin`, …).
+    /// (`policy-<id>`, `guardrail-<id>`, `platform-system-admin`, …).
     @OptionalField(key: "determining_policies")
     var determiningPoliciesJSON: String?
 
     /// The tier that produced Cedar's decision: `platform`, `guardrail`,
     /// `credential` (the request's own credential restriction, STR-115),
-    /// `policy` (an authored permit/forbid, issue #606), `grant`, or
+    /// `policy` (a policy, or an authored permit/forbid, issue #606), `grant` (a
+    /// role binding without a policy, and every one before #2002), or
     /// `default-deny` — plus `unknown`, which is unreachable with today's
     /// policy ids and therefore means a new id prefix arrived without
     /// `CedarCheckDecision.tier` learning about it.

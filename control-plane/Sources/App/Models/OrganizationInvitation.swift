@@ -25,10 +25,17 @@ final class OrganizationInvitation: Model, @unchecked Sendable {
     }
 }
 
+struct InvitableAccountResponse: Content {
+    let accountID: UUID
+    let username: String
+    let displayName: String
+}
+
 struct OrganizationInvitationResponse: Content {
     let id: UUID
     let organizationID: UUID
     let organizationName: String
+    let username: String
     let userEmail: String
     let roleDisplayName: String?
     let expiresAt: Date
