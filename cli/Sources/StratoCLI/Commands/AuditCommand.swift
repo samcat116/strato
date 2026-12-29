@@ -4,21 +4,11 @@ import StratoAPIClient
 import StratoCLICore
 
 /// Validate the full value before forwarding the original spelling and precision.
-/// Foundation's ISO 8601 parsers can otherwise accept a prefix or normalize an invalid day.
 func checkedInternetDate(_ value: String) throws -> Date {
-    let invalid = ValidationError("Expected an ISO 8601 timestamp such as 2026-07-09T12:00:00.123Z.")
-    guard
-        let parts = value.wholeMatch(
-            of: /([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})/
-        )
-    else { throw invalid }
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssXXXXX"
-    formatter.isLenient = false
-    guard let base = formatter.date(from: String(parts.1) + String(parts.3)) else { throw invalid }
-    let fraction = parts.2.flatMap { Double($0) } ?? 0
-    return base.addingTimeInterval(fraction)
+    guard let date = InternetDate.parse(value) else {
+        throw ValidationError("Expected an ISO 8601 timestamp such as 2026-07-09T12:00:00.123Z.")
+    }
+    return date
 }
 
 private struct AuditPeriod: ParsableArguments {

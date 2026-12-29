@@ -1,6 +1,7 @@
 import { Container, Globe, KeyRound, Server, type LucideIcon } from "lucide-react";
 import { identityDaemonStatus } from "@/components/vms/vm-identity-card";
 import type {
+  AccessPolicyNameType,
   WorkloadIdentity,
   WorkloadIdentityHost,
   WorkloadIdentityKind,
@@ -21,6 +22,16 @@ const kindLabels: Record<WorkloadIdentityKind, string> = {
   workload: "Workload",
 };
 
+/** How a policy names it: a VM or sandbox by its own ID. */
+export function principalOf({ kind, id, resourceId }: WorkloadIdentity): {
+  type: AccessPolicyNameType;
+  id: string;
+} {
+  if (kind === "vm") return { type: "virtual_machine", id: resourceId ?? id };
+  if (kind === "sandbox") return { type: "sandbox", id: resourceId ?? id };
+  return { type: kind, id };
+}
+
 /** "VM in web", or that Strato doesn't run it. */
 export function identityPlace(identity: WorkloadIdentity): string {
   if (identity.kind === "workload") return "Runs outside Strato";
@@ -37,12 +48,18 @@ export function roleLabel(name: string): string {
     : name;
 }
 
-/** "Policy deploy-vms", for access that takes no role. */
+/** "Custom policy deploy-vms", for access that Cedar text gives. */
 export function policyText({ name }: WorkloadIdentity["policies"][number]): string {
-  return name ? `Policy ${name}` : "A policy you can't read";
+  return name ? `Custom policy ${name}` : "A custom policy you can't read";
 }
 
+/** What the server calls a policy that no single role describes. */
+const SET_BY_POLICY = "(set by a policy)";
+
 export function roleText(role: WorkloadIdentityRole): string {
+  if (role.roleName === SET_BY_POLICY) {
+    return `Some permissions on ${role.nodeName ?? "something you can't see"}`;
+  }
   return `${roleLabel(role.roleName)} on ${role.nodeName ?? "something you can't see"}`;
 }
 

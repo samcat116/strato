@@ -96,7 +96,7 @@ export function ConnectWorkloadDialog({
       await serviceAccountsApi.setProjectRole(created.id, role);
       return created;
     },
-    () => [["workload-identities"], ["service-accounts"]]
+    () => [["workload-identities"], ["service-accounts"], ["access-policies"]]
   );
 
   return (
