@@ -19,30 +19,30 @@ interface VMMetadataCardProps {
   onUpdated?: () => void;
 }
 
-interface EditableTag {
+interface EditableAnnotation {
   id: string;
   key: string;
   value: string;
 }
 
-function tagsForEditor(tags: Record<string, string>): EditableTag[] {
-  return Object.entries(tags)
+function annotationsForEditor(annotations: Record<string, string>): EditableAnnotation[] {
+  return Object.entries(annotations)
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([key, value], index) => ({ id: `${index}:${key}`, key, value }));
 }
 
-function tagsForRequest(entries: EditableTag[]): Record<string, string> {
-  const tags: Record<string, string> = {};
+function annotationsForRequest(entries: EditableAnnotation[]): Record<string, string> {
+  const annotations: Record<string, string> = {};
   for (const [index, entry] of entries.entries()) {
     if (!entry.key) {
-      throw new Error(`Tag ${index + 1} needs a key`);
+      throw new Error(`Annotation ${index + 1} needs a key`);
     }
-    if (Object.hasOwn(tags, entry.key)) {
-      throw new Error(`Tag key "${entry.key}" appears more than once`);
+    if (Object.hasOwn(annotations, entry.key)) {
+      throw new Error(`Annotation key "${entry.key}" appears more than once`);
     }
-    tags[entry.key] = entry.value;
+    annotations[entry.key] = entry.value;
   }
-  return tags;
+  return annotations;
 }
 
 function keysForEditor(keys: string[]): string {
@@ -58,7 +58,7 @@ function parseAuthorizedKeys(input: string): string[] {
 
 export function VMMetadataCard({ vm, onUpdated }: VMMetadataCardProps) {
   const [open, setOpen] = useState(false);
-  const tagEntries = Object.entries(vm.tags ?? {}).sort(([left], [right]) =>
+  const annotationEntries = Object.entries(vm.annotations ?? {}).sort(([left], [right]) =>
     left.localeCompare(right)
   );
   const keyCount = vm.sshAuthorizedKeys?.length ?? 0;
@@ -72,7 +72,7 @@ export function VMMetadataCard({ vm, onUpdated }: VMMetadataCardProps) {
               Instance metadata
             </CardTitle>
             <p className="mt-1 text-sm text-muted-foreground">
-              Tags and SSH keys published to this VM.
+              Annotations and SSH keys published to this VM.
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
@@ -84,18 +84,18 @@ export function VMMetadataCard({ vm, onUpdated }: VMMetadataCardProps) {
           <div>
             <div className="mb-2 flex items-center gap-2 text-sm font-medium text-foreground">
               <Tags className="h-4 w-4" />
-              Tags
+              Annotations
             </div>
-            {tagEntries.length ? (
+            {annotationEntries.length ? (
               <div className="flex flex-wrap gap-2">
-                {tagEntries.map(([key, value]) => (
+                {annotationEntries.map(([key, value]) => (
                   <Badge key={key} variant="secondary" className="font-mono">
                     {key}={value}
                   </Badge>
                 ))}
               </div>
             ) : (
-              <p className="text-sm text-muted-foreground">No tags</p>
+              <p className="text-sm text-muted-foreground">No annotations</p>
             )}
           </div>
           <div>
@@ -131,15 +131,15 @@ function VMMetadataDialog({
   onUpdated?: () => void;
 }) {
   const usesIMDS = vm.metadataSource === "imds";
-  const [tags, setTags] = useState(() => tagsForEditor(vm.tags ?? {}));
-  const nextTagID = useRef(tags.length);
+  const [annotations, setAnnotations] = useState(() => annotationsForEditor(vm.annotations ?? {}));
+  const nextAnnotationID = useRef(annotations.length);
   const [authorizedKeys, setAuthorizedKeys] = useState(() =>
     keysForEditor(vm.sshAuthorizedKeys ?? [])
   );
   // What the editor opened with, so that saving sends only the user's changes
   // even when the VM is refreshed underneath it.
   const [initial] = useState(() => ({
-    tags: tagsForRequest(tags),
+    annotations: annotationsForRequest(annotations),
     sshAuthorizedKeys: parseAuthorizedKeys(authorizedKeys),
   }));
 
@@ -150,7 +150,7 @@ function VMMetadataDialog({
       size="lg"
       title="Edit Instance Metadata"
       description="Empty fields clear the corresponding list."
-      info={`Replaces the tags and SSH keys published to ${vm.name}.`}
+      info={`Replaces the annotations and SSH keys published to ${vm.name}.`}
       submitLabel="Save Metadata"
       successMessage={`Instance metadata for "${vm.name}" updated`}
       errorFallback="Failed to update instance metadata"
@@ -158,7 +158,7 @@ function VMMetadataDialog({
         await vmsApi.patchMetadata(
           vm.id,
           changedFields(initial, {
-            tags: tagsForRequest(tags),
+            annotations: annotationsForRequest(annotations),
             sshAuthorizedKeys: parseAuthorizedKeys(authorizedKeys),
           })
         );
@@ -168,61 +168,61 @@ function VMMetadataDialog({
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <WithInfo
-            label="Tags"
+            label="Annotations"
             info="Up to 64 key/value pairs. Values may span more than one line."
           >
-            <span className="text-sm leading-none font-medium">Tags</span>
+            <span className="text-sm leading-none font-medium">Annotations</span>
           </WithInfo>
           <Button
             type="button"
             variant="outline"
             size="sm"
-            disabled={tags.length >= 64}
+            disabled={annotations.length >= 64}
             onClick={() =>
-              setTags((current) => [
+              setAnnotations((current) => [
                 ...current,
-                { id: `new:${nextTagID.current++}`, key: "", value: "" },
+                { id: `new:${nextAnnotationID.current++}`, key: "", value: "" },
               ])
             }
           >
             <Plus className="h-4 w-4" />
-            Add Tag
+            Add Annotation
           </Button>
         </div>
-        {tags.length ? (
+        {annotations.length ? (
           <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
-            {tags.map((tag, index) => (
+            {annotations.map((annotation, index) => (
               <div
-                key={tag.id}
+                key={annotation.id}
                 className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto] items-start gap-2"
               >
                 <Input
-                  value={tag.key}
+                  value={annotation.key}
                   onChange={(event) =>
-                    setTags((current) =>
+                    setAnnotations((current) =>
                       current.map((entry) =>
-                        entry.id === tag.id
+                        entry.id === annotation.id
                           ? { ...entry, key: event.target.value }
                           : entry
                       )
                     )
                   }
-                  aria-label={`Tag ${index + 1} key`}
+                  aria-label={`Annotation ${index + 1} key`}
                   placeholder="environment"
                   className="font-mono"
                 />
                 <Textarea
-                  value={tag.value}
+                  value={annotation.value}
                   onChange={(event) =>
-                    setTags((current) =>
+                    setAnnotations((current) =>
                       current.map((entry) =>
-                        entry.id === tag.id
+                        entry.id === annotation.id
                           ? { ...entry, value: event.target.value }
                           : entry
                       )
                     )
                   }
-                  aria-label={`Tag ${index + 1} value`}
+                  aria-label={`Annotation ${index + 1} value`}
                   placeholder="production"
                   rows={1}
                   className="font-mono resize-y"
@@ -231,10 +231,10 @@ function VMMetadataDialog({
                   type="button"
                   variant="ghost"
                   size="icon"
-                  aria-label={`Remove tag ${index + 1}`}
+                  aria-label={`Remove annotation ${index + 1}`}
                   onClick={() =>
-                    setTags((current) =>
-                      current.filter((entry) => entry.id !== tag.id)
+                    setAnnotations((current) =>
+                      current.filter((entry) => entry.id !== annotation.id)
                     )
                   }
                 >
@@ -244,7 +244,7 @@ function VMMetadataDialog({
             ))}
           </div>
         ) : (
-          <p className="text-sm text-muted-foreground">No tags</p>
+          <p className="text-sm text-muted-foreground">No annotations</p>
         )}
       </div>
 

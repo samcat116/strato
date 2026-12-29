@@ -148,7 +148,7 @@ export default function FleetRunPage() {
             <div className="space-y-2">
               <WithInfo
                 label="Selector"
-                info="Name a project and, if you like, an environment and tags. Or list VMs with ids=<uuid;uuid>."
+                info="Name a project and, if you like, an environment and annotations (tag:key=value). Or list VMs with ids=<uuid;uuid>."
               >
                 <Label htmlFor="fleet-selector">Selector</Label>
               </WithInfo>

@@ -37,7 +37,7 @@ final class VMCommandExecution: Model, @unchecked Sendable {
     init() {}
 
     init(
-        id: UUID = UUID(), vmID: UUID, actorID: UUID, agentKey: String,
+        id: UUID = UUID(), vmID: UUID, actor: IAMPrincipal, agentKey: String,
         deadline: Date,
         actorUsername: String? = nil,
         apiKeyID: UUID? = nil,
@@ -48,8 +48,8 @@ final class VMCommandExecution: Model, @unchecked Sendable {
     ) {
         self.id = id
         self.vmID = vmID
-        self.actorType = .user
-        self.actorID = actorID
+        self.actorType = MutationActor(principal: actor).type
+        self.actorID = actor.id
         self.actorUsername = actorUsername
         self.apiKeyID = apiKeyID
         self.organizationID = organizationID
@@ -60,6 +60,16 @@ final class VMCommandExecution: Model, @unchecked Sendable {
         self.status = .pending
         self.timedOutBySweeper = false
         self.deadline = deadline
+    }
+
+    /// Who started the command.
+    var actor: MutationActor { MutationActor(type: actorType, id: actorID) }
+
+    /// What an audit record of this command adds about the machine that started
+    /// it. Empty for a person.
+    func auditActorMetadata(on db: any Database) async -> [String: String] {
+        guard let machine = actor.machine else { return [:] }
+        return await MachinePrincipalNames.auditMetadata(for: machine, on: db)
     }
 }
 

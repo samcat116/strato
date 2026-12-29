@@ -44,50 +44,6 @@ private actor CountingFirecrackerDiskRealizer: FirecrackerDiskRealizing {
     }
 }
 
-/// A Ceph pool with one volume, whose cluster can stop answering.
-private actor SwitchableCeph: CephStorageBackend {
-    let attachment: DiskAttachment
-    private var answering = true
-    private(set) var failedReads = 0
-
-    init(path: String) { attachment = .file(path: path, format: .raw) }
-
-    func setAnswering(_ answering: Bool) { self.answering = answering }
-
-    private func read<Value>(_ value: Value) throws -> Value {
-        guard answering else {
-            failedReads += 1
-            throw StorageBackendError.infoFailed("the cluster does not answer")
-        }
-        return value
-    }
-
-    func inspectVolume(volumeId _: String) async throws -> DiskAttachment? { try read(attachment) }
-    func volumeInfo(attachment _: DiskAttachment) async throws -> VolumeInfoResult {
-        try read(VolumeInfoResult(actualSize: 0, virtualSize: 1024, format: "raw", dirty: false, encrypted: false))
-    }
-
-    func listVolumes() async throws -> [String: DiskAttachment] { throw StorageBackendError.infoFailed("unused") }
-    func createVolume(volumeId _: String, sizeBytes _: Int64, format _: DiskFormat) async throws -> DiskAttachment {
-        attachment
-    }
-    func createVolumeFromImage(
-        volumeId _: String, imageInfo _: ImageInfo, format _: DiskFormat, artifactKind _: ArtifactKind
-    ) async throws -> DiskAttachment { attachment }
-    func cloneImageBase(baseVolumeId _: String, targetVolumeId _: String) async throws -> DiskAttachment? { nil }
-    func cloneVolume(
-        sourceVolumeId _: String, sourceAttachment _: DiskAttachment, targetVolumeId _: String
-    ) async throws -> DiskAttachment { attachment }
-    func deleteVolume(volumeId _: String) async throws {}
-    func rejectVolume(volumeId _: String) async throws {}
-    func resizeVolume(attachment _: DiskAttachment, newSizeBytes _: Int64) async throws {}
-    func createSnapshot(
-        volumeId _: String, snapshotId _: String, attachment _: DiskAttachment
-    ) async throws -> String { "" }
-    func deleteSnapshot(volumeId _: String, snapshotId _: String) async throws {}
-    func invalidateForCredentialRevocation() async {}
-}
-
 @Suite("Firecracker service disk lifecycle")
 struct FirecrackerServiceLifecycleTests {
     @Test("A pre-configuration process-create failure releases each krbd reference")
@@ -139,7 +95,7 @@ struct FirecrackerServiceLifecycleTests {
 /// and underscores, reads a drive's size only when it is configured, and exits
 /// when the guest is told to shut down. It writes the size its guest started
 /// with to `<binary>.disk-size`.
-private let fakeFirecrackerScript = """
+let fakeFirecrackerScript = """
     #!/usr/bin/env python3
     import json, os, re, socket, sys, threading
     path = sys.argv[sys.argv.index("--api-sock") + 1]
@@ -167,6 +123,8 @@ private let fakeFirecrackerScript = """
             action = body.get("action_type")
             resource = re.match(rb"/(?:drives|network-interfaces)/(.*)", request[1])
             invalid_id = resource and not re.fullmatch(rb"[A-Za-z0-9_]+", resource[1])
+            if request[1] == b"/boot-source":
+                open(sys.argv[0] + ".boot-source", "w").close()
             if "path_on_host" in body:
                 disk_size = os.path.getsize(body["path_on_host"])
             if action == "InstanceStart":
@@ -286,6 +244,26 @@ struct FirecrackerServiceProcessEvidenceTests {
             #expect(await realizer.counts().references == 1)
             try await service.deleteVM(vmId: host.vmId)
             #expect(await realizer.counts().references == 0)
+        }
+    }
+
+    @Test("An inherited VMM that never started is replaced before boot")
+    func interruptedRestart() async throws {
+        try await withAgent { host, agent, item in
+            let previous = FirecrackerClient(
+                firecrackerBinaryPath: host.binary, socketDirectory: host.directory, logger: Logger(label: "previous"))
+            // Stop at spawn, before even the boot source is installed.
+            _ = try await previous.createVM(vmId: host.vmId)
+            let service = host.service()
+            try await agent.install(service, spec: host.spec, storagePath: host.directory)
+            await agent.seedOrphan(vmId: host.vmId, spec: host.spec)
+            #expect(try await agent.adoptVM(item([.adopt])) == .created)
+            // The inherited process was never configured. Only a fresh
+            // create can have sent it a boot source.
+            #expect(FileManager.default.fileExists(atPath: host.binary + ".boot-source"))
+            try await agent.reconcileBoot(item([.boot]))
+            #expect(try await service.getVMStatus(vmId: host.vmId) == .running)
+            try await agent.reconcileDelete(item([.delete]))
         }
     }
 
@@ -606,22 +584,6 @@ extension Agent {
             volumeId: UUID(uuidString: spec.volumes.values[0].volumeID)!, desiredStatus: .present, generation: 1,
             sizeBytes: 1024, format: "raw")
         return (store, desired)
-    }
-
-    /// A volume in a Ceph pool that this host is told to hold.
-    fileprivate func addCephVolume(_ ceph: SwitchableCeph) throws -> VolumeSpec {
-        let id = UUID()
-        #expect(
-            FileManager.default.createFile(
-                atPath: try FirecrackerDiskAttachment.hostPath(for: ceph.attachment), contents: Data()))
-        desiredVolumeStates[id.uuidString] = DesiredVolumeState(
-            volumeId: id, desiredStatus: .present, generation: 1, sizeBytes: 1024, format: "raw",
-            storage: .ceph(
-                CephVolumeStorage(
-                    clusterId: UUID(), fsid: UUID().uuidString, pool: "strato", namespace: "p1",
-                    clientName: "client.p1", monEndpoints: ["v2:127.0.0.1:3300"], credentialId: UUID(),
-                    keyring: "unused", messengerMode: .secure)))
-        return VolumeSpec(volumeId: id, deviceName: .disk(1), attachment: ceph.attachment)
     }
 
     /// What the planner makes of the VM's boot volume as this agent observes it.

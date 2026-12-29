@@ -108,7 +108,14 @@ public actor Reconciler {
 
     /// Last generation fully applied per workload. Rejects older syncs (the
     /// generation guard) and feeds `observed_generation` in reports.
-    private var lastApplied: [WorkloadRef: Int64] = [:]
+    private var lastApplied: [WorkloadRef: Int64] = [:] {
+        didSet { appliedRevision += 1 }
+    }
+    /// Moves whenever a workload converges, also at a generation it already
+    /// had. A report compares it across a slow read of this host's volumes, so
+    /// that what was read before a change never vouches for the generation
+    /// after it.
+    public private(set) var appliedRevision: UInt64 = 0
     /// Highest generation admitted for execution per workload (STR-376):
     /// replay protection, kept apart from `lastApplied`, which is observed
     /// success.

@@ -242,7 +242,7 @@ struct WorkloadRegistrationController: RouteCollection {
             node: node
         )
 
-        let actorID = req.auth.get(User.self)?.id
+        let actorID = req.actingUserID
         try await RoleBindingService.setExclusiveGrant(
             principalType: .workload, principalID: registrationID,
             roleID: role.id, node: node, createdBy: actorID, authorization: req.iamCache, on: req.db)

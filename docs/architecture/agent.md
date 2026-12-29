@@ -1014,6 +1014,14 @@ which is an agent saying it cannot enumerate its own workloads at all (see
 [Storage](#when-the-manifest-can-t-be-read)); the control plane applies
 nothing from its lists.
 
+Listing the host's volumes asks Ceph about each one there, and a cluster that
+does not answer can hold that for longer than a report may take. So a report
+waits 5 seconds for the list and then goes out without `volumes`, which the
+control plane reads as "no opinion", never as an empty list. The status of
+everything else stays current. If the slow read succeeds after all, a report
+with its result follows. A read is thrown away if any workload converged while
+it ran, because old facts must not vouch for a newer generation.
+
 Finished deletions are also said out loud, in `confirmedAbsences`:
 every `.absent` entry of the last sync that this process deleted or found
 already gone. The control plane refuses an unexplained omission in the first

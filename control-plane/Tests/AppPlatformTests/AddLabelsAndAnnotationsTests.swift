@@ -1,0 +1,57 @@
+import AppTestSupport
+import Fluent
+import Foundation
+import SQLKit
+import Testing
+import Vapor
+
+@testable import App
+
+@Suite("Add labels and annotations migration", .serialized, .postgresFixture)
+struct AddLabelsAndAnnotationsTests {
+    private static let containers = ["organizations", "organizational_units", "projects"]
+
+    @Test("Existing VM tags become annotations, none becomes a label, and reverting restores them")
+    func tagsBecomeAnnotations() async throws {
+        let app = try await Application.makeForBareDatabaseTesting()
+        do {
+            let sql = try #require(app.db as? any SQLDatabase)
+            let id = UUID()
+            for table in Self.containers {
+                try await sql.raw("CREATE TABLE \(ident: table) (id uuid PRIMARY KEY)").run()
+                try await sql.raw("INSERT INTO \(ident: table) (id) VALUES (\(bind: id))").run()
+            }
+            try await sql.raw("CREATE TABLE vms (id uuid PRIMARY KEY, tags jsonb NOT NULL DEFAULT '{}')").run()
+            try await sql.raw("CREATE INDEX idx_vms_fleet_tags ON vms USING gin (tags jsonb_path_ops)").run()
+            try await sql.raw("INSERT INTO vms (id, tags) VALUES (\(bind: id), '{\"role\": \"web\"}')").run()
+
+            func text(_ column: String, _ table: String) async throws -> String? {
+                try await sql.raw("SELECT \(ident: column)::text AS value FROM \(ident: table)")
+                    .first(decodingColumn: "value", as: String.self)
+            }
+
+            try await AddLabelsAndAnnotations().prepare(on: app.db)
+            #expect(try await text("annotations", "vms") == "{\"role\": \"web\"}")
+            #expect(try await text("labels", "vms") == "{}")
+            for table in Self.containers {
+                #expect(try await text("labels", table) == "{}")
+                #expect(try await text("annotations", table) == "{}")
+            }
+
+            let indexes = try await sql.raw(
+                "SELECT indexname FROM pg_indexes WHERE indexdef LIKE '%USING gin%'"
+            ).all(decodingColumn: "indexname", as: String.self)
+            #expect(
+                Set(indexes)
+                    == Set(
+                        (["vms"] + Self.containers).flatMap { ["idx_\($0)_labels", "idx_\($0)_annotations"] }))
+
+            try await AddLabelsAndAnnotations().revert(on: app.db)
+            #expect(try await text("tags", "vms") == "{\"role\": \"web\"}")
+        } catch {
+            try? await app.shutdownForTesting()
+            throw error
+        }
+        try await app.shutdownForTesting()
+    }
+}

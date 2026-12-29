@@ -908,6 +908,66 @@ final class VolumeConvergenceTests {
         }
     }
 
+    /// What an agent sends while its Ceph cluster is silent: everything but the
+    /// volumes. Read from the wire, because there "unknown" and "none" are only
+    /// told apart by whether the field is there.
+    @Test("Reports without volumes update the VM and leave its volumes as they were")
+    func volumeGapKeepsLastKnownState() async throws {
+        try await withVolumeApp { app, builder, user, project in
+            let agentId = try await registerAgent(app: app, named: "gap-agent")
+            let vm = try await builder.createVM(name: "gap-vm", project: project)
+            vm.hypervisorId = agentId
+            try await vm.save(on: app.db)
+            let vmID = try vm.requireID()
+            let attached = try await makeVolume(
+                on: app, user: user, project: project, agentId: agentId, name: "attached")
+            attached.$vm.id = vmID
+            attached.deviceName = "disk1"
+            try await attached.save(on: app.db)
+            let deleting = try await makeVolume(
+                on: app, user: user, project: project, agentId: agentId, name: "deleting",
+                desired: .absent, generation: 2, observedGeneration: 1)
+            deleting.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
+            try await deleting.save(on: app.db)
+            let attachedID = try attached.requireID()
+            let deletingID = try deleting.requireID()
+
+            func send(_ status: VMStatus, volumes: [ObservedVolumeState]?) async throws {
+                var sent = report(agentId: agentId, volumes: volumes)
+                sent.vms.values = [ObservedVMState(vmId: vmID, status: status, observedGeneration: vm.generation)]
+                let received = try WireProtocol.decodeEnvelope(WireProtocol.encodeEnvelope(sent))
+                    .decode(as: ObservedStateReport.self)
+                #expect(received.hasVolumes == (volumes != nil))
+                _ = try await app.observedStateApplier.apply(received)
+            }
+            let held = [
+                ObservedVolumeState(
+                    volumeId: attachedID, present: true, attachment: .file(path: "/a", format: .qcow2),
+                    attachedVMId: vmID, observedGeneration: 1),
+                ObservedVolumeState(
+                    volumeId: deletingID, present: true, attachment: .file(path: "/d", format: .qcow2),
+                    observedGeneration: 1),
+            ]
+            try await send(.running, volumes: held)
+            #expect(try await Volume.find(attachedID, on: app.db)?.status == .attached)
+
+            for status in [VMStatus.shutdown, .running, .shutdown] {
+                try await send(status, volumes: nil)
+                #expect(try await VM.find(vmID, on: app.db)?.status == status)
+                let kept = try #require(await Volume.find(attachedID, on: app.db))
+                #expect(kept.status == .attached)
+                #expect(kept.$vm.id == vmID)
+                #expect(kept.errorMessage == nil)
+                #expect(try await Volume.find(deletingID, on: app.db)?.isTerminating == true)
+            }
+
+            // Once the agent can read its volumes again, a missing one means deleted.
+            try await send(.shutdown, volumes: [held[0]])
+            #expect(try await Volume.find(attachedID, on: app.db)?.status == .attached)
+            #expect(try await Volume.find(deletingID, on: app.db) == nil)
+        }
+    }
+
     /// An empty list from an agent that *does* speak volume sync is a real
     /// statement — "I hold no volumes" — and is what confirms the deletion in
     /// `omissionConfirmsDeletion` above. This pins the contrast: same code

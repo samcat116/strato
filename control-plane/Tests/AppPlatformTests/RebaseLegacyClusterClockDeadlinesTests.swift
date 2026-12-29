@@ -132,7 +132,7 @@ struct RebaseLegacyClusterClockDeadlinesTests {
 
             let execution = VMCommandExecution(
                 vmID: try vm.requireID(),
-                actorID: try user.requireID(),
+                actor: try .user(user.requireID()),
                 agentKey: "spiffe://strato.local/agent/legacy-window-agent",
                 deadline: legacyStamp)
             try await execution.save(on: app.db)

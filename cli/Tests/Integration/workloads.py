@@ -120,10 +120,11 @@ def check(binary, server, home):
     run(update + ["--balloon-target", "134217728", "--clear-balloon-target"],
         invalid=True, error="cannot be combined")
     run(update + ["--no-wait"], invalid=True, error="Specify at least one setting")
-    run(["vm", "interfaces", "attach", ID, "--network-name", "private", "--no-wait"], accepted(VM), 202)
+    receipt = run(["vm", "interfaces", "attach", ID, "--network-name", "private", "--no-wait"], accepted(VM), 202)
+    assert receipt == dict(operationId=OP, resourceId=ID), receipt
     assert server.calls == [("POST", f"/api/vms/{ID}/interfaces", {}, {"networkName": "private"})]
     metadata = home / "metadata.json"
-    for patch in [{"tags": {}}, {"sshAuthorizedKeys": []}, {"tags": {}, "sshAuthorizedKeys": []}]:
+    for patch in [{"annotations": {}}, {"sshAuthorizedKeys": []}, {"annotations": {}, "sshAuthorizedKeys": []}]:
         metadata.write_text(json.dumps(patch))
         run(["vm", "metadata", ID, "--file", str(metadata)], VM)
         assert server.calls == [("PATCH", f"/api/vms/{ID}", {}, patch)]
@@ -154,7 +155,8 @@ def check(binary, server, home):
     run(["sandbox", "logs", ID, "--source", "exec", "--session", OP], [EVENT])
     assert server.calls[0][2]["source"] == "exec" and server.calls[0][2]["sessionId"] == OP
     run(["sandbox", "logs", ID, "--session", OP], invalid=True)
-    run(["sandbox", "snapshot", "restore", ID, OP, "--no-wait"], accepted(SANDBOX), 202)
+    receipt = run(["sandbox", "snapshot", "restore", ID, OP, "--no-wait"], accepted(SANDBOX), 202)
+    assert receipt == dict(operationId=OP, resourceId=ID), receipt
     assert server.calls[0][1] == f"/api/sandboxes/{ID}/snapshots/{OP}/restore"
     target = home / "artifact"
     run(["sandbox", "snapshot", "download", ID, OP, "config", "--file", str(target)], b"artifact")

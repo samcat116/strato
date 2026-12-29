@@ -244,6 +244,8 @@ enum VolumeService {
             recordedAgentID: nil)
     }
 
+    static let waitingForCephClient = "Waiting for an eligible online Ceph client in the storage pool’s site"
+
     /// The post-commit dispatch is a fast path. No eligible client means
     /// waiting for the next maintenance pass, not a terminal create failure.
     static func placeCephVolume(
@@ -254,7 +256,22 @@ enum VolumeService {
             let agentID = selectCephReconciler(
                 from: agents, pool: pool, requiresIOLimits: requiresIOLimits, at: instant
             )?.id?.uuidString
-        else { return }
+        else {
+            guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+            // Explain the wait once per create, without extending the deadline
+            // or racing a successful claim, failure or delete.
+            try await sql.raw(
+                """
+                UPDATE volumes SET error_message = \(bind: waitingForCephClient)
+                WHERE id = \(bind: volumeID) AND generation = \(bind: generation)
+                  AND reconciler_agent_id IS NULL AND observed_generation = 0
+                  AND desired_status = \(bind: DesiredVolumeStatus.present.protocolValue)
+                  AND type = 'data' AND vm_id IS NULL AND error_message IS NULL
+                  AND failed_generation IS DISTINCT FROM generation AND convergence_deadline > clock_timestamp()
+                """
+            ).run()
+            return
+        }
         let importer = await CephImageBaseService(app: app).prepare(
             imageID: sourceImageID, kind: .diskImage, pool: pool, on: db)
         if let importer { await app.agentService.syncDesiredState(agentId: importer) }
@@ -288,7 +305,8 @@ enum VolumeService {
             return try await sql.raw(
                 """
                 UPDATE volumes
-                SET reconciler_agent_id = \(bind: agentID)
+                SET reconciler_agent_id = \(bind: agentID),
+                    error_message = NULLIF(error_message, \(bind: waitingForCephClient))
                 WHERE id = \(bind: volumeID)
                   AND desired_status = \(bind: DesiredVolumeStatus.present.protocolValue)
                   AND generation = \(bind: expectedGeneration)

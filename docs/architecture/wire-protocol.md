@@ -504,8 +504,8 @@ The rest of the package is vocabulary used on both sides:
   metadata service tells the guest about itself: instance/project ids,
   hostname, environment, `region`/`availabilityZone` placement keys,
   `MetadataNIC` entries (device name, MAC, network, address + prefix per
-  family, gateway, MTU, DNS), SSH keys, `userData`/`vendorData`, tags, and an
-  optional `IdentityPolicy`. It rides `DesiredVMState` so metadata is mutable
+  family, gateway, MTU, DNS), SSH keys, `userData`/`vendorData`, tags (the
+  VM's annotations, never its labels), and an optional `IdentityPolicy`. It rides `DesiredVMState` so metadata is mutable
   and converges like everything else.
   - Treat it as a **publication boundary**: any process in the guest that can
     reach the link-local address reads every field. Placement detail is carried

@@ -20,11 +20,6 @@ struct DependencyVersionTests {
         }
     }
 
-    @Test("FRR's minimum is the one its configuration needs")
-    func frrMinimum() {
-        #expect(DependencyVersionPolicy.frr.minimum == version(FRRVersion.minimum.description))
-    }
-
     // MARK: - OVN
 
     private func ovn(

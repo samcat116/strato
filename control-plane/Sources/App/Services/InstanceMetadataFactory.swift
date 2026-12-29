@@ -26,9 +26,9 @@ extension InstanceMetadata {
     ///
     /// `vendorData` is passed explicitly at its empty value rather than
     /// defaulted because it is a decision about what the platform publishes to
-    /// guests: Strato has no provisioning document of its own yet. Tags come
-    /// directly from the VM row; they are ordinary mutable metadata, never an
-    /// authorization input.
+    /// guests: Strato has no provisioning document of its own yet. The guest's
+    /// tags are the VM row's annotations: ordinary mutable metadata, never an
+    /// authorization input. Labels stay out of the document (STR-465).
     ///
     /// `instanceSPIFFEID` is the VM's own instance identity (STR-55) —
     /// `spiffe://<trust-domain>/vm/<vm-id>`, the key its `workload_registrations`
@@ -84,7 +84,7 @@ extension InstanceMetadata {
             vendorData: nil,
             guestAgentRelease: vm.guestAgentEnabled ? GuestAgentBootstrap.defaultRelease : nil,
             guestIdentityRelease: vm.guestIdentityEnabled ? GuestIdentityBootstrap.defaultRelease : nil,
-            tags: vm.tags,
+            tags: vm.annotations,
             identity: instanceSPIFFEID.map {
                 IdentityPolicy(
                     spiffeId: $0, audiences: identityAudiences,

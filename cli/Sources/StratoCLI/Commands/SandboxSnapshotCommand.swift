@@ -55,7 +55,7 @@ extension SandboxCommand {
                 abstract: "Snapshot a sandbox's memory and disk.",
                 discussion: "The sandbox keeps running unless --stop or --suspend is given.")
 
-            @OptionGroup var global: GlobalOptions
+            @OptionGroup var mutation: MutationOptions
 
             @Argument(help: "Sandbox id.")
             var sandboxID: String
@@ -74,18 +74,13 @@ extension SandboxCommand {
                 help: "How long to keep the snapshot, in seconds. 0 keeps it until deleted; omit for the default.")
             var ttl: Int?
 
-            @Flag(name: .long, help: "Return immediately instead of waiting for the operation.")
-            var noWait = false
-
             func run() async throws {
-                try await runHandlingCLIErrors {
-                    let client = try CLIEnvironment.resolve(global).makeClient()
+                try await mutation.perform { client in
                     let (accepted, snapshot) = try await requestSandboxSnapshot(
                         client, sandboxID: sandboxID, name: name, stop: stop, suspend: suspend, ttlSeconds: ttl)
-                    try await handleMutation(
-                        accepted, client: client, noWait: noWait, format: global.output,
-                        successMessage: "Snapshot '\(snapshot.name)' (\(snapshot.id ?? "no id")) created.",
-                        resourceID: snapshot.id)
+                    return (
+                        accepted.id, snapshot.id, "Snapshot '\(snapshot.name)' (\(snapshot.id ?? "no id")) created."
+                    )
                 }
             }
         }
@@ -93,7 +88,7 @@ extension SandboxCommand {
         struct Delete: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "Delete a sandbox snapshot.")
 
-            @OptionGroup var global: GlobalOptions
+            @OptionGroup var mutation: MutationOptions
 
             @Argument(help: "Sandbox id.")
             var sandboxID: String
@@ -101,18 +96,12 @@ extension SandboxCommand {
             @Argument(help: "Snapshot id.")
             var snapshotID: String
 
-            @Flag(name: .long, help: "Return immediately instead of waiting for the operation.")
-            var noWait = false
-
             func run() async throws {
-                try await runHandlingCLIErrors {
-                    let client = try CLIEnvironment.resolve(global).makeClient()
+                try await mutation.perform { client in
                     let accepted = try await client.deleteSandboxSnapshot(
                         path: .init(sandboxID: sandboxID, snapshotID: snapshotID)
                     ).accepted.body.json
-                    try await handleMutation(
-                        AcceptedMutation(id: accepted.mutationId), client: client, noWait: noWait,
-                        format: global.output, successMessage: "Snapshot \(snapshotID) deleted.")
+                    return (accepted.mutationId, snapshotID, "Snapshot \(snapshotID) deleted.")
                 }
             }
         }
@@ -126,10 +115,11 @@ extension SandboxCommand.Snapshot {
         @OptionGroup var options: SnapshotOptions
 
         func run() async throws {
-            try await options.mutate("restored") { client in
-                try await client.restoreSandboxSnapshot(
+            try await options.mutation.perform { client in
+                let result = try await client.restoreSandboxSnapshot(
                     path: .init(sandboxID: options.sandboxID, snapshotID: options.snapshotID)
-                ).accepted.body.json.mutationId
+                ).accepted.body.json
+                return (result.mutationId, options.sandboxID, "Snapshot \(options.snapshotID) restored.")
             }
         }
     }
@@ -139,29 +129,19 @@ extension SandboxCommand.Snapshot {
         @OptionGroup var options: SnapshotOptions
 
         func run() async throws {
-            try await options.mutate("exported") { client in
-                try await client.exportSandboxSnapshot(
+            try await options.mutation.perform { client in
+                let result = try await client.exportSandboxSnapshot(
                     path: .init(sandboxID: options.sandboxID, snapshotID: options.snapshotID)
-                ).accepted.body.json.mutationId
+                ).accepted.body.json
+                return (result.mutationId, options.snapshotID, "Snapshot \(options.snapshotID) exported.")
             }
         }
     }
 
     struct SnapshotOptions: ParsableArguments {
-        @OptionGroup var global: GlobalOptions
+        @OptionGroup var mutation: MutationOptions
         @Argument(help: "Sandbox id.") var sandboxID: String
         @Argument(help: "Snapshot id.") var snapshotID: String
-        @Flag(name: .long, help: "Return the operation id immediately.") var noWait = false
-
-        func mutate(_ action: String, request: (any APIProtocol) async throws -> String) async throws {
-            try await runHandlingCLIErrors {
-                let client = try CLIEnvironment.resolve(global).makeClient()
-                let id = try await request(client)
-                try await handleMutation(
-                    AcceptedMutation(id: id), client: client, noWait: noWait, format: global.output,
-                    successMessage: "Snapshot \(snapshotID) \(action).")
-            }
-        }
     }
 
     struct Download: AsyncParsableCommand {

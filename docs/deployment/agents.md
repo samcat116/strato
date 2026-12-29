@@ -848,6 +848,13 @@ deregistering an agent. Both fail closed when the SPIRE server is unreachable,
 so a removed node can never keep renewing SVIDs. A deployment that manages
 SPIRE entries itself can acknowledge that with `?skipSpireDeprovision=true`.
 
+Before choosing **Remove Agent**, move or delete the host's VMs, sandboxes
+and volumes. If a host is permanently lost and a local disk is waiting for
+deletion, follow the [disconnected agent runbook](./observability.md#agent-disconnected-too-long)
+before removing the agent.
+
+![The Remove Agent dialog reminds operators to evacuate workloads before revoking the host identity.](./remove-agent.png)
+
 ### Host telemetry (Alloy)
 
 The installer also sets up host telemetry (skip with `--no-telemetry`):

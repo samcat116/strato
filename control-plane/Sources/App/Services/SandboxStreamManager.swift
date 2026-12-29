@@ -272,7 +272,9 @@ actor SandboxStreamManager {
             while !Task.isCancelled, !sessions.isEmpty {
                 try? await Task.sleep(for: Self.activityInterval)
                 for sandboxID in Set(sessions.values.map(\.sandboxID)) where !Task.isCancelled {
-                    try? await recordActivity(sandboxID, ifOlderThan: .zero)
+                    try? await withBackgroundSpan("sandbox stream activity") {
+                        try await recordActivity(sandboxID, ifOlderThan: .zero)
+                    }
                 }
             }
             activityEnded()

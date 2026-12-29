@@ -73,7 +73,10 @@ def check(binary, server, home):
             return
         assert proc.returncode == 0 and len(server.calls) == count, (proc, server.calls)
         if body is not None:
-            assert server.calls[0][3] == body, (body, server.calls)
+            expected = dict(body) if isinstance(body, dict) else body
+            if args[:2] == ["folder", "create"] and expected.get("parentOuId") is None:
+                expected.pop("parentOuId", None)
+            assert server.calls[0][3] == expected, (body, server.calls)
         return proc.stdout.decode() if table else json.loads(proc.stdout)
 
     update = ["site", "update", SITE]
@@ -102,6 +105,7 @@ def check(binary, server, home):
         run(move, folder, body={"newParentOuId": destination})
     for verb, field in [("child-create", "parentOuId"), ("project-create", "organizationalUnitId")]:
         run(["folder", verb, ORG, USER], body={"name": "demo", "description": "", field: ROLE}, invalid=True)
+    run(["folder", "create", ORG], folder, body=dict(name="child", description="", parentOuId=None))
     print("PASS: explicit nullable roles and parent folder IDs, omitted keys and typos")
 
     for operation, ipv4, ipv6, extra in [
@@ -165,12 +169,31 @@ def check(binary, server, home):
             run(args, status=204, body={target: USER})
     print("PASS: supported owners, inherited guardrails and security group attachment targets")
 
+    node = dict(type="project", id=ORG)
+    owner = dict(ownerType="project", ownerId=ORG, cedarText="hidden")
+    scope = ["--owner-type", "project", "--owner", ORG]
+    for command, key, args, fields in [
+        ("role", "roles", scope, dict(owner, actions=[], managed=False)),
+        ("policy", "policies", scope, dict(owner, effect="permit", enabled=True)),
+        ("guardrail", "guardrails", ["--node-type", "project", "--node", ORG],
+         dict(node=node, effect="forbid", actions=[], principalMatch=dict(kind="any"),
+              resourceMatch=dict(kind="any"), shape="all", authored=False, enabled=True)),
+    ]:
+        reply = {key: [dict(fields, id=ROLE, name="alpha"), dict(fields, id=USER, name="beta")]}
+        if command == "guardrail":
+            reply["node"] = node
+        table = run([command, "list", *args], reply, table=True)
+        assert "cedarText" not in table and "{" not in table, table
+        assert len([line for line in table.splitlines() if "alpha" in line or "beta" in line]) == 2, table
+    EVENTS[0].update(userID=USER, resourceID=ROLE, method="GET", path="/test", status=200, username="alice")
     fraction = "2025-02-28T09:12:15.789123Z"
     for args in [["audit", "list"], ["audit", "org", ORG]]:
         for option in ["--from", "--to"]:
             for bad in ["yesterday", "2025-02-29T02:00:00Z", fraction+"x", "NaN", "inf"]:
                 run(args + [option, bad], invalid=True)
         run(args + ["--from", fraction, "--to", "1000"], invalid=True)
+        table = run(args + ["--limit", "1"], table=True)
+        assert USER in table and ROLE in table, table
         assert run(args, count=2) == EVENTS
         windows = [call[2]["to"] for call in server.calls]
         assert windows[0] == windows[1]

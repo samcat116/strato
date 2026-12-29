@@ -316,6 +316,13 @@ final class CephStorageTests {
             let deleting = try await fixture.builder.createVolume(
                 name: "deleting", project: fixture.project, format: .raw, status: .creating,
                 desiredStatus: .absent, generation: 2, poolID: pool, createdBy: fixture.user)
+            let storagePool = try #require(try await StoragePool.find(pool, on: fixture.app.db))
+            try await VolumeService.placeCephVolume(
+                volumeID: waiting.requireID(), generation: 1, sourceImageID: nil, requiresIOLimits: false,
+                pool: storagePool, agents: [], at: now, on: fixture.app.db, app: fixture.app)
+            let pending = try #require(try await Volume.find(waiting.id, on: fixture.app.db))
+            #expect(pending.errorMessage == VolumeService.waitingForCephClient)
+            #expect(pending.failedGeneration == nil)
             let agent = try await registerCephAgent(fixture, name: "late-client")
             let claimed = try await VolumeService.assignInitialCephReconciler(
                 volumeID: waiting.requireID(), expectedGeneration: 1,
@@ -324,8 +331,30 @@ final class CephStorageTests {
             await fixture.app.agentMaintenance.sweepUnplacedCephVolumes()
             let db = fixture.app.db
             #expect(try await Volume.find(waiting.id, on: db)?.reconcilerAgentId == agent)
+            #expect(try await Volume.find(waiting.id, on: db)?.errorMessage == nil)
             #expect(try await Volume.find(boot.id, on: db)?.reconcilerAgentId == nil)
             #expect(try await Volume.find(deleting.id, on: db)?.reconcilerAgentId == nil)
+        }
+    }
+
+    @Test("A create that never found a Ceph client times out with its placement reason")
+    func unplacedCephTimeout() async throws {
+        try await withFixture { fixture in
+            let db = fixture.app.db
+            try await registerCluster(fixture)
+            let pool = try #require(await configureAccess(fixture).storagePool.id)
+            let volume = try await fixture.builder.createVolume(
+                name: "waiting", project: fixture.project, format: .raw, status: .creating,
+                generation: 1, poolID: pool, createdBy: fixture.user)
+            let now = try await ClusterClock.read(on: db)
+            volume.convergenceDeadline = now.date.addingTimeInterval(-1)
+            volume.errorMessage = VolumeService.waitingForCephClient
+            try await volume.save(on: db)
+            await fixture.app.agentMaintenance.sweepStuckConvergence(at: now)
+            let expired = try #require(try await Volume.find(volume.id, on: db))
+            #expect(expired.failedGeneration == 1)
+            #expect(expired.errorMessage?.contains("Ceph client") == true)
+            #expect(expired.errorMessage?.contains("Timed out") == true)
         }
     }
 

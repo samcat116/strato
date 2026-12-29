@@ -181,7 +181,8 @@ struct VMPlacementRetryTests {
                 request.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
                 try request.content.encode(
                     PatchVMMetadataRequest(
-                        tags: sshKeys ? nil : ["purpose": "retry"], sshAuthorizedKeys: sshKeys ? [publicKey] : nil))
+                        annotations: sshKeys ? nil : ["purpose": "retry"],
+                        sshAuthorizedKeys: sshKeys ? [publicKey] : nil))
             } afterResponse: { response in
                 #expect(response.status == .ok)
             }
@@ -201,7 +202,7 @@ struct VMPlacementRetryTests {
             if sshKeys {
                 #expect(recovered.effectiveSSHAuthorizedKeys == [publicKey])
             } else {
-                #expect(recovered.tags == ["purpose": "retry"])
+                #expect(recovered.annotations == ["purpose": "retry"])
             }
         }
     }
@@ -237,7 +238,7 @@ struct VMPlacementRetryTests {
                     request.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
                     try request.content.encode(
                         PatchVMMetadataRequest(
-                            tags: sshKeys ? nil : ["purpose": "queued-retry"],
+                            annotations: sshKeys ? nil : ["purpose": "queued-retry"],
                             sshAuthorizedKeys: sshKeys ? [publicKey] : nil))
                 } afterResponse: { response in
                     #expect(response.status == .ok)
@@ -265,7 +266,7 @@ struct VMPlacementRetryTests {
             if sshKeys {
                 #expect(current.effectiveSSHAuthorizedKeys == [publicKey])
             } else {
-                #expect(current.tags == ["purpose": "queued-retry"])
+                #expect(current.annotations == ["purpose": "queued-retry"])
             }
             #expect(
                 try await VolumeReplica.query(on: app.db).filter(\.$volume.$id == boot.requireID()).count()
@@ -385,7 +386,7 @@ struct VMPlacementRetryTests {
                     return blocked == true ? true : nil
                 }
                 vm.generation += 1
-                vm.tags = ["purpose": "before-acceptance-lock"]
+                vm.annotations = ["purpose": "before-acceptance-lock"]
                 if newFailure { vm.failedGeneration = vm.generation }
                 try await vm.save(on: tx)
                 return request
@@ -402,7 +403,7 @@ struct VMPlacementRetryTests {
                 let placed: String = try await pollUntil { try await VM.find(id, on: app.db)?.hypervisorId }
                 #expect(placed == host)
             }
-            #expect(try await VM.find(id, on: app.db)?.tags == ["purpose": "before-acceptance-lock"])
+            #expect(try await VM.find(id, on: app.db)?.annotations == ["purpose": "before-acceptance-lock"])
         }
     }
 
@@ -492,7 +493,7 @@ struct VMPlacementRetryTests {
             await gate.waitUntilEntered()
             let changed = try #require(try await VM.find(id, on: app.db))
             changed.generation += 1
-            changed.tags = ["purpose": "post-snapshot-edit"]
+            changed.annotations = ["purpose": "post-snapshot-edit"]
             if change == "new-attempt" {
                 changed.convergenceDeadline = changed.convergenceDeadline?.addingTimeInterval(60)
             } else if change == "delete" {
@@ -508,7 +509,7 @@ struct VMPlacementRetryTests {
             if change == "metadata" {
                 #expect(current.failedGeneration == 3)
                 #expect(current.convergenceDeadline == nil)
-                #expect(current.tags == ["purpose": "post-snapshot-edit"])
+                #expect(current.annotations == ["purpose": "post-snapshot-edit"])
                 try await app.test(.GET, "/api/operations/\(accepted.mutationID)") { req in
                     req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
                 } afterResponse: { response in

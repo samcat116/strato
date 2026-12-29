@@ -219,19 +219,23 @@ extension DesiredStateAssembler {
                     imageGrants.insert(imageId)
                 } catch {
                     source = .clone(fromExport: nil)
-                    app.logger.warning(
-                        "Volume creation blocked because image information is unavailable",
-                        metadata: [
-                            "volumeId": .string(volumeId.uuidString),
-                            "imageId": .string(imageId.uuidString),
-                            "error": .string(error.localizedDescription),
-                        ])
+                    if volume.observedGeneration == 0 && !volume.isTerminating {
+                        app.logger.warning(
+                            "Volume creation blocked because image information is unavailable",
+                            metadata: [
+                                "volumeId": .string(volumeId.uuidString),
+                                "imageId": .string(imageId.uuidString),
+                                "error": .string(error.localizedDescription),
+                            ])
+                    }
                 }
             } else if volume.$sourceImage.id != nil {
                 source = .clone(fromExport: nil)
-                app.logger.warning(
-                    "Volume creation blocked because its image is missing or not ready",
-                    metadata: ["volumeId": .string(volumeId.uuidString)])
+                if volume.observedGeneration == 0 && !volume.isTerminating {
+                    app.logger.warning(
+                        "Volume creation blocked because its image is missing or not ready",
+                        metadata: ["volumeId": .string(volumeId.uuidString)])
+                }
             }
 
             // Storage realization follows replica placement, but attachment

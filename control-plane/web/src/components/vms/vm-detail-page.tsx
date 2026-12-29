@@ -424,7 +424,7 @@ export function VMDetailPage({ id }: { id: string }) {
             </SecondarySection>
             <SecondarySection
               title="Instance metadata"
-              description={`${Object.keys(vm.tags ?? {}).length} tags · ${vm.sshAuthorizedKeys?.length ?? 0} SSH keys`}
+              description={`${Object.keys(vm.annotations ?? {}).length} annotations · ${vm.sshAuthorizedKeys?.length ?? 0} SSH keys`}
             >
               <VMMetadataCard vm={vm} onUpdated={invalidateVMs} />
             </SecondarySection>

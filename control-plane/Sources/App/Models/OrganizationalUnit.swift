@@ -31,6 +31,13 @@ final class OrganizationalUnit: Model, @unchecked Sendable {
     @Field(key: "depth")
     var depth: Int
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -50,7 +57,9 @@ final class OrganizationalUnit: Model, @unchecked Sendable {
         organizationID: UUID,
         parentOUID: UUID? = nil,
         path: String,
-        depth: Int
+        depth: Int,
+        labels: [String: String] = [:],
+        annotations: [String: String] = [:]
     ) {
         self.id = id
         self.name = name
@@ -59,6 +68,8 @@ final class OrganizationalUnit: Model, @unchecked Sendable {
         self.$parentOU.id = parentOUID
         self.path = path
         self.depth = depth
+        self.labels = labels
+        self.annotations = annotations
     }
 }
 
@@ -232,20 +243,26 @@ struct CreateOrganizationalUnitRequest: Content, ValidatedRequestBody {
     var name: String
     let description: String
     var parentOuId: UUID?
+    var labels: [String: String]?
+    var annotations: [String: String]?
 
     mutating func validate() throws {
         name = try Validate.name(name)
         try Validate.text(description)
+        try Validate.labels(labels, annotations: annotations)
     }
 }
 
 struct UpdateOrganizationalUnitRequest: Content, ValidatedRequestBody {
     var name: String?
     let description: String?
+    var labels: [String: String]?
+    var annotations: [String: String]?
 
     mutating func validate() throws {
         name = try Validate.name(name)
         try Validate.text(description)
+        try Validate.labels(labels, annotations: annotations)
     }
 }
 
@@ -257,6 +274,8 @@ struct OrganizationalUnitResponse: Content {
     let parentOuId: UUID?
     let path: String
     let depth: Int
+    let labels: [String: String]
+    let annotations: [String: String]
     let createdAt: Date?
     let childOuCount: Int?
     let projectCount: Int?
@@ -269,6 +288,8 @@ struct OrganizationalUnitResponse: Content {
         self.parentOuId = ou.$parentOU.id
         self.path = ou.path
         self.depth = ou.depth
+        self.labels = ou.labels
+        self.annotations = ou.annotations
         self.createdAt = ou.createdAt
         self.childOuCount = childOuCount
         self.projectCount = projectCount

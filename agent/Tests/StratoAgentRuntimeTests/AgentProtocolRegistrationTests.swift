@@ -8,6 +8,14 @@ import Testing
 
 @Suite("Protocol registration attempt ownership")
 struct AgentProtocolRegistrationTests {
+    @Test("Only agents configured to export traces request trace context")
+    func traceOffer() {
+        var config = runtimeTestConfiguration(path: FileManager.default.temporaryDirectory.path)
+        #expect(!config.protocolOffer.capabilities.contains(AgentProtocolCompatibility.requestTraces))
+        config.exportsTraces = true
+        #expect(config.protocolOffer.capabilities.contains(AgentProtocolCompatibility.requestTraces))
+    }
+
     @Test("A delayed response cannot consume a newer registration continuation")
     func supersededResponse() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -23,7 +31,7 @@ struct AgentProtocolRegistrationTests {
         _ = await iterator.next()
         let generation = await agent.registrationGeneration
         let agreement = try AgentProtocolCompatibility.negotiate(
-            local: AgentProtocolCompatibility.localOffer, remote: AgentProtocolCompatibility.localOffer,
+            local: AgentProtocolCompatibility.localOffer, remote: await agent.configuration.protocolOffer,
             inventorySessionID: UUID())
         await agent.handleRegistrationResponse(
             AgentRegisterResponseMessage(
@@ -47,7 +55,7 @@ struct AgentProtocolRegistrationTests {
             logger: Logger(label: "protocol-registration-test"))
         let agentID = UUID().uuidString
         let agreement = try AgentProtocolCompatibility.negotiate(
-            local: AgentProtocolCompatibility.localOffer, remote: AgentProtocolCompatibility.localOffer,
+            local: AgentProtocolCompatibility.localOffer, remote: await agent.configuration.protocolOffer,
             inventorySessionID: UUID())
         let assigned = try await agent.waitForRegistrationResponse {
             #expect(await agent.hasProtocolTestRegistrationWait)
