@@ -50,6 +50,17 @@ describe("policy files", () => {
     });
   });
 
+  it("writes the ID of something that shares its name", () => {
+    const folder = { type: "organizational_unit", id: "f-1", name: "prod" } as const;
+    const twin = { ...folder, id: "f-2" };
+    const both = { ...draft, where: [folder, twin] };
+    const file = parsePolicyFile(policyFile(both));
+    expect(matchKnown(file.where, both.where)).toEqual([folder, twin]);
+    // The other one is only in the list that the form offers.
+    expect(policyFile({ ...draft, where: [folder] })).toContain("folder: prod");
+    expect(policyFile({ ...draft, where: [folder] }, [twin])).toContain("folder: f-1");
+  });
+
   it("counts a day in full", () => {
     expect(parsePolicyFile("until: 2027-01-31").until).toBe("2027-02-01T00:00:00Z");
     expect(parsePolicyFile("until: 2027-01-31T18:00:00+01:00").until).toBe("2027-01-31T17:00:00Z");
