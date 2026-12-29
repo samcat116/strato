@@ -36,3 +36,12 @@ describe("SidebarSection", () => {
     expect(screen.getByRole("link", { name: "Virtual Machines" })).toBeVisible();
   });
 });
+
+it("shows a folder's page as part of Projects", () => {
+  pathname = "/folders/platform";
+  render(<SidebarSection item={navTree.find((item) => item.label === "Access")!} />);
+
+  expect(screen.getByRole("link", { name: "Projects" })).toHaveClass("font-semibold");
+  cleanup();
+  pathname = "/vms";
+});

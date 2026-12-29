@@ -46,7 +46,7 @@ function SidebarLink({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
-  const active = item.href ? isNavActive(pathname, item.href) : false;
+  const active = isNavActive(pathname, item);
   const Icon = item.icon;
 
   return (
