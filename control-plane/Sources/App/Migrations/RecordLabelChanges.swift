@@ -122,6 +122,9 @@ struct RecordLabelChanges: AsyncMigration {
         ).run()
 
         for table in Self.tables {
+            // An older control plane still writes during an upgrade. What it changed
+            // between the two steps below would be missing for good.
+            try await sql.raw("LOCK TABLE \(ident: table.name) IN SHARE ROW EXCLUSIVE MODE").run()
             // The history starts with the labels that are already there.
             try await sql.raw(
                 """
