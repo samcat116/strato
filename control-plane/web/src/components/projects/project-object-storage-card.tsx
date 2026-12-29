@@ -10,11 +10,13 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import { useVisibleSites } from "@/lib/hooks";
 import { useObjectStorageSpaces } from "@/lib/hooks/use-object-storage";
 import { formatMemory } from "@/lib/format-bytes";
+import { useProjectContext } from "@/providers";
 
 /** What a project has in its buckets. Hidden while it has no space for any. */
 export function ProjectObjectStorageCard({ projectId }: { projectId: string }) {
   const { data: spaces = [] } = useObjectStorageSpaces(projectId);
   const { data: sites = [] } = useVisibleSites();
+  const { switchProject } = useProjectContext();
   if (spaces.length === 0) return null;
 
   return (
@@ -25,7 +27,10 @@ export function ProjectObjectStorageCard({ projectId }: { projectId: string }) {
         </CardTitle>
         <CardAction>
           <Button variant="outline" size="sm" asChild>
-            <Link href="/storage/buckets">View Buckets</Link>
+            {/* That page shows the project chosen in the sidebar, which may be another. */}
+            <Link href="/storage/buckets" onClick={() => switchProject(projectId)}>
+              View Buckets
+            </Link>
           </Button>
         </CardAction>
       </CardHeader>
