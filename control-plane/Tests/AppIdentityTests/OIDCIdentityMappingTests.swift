@@ -795,6 +795,16 @@ final class OIDCIdentityMappingTests {
             try await unmark(revision: 2)
             try await MarkSignInPolicies().prepare(on: app.db)
             #expect(try await policy(of: mapped).origin == .manual)
+
+            // What sign-in made in that build only lacks its provider.
+            let made = try await policy(of: mapped)
+            made.origin = .signIn
+            try await made.save(on: app.db)
+            #expect(try await SignInPolicies.kept(among: [made], on: app.db).isEmpty)
+            try await MarkSignInPolicies().prepare(on: app.db)
+            let marked = try await policy(of: mapped)
+            #expect(marked.originRef == provider.id!.uuidString)
+            #expect(try await SignInPolicies.kept(among: [marked], on: app.db) == [try marked.requireID()])
         }
     }
 
