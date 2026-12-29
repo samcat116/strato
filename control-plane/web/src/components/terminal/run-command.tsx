@@ -20,6 +20,7 @@ import { sandboxesApi } from "@/lib/api/sandboxes";
 import { operationsApi } from "@/lib/api/operations";
 import { parseEnv } from "@/lib/env-lines";
 import { errorMessage } from "@/lib/errors";
+import { useIdempotencyKey } from "@/lib/hooks/use-idempotency-key";
 
 export function RunCommand({
   kind,
@@ -38,6 +39,7 @@ export function RunCommand({
   const [workingDir, setWorkingDir] = useState("");
   const [timeout, setTimeoutSeconds] = useState("60");
   const [limit, setLimit] = useState("1048576");
+  const withKey = useIdempotencyKey();
   const run = useMutation({
     gcTime: 0,
     retry: false,
@@ -62,7 +64,9 @@ export function RunCommand({
         env: env.trim() ? parseEnv(env) : undefined,
       };
       return kind === "vm"
-        ? vmsApi.runCommand(id, request)
+        ? withKey(JSON.stringify([id, request]), (key) =>
+            vmsApi.runCommand(id, request, key)
+          )
         : sandboxesApi.runCommand(id, {
             ...request,
             timeoutSeconds: Number(timeout),
