@@ -616,9 +616,8 @@ struct OIDCController: RouteCollection {
     // Provider management goes through the Cedar evaluator like every other
     // org-scoped surface (issue #482 pre-cutover audit: the inline relational
     // reads here were allow decisions invisible to the decision log). Only the
-    // error messages remain OIDC-specific. Managing a provider is org
-    // administration — it maps to `org:update` rather than growing an
-    // `oidc:*` action family.
+    // error messages remain OIDC-specific. Managing a provider takes
+    // `org:manageSignIn`.
 
     private func verifyOrganizationAccess(req: Request, organizationID: UUID) async throws {
         try await req.authorize(
@@ -626,7 +625,8 @@ struct OIDCController: RouteCollection {
     }
 
     private func verifyOrganizationAdminAccess(req: Request, organizationID: UUID) async throws {
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            "org:manageSignIn", organizationID: organizationID, on: req)
     }
 
     /// A provider that gives the people who sign in a role or a group grants
@@ -645,7 +645,7 @@ struct OIDCController: RouteCollection {
     /// the authorization decision is false. Evaluator/database failures still
     /// propagate instead of being misreported as a non-admin decision.
     private func isOrganizationAdmin(req: Request, organizationID: UUID) async throws -> Bool {
-        try await req.can("org:update", on: IAMNode(type: .organization, id: organizationID))
+        try await req.can("org:manageSignIn", on: IAMNode(type: .organization, id: organizationID))
     }
 
     private func requireUnusedName(_ name: String, organizationID: UUID, on db: any Database) async throws {

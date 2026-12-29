@@ -63,8 +63,8 @@ function OrganizationSettingsContent() {
     id
       ? [
           {
-            key: "update_org",
-            action: "org:update",
+            key: "manage_sign_in",
+            action: "org:manageSignIn",
             node: { type: "organization", id },
           },
           {
@@ -75,7 +75,6 @@ function OrganizationSettingsContent() {
         ]
       : []
   );
-  const canManageMembers = permissions.update_org;
 
   // Set form data when org loads
   useEffect(() => {
@@ -228,7 +227,7 @@ function OrganizationSettingsContent() {
         </TabsContent>
 
         <TabsContent value="oidc">
-          <OIDCProvidersSection orgId={id} canManage={canManageMembers} />
+          <OIDCProvidersSection orgId={id} canManage={permissions.manage_sign_in ?? false} />
         </TabsContent>
 
         {/* SCIM Tab */}

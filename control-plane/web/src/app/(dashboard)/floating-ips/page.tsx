@@ -84,7 +84,7 @@ export default function FloatingIPsPage() {
   if (currentOrg) {
     checks.push({
       key: "createPool",
-      action: "agent:manage",
+      action: "agent:createFloatingIPPool",
       node: { type: "organization", id: currentOrg.id },
     });
   }

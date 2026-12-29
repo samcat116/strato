@@ -55,7 +55,7 @@ export default function SitesPage() {
       ? [
           {
             key: "create",
-            action: "agent:manage",
+            action: "agent:createSite",
             node: { type: "organization" as const, id: currentOrg.id },
           },
         ]

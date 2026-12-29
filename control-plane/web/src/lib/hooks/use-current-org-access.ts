@@ -2,11 +2,11 @@ import { useOrganization } from "@/providers";
 import { usePermissions } from "./use-permissions";
 
 /**
- * Resolves the current organization plus whether the viewer may manage its
- * membership-scoped resources (groups, roles, policies). Shared by the
- * dedicated Access pages so each one doesn't re-derive the org id + can-i check.
+ * Resolves the current organization plus whether the viewer has `permission` on
+ * it. Shared by the dedicated Access pages so each one doesn't re-derive the
+ * org id + can-i check.
  */
-export function useCurrentOrgAccess() {
+export function useCurrentOrgAccess(permission: string) {
   const {
     currentOrg,
     isLoading: isOrgLoading,
@@ -24,8 +24,8 @@ export function useCurrentOrgAccess() {
     orgId
       ? [
           {
-            key: "update_org",
-            action: "org:update",
+            key: "manage",
+            action: permission,
             node: { type: "organization", id: orgId },
           },
         ]
@@ -34,7 +34,7 @@ export function useCurrentOrgAccess() {
 
   return {
     orgId,
-    canManage: permissions.update_org ?? false,
+    canManage: permissions.manage ?? false,
     isLoading: isOrgLoading || (!!orgId && isPermissionsLoading),
     error: organizationError ?? permissionsError,
     retry: async () => {

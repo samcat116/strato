@@ -66,7 +66,7 @@ sign-in. Later logins change only that policy. Access that somebody gave by hand
 stays, also when the person loses the group at the IdP.
 
 Setting any of the last four, and every later change to a provider that has one,
-takes `iam:setPolicy` on the organization on top of `org:update`. The built-in
+takes `iam:setPolicy` on the organization on top of `org:manageSignIn`. The built-in
 `admin` role has both.
 
 ### Linking existing accounts
@@ -236,6 +236,33 @@ remove those who don't belong there.
 
 When the organization has no working SCIM token, or the sign-in provider is off,
 the groups it filled can be changed by hand again.
+
+## After updating: a permission for each job
+
+Some jobs used to take a permission that was meant for something else. Now each
+has its own, so an auditor can read the audit log without being able to change the
+organization:
+
+| Job | Permission | Included in |
+|---|---|---|
+| Read the organization's audit log | `org:readAuditLog` | `org:update` |
+| Set up sign-in providers | `org:manageSignIn` | `org:update` |
+| Invite and remove members | `org:manageMembers` | `org:update` |
+| List agent enrollments | `agent:readEnrollments` | `agent:manage` |
+| Create and revoke agent enrollments | `agent:manageEnrollments` | `agent:manage` |
+| Create sites | `agent:createSite` | `agent:manage` |
+| Create floating IP pools | `agent:createFloatingIPPool` | `agent:manage` |
+
+There is nothing to change. Policies, roles, guardrails, API keys and policy files
+that say `org:update` or `agent:manage` still allow and block the same things.
+Removing a member or changing what they may do also takes `iam:setPolicy`.
+
+Read-only API keys can do two things they couldn't before, if the person behind
+them can: read the audit log of an organization and list agent enrollments.
+
+Update all control plane servers before you use the new permissions. A server that
+wasn't updated doesn't know them: a policy that allows one gives nothing there, and
+a policy that blocks one blocks the whole wider permission.
 
 ## Programmatic credentials
 

@@ -11,7 +11,8 @@ import { useAuth, useOrganization } from "@/providers";
 
 /**
  * System administrators read the whole installation's trail and can narrow it
- * to the current organization. Organization admins read their organization's.
+ * to the current organization. Whoever has the permission on an organization
+ * reads that one's.
  */
 export default function AuditLogPage() {
   const { user, isLoading } = useAuth();
@@ -62,6 +63,7 @@ function OrganizationAudit() {
   return (
     <OrgAccessPage
       title="Audit Log"
+      permission="org:readAuditLog"
       description="API activity in the current organization"
     >
       {({ orgId, canManage }) =>
@@ -72,7 +74,8 @@ function OrganizationAudit() {
           />
         ) : (
           <p className="py-8 text-center text-muted-foreground">
-            You need the organization admin role to view its audit log.
+            You need the permission org:readAuditLog to view this organization&apos;s
+            audit log.
           </p>
         )
       }

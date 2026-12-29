@@ -311,8 +311,38 @@ enum IAMRoleRegistry {
             "agent:manage",
             "site:manage",
             labelAction,
+            "org:readAuditLog", "org:manageSignIn", "org:manageMembers",
+            "agent:readEnrollments", "agent:manageEnrollments",
+            "agent:createSite", "agent:createFloatingIPPool",
         ],
     ]
+
+    /// Jobs that used to be part of a wider permission, each with that permission
+    /// (#2004). Somebody can now be given such a job alone.
+    ///
+    /// The wider permission still includes them. So a policy, role, guardrail,
+    /// policy file or API key that says `org:update` allows or blocks the same
+    /// requests as before, whenever it was written: `covers` for data, and
+    /// `SwiftCedarEngine` for Cedar text. A block on the job alone takes it out
+    /// again.
+    ///
+    /// A job stays in the service it came from, or `org:*`, `agent:admin` and
+    /// the like would change their meaning.
+    static let splitActions: [String: String] = [
+        "org:readAuditLog": "org:update",
+        "org:manageSignIn": "org:update",
+        "org:manageMembers": "org:update",
+        "agent:readEnrollments": "agent:manage",
+        "agent:manageEnrollments": "agent:manage",
+        "agent:createSite": "agent:manage",
+        "agent:createFloatingIPPool": "agent:manage",
+    ]
+
+    /// Whether a list of actions includes `action`, by its own name or by the
+    /// permission it was split from.
+    static func covers(_ named: some Collection<String>, _ action: String) -> Bool {
+        named.contains(action) || splitActions[action].map(named.contains) ?? false
+    }
 
     /// Changes the labels of any resource that has them (STR-465).
     ///
@@ -443,9 +473,8 @@ enum IAMRoleRegistry {
     ///
     /// Derived from the names rather than curated, so an action shipped later
     /// lands on the right side by default: a new `:read`/`:list` is readable, a
-    /// new verb is not. `image:download`, `iam:readPolicy`, and the platform
-    /// reads are named explicitly because they read without saying so in their
-    /// suffix, and a read-only credential reaches them today.
+    /// new verb is not. The others are named explicitly because they read
+    /// without saying so in their suffix.
     ///
     /// Three actions a `read` credential can reach on a safe method today are
     /// deliberately *not* here, and lose that reach when their credential's
@@ -458,7 +487,7 @@ enum IAMRoleRegistry {
     /// close, not collateral.
     static let readActions: Set<String> =
         allActions.filter { $0.hasSuffix(":read") || $0.hasSuffix(":list") }
-        .union(["image:download", "iam:readPolicy"])
+        .union(["image:download", "iam:readPolicy", "org:readAuditLog", "agent:readEnrollments"])
         .union(platformReadActions)
 
     /// The actions the tier-1 `platform-agent-foreign-workloads` forbid

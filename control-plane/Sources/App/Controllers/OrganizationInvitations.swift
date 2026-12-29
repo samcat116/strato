@@ -25,7 +25,8 @@ extension OrganizationController {
     /// the account (#1951).
     func invitableAccount(req: Request) async throws -> InvitableAccountResponse {
         let orgID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
-        try await OrganizationAccessService.requireAdmin(organizationID: orgID, on: req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            "org:manageMembers", organizationID: orgID, on: req)
         let user = try await Self.account(withEmail: req.query.get(at: "email"), on: req.db)
         return InvitableAccountResponse(
             accountID: try user.requireID(), username: user.username, displayName: user.displayName)
@@ -41,7 +42,8 @@ extension OrganizationController {
 
     func sentInvitations(req: Request) async throws -> [OrganizationInvitationResponse] {
         let orgID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
-        try await OrganizationAccessService.requireAdmin(organizationID: orgID, on: req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            "org:manageMembers", organizationID: orgID, on: req)
         return try await invitations(for: .organization(orgID), on: req.db)
     }
 
@@ -89,7 +91,7 @@ extension OrganizationController {
             else {
                 throw Abort(.forbidden, reason: "Inviter can no longer manage this organization")
             }
-            for action in invite.roleID == nil ? ["org:update"] : ["org:update", "iam:setPolicy"] {
+            for action in invite.roleID == nil ? ["org:manageMembers"] : ["org:manageMembers", "iam:setPolicy"] {
                 guard
                     try await IAMAuthorizer.authorize(
                         userID: invite.invitedBy, action: action, node: node,
@@ -133,7 +135,7 @@ extension OrganizationController {
             // Keep authorization on the connection holding the organization
             // lock. Other cancellations may already be waiting on that lock.
             let declining = caller == .user(invite.$user.id)
-            let action = declining ? "user:update" : "org:update"
+            let action = declining ? "user:update" : "org:manageMembers"
             let asked = declining ? IAMNode(type: .user, id: caller.id) : node
             let decision = try await IAMAuthorizer.authorize(
                 principal: caller, action: action, node: asked,

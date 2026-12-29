@@ -118,8 +118,8 @@ final class CredentialRestrictionRouteTests {
         }
     }
 
-    @Test("A read-only key sees no agent enrollments because listing requires manage")
-    func enrollmentListIsEmptyForReadOnlyCredentials() async throws {
+    @Test("A read-only key lists the agent enrollments of whoever may manage them")
+    func enrollmentListForReadOnlyCredentials() async throws {
         try await withApp { app in
             let fixture = try await fixture(app, admin: true)
             let enrollment = AgentEnrollment(
@@ -141,7 +141,7 @@ final class CredentialRestrictionRouteTests {
                 request.headers.bearerAuthorization = BearerAuthorization(token: fixture.readOnlyKey)
             } afterResponse: { response async throws in
                 #expect(response.status == .ok)
-                #expect(try response.content.decode(Page.self).total == 0)
+                #expect(try response.content.decode(Page.self).total == 1)
             }
         }
     }

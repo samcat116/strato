@@ -474,8 +474,8 @@ struct OrganizationController: RouteCollection {
 
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
-        // Org-admin check through the Cedar evaluator (`org:update`).
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            "org:manageMembers", organizationID: organizationID, on: req)
 
         struct AddMemberRequest: Content {
             let userEmail: String
@@ -562,9 +562,9 @@ struct OrganizationController: RouteCollection {
 
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
 
-        // Org-admin check through the Cedar evaluator. The member also loses
-        // every role they hold anywhere in the organization.
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        // The member also loses every role they hold anywhere in the organization.
+        try await OrganizationAccessService.requireOrganizationAction(
+            "org:manageMembers", organizationID: organizationID, on: req)
         try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
 
         guard
@@ -606,8 +606,8 @@ struct OrganizationController: RouteCollection {
 
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
 
-        // Org-admin check through the Cedar evaluator.
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            "org:manageMembers", organizationID: organizationID, on: req)
         try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
 
         struct UpdateRoleRequest: Content {

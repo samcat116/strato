@@ -147,8 +147,7 @@ final class ListAuthorizationScalingTests {
     }
 
     /// Enrollments carry their scope as plain columns rather than parent
-    /// relations, and `manage_agents` translates to `agent:manage` for either
-    /// kind of owner — so org- and folder-owned rows share a single batch
+    /// relations, and either kind of owner is asked for the same action, so org- and folder-owned rows share a single batch
     /// however many folders are involved.
     @Test("GET /api/agent-enrollments issues the same number of queries however many scopes own rows")
     func enrollmentListQueryCountStaysBounded() async throws {
@@ -157,7 +156,7 @@ final class ListAuthorizationScalingTests {
             let user = try await builder.createUser(
                 username: "enrolluser", email: "enroll@example.com", isSystemAdmin: false)
             let org = try await builder.createOrganization(name: "Enroll Org")
-            // `agent:manage` is an admin action, and the org admin binding
+            // `agent:readEnrollments` is an admin action, and the org admin binding
             // covers every folder beneath it.
             try await builder.addUserToOrganization(user: user, organization: org, role: "admin")
 

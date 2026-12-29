@@ -154,13 +154,13 @@ struct CredentialRestrictionTests {
         #expect(r.permits(action: "user:read"))
         #expect(r.permits(action: "image:download"))
         #expect(r.permits(action: "iam:readPolicy"))
+        #expect(r.permits(action: "org:readAuditLog"))
+        #expect(r.permits(action: "agent:readEnrollments"))
         #expect(!r.permits(action: "vm:start"))
         #expect(!r.permits(action: "vm:delete"))
         #expect(!r.permits(action: "iam:setPolicy"))
         // The tightenings STR-115 accepts: all reachable on a safe method
-        // before, none of them a read. `agent:manage` is the fourth — it gates
-        // the *read* of the enrollment list, so a read credential now sees an
-        // empty page there.
+        // before, none of them a read.
         #expect(!r.permits(action: "sandbox:exec"))
         #expect(!r.permits(action: "vm:viewConsole"))
         #expect(!r.permits(action: "vm:exec"))

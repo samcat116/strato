@@ -45,11 +45,12 @@ struct AgentController: RouteCollection {
     // is (`manage_agents`), and system admins retain unconditional access.
     // Defense in depth — do not rely on route-level middleware.
 
-    /// `agent:manage` on the given org/OU scope (system admins pass through
+    /// `agent:manageEnrollments` on the given org/OU scope (system admins pass through
     /// the evaluator's tier-1 policy).
-    private func requireManageAgents(_ req: Request, scope: OrganizationScope) async throws {
+    private func requireManageEnrollments(_ req: Request, scope: OrganizationScope) async throws {
         try await req.authorize(
-            "agent:manage", on: scope.checkNode, "You don't have permission to manage agents for this organization")
+            "agent:manageEnrollments", on: scope.checkNode,
+            "You don't have permission to manage agent enrollments for this organization")
     }
 
     /// Whether SPIRE mTLS authentication is enabled but the registration API
@@ -347,7 +348,7 @@ struct AgentController: RouteCollection {
         // enrollment's org is what the registering agent becomes dedicated to.
         let scope = try createRequest.organizationScope()
         try await scope.validateExists(on: req.db)
-        try await requireManageAgents(req, scope: scope)
+        try await requireManageEnrollments(req, scope: scope)
 
         // Names are unique per trust domain (issue #613). New enrollments all
         // land in the configured one.
@@ -526,39 +527,18 @@ struct AgentController: RouteCollection {
         }
         let enrollments = try await query.all()
 
-        // Every caller is filtered the same way: a scoped enrollment is a
-        // `manage_agents` check on its org/OU, which the tier-1
-        // `platform-system-admin` policy answers for admins — so their
-        // fleet-wide view is an evaluator decision, logged and guardrail-bound,
-        // not a skipped check. A scopeless row is decided on the platform
-        // node, matching the item endpoints.
-        // The scoped rows are decided in one batch (#687); the scopeless
-        // rows share a single decision on the platform node.
-        //
-        // `manage_agents` translates to `agent:manage` whichever kind of scope
-        // owns the row, so org and folder nodes share one batch. Asking in the
-        // action vocabulary directly is the same question `requireManageAgents`
-        // asks through the translator — and the request memo is keyed on the
-        // translated action, so a listed row and the item route it links to are
-        // decided once, not twice.
-        //
-        // This is the one list in the app whose *read* is gated on a write-shaped
-        // action, which STR-115 gave a consequence: `agent:manage` is not a read,
-        // so a read-restricted credential now matches no row and gets an empty
-        // page rather than a 403 — indistinguishable from "no enrollments". It is
-        // called out in `docs/architecture/iam.md` alongside the other
-        // tightenings. Gating the listing on a read-shaped action instead would
-        // fix the shape but widen who may see enrollments, which is a binding
-        // question and not this issue's to answer.
-        let manageable = try await req.canFilter(
-            "agent:manage", on: enrollments.compactMap { $0.organizationScope?.checkNode })
+        // Every caller is filtered the same way, system admins included: a
+        // scoped enrollment is decided on its org/OU, all of them in one batch
+        // (#687), and the scopeless ones share one decision on the platform.
+        let readable = try await req.canFilter(
+            "agent:readEnrollments", on: enrollments.compactMap { $0.organizationScope?.checkNode })
         // A scopeless enrollment belongs to no organization, so it is decided
         // on the platform, once, and only when there is one to decide.
         let hasScopeless = enrollments.contains { $0.organizationScope == nil }
-        let managesScopeless = hasScopeless ? try await req.can("agent:manage", on: .platform) : false
+        let readsScopeless = hasScopeless ? try await req.can("agent:readEnrollments", on: .platform) : false
         let visible = enrollments.filter { enrollment in
-            guard let scope = enrollment.organizationScope else { return managesScopeless }
-            return manageable.contains(scope.checkNode)
+            guard let scope = enrollment.organizationScope else { return readsScopeless }
+            return readable.contains(scope.checkNode)
         }
 
         // Never echo the bootstrap token in a list response — it is shown
@@ -574,10 +554,10 @@ struct AgentController: RouteCollection {
         }
 
         if let scope = enrollment.organizationScope {
-            try await requireManageAgents(req, scope: scope)
+            try await requireManageEnrollments(req, scope: scope)
         } else {
             // Scopeless rows have no org to delegate revocation to.
-            try await req.requirePlatformAction("agent:manage")
+            try await req.requirePlatformAction("agent:manageEnrollments")
         }
 
         return try await AgentEnrollment.withOperationLock(

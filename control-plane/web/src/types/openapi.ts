@@ -2092,7 +2092,10 @@ export interface paths {
         /** List floating IP pools */
         get: operations["listFloatingIPPools"];
         put?: never;
-        /** Create a floating IP pool */
+        /**
+         * Create a floating IP pool
+         * @description Requires `agent:createFloatingIPPool` on the owning organization or folder.
+         */
         post: operations["createFloatingIPPool"];
         delete?: never;
         options?: never;
@@ -3258,8 +3261,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Find the account an invitation would reach (admins only)
-         * @description People enter their own email address and Strato doesn't check who owns it. Before inviting, check that the username is the person you mean.
+         * Find the account an invitation would reach
+         * @description Requires `org:manageMembers` on the organization. People enter their own email address and Strato doesn't check who owns it. Before inviting, check that the username is the person you mean.
          */
         get: operations["getInvitableAccount"];
         put?: never;
@@ -3308,7 +3311,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Decline an invitation or withdraw it as an organization admin */
+        /**
+         * Decline an invitation, or withdraw it
+         * @description Withdrawing one requires `org:manageMembers` on the organization.
+         */
         delete: operations["cancelOrganizationInvitation"];
         options?: never;
         head?: never;
@@ -3389,7 +3395,7 @@ export interface paths {
         put?: never;
         /**
          * Invite an existing account to an organization
-         * @description Requires `org:update` on the organization, and `iam:setPolicy` when `access` is given. The invitation expires after seven days. Membership and the access take effect only when the invitee accepts. Existing members, pending invitations, and an address that belongs to another account than `accountID` or `username` return 409. The response previews what blocks take from the access.
+         * @description Requires `org:manageMembers` on the organization, and `iam:setPolicy` when `access` is given. The invitation expires after seven days. Membership and the access take effect only when the invitee accepts. Existing members, pending invitations, and an address that belongs to another account than `accountID` or `username` return 409. The response previews what blocks take from the access.
          */
         post: operations["addOrganizationMember"];
         delete?: never;
@@ -3415,7 +3421,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a member from an organization
-         * @description Requires `org:update` and `iam:setPolicy` on the organization, because the member loses every role they hold in it. Removing the last remaining admin is rejected with 400.
+         * @description Requires `org:manageMembers` and `iam:setPolicy` on the organization, because the member loses every role they hold in it. Removing the last remaining admin is rejected with 400.
          */
         delete: operations["removeOrganizationMember"];
         options?: never;
@@ -3423,7 +3429,7 @@ export interface paths {
         /**
          * Change a member's organization role
          * @deprecated
-         * @description Requires `org:update` and `iam:setPolicy` on the organization. Demoting the last remaining admin is rejected with 400. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
+         * @description Requires `org:manageMembers` and `iam:setPolicy` on the organization. Demoting the last remaining admin is rejected with 400. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
          */
         patch: operations["updateOrganizationMemberRole"];
         trace?: never;
@@ -4718,7 +4724,7 @@ export interface paths {
         };
         /**
          * List agent enrollments
-         * @description Outstanding and redeemed node enrollments. The bootstrap token is never echoed here — it is returned exactly once, from the create endpoint. SPIRE join tokens are minted only when the host redeems that bootstrap token. Enrollments with no organization scope are visible to system admins only.
+         * @description Outstanding and redeemed node enrollments. The bootstrap token is never echoed here — it is returned exactly once, from the create endpoint. SPIRE join tokens are minted only when the host redeems that bootstrap token. Lists the enrollments of organizations and folders where the caller has `agent:readEnrollments`. Those with no organization scope are visible to system admins only.
          */
         get: operations["listAgentEnrollments"];
         put?: never;
@@ -4728,7 +4734,7 @@ export interface paths {
          *
          *     This is an operator-facing call authenticated with a normal user credential. The response's `bootstrapToken` is stored only as a hash; the host redeems it to mint a just-in-time SPIRE join token and fetch every server-selected identity and network value. The installed agent subsequently authenticates only with its SPIFFE/SPIRE X.509 SVID over mTLS.
          *
-         *     Requires `manage_agents` on the target organization scope (system admins always pass), plus `manage` on the required `siteId`. One enrollment per agent name: revoke the existing one before re-enrolling.
+         *     Requires `agent:manageEnrollments` on the target organization or folder (system admins always pass), plus `manage` on the required `siteId`. One enrollment per agent name: revoke the existing one before re-enrolling.
          */
         post: operations["createAgentEnrollment"];
         delete?: never;
@@ -4792,7 +4798,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke an agent enrollment
-         * @description Deletes the enrollment and, while it still owns the SPIRE grant (no `Agent` row exists yet for its name), deprovisions the node's SPIRE entries. Expiry alone does not make a grant inert, so expired unredeemed enrollments still revoke their SPIRE material. Fails closed with `503` when SPIRE entries cannot be withdrawn; pass `skipSpireDeprovision=true` to acknowledge out-of-band removal.
+         * @description Deletes the enrollment and, while it still owns the SPIRE grant (no `Agent` row exists yet for its name), deprovisions the node's SPIRE entries. Expiry alone does not make a grant inert, so expired unredeemed enrollments still revoke their SPIRE material. Fails closed with `503` when SPIRE entries cannot be withdrawn; pass `skipSpireDeprovision=true` to acknowledge out-of-band removal. Requires `agent:manageEnrollments`.
          */
         delete: operations["revokeAgentEnrollment"];
         options?: never;
@@ -4975,7 +4981,7 @@ export interface paths {
         put?: never;
         /**
          * Create a site
-         * @description Requires `manage_agents` on the owning organization scope. Site names are unique across the deployment.
+         * @description Requires `agent:createSite` on the owning organization or folder. Site names are unique across the deployment.
          */
         post: operations["createSite"];
         delete?: never;
@@ -6250,7 +6256,7 @@ export interface paths {
         };
         /**
          * List audit events for one organization
-         * @description The audit trail scoped to a single organization, newest first. Requires organization admin (`manage_members`). An `organizationID` query parameter is ignored here: the path always wins.
+         * @description The audit trail scoped to a single organization, newest first. Requires `org:readAuditLog` on it. An `organizationID` query parameter is ignored here: the path always wins.
          */
         get: operations["listOrganizationAuditEvents"];
         put?: never;
@@ -6273,13 +6279,13 @@ export interface paths {
         };
         /**
          * List an organization's OIDC providers
-         * @description Members see the provider list; claim-mapping fields (`groupsClaim`, `groupMappings`, `adminClaimValues`, `roleMappings`, `defaultRoleID`) are redacted for non-admins. Client secrets are never returned.
+         * @description Members see the provider list; claim-mapping fields (`groupsClaim`, `groupMappings`, `adminClaimValues`, `roleMappings`, `defaultRoleID`) are redacted for callers without `org:manageSignIn`. Client secrets are never returned.
          */
         get: operations["listOIDCProviders"];
         put?: never;
         /**
          * Create an OIDC provider
-         * @description Requires organization admin. A provider that maps claims to groups or roles, or has a default role, also requires `iam:setPolicy` on the organization. Either `discoveryURL` or all of `authorizationEndpoint`, `tokenEndpoint` and `jwksURI` must be supplied. When a discovery URL is given its metadata is fetched and stored; a failed fetch is logged, not fatal.
+         * @description Requires `org:manageSignIn`. A provider that maps claims to groups or roles, or has a default role, also requires `iam:setPolicy` on the organization. Either `discoveryURL` or all of `authorizationEndpoint`, `tokenEndpoint` and `jwksURI` must be supplied. When a discovery URL is given its metadata is fetched and stored; a failed fetch is logged, not fatal.
          */
         post: operations["createOIDCProvider"];
         delete?: never;
@@ -6307,7 +6313,7 @@ export interface paths {
         get: operations["getOIDCProvider"];
         /**
          * Update an OIDC provider
-         * @description Requires organization admin, and `iam:setPolicy` on the organization if the provider hands out groups or roles before or after the change. Omitted URL fields keep their stored value; an empty string clears them. Resubmitting a discovery URL refreshes the stored endpoints from its metadata document.
+         * @description Requires `org:manageSignIn`, and `iam:setPolicy` on the organization if the provider hands out groups or roles before or after the change. Omitted URL fields keep their stored value; an empty string clears them. Resubmitting a discovery URL refreshes the stored endpoints from its metadata document.
          */
         put: operations["updateOIDCProvider"];
         post?: never;

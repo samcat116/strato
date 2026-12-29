@@ -348,7 +348,7 @@ extension AuthoredActionScope {
         case .all, .unknown:
             return true
         case .explicit(let actions):
-            return actions.contains(action)
+            return IAMRoleRegistry.covers(actions, action)
         }
     }
 }

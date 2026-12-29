@@ -27,6 +27,9 @@ struct SwiftCedarEngine: CedarEngine {
     struct Compiled: CedarCompiledPolicySet {
         let schema: CedarPolicy.Schema
         let policies: CedarPolicy.PolicySet
+        /// For the jobs that used to be part of a wider permission: which
+        /// policies are asked under which name.
+        let splitJobs: [String: [(action: String, policies: CedarPolicy.PolicySet)]]
         let authorizer: CedarPolicy.Authorizer
 
         func authorize(
@@ -46,21 +49,38 @@ struct SwiftCedarEngine: CedarEngine {
                 throw CedarError.request("context must be a record")
             }
 
-            let request = CedarPolicy.Request(
-                principal: EntityUID(type: principal.type, id: principal.id),
-                action: EntityUID(type: "Action", id: action),
-                resource: EntityUID(type: resource.type, id: resource.id),
-                context: contextFields.mapValues { Self.engineValue($0) }
-            )
-            // Schema-validated: a request whose action does not apply to the
-            // resource type is an error, not a silent deny — the decision
-            // log records it as such rather than as a verdict.
-            let response = try authorizer.isAuthorized(
-                request, policies: policies, entities: entities, schema: schema)
+            let fields = contextFields.mapValues { Self.engineValue($0) }
+            let answers = try (splitJobs[action] ?? [(action, policies)]).map { action, policies in
+                let request = CedarPolicy.Request(
+                    principal: EntityUID(type: principal.type, id: principal.id),
+                    action: EntityUID(type: "Action", id: action),
+                    resource: EntityUID(type: resource.type, id: resource.id),
+                    context: fields
+                )
+                // Schema-validated: a request whose action does not apply to the
+                // resource type is an error, not a silent deny — the decision
+                // log records it as such rather than as a verdict.
+                let response = try authorizer.isAuthorized(
+                    request, policies: policies, entities: entities, schema: schema)
+                return CedarCheckDecision(
+                    allowed: response.isAllowed,
+                    determiningPolicyIDs: response.determiningPolicies.sorted(),
+                    evaluationErrors: response.errors
+                )
+            }
+            return Self.combined(answers)
+        }
+
+        /// The answer of all policies together, from the answers of parts of
+        /// them: one that forbids wins, then one that permits.
+        private static func combined(_ answers: [CedarCheckDecision]) -> CedarCheckDecision {
+            guard answers.count > 1 else { return answers[0] }
+            let forbidding = answers.filter { !$0.allowed && !$0.determiningPolicyIDs.isEmpty }
+            let deciding = forbidding.isEmpty ? answers.filter(\.allowed) : forbidding
             return CedarCheckDecision(
-                allowed: response.isAllowed,
-                determiningPolicyIDs: response.determiningPolicies.sorted(),
-                evaluationErrors: response.errors
+                allowed: forbidding.isEmpty && !deciding.isEmpty,
+                determiningPolicyIDs: deciding.flatMap(\.determiningPolicyIDs).sorted(),
+                evaluationErrors: answers.flatMap(\.evaluationErrors)
             )
         }
 
@@ -105,6 +125,35 @@ struct SwiftCedarEngine: CedarEngine {
             throw SwiftCedarEngineError.validationFailed(
                 validation.errors.map { "\($0.policyID): \($0.message)" })
         }
-        return Compiled(schema: schema, policies: policySet, authorizer: Authorizer())
+        return Compiled(
+            schema: schema, policies: policySet,
+            splitJobs: try splitJobs(Array(zip(policies.map(\.text), parsed))), authorizer: Authorizer())
+    }
+
+    /// Policy text keeps its meaning when a job gets a permission of its own
+    /// (`IAMRoleRegistry.splitActions`): text that doesn't name the job is asked
+    /// about the wider permission instead. So `action == Action::"org:update"`
+    /// is still true for reading the audit log, wherever the text says it.
+    private func splitJobs(
+        _ policies: [(text: String, policy: CedarPolicy.Policy)]
+    ) throws -> [String: [(action: String, policies: CedarPolicy.PolicySet)]] {
+        func names(_ text: String, _ job: String) -> Bool { text.contains(CedarText.stringLiteral(job)) }
+        let jobs = IAMRoleRegistry.splitActions
+        let naming = policies.filter { policy in jobs.keys.contains { names(policy.text, $0) } }
+        // The bulk names no job at all, so it is shared.
+        let others = try CedarPolicy.PolicySet(
+            policies: policies.filter { policy in !jobs.keys.contains { names(policy.text, $0) } }.map(\.policy))
+        return try Dictionary(
+            uniqueKeysWithValues: jobs.map { job, wider in
+                let own = naming.filter { names($0.text, job) }.map(\.policy)
+                let rest = naming.filter { !names($0.text, job) }.map(\.policy)
+                return (
+                    job,
+                    [
+                        (wider, others), (wider, try CedarPolicy.PolicySet(policies: rest)),
+                        (job, try CedarPolicy.PolicySet(policies: own)),
+                    ]
+                )
+            })
     }
 }
