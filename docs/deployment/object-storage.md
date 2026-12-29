@@ -6,8 +6,8 @@ after what projects have on it.
 
 Projects then reserve space on it, which counts against their quota, and make buckets and access keys in it.
 
-In the web UI, a site administrator registers a gateway that you run under **Infrastructure > Sites**, in
-the site's menu at **S3 gateway**. Projects find everything else under **Storage > Buckets**. This page
+In the web UI, a site administrator sets the gateway up under **Infrastructure > Sites**, in the site's
+menu at **S3 gateway**. Projects find everything else under **Storage > Buckets**. This page
 shows the API, which the `strato` CLI covers too.
 
 ## Run it on the site's own Ceph cluster
@@ -75,7 +75,13 @@ stays. `caCertificates` and `port` go back to their defaults. When the name or t
 certificate changes, the gateways restart, and clients may have to repeat a request.
 
 Strato doesn't renew the certificate. `managed.certificateExpiresAt` says when it ends. Send the new one
-before that, for example from a hook of your ACME client.
+before that, for example from a hook of your ACME client:
+
+```bash
+strato object-storage gateway run "$SITE" --certificate-file fullchain.pem --key-file privkey.pem
+```
+
+The CLI's `gateway run` keeps everything that you leave out, and also sets the gateway up.
 
 Upgrading Ceph also upgrades the gateways. When you take a host out of the cluster, another one takes its
 gateway over.
