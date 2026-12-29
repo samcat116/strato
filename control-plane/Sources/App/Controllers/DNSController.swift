@@ -111,7 +111,7 @@ struct DNSController: RouteCollection {
             request.labels, in: IAMNode(type: .project, id: projectID))
         zone.annotations = request.annotations ?? [:]
         do {
-            try await zone.save(on: req.db)
+            try await zone.save(labelsBy: req.requireMutationActor(), on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A DNS zone named '\(name)' already exists in this project")
         }
@@ -178,7 +178,7 @@ struct DNSController: RouteCollection {
                                 + "administrator has to turn that off first")
                     }
                 }
-                try await zone.save(on: db)
+                try await zone.save(labelsBy: req.requireMutationActor(), on: db)
 
                 // A search domain that still spells this primary zone is
                 // following it, so a rename has to move both columns together.
@@ -396,7 +396,7 @@ struct DNSController: RouteCollection {
                 try await DNSZoneService.assertRRsetSettingsAgree(
                     zone: zone, name: name, type: request.type, ttl: record.ttl, view: record.view, on: db)
 
-                try await record.save(on: db)
+                try await record.save(labelsBy: req.requireMutationActor(), on: db)
                 try await DNSZoneService.advanceNetworkGenerations(affectedNetworkIDs, on: db)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
@@ -455,7 +455,7 @@ struct DNSController: RouteCollection {
                 try await DNSZoneService.lockZone(zoneID, on: db)
                 try await DNSZoneService.assertAttachedNetworksUnchanged(
                     affectedNetworkIDs, zoneID: zoneID, on: db)
-                try await record.save(on: db)
+                try await record.save(labelsBy: req.requireMutationActor(), on: db)
                 if ttlOrViewChanged {
                     try await DNSZoneService.applyRRsetSettings(
                         zoneID: zoneID, name: record.name, type: record.type,

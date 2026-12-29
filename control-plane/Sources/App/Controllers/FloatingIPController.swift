@@ -424,7 +424,7 @@ struct FloatingIPController: RouteCollection {
                     createdByID: creatorID)
                 row.labels = labels
                 row.annotations = request.annotations ?? [:]
-                try await row.save(on: db)
+                try await row.save(labelsBy: actor, on: db)
                 try await IdempotencyService.completeSynchronousResponse(
                     idempotency, actor: actor, resourceKind: .floatingIP, resourceID: row.requireID(),
                     responseStatus: .ok, on: db)
@@ -467,7 +467,7 @@ struct FloatingIPController: RouteCollection {
         try await req.applyLabels(
             request.labels, annotations: request.annotations, to: floatingIP,
             at: IAMNode(type: .floatingIP, id: floatingIP.requireID()))
-        try await floatingIP.save(on: req.db)
+        try await floatingIP.save(labelsBy: req.requireMutationActor(), on: req.db)
         return try FloatingIPResponse(
             from: floatingIP, interface: try await Self.loadedInterface(of: floatingIP, on: req.db),
             loadBalancer: try await Self.loadedLoadBalancer(of: floatingIP, on: req.db))

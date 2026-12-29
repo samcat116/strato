@@ -102,7 +102,7 @@ struct LoadBalancerController: RouteCollection {
                     createdByID: creatorID)
                 row.labels = labels
                 row.annotations = request.annotations ?? [:]
-                try await row.save(on: db)
+                try await row.save(labelsBy: req.requireMutationActor(), on: db)
                 return row
             }
         } catch let error as IPAMService.IPAMError {
@@ -150,7 +150,7 @@ struct LoadBalancerController: RouteCollection {
                     current.observedState = .pending
                     current.lastError = nil
                 }
-                try await current.save(on: db)
+                try await current.save(labelsBy: req.requireMutationActor(), on: db)
                 if realizedChange { try await Self.bumpGeneration(of: id, on: db) }
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {

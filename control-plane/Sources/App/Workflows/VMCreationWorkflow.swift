@@ -482,7 +482,7 @@ enum VMCreationWorkflow {
                     )
 
                     // Save VM to database first to generate ID
-                    try await vm.save(on: db)
+                    try await vm.save(labelsBy: actor, on: db)
 
                     // Generate unique paths and configurations using the generated ID
                     let vmID = try vm.requireID()

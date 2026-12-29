@@ -495,7 +495,7 @@ enum SandboxCreationWorkflow {
             on: db
         )
 
-        try await sandbox.save(on: db)
+        try await sandbox.save(labelsBy: actor, on: db)
         let sandboxID = try sandbox.requireID()
 
         // A create stays stopped unless it asked to start. A fork resumes the captured

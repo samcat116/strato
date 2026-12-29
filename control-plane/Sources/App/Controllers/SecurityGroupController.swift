@@ -124,7 +124,7 @@ struct SecurityGroupController: RouteCollection {
                         .forbidden,
                         reason: "Security group limit reached: \(SecurityGroup.maxGroupsPerProject) groups per project")
                 }
-                try await group.save(on: db)
+                try await group.save(labelsBy: req.requireMutationActor(), on: db)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A security group named '\(name)' already exists in this project")
@@ -176,7 +176,7 @@ struct SecurityGroupController: RouteCollection {
             at: IAMNode(type: .securityGroup, id: group.requireID()))
 
         do {
-            try await group.save(on: req.db)
+            try await group.save(labelsBy: req.requireMutationActor(), on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A security group named '\(group.name)' already exists in this project")
         }

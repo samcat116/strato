@@ -174,6 +174,7 @@ struct ProjectsAPIService: APIProtocol {
             }
 
             try project.validate()
+            try await LabelChange.attribute(to: req.requireMutationActor(), on: db)
             if let destination {
                 guard let moveAuthorization else { throw Abort(.internalServerError) }
                 try await Self.moveProject(
@@ -953,7 +954,7 @@ struct ProjectsAPIService: APIProtocol {
         let creator = try req.requireActingPrincipal()
         let creatorUserID = req.actingUserID
         try await req.db.transaction { transaction in
-            try await project.save(on: transaction)
+            try await project.save(labelsBy: req.requireMutationActor(), on: transaction)
             project.path = try await project.buildPath(on: transaction)
             try await project.save(on: transaction)
             try await RoleBindingService.grant(

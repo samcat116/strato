@@ -388,7 +388,7 @@ struct VolumeController: RouteCollection {
                     by: OperationResourceKind.volume.completionBudgetSeconds(
                         for: isFromExport ? .restore : .create),
                     from: acceptedAt)
-                try await volume.save(on: db)
+                try await volume.save(labelsBy: actor, on: db)
                 let volumeID = try volume.requireID()
                 if let preselectedLocalAgentID {
                     try await Agent.requirePlacementTarget(preselectedLocalAgentID, on: db)
@@ -544,7 +544,7 @@ struct VolumeController: RouteCollection {
         if let annotations = request.annotations { volume.annotations = annotations }
 
         do {
-            try await volume.save(on: req.db)
+            try await volume.save(labelsBy: req.requireMutationActor(), on: req.db)
         } catch {
             throw volumeWriteError(error, name: volume.name)
         }
@@ -1345,7 +1345,7 @@ struct VolumeController: RouteCollection {
                 by: OperationResourceKind.volumeSnapshot.completionBudgetSeconds(for: .create),
                 from: acceptedAt)
             do {
-                try await snapshot.save(on: db)
+                try await snapshot.save(labelsBy: actor, on: db)
             } catch
                 where DatabaseTransactionFailure.uniqueConstraint(error)
                 == "uq:volume_snapshots.volume_id+volume_snapshots.name"
@@ -1500,7 +1500,7 @@ struct VolumeController: RouteCollection {
                     by: OperationResourceKind.volume.completionBudgetSeconds(for: .create),
                     from: acceptedAt)
                 try await Agent.requirePlacementTarget(sourceAgentId, on: db)
-                try await newVolume.save(on: db)
+                try await newVolume.save(labelsBy: actor, on: db)
                 if let reservedLocalAgentID {
                     try await VolumeReplica(
                         volumeID: newVolumeID,

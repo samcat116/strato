@@ -225,7 +225,7 @@ struct NetworkController: RouteCollection {
                 }
                 let acceptedAt = try await ClusterClock.read(on: db)
                 network.convergenceDeadline = acceptedAt.date.addingTimeInterval(180)
-                try await network.save(on: db)
+                try await network.save(labelsBy: req.requireMutationActor(), on: db)
                 if network.externalAccess {
                     try await SiteUplinkAddressService.refresh(siteID: siteId, on: db)
                 }
@@ -649,7 +649,7 @@ struct NetworkController: RouteCollection {
                             reason: "Network generation did not advance")
                     }
                 }
-                try await current.save(on: db)
+                try await current.save(labelsBy: req.requireMutationActor(), on: db)
                 if current.externalAccess != oldExternalAccess {
                     try await SiteUplinkAddressService.refresh(siteID: current.$site.id, on: db)
                 }

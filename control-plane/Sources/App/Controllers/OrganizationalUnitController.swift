@@ -94,7 +94,8 @@ struct OrganizationalUnitController: RouteCollection {
         let ou = try await FolderTreeService.create(
             name: createRequest.name, description: createRequest.description,
             labels: labels, annotations: createRequest.annotations ?? [:],
-            organizationID: organizationID, parentID: createRequest.parentOuId, on: req.db)
+            organizationID: organizationID, parentID: createRequest.parentOuId,
+            actor: req.requireMutationActor(), on: req.db)
         return OrganizationalUnitResponse(from: ou, childOuCount: 0, projectCount: 0)
     }
 
@@ -137,7 +138,7 @@ struct OrganizationalUnitController: RouteCollection {
         if let labels { ou.labels = labels }
         if let annotations = updateRequest.annotations { ou.annotations = annotations }
 
-        try await ou.save(on: req.db)
+        try await ou.save(labelsBy: req.requireMutationActor(), on: req.db)
 
         // Get counts for response
         let childOuCount = try await OrganizationalUnit.query(on: req.db)
@@ -303,7 +304,8 @@ struct OrganizationalUnitController: RouteCollection {
         let ou = try await FolderTreeService.create(
             name: createRequest.name, description: createRequest.description,
             labels: labels, annotations: createRequest.annotations ?? [:],
-            organizationID: organizationID, parentID: parentOUID, on: req.db)
+            organizationID: organizationID, parentID: parentOUID,
+            actor: req.requireMutationActor(), on: req.db)
         return OrganizationalUnitResponse(from: ou, childOuCount: 0, projectCount: 0)
     }
 

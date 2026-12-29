@@ -122,10 +122,10 @@ final class ResourceLabelsTests {
                 try await user.save(on: app.db)
                 tokens.append(try await user.generateAPIKey(on: app.db))
             }
-            try await test(
-                Fixture(
-                    app: app, organization: organization, folder: folder, project: project, vm: vm,
-                    admin: tokens[0], editor: tokens[1], updater: tokens[2]))
+            let fixture = Fixture(
+                app: app, organization: organization, folder: folder, project: project, vm: vm,
+                admin: tokens[0], editor: tokens[1], updater: tokens[2])
+            try await withLabelHistoryChecked(app) { try await test(fixture) }
         } catch {
             try? await app.shutdownForTesting()
             throw error

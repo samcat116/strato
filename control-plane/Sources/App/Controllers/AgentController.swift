@@ -1663,7 +1663,7 @@ struct AgentController: RouteCollection {
                 // withdrawing from the fleet rollout must not cancel it.
                 agent.clearUpdateAssignment()
             }
-            try await agent.save(on: req.db)
+            try await agent.save(labelsBy: req.requireMutationActor(), on: req.db)
             req.logger.info(
                 "Agent auto-update toggled",
                 metadata: [
@@ -1675,7 +1675,7 @@ struct AgentController: RouteCollection {
             // update now rather than on the next periodic backstop.
             await req.agentService.syncDesiredState(agentId: agentId.uuidString)
         } else if patch.labels != nil || patch.annotations != nil {
-            try await agent.save(on: req.db)
+            try await agent.save(labelsBy: req.requireMutationActor(), on: req.db)
         }
 
         return try AgentResponse(
