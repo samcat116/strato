@@ -1970,6 +1970,16 @@ extension Strato_Agent_V1_DesiredStateMessage {
             }
         }
     }
+    var _jsonObjectStorage: Strato_Agent_V1_DesiredObjectStorage? {
+        get { hasObjectStorage ? (objectStorage) : nil }
+        set {
+            if let value = newValue {
+                self.objectStorage = value
+            } else {
+                clearObjectStorage()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {
@@ -5311,6 +5321,16 @@ extension Strato_Agent_V1_ObservedStateReport {
                 self.cephObserver = value
             } else {
                 clearCephObserver()
+            }
+        }
+    }
+    var _jsonObjectStorage: Strato_Agent_V1_ObservedObjectStorage? {
+        get { hasObjectStorage ? (objectStorage) : nil }
+        set {
+            if let value = newValue {
+                self.objectStorage = value
+            } else {
+                clearObjectStorage()
             }
         }
     }
