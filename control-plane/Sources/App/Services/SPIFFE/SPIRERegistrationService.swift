@@ -338,6 +338,17 @@ public struct SPIRERegistrationConfig: Sendable {
         self.svidTTLSeconds = svidTTLSeconds
     }
 
+    /// The host of an `EXTERNAL_HOSTNAME`, ready to have a port appended. An IPv6
+    /// address keeps its brackets, or gets them if it came without.
+    static func hostWithoutPort(_ external: String) -> String {
+        let host = AgentController.sanitizedHost(external)
+        if host.hasPrefix("[") {
+            return host.firstIndex(of: "]").map { String(host[...$0]) } ?? "localhost"
+        }
+        guard host.count(where: { $0 == ":" }) < 2 else { return "[\(host)]" }
+        return host.split(separator: ":").first.map(String.init) ?? "localhost"
+    }
+
     /// Build from the environment, or nil when SPIRE registration is not
     /// configured (`SPIRE_ENABLED` unset/false, or no
     /// `SPIRE_SERVER_API_ADDRESS`). Throws when configured but invalid —
@@ -373,7 +384,7 @@ public struct SPIRERegistrationConfig: Sendable {
         if let configured = configuration.string(.spireServerPublicAddress), !configured.isEmpty {
             publicAddress = configured
         } else if let external = configuration.string(.externalHostname) {
-            publicAddress = "\(AgentController.sanitizedHost(external).split(separator: ":").first ?? "localhost"):8085"
+            publicAddress = "\(Self.hostWithoutPort(external)):8085"
         } else {
             publicAddress = "localhost:8085"
         }
