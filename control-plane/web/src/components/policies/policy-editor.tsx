@@ -22,7 +22,12 @@ import {
   useUpdateAccessPolicy,
 } from "@/lib/hooks";
 import { confirmAction } from "@/providers/confirmation-provider";
-import type { AccessPolicy, AccessPolicyNameType, IAMNodeType } from "@/types/api";
+import type {
+  AccessPolicy,
+  AccessPolicyEffect,
+  AccessPolicyNameType,
+  IAMNodeType,
+} from "@/types/api";
 import { OptionPicker } from "./option-picker";
 import { matchKnown, parsePolicyFile, policyFile, type Reference } from "./policy-file";
 import {
@@ -98,7 +103,7 @@ export function PolicyEditor({
   const [error, setError] = useState<string | null>(null);
   const readOnly = !!policy && !policy.canChange;
   const options = useOptions(organizationId, draft);
-  const file = usePolicyFile(organizationId, draft, setDraft, options);
+  const file = usePolicyFile(organizationId, draft, setDraft, options, policy?.effect);
   /** A form edit wins over the file, which follows it. */
   const edit = (changes: Partial<PolicyDraft>) => {
     file.reset();
@@ -277,7 +282,9 @@ function usePolicyFile(
   organizationId: string,
   draft: PolicyDraft,
   setDraft: (draft: PolicyDraft) => void,
-  options: Options
+  options: Options,
+  /** The effect of a saved policy, which stays as it is. */
+  savedEffect?: AccessPolicyEffect
 ) {
   const [typed, setTyped] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -314,6 +321,10 @@ function usePolicyFile(
     setResolving(false);
     try {
       const file = parsePolicyFile(text);
+      if (savedEffect && file.effect !== savedEffect) {
+        const words = savedEffect === "allow" ? "An allow can't become a block" : "A block can't become an allow";
+        throw new Error(`${words}. Add a new policy instead`);
+      }
       setProblem(null);
       const principals = [
         ...draft.who,
