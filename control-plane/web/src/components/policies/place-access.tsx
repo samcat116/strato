@@ -9,6 +9,7 @@ import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ApiError } from "@/lib/api/client";
 import { useAccessPolicies, usePermissions } from "@/lib/hooks";
 import type { IAMNodeType } from "@/types/api";
+import { CheckAccess } from "./check-access";
 import { PolicyTable } from "./policy-table";
 import { typeName } from "./policy-model";
 
@@ -54,13 +55,16 @@ export function PlaceAccess({ type, id }: { type: IAMNodeType; id: string }) {
           >
             Who can reach this {noun}
           </CardTitle>
-          {permissions.set_policy && (
-            <Button asChild size="sm">
-              <Link href={`/access/policies/new?where=${type}/${id}`}>
-                <Plus /> Create Policy
-              </Link>
-            </Button>
-          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <CheckAccess type={type} id={id} />
+            {permissions.set_policy && (
+              <Button asChild size="sm">
+                <Link href={`/access/policies/new?where=${type}/${id}`}>
+                  <Plus /> Create Policy
+                </Link>
+              </Button>
+            )}
+          </div>
         </CardHeader>
         <CardContent>
           <PolicyTable

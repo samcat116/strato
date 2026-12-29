@@ -109,7 +109,7 @@ struct SandboxPortConnection: Sendable {
     private static func refusal(_ status: HTTPResponseStatus) -> String {
         switch status {
         case .unauthorized: "The control plane did not accept the credentials"
-        case .forbidden: "You do not have permission to connect to this sandbox's ports"
+        case .forbidden: "You do not have permission to connect to this sandbox's ports (needs sandbox:exec)"
         case .notFound: "The sandbox does not exist, or the control plane is too old to forward ports"
         default: "The control plane refused the connection"
         }

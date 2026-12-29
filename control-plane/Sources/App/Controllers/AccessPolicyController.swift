@@ -526,7 +526,7 @@ struct AccessPolicyController: RouteCollection {
     /// Who acts for each name. A VM or sandbox acts through the registration of its
     /// identity. One without any keeps its own ID, which no registration has, so
     /// the save check refuses it like any ID that nobody has.
-    private static func principals(_ names: [Name], on db: any Database) async throws -> [Name: IAMPrincipal] {
+    static func principals(_ names: [Name], on db: any Database) async throws -> [Name: IAMPrincipal] {
         let vms = try await GuestIdentity.registrations(
             forVMs: names.filter { $0.type == .virtualMachine }.map(\.id), on: db)
         let sandboxes = try await GuestIdentity.registrations(

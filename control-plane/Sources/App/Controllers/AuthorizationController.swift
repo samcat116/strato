@@ -25,27 +25,29 @@ struct AuthorizationController: RouteCollection {
         let node: IAMNode
     }
 
-    /// The subject of a check, when it is not the caller.
-    struct PrincipalRequest: Content {
-        let type: IAMPrincipalType
-        let id: UUID
-    }
-
     struct CheckRequest: Content {
         let checks: [ActionCheckItem]
         /// When present, the checks are evaluated for this principal instead of
         /// the caller. Admin-gated, and answered from the bindings table — see
         /// `check`.
-        let principal: PrincipalRequest?
+        /// A VM or sandbox goes by its own ID, as in a policy.
+        let principal: AccessPolicyController.Name?
+        /// Also say why, in `explanations`.
+        let explain: Bool?
 
-        init(checks: [ActionCheckItem], principal: PrincipalRequest? = nil) {
+        init(checks: [ActionCheckItem], principal: AccessPolicyController.Name? = nil, explain: Bool? = nil) {
             self.checks = checks
             self.principal = principal
+            self.explain = explain
         }
     }
 
     struct CheckResponse: Content {
-        let results: [String: Bool]
+        var results: [String: Bool]
+        /// One for each check that can be explained to the caller, if they asked.
+        /// A resource they may not see has none, and neither has a group, which
+        /// never makes a request itself.
+        var explanations: [String: AccessExplanation]?
     }
 
     /// POST /api/authorization/check
@@ -86,8 +88,12 @@ struct AuthorizationController: RouteCollection {
             throw Abort(.badRequest, reason: "Too many checks (max \(Self.maxChecks))")
         }
 
-        if let principal = payload.principal {
-            return try await checkForPrincipal(principal, payload.checks, req: req)
+        if let name = payload.principal {
+            guard let principal = try await AccessPolicyController.principals([name], on: req.db)[name] else {
+                throw Abort(.internalServerError)
+            }
+            return try await checkForPrincipal(
+                principal, payload.checks, explain: payload.explain == true, req: req)
         }
 
         let context = IAMCheckContext(
@@ -120,15 +126,21 @@ struct AuthorizationController: RouteCollection {
                 db: req.db
             )
         }
+        var explanations: [String: AccessExplanation] = [:]
         for item in asked {
-            results[item.key] = decisions[item.action]?[item.node]?.allowed ?? false
+            let decision = decisions[item.action]?[item.node]
+            results[item.key] = decision?.allowed ?? false
+            if payload.explain == true, let decision {
+                explanations[item.key] = try await req.explanation(
+                    of: decision, action: item.action, node: item.node)
+            }
         }
-        return CheckResponse(results: results)
+        return CheckResponse(results: results, explanations: payload.explain == true ? explanations : nil)
     }
 
     /// Evaluate checks on behalf of another principal, from the bindings table.
     private func checkForPrincipal(
-        _ principal: PrincipalRequest, _ checks: [ActionCheckItem], req: Request
+        _ principal: IAMPrincipal, _ checks: [ActionCheckItem], explain: Bool, req: Request
     ) async throws -> CheckResponse {
         // Gate each distinct resource once: a batch may ask fifty questions
         // about the same VM, and the gate is a tree walk plus evaluator calls.
@@ -142,6 +154,27 @@ struct AuthorizationController: RouteCollection {
             }
             asked.append((item.key, item.action, item.node))
             nodesByAction[item.action, default: []].append(item.node)
+        }
+
+        if explain, principal.type != .group {
+            var response = CheckResponse(results: [:], explanations: [:])
+            for (action, nodes) in nodesByAction {
+                let decisions = try await WhoCanService.decisions(
+                    for: principal, action: action, nodes: Set(nodes), app: req.application, cache: req.iamCache,
+                    on: req.db)
+                for item in asked where item.action == action {
+                    let decision = decisions?[item.node]
+                    response.results[item.key] = decision?.verdict.allowed ?? false
+                    // The caller may read the policies here: the gate above asked.
+                    response.explanations?[item.key] =
+                        if let decision {
+                            try await .of(decision.verdict, action: action, naming: true, on: req.db)
+                        } else {
+                            AccessExplanation(permission: action, cause: .inactive)
+                        }
+                }
+            }
+            return response
         }
 
         // One batch per distinct action, as in `check`.
@@ -246,10 +279,7 @@ struct AuthorizationController: RouteCollection {
     /// lists other people's grants: `iam:readPolicy`, the same gate the
     /// policy, role, and guardrail APIs use.
     private static func requirePolicyRead(on node: IAMNode, req: Request) async throws {
-        guard try await req.can("iam:readPolicy", on: node) else {
-            throw Abort(
-                .forbidden,
-                reason: "Reading access policy requires admin on the resource or a container above it")
-        }
+        try await req.authorize(
+            "iam:readPolicy", on: node, "Reading access policy requires admin on the resource or a container above it")
     }
 }
