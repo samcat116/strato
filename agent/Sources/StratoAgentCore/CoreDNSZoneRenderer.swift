@@ -77,16 +77,20 @@ public enum CoreDNSZoneRenderer {
         public let zones: [DesiredDNSZone]
         public let upstreams: [String]
         public let searchDomain: String?
+        /// The name of the S3 gateway whose connections this host takes at the
+        /// network's IPv4 resolver address (ADR 0024). Nil when it takes none.
+        public let objectGatewayHost: String?
 
         public init(
             networkId: UUID, bindAddresses: [String], zones: [DesiredDNSZone], upstreams: [String],
-            searchDomain: String?
+            searchDomain: String?, objectGatewayHost: String? = nil
         ) {
             self.networkId = networkId
             self.bindAddresses = bindAddresses
             self.zones = zones
             self.upstreams = upstreams
             self.searchDomain = searchDomain
+            self.objectGatewayHost = objectGatewayHost
         }
     }
 
@@ -114,6 +118,11 @@ public enum CoreDNSZoneRenderer {
             files.append(contentsOf: networkFiles)
             diagnostics.append(contentsOf: networkDiagnostics)
             blocks.append(contentsOf: serverBlocks(for: network, origins: origins))
+            if let host = network.objectGatewayHost, origins.contains(host) {
+                diagnostics.append(
+                    "network \(network.networkId.uuidString): its own zone \(host) has the S3 gateway's name, "
+                        + "so guests get no private object storage")
+            }
         }
 
         files.insert(
@@ -175,6 +184,26 @@ public enum CoreDNSZoneRenderer {
                 \(origin):\(NetworkResolverEndpoint.port) {\(bind)
                     file \(zoneFilePath(networkId: network.networkId, origin: origin)) {
                         reload 10s
+                    }
+                    errors
+                }
+                """)
+        }
+
+        // The gateway's name, and those below it for buckets that are part of the
+        // name. A second block for a zone the network has would keep CoreDNS from
+        // starting, so the network's own zone wins.
+        if let host = network.objectGatewayHost, !origins.contains(host),
+            let address = network.bindAddresses.first(where: IPFamily.ipv4.matches)
+        {
+            blocks.append(
+                """
+                \(host):\(NetworkResolverEndpoint.port) {\(bind)
+                    template IN A {
+                        answer "{{ .Name }} 60 IN A \(address)"
+                    }
+                    template ANY ANY {
+                        rcode NOERROR
                     }
                     errors
                 }

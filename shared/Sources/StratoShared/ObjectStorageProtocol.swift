@@ -26,6 +26,18 @@ extension Strato_Agent_V1_DesiredObjectStorage {
 
 }
 
+/// A private way to a site's S3 gateway for guests on some networks (ADR 0024).
+public typealias DesiredPrivateObjectStorage = Strato_Agent_V1_DesiredPrivateObjectStorage
+extension Strato_Agent_V1_DesiredPrivateObjectStorage {
+
+    public init(endpoint: String, networkIds: [UUID]) {
+        self.init()
+        self.endpoint = endpoint
+        self.networkIds.values = networkIds.map(\.uuidString)
+    }
+
+}
+
 /// What that agent last saw there.
 public typealias ObservedObjectStorage = Strato_Agent_V1_ObservedObjectStorage
 extension Strato_Agent_V1_ObservedObjectStorage {

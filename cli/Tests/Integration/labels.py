@@ -36,7 +36,7 @@ RESOURCES = [
      dict(description="", architecture="x86_64", status="ready", artifacts=[], compatibleHypervisors=[])),
     ("network", [ID], f"/api/networks/{ID}", "PUT",
      dict(subnet="10.0.0.0/24", projectId=PARENT, attachedInterfaceCount=0, dhcpEnabled=True, dnsServers=[],
-          externalAccess=False, metadataEnabled=True, resolverEnabled=True, siteId=PARENT, conditions=SETTLED)),
+          externalAccess=False, metadataEnabled=True, resolverEnabled=True, privateObjectStorage=False, siteId=PARENT, conditions=SETTLED)),
     ("load-balancer", [ID], f"/api/load-balancers/{ID}", "PUT",
      dict(projectId=PARENT, logicalNetworkId=PARENT, vip="10.0.0.9", protocol="tcp", desiredState="active",
           observedState="active", generation=1, observedGeneration=1, listeners=[], backends=[],

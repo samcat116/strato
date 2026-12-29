@@ -8905,6 +8905,8 @@ export interface components {
             metadataEnabled?: boolean;
             /** @description Whether the network gives its guests a DNS resolver at its own link-local address, serving the zones attached to the network in full — including the CNAME, TXT and SRV records the datapath cannot express — and forwarding everything else to `dnsServers` through the hypervisor's own egress. Defaults true. Enabling it allocates the network a resolver address pair, which is kept if it is later disabled. */
             resolverEnabled?: boolean;
+            /** @description Whether guests reach the site's S3 gateway at the IPv4 address of the network's resolver, also without external access. The gateway's name resolves to that address, so S3 clients keep their endpoint. Needs the resolver, and security groups that let the gateway's TCP port out. Defaults false. */
+            privateObjectStorage?: boolean;
             /** Format: uuid */
             siteId: string;
             labels?: components["schemas"]["ResourceLabels"];
@@ -8929,6 +8931,8 @@ export interface components {
             metadataEnabled?: boolean;
             /** @description Whether the network gives its guests a DNS resolver at its own link-local address, serving the zones attached to the network in full — including the CNAME, TXT and SRV records the datapath cannot express — and forwarding everything else to `dnsServers` through the hypervisor's own egress. Defaults true. Enabling it allocates the network a resolver address pair, which is kept if it is later disabled. */
             resolverEnabled?: boolean;
+            /** @description Whether guests reach the site's S3 gateway at the IPv4 address of the network's resolver, also without external access. The gateway's name resolves to that address, so S3 clients keep their endpoint. Needs the resolver, and security groups that let the gateway's TCP port out. Defaults false. */
+            privateObjectStorage?: boolean;
             /**
              * Format: uuid
              * @description The DNS zone this network's VMs auto-register into. Must already be attached to the network.
@@ -8970,6 +8974,10 @@ export interface components {
             resolverEnabled: boolean;
             /** @description The addresses this network's guests resolve through, IPv4 first. Distinct per network, and absent until the resolver is first enabled. Kept, but not served, while the resolver is off. */
             resolverAddresses?: string[];
+            /** @description Whether guests reach the site's S3 gateway at the IPv4 address of the network's resolver, also without external access. The gateway's name resolves to that address, so S3 clients keep their endpoint. Needs the resolver, and security groups that let the gateway's TCP port out. Defaults false. */
+            privateObjectStorage: boolean;
+            /** @description Why guests don't get private object storage although it is on, with the remedy: the resolver is off or withheld, the site has no S3 gateway, the gateway has no DNS name, or a host's agent is too old. Absent when nothing is wrong. */
+            privateObjectStorageWarning?: string;
             /** Format: uuid */
             siteId: string;
             /**

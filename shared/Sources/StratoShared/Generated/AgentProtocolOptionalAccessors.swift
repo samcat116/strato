@@ -1975,6 +1975,13 @@ extension Strato_Agent_V1_DesiredStateMessage {
             if let newValue { objectStorage = newValue } else { clearObjectStorage() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPrivateObjectStorage: Strato_Agent_V1_DesiredPrivateObjectStorage? {
+        get { hasPrivateObjectStorage ? privateObjectStorage : nil }
+        set {
+            if let newValue { privateObjectStorage = newValue } else { clearPrivateObjectStorage() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_WorkloadRequestTrace {
@@ -2806,6 +2813,23 @@ extension Strato_Agent_V1_ObservedCephObserver {
         get { hasLastError ? lastError : nil }
         set {
             if let newValue { lastError = newValue } else { clearLastError() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredPrivateObjectStorage {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalEndpoint: String? {
+        get { hasEndpoint ? endpoint : nil }
+        set {
+            if let newValue { endpoint = newValue } else { clearEndpoint() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNetworkIds: Strato_Agent_V1_DesiredPrivateObjectStorageNetworkIdsSection? {
+        get { hasNetworkIds ? networkIds : nil }
+        set {
+            if let newValue { networkIds = newValue } else { clearNetworkIds() }
         }
     }
 }

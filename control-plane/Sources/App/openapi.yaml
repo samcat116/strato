@@ -15760,6 +15760,14 @@ components:
             hypervisor's own egress. Defaults true. Enabling it allocates the
             network a resolver address pair, which is kept if it is later
             disabled.
+        privateObjectStorage:
+          type: boolean
+          description: >-
+            Whether guests reach the site's S3 gateway at the IPv4 address of the
+            network's resolver, also without external access. The gateway's name
+            resolves to that address, so S3 clients keep their endpoint. Needs
+            the resolver, and security groups that let the gateway's TCP port
+            out. Defaults false.
         siteId:
           type: string
           format: uuid
@@ -15823,6 +15831,14 @@ components:
             hypervisor's own egress. Defaults true. Enabling it allocates the
             network a resolver address pair, which is kept if it is later
             disabled.
+        privateObjectStorage:
+          type: boolean
+          description: >-
+            Whether guests reach the site's S3 gateway at the IPv4 address of the
+            network's resolver, also without external access. The gateway's name
+            resolves to that address, so S3 clients keep their endpoint. Needs
+            the resolver, and security groups that let the gateway's TCP port
+            out. Defaults false.
         primaryDnsZoneId:
           type: string
           format: uuid
@@ -15856,6 +15872,7 @@ components:
         - externalAccess
         - metadataEnabled
         - resolverEnabled
+        - privateObjectStorage
         - siteId
         - conditions
       properties:
@@ -15922,6 +15939,21 @@ components:
             The addresses this network's guests resolve through, IPv4 first.
             Distinct per network, and absent until the resolver is first enabled.
             Kept, but not served, while the resolver is off.
+        privateObjectStorage:
+          type: boolean
+          description: >-
+            Whether guests reach the site's S3 gateway at the IPv4 address of the
+            network's resolver, also without external access. The gateway's name
+            resolves to that address, so S3 clients keep their endpoint. Needs
+            the resolver, and security groups that let the gateway's TCP port
+            out. Defaults false.
+        privateObjectStorageWarning:
+          type: string
+          description: >-
+            Why guests don't get private object storage although it is on, with
+            the remedy: the resolver is off or withheld, the site has no S3
+            gateway, the gateway has no DNS name, or a host's agent is too old.
+            Absent when nothing is wrong.
         siteId:
           type: string
           format: uuid

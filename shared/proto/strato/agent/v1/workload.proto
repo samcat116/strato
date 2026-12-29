@@ -1589,6 +1589,11 @@ message DesiredStateMessage {
   // something at a gateway should be removed.
   // Optional:
   DesiredObjectStorage object_storage = 23;
+  // The networks whose guests reach the site's S3 gateway at their resolver's
+  // address (ADR 0024). Every host does its own guests' part, so each agent gets
+  // the networks that it knows. Absence means none.
+  // Optional:
+  DesiredPrivateObjectStorage private_object_storage = 24;
 }
 
 message DesiredStateMessageRequestTracesSection {
@@ -2147,6 +2152,21 @@ message ObservedCephObserver {
   // Why the cluster didn't answer.
   // Optional:
   optional string last_error = 3;
+}
+
+// A private way to the site's S3 gateway for guests on some networks.
+message DesiredPrivateObjectStorage {
+  // The URL that S3 clients use. Its host is a name, never an address.
+  // Required:
+  optional string endpoint = 1;
+  // Required:
+  // Format: uuid.
+  DesiredPrivateObjectStorageNetworkIdsSection network_ids = 2;
+}
+
+message DesiredPrivateObjectStorageNetworkIdsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
 }
 
 // A Ceph Object Gateway (RGW) that this agent manages for its site.

@@ -17,7 +17,7 @@ public enum AgentProtocolCompatibility {
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
             bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles, cephImageBase, cephLiveClone, volumeRestore,
             volumeSnapshotExport, cephCluster, cephObserver, sandboxDiskSize, companionDependencies, requestTraces,
-            objectStorage,
+            objectStorage, privateObjectStorage,
         ]
         return offer
     }
@@ -119,6 +119,11 @@ public enum AgentProtocolCompatibility {
     /// (#1676, #1678, #1680). An agent without this capability would leave a part of
     /// what is asked of it undone without a word, so it is never chosen.
     public static let objectStorage = "storage/object-storage-v5"
+
+    /// The agent gives guests a private way to the S3 gateway, as asked in
+    /// `DesiredStateMessage.private_object_storage` (#1683). Without this
+    /// capability its guests go on using the gateway's own address.
+    public static let privateObjectStorage = "networking/private-object-storage-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

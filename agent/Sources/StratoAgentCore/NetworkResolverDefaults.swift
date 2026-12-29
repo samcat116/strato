@@ -85,12 +85,18 @@ public struct ResolverNetworkConfig: Equatable, Sendable {
     /// operator's benefit. Not a resolution mechanism: the guest's own `search`
     /// list is what qualifies a bare name.
     public let searchDomain: String?
+    /// The S3 gateway that the network's guests reach at the resolver's address.
+    public let objectGateway: ObjectGatewayAddress?
 
-    public init(networkId: UUID, addresses: [String], upstreams: [String], searchDomain: String?) {
+    public init(
+        networkId: UUID, addresses: [String], upstreams: [String], searchDomain: String?,
+        objectGateway: ObjectGatewayAddress? = nil
+    ) {
         self.networkId = networkId
         self.addresses = addresses
         self.upstreams = upstreams
         self.searchDomain = searchDomain
+        self.objectGateway = objectGateway
     }
 }
 

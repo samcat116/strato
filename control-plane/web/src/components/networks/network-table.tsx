@@ -215,6 +215,16 @@ export function NetworkTable({
                     {network.zoneResolutionWarning}
                   </div>
                 )}
+                {network.privateObjectStorage &&
+                  (network.privateObjectStorageWarning ? (
+                    <div className="text-xs text-warning max-w-xs text-pretty">
+                      {network.privateObjectStorageWarning}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-muted-foreground">
+                      private object storage
+                    </div>
+                  ))}
                 {network.uplinkAddress && (
                   <div className="text-xs text-muted-foreground font-mono">
                     uplink{" "}
