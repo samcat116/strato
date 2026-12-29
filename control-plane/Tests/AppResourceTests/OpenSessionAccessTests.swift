@@ -93,6 +93,55 @@ struct OpenSessionAccessTests {
         }
     }
 
+    /// Uses the real ValkeySessionDriver and injects a failing store beneath it,
+    /// so the watch fails at the session read (not at a user or API-key query).
+    private actor TestSessionStore: SessionStore {
+        enum Unavailable: Error { case read }
+        private var entries: [String: ByteBuffer] = [:]
+        private var unavailable = false
+        private(set) var failedReads = 0
+
+        func failReads() { unavailable = true }
+
+        func read(_ key: String, refreshingTTL ttl: Int?) async throws -> ByteBuffer? {
+            if unavailable {
+                failedReads += 1
+                throw Unavailable.read
+            }
+            return entries[key]
+        }
+
+        func write(_ key: String, value: ByteBuffer, ttl: Int, replacing expected: ByteBuffer?) async throws {
+            entries[key] = value
+        }
+
+        func delete(_ key: String) async throws {
+            entries[key] = nil
+        }
+    }
+
+    @Test("A browser sign-in ends at the first failed session-store read")
+    func sessionStoreOutage() async throws {
+        try await withFixture { app, _, fixture, user in
+            let store = TestSessionStore()
+            let driver = ValkeySessionDriver(store: store, ttl: 900)
+            app.sessions.use { _ in driver }
+            let request = Request(application: app, on: app.eventLoopGroup.any())
+            let session = Session(id: nil, data: SessionData())
+            session.authenticate(user)
+            let id = try await driver.createSession(session.data, for: request).get()
+            let signIn = RequestSignIn(
+                principalType: .user, principalID: fixture.userID, sessionEpoch: user.sessionEpoch,
+                source: .session(id: id.string))
+            let node = IAMNode(type: .sandbox, id: fixture.sandboxID)
+
+            #expect(try await signIn.allows("sandbox:exec", on: node, path: "/exec", app: app))
+            await store.failReads()
+            try await signIn.lapse(of: "sandbox:exec", on: node, path: "/exec", app: app)
+            #expect(await store.failedReads == 1)
+        }
+    }
+
     @Test("A VM's shell ends")
     func virtualMachineShell() async throws {
         try await withFixture { app, port, fixture, user in

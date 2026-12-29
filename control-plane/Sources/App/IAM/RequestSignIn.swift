@@ -22,6 +22,10 @@ struct RequestSignIn: Hashable, Sendable {
     let sessionEpoch: Int?
     let source: Source
 
+    /// A browser's session storage could not confirm the credential. Unlike
+    /// a coordination or authorization outage, this must fail closed.
+    private struct SessionStoreUnavailable: Error {}
+
     /// Whether the sign-in still exists and may do `action`.
     func allows(_ action: String, on node: IAMNode, path: String, app: Application) async throws -> Bool {
         guard let principal = IAMPrincipal.requestPrincipal(type: principalType, id: principalID) else {
@@ -44,7 +48,14 @@ struct RequestSignIn: Hashable, Sendable {
             // This is asked all the time, which must not keep an idle session
             // from expiring.
             let sessionID = SessionID(string: id)
-            guard let data = try await app.peekSession(sessionID),
+            let data: SessionData?
+            do {
+                data = try await app.peekSession(sessionID)
+            } catch {
+                try Task.checkCancellation()
+                throw SessionStoreUnavailable()
+            }
+            guard let data,
                 Session(id: sessionID, data: data).authenticated(User.self) == principal.id
             else { return false }
         case .workload(let spiffeID):
@@ -73,8 +84,9 @@ struct RequestSignIn: Hashable, Sendable {
     }
 
     /// How many checks in a row may fail to find out before the sign-in counts
-    /// as gone. A short restart of the database or the session store cuts
-    /// nobody off, and a longer outage doesn't keep a revoked sign-in going.
+    /// as gone. A short database or evaluator outage does not cut off an
+    /// open connection. Session-store failures are different: fail closed
+    /// at the first unsuccessful read.
     private static let toleratedFailures = 3
 
     /// Returns once the sign-in is gone, may no longer do `action`, or can't be
@@ -84,12 +96,17 @@ struct RequestSignIn: Hashable, Sendable {
         while failures <= Self.toleratedFailures {
             try await Task.sleep(for: app.openSessionCheckInterval)
             do {
-                guard try await allows(action, on: node, path: path, app: app) else { return }
+                let allowed = try await allows(action, on: node, path: path, app: app)
+                try Task.checkCancellation()
+                guard allowed else { return }
                 failures = 0
+            } catch is SessionStoreUnavailable {
+                try Task.checkCancellation()
+                return
             } catch {
+                try Task.checkCancellation()
                 failures += 1
             }
-            try Task.checkCancellation()
         }
     }
 }
