@@ -318,12 +318,12 @@ sudo sh /var/lib/cloud/instance/scripts/strato-guest-identity-install.sh
 ```
 
 This also repairs a VM from before the host provided the package, once its host's
-agent is updated. If instance metadata is off for that VM, its setup disk is never
+agent is updated: cloud-init fetches the current installer from the metadata
+service at every start, and replaces the one in that folder. If instance metadata is off for that VM, its setup disk is never
 rewritten, so create the VM again or give it access to `github.com`.
 
-If another program already owned the
-socket, such as a SPIRE agent in the image, the installer leaves its own units
-disabled.
+If another program already owned the socket, such as a SPIRE agent in the image,
+the installer leaves its own units disabled.
 
 ### Agent log on the host
 
