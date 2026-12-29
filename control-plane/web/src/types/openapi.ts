@@ -11645,7 +11645,7 @@ export interface components {
             privateKey?: string;
             /** @description PEM certificates that agents trust for the gateway, besides the host's own. */
             caCertificates?: string;
-            /** @description `replicated` when this is absent. It can't change once the cluster had a gateway. */
+            /** @description It can't change once the cluster had a gateway. When this is absent, the cluster goes on with what it has, or starts with `replicated`. */
             dataLayout?: components["schemas"]["ObjectStorageDataLayout"];
         };
         /** @description What there is to know about an S3 gateway that Strato runs. */
@@ -11980,6 +11980,8 @@ export interface components {
             /** @description Every agent of the site. */
             hosts: components["schemas"]["CephClusterHost"][];
             pool?: components["schemas"]["ManagedCephPool"];
+            /** @description How the cluster keeps objects, which can't change any more. Absent until it first has an S3 gateway, and stays when that is removed. */
+            objectDataLayout?: components["schemas"]["ObjectStorageDataLayout"];
         };
         /** @description A change of Ceph's version. Absent when none is wanted. */
         CephClusterUpgrade: {

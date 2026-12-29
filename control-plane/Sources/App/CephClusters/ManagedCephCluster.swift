@@ -137,6 +137,9 @@ struct ManagedCephClusterResponse: Content {
     /// Absent until enough hosts have disks. Projects can't use the cluster
     /// before that.
     let pool: Pool?
+    /// How the cluster keeps objects, for good. Nil until it first has an S3
+    /// gateway, and stays when that is removed.
+    let objectDataLayout: ObjectStorageDataLayout?
 }
 
 /// The Ceph clusters that Strato creates and runs (STR-157, ADR 0002).
@@ -568,7 +571,8 @@ enum ManagedCephCluster {
                     .init(
                         name: $0.name, replicaCount: replicaCount, storedBytes: $0.storedBytes,
                         availableBytes: $0.availableBytes)
-                }),
+                },
+                objectDataLayout: cluster.plan?.objectLayout),
             at: instant.date)
     }
 

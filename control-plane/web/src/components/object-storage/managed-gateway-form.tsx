@@ -41,7 +41,10 @@ export function ManagedGatewayForm({
   const [draft, setDraft] = useState<
     Partial<Record<"hostname" | "port" | "virtualAddress" | "caCertificates", string>>
   >({});
-  const [layout, setLayout] = useState<ObjectStorageDataLayout>("replicated");
+  const [chosenLayout, setChosenLayout] = useState<ObjectStorageDataLayout>();
+  // The cluster keeps it even after its gateway is removed.
+  const fixedLayout = managed?.dataLayout ?? management?.objectDataLayout;
+  const layout = fixedLayout ?? chosenLayout;
   const [certificate, setCertificate] = useState("");
   const [privateKey, setPrivateKey] = useState("");
   const values = {
@@ -99,7 +102,7 @@ export function ManagedGatewayForm({
           certificate: certificate.trim() || undefined,
           privateKey: privateKey.trim() || undefined,
           caCertificates: values.caCertificates.trim() || undefined,
-          dataLayout: managed?.dataLayout ?? layout,
+          dataLayout: layout,
         });
         await queryClient.invalidateQueries({
           queryKey: objectStorageGatewayQuery(site.id).queryKey,
@@ -163,9 +166,9 @@ export function ManagedGatewayForm({
         >
           <NativeSelect
             id="gateway-layout"
-            value={managed?.dataLayout ?? layout}
-            onChange={(event) => setLayout(event.target.value as ObjectStorageDataLayout)}
-            disabled={!!managed}
+            value={layout ?? "replicated"}
+            onChange={(event) => setChosenLayout(event.target.value as ObjectStorageDataLayout)}
+            disabled={!!fixedLayout}
           >
             {Object.entries(layouts).map(([value, { label, hosts }]) => (
               <option key={value} value={value} disabled={hosts > hostsWithDisks}>

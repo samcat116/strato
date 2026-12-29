@@ -322,6 +322,26 @@ describe("a site's gateway", () => {
       );
     });
 
+    it("keeps objects the way the cluster did for the gateway before", async () => {
+      vi.spyOn(objectStorageGatewaysApi, "get").mockRejectedValue(new ApiError(404, "Not found"));
+      vi.spyOn(sitesApi, "getCephCluster").mockResolvedValue({
+        ...cluster,
+        management: { ...cluster.management!, objectDataLayout: "erasure-2-2" },
+      });
+      const save = vi.spyOn(objectStorageGatewaysApi, "saveManaged").mockResolvedValue(managed);
+      show(<GatewayDialog site={sites[0]} onClose={() => {}} />);
+      const layout = await screen.findByLabelText("How objects are kept");
+      expect(layout).toHaveValue("erasure-2-2");
+      expect(layout).toBeDisabled();
+      type("Host name", "s3.example.com");
+      type("Address", "10.0.0.50");
+      type("Certificate", "CERTIFICATE");
+      type("Private key", "KEY");
+      press("Set Up Gateway");
+      await waitFor(() => expect(save).toHaveBeenCalled());
+      expect(save.mock.calls[0][1]).toMatchObject({ dataLayout: "erasure-2-2" });
+    });
+
     it("can also be somebody else's gateway", async () => {
       vi.spyOn(objectStorageGatewaysApi, "get").mockRejectedValue(new ApiError(404, "Not found"));
       vi.spyOn(sitesApi, "getCephCluster").mockResolvedValue(cluster);
