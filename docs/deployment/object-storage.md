@@ -5,9 +5,9 @@ register it once, and one of the site's agents looks after it from then on.
 
 Projects then reserve space on it, which counts against their quota, and make buckets and access keys in it.
 
-::: warning
-Object storage is being built. There are no pages in the web UI yet.
-:::
+In the web UI, a site administrator registers the gateway under **Infrastructure > Sites**, in the
+site's menu at **S3 gateway**. Projects find everything else under **Storage > Buckets**. This page
+shows the API, which the `strato` CLI covers too.
 
 ## Requirements
 
