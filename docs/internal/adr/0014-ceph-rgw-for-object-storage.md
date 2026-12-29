@@ -15,8 +15,8 @@
 Strato offers S3 buckets through the Ceph Object Gateway (RGW), one service per
 `Site`. Strato owns buckets, access keys and permissions. RGW stores the
 objects and enforces, on every request, the policies Strato has written to it.
-A site can use an RGW someone else runs before Strato can deploy one itself.
-Nothing described here is implemented yet.
+A site can use an RGW someone else runs, or one that Strato runs on the site's
+managed cluster ([ADR 0025](./0025-s3-gateways-on-managed-ceph-clusters.md)).
 
 ## Context
 

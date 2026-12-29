@@ -101,6 +101,7 @@ extension DoubleFireRequest {
             "PUT /api/sites/{cephSite}/ceph-cluster/upgrade": "asks the cluster again for the same release",
             "POST /api/organizations/{org}/webhooks/{webhook}/test": "sends another test event",
             "PUT /api/sites/{emptySite}/object-storage": update,
+            "PUT /api/sites/{cephSite}/object-storage/managed": update,
             "PUT /api/load-balancers/{loadBalancer}": update,
             "PUT /api/load-balancers/{loadBalancer}/listeners/{listener}": update,
             "POST /api/floating-ips": "without a key, a second address is a valid request",
@@ -455,6 +456,12 @@ extension DoubleFireRequest {
         .init(
             "PUT /api/sites/{emptySite}/object-storage",
             #"{"endpoint":"https://s3.example.com","accessKey":"admin","secretKey":"secret"}"#),
+        .init(
+            "PUT /api/sites/{cephSite}/object-storage/managed",
+            """
+            {"hostname":"s3.example.com","virtualAddress":"10.0.0.250","certificate":"{gatewayCertificate}",
+             "privateKey":"{gatewayCertificateKey}"}
+            """),
         .init(
             "DELETE /api/sites/{externalSite}/object-storage",
             before:

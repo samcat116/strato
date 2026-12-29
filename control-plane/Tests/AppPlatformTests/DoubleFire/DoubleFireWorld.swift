@@ -757,7 +757,11 @@ final class DoubleFireWorldBuilder {
             app: app, builder: builder, site: try await Site.find(id("cephSite"), on: db)!,
             project: try await Project.find(id("project"), on: db)!, token: values["adminToken"]!, memberToken: "")
         var agents: [String: UUID] = [:]
-        for number in 1...4 { agents["storage-\(number)"] = try await ceph.addAgent("storage-\(number)") }
+        for number in 1...4 {
+            agents["storage-\(number)"] = try await ceph.addAgent(
+                "storage-\(number)",
+                capabilities: [AgentProtocolCompatibility.cephCluster, AgentProtocolCompatibility.cephObjectGateway])
+        }
         let controller = try await ceph.createWithMembers(agents)
         var osds: [ObservedCephOsd] = []
         for (name, agent) in agents.sorted(by: { $0.key < $1.key }) {
@@ -770,6 +774,10 @@ final class DoubleFireWorldBuilder {
         try await ceph.reportController(controller, name: "storage-1", osds: osds)
         set("cephHost", agents["storage-4"])
         set("cephMonitorHost", agents["storage-2"])
+        // As it stands in a JSON string.
+        let certificate = try TestCertificate(for: ["s3.example.com"])
+        values["gatewayCertificate"] = certificate.chain.replacing("\n", with: #"\n"#)
+        values["gatewayCertificateKey"] = certificate.privateKey.replacing("\n", with: #"\n"#)
         try await api(
             .PUT, "/api/sites/{cephSite}/ceph-cluster/projects/{storageProject}/managed", #"{"storagePoolName":"m"}"#)
     }

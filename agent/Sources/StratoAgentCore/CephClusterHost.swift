@@ -177,6 +177,10 @@ public struct CephClusterHost: CephClusterHosting {
         return parts
     }
 
+    public func problem(serving gateway: DesiredCephObjectGateway) async -> String? {
+        await CephObjectGatewayProbe(wanted: gateway).problem()
+    }
+
     public func change(_ command: [String], input: String?, fsid: String) async throws {
         var mount: [String] = []
         let file = root + Self.stateDirectory + "/input"
@@ -199,6 +203,10 @@ public struct CephClusterHost: CephClusterHosting {
     /// The command without its options.
     private static func name(of command: [String]) -> String {
         guard command != CephClusterSettings.identitiesCommand else { return "ceph auth ls" }
+        guard command != CephObjectGatewayPlan.administratorCommand else { return "radosgw-admin user create" }
+        guard !command.contains(where: { $0.contains(" config assimilate-conf ") }) else {
+            return "ceph config assimilate-conf"
+        }
         return command.prefix { !$0.hasPrefix("-") }.prefix(5).joined(separator: " ")
     }
 
