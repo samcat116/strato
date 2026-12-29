@@ -30,7 +30,7 @@ const network: Network = {
 
 describe("announcing a network", () => {
   beforeEach(() => {
-    state.permissions = { "announce:network-1": true };
+    state.permissions = { "announce:network-1": true, "announceAt:network-1": true };
     confirmAction.mockResolvedValue(true);
     vi.spyOn(networksApi, "setAnnounced").mockResolvedValue(network);
   });
@@ -71,8 +71,11 @@ describe("announcing a network", () => {
       <NetworkTable networks={[{ ...network, uplinkAddress: undefined }]} />
     );
     expect(screen.queryByRole("button", { name: "Announce web" })).toBeNull();
-    state.permissions = { "announce:network-1": false };
-    rerender(<NetworkTable networks={[network]} />);
-    expect(screen.queryByRole("button", { name: "Announce web" })).toBeNull();
+    // The project alone can't allow it: the site has to as well.
+    for (const only of ["announce:network-1", "announceAt:network-1"]) {
+      state.permissions = { [only]: true };
+      rerender(<NetworkTable networks={[{ ...network }]} />);
+      expect(screen.queryByRole("button", { name: "Announce web" })).toBeNull();
+    }
   });
 });

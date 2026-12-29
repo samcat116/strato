@@ -21,6 +21,12 @@ extension Application {
         // deploy that carries them.
         try await RoleRegistrySync.sync(on: db, logger: logger)
 
+        // Every role binding belongs to a policy (#2002). Tests that need it call
+        // it themselves.
+        if environment != .testing {
+            try await PolicyLinker.linkBindings(on: db, logger: logger)
+        }
+
         try await reconcileCedarPolicySet()
 
         // Audit all recoverable stored secrets and seal plaintext/previous-key rows

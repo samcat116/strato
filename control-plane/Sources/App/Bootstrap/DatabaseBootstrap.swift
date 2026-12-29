@@ -355,6 +355,8 @@ extension Application {
         migrations.add(AddLabelsAndAnnotations())
         // #2001: machines run commands in VMs too.
         migrations.add(AllowMachineGuestSessions())
+        // #2002: policies, which role bindings become part of.
+        migrations.add(CreatePolicies())
         migrations.add(AddLabelsToStorageResources())
         migrations.add(AddLabelsToNetworkResources())
         migrations.add(RecordLabelChanges())
