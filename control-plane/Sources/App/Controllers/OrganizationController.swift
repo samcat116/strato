@@ -545,7 +545,9 @@ struct OrganizationController: RouteCollection {
             resolved = nil
         }
 
-        try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, targetID), on: req.db) { db in
+        try await RoleBindingService.withMembershipNodeLocked(
+            node, granting: resolved?.id, to: (.user, targetID), on: req.db
+        ) { db in
             try await Self.requireNonMember(targetID, organizationID: organizationID, on: db)
             if let pending = try await OrganizationInvitation.query(on: db)
                 .filter(\.$user.$id == targetID)

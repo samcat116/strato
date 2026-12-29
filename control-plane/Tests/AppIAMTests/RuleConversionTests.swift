@@ -307,6 +307,78 @@ struct RuleConversionTests {
         }
     }
 
+    @Test("A role that an invitation or a provider names just before a conversion stays")
+    func roleNamedMeanwhile() async throws {
+        try await withFixture { fixture in
+            let role = try await fixture.role("just-invited", ["vm:read"])
+            let conversion = try await fixture.app.db.transaction { db in
+                #expect(try await IAMRoleDefinition.keepRow(role, on: db))
+                let conversion = Task { try await fixture.convert(apply: true) }
+                try await waitForLockWaiters(1, on: db)
+                try await OrganizationInvitation(
+                    userID: fixture.who["outsider"]!.id, organizationID: fixture.organizationID,
+                    invitedBy: fixture.who["admin"]!.id, roleID: role
+                ).save(on: db)
+                return conversion
+            }
+            let lines = try await conversion.value
+            #expect(lines.contains { $0.contains("BY HAND: An open invitation gives it") }, "\(lines)")
+            #expect(try await IAMRoleDefinition.find(role, on: fixture.app.db) != nil)
+        }
+    }
+
+    @Test("Neither an invitation nor a provider can name a role that a conversion is removing")
+    func roleRemovedMeanwhile() async throws {
+        try await withFixture { fixture in
+            let organization = "/api/organizations/\(fixture.organizationID)"
+            let provider: @Sendable (UUID) -> [String: String] = {
+                [
+                    "name": "Okta", "clientID": "id", "clientSecret": "secret", "defaultRoleID": $0.uuidString,
+                    "authorizationEndpoint": "https://id.example.com/authorize",
+                    "tokenEndpoint": "https://id.example.com/token", "jwksURI": "https://id.example.com/keys",
+                ]
+            }
+            let saved = OIDCProvider(
+                organizationID: fixture.organizationID, name: "Entra", clientID: "id", clientSecret: "secret",
+                authorizationEndpoint: "https://id.example.com/authorize",
+                tokenEndpoint: "https://id.example.com/token", jwksURI: "https://id.example.com/keys")
+            try await saved.save(on: fixture.app.db)
+            let requests: [(HTTPMethod, String, @Sendable (UUID) -> [String: String])] = [
+                (.POST, "\(organization)/members", { ["userEmail": "outsider@example.com", "role": $0.uuidString] }),
+                (.POST, "\(organization)/oidc-providers", provider),
+                (.PUT, "\(organization)/oidc-providers/\(try saved.requireID())", { ["defaultRoleID": $0.uuidString] }),
+            ]
+            for (method, path, body) in requests {
+                // The organization's, so that all of them may name it.
+                let id = UUID()
+                try await IAMRoleDefinition(
+                    id: id, name: "going", ownerType: .organization, ownerID: fixture.organizationID,
+                    cedarText: RoleDescriptor.canonicalPermitText(id: id, actions: ["vm:read"]), actions: ["vm:read"]
+                ).create(on: fixture.app.db)
+                let answer = try await fixture.app.db.transaction { db in
+                    #expect(try await IAMRoleDefinition.lockRow(id, on: db))
+                    let answer = Task {
+                        var status: HTTPStatus?
+                        try await fixture.app.test(method, path) { req in
+                            req.headers.bearerAuthorization = BearerAuthorization(token: fixture.adminToken)
+                            try req.content.encode(body(id))
+                        } afterResponse: {
+                            status = $0.status
+                        }
+                        return status
+                    }
+                    try await waitForLockWaiters(1, on: db)
+                    try await IAMRoleDefinition.query(on: db).filter(\.$id == id).delete()
+                    return answer
+                }
+                let status = try await answer.value
+                #expect([.notFound, .conflict].contains(status), "\(method) \(path): \(String(describing: status))")
+            }
+            #expect(try await OrganizationInvitation.query(on: fixture.app.db).count() == 0)
+            #expect(try await OIDCProvider.query(on: fixture.app.db).all().map(\.defaultRoleID) == [nil])
+        }
+    }
+
     @Test("A custom role stays as long as another rule asks who has it")
     func rolesThatOthersAskAbout() async throws {
         try await withFixture { fixture in

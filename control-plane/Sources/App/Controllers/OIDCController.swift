@@ -105,6 +105,7 @@ struct OIDCController: RouteCollection {
                 throw Abort(.notFound, reason: "Organization not found")
             }
             try await requireUnusedName(createRequest.name, organizationID: organizationID, on: db)
+            try await keepRoles(createRequest.defaultRoleID, createRequest.roleMappings, on: db)
             try await GroupManager.requirePeopleOnly(in: provider.managedGroupIDs, on: db)
             try await provider.save(on: db)
         }
@@ -243,6 +244,7 @@ struct OIDCController: RouteCollection {
         try await requireRoleAdministration(for: provider, req: req)
 
         try await req.db.transaction { db in
+            try await keepRoles(updateRequest.defaultRoleID, updateRequest.roleMappings, on: db)
             try await GroupManager.requirePeopleOnly(in: provider.managedGroupIDs, on: db)
             try await provider.save(on: db)
         }
@@ -1177,6 +1179,18 @@ struct OIDCController: RouteCollection {
             .count()
         guard orgGroupCount == groupIDs.count else {
             throw Abort(.badRequest, reason: "Group mappings must reference groups in this organization")
+        }
+    }
+
+    /// Keeps the roles that a request names until they are saved. One that was
+    /// removed since it was checked would leave people without access when they
+    /// sign in.
+    private func keepRoles(_ defaultRoleID: UUID?, _ mappings: [OIDCRoleMapping]?, on db: any Database) async throws {
+        let roleIDs = Set((mappings ?? []).map(\.roleID) + [defaultRoleID].compactMap(\.self))
+        for id in roleIDs.sorted(by: { $0.uuidString < $1.uuidString }) {
+            guard try await IAMRoleDefinition.keepRow(id, on: db) else {
+                throw Abort(.conflict, reason: "A role that this names was just removed. Load the roles again")
+            }
         }
     }
 
