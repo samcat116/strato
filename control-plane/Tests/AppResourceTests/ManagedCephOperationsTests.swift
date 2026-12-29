@@ -549,6 +549,18 @@ struct CephClusterRoomTests {
         #expect(!contents([[1000]], used: 200).hasRoom(without: [0], for: single))
     }
 
+    @Test("A host can't hold two parts of a split object")
+    func splitObjects() {
+        var split = pooled
+        split.objectLayout = .erasure42
+        // 3200 used, so each of six hosts has to take 533.
+        let cluster = contents([[400], [1000], [1000], [1000], [1000], [1000], [1000], [1000]], used: 400)
+        #expect(cluster.hasRoom(without: [7], for: split))
+        #expect(!cluster.hasRoom(without: [6, 7], for: split))
+        #expect(cluster.hasRoom(without: [6, 7], for: pooled))
+        #expect(!cluster.hasRoom(without: [5, 6, 7], for: split))
+    }
+
     @Test("Without a pool, any disk may go")
     func noPool() {
         #expect(contents([[1000]], used: 0).hasRoom(without: [0], for: CephClusterPlan()))

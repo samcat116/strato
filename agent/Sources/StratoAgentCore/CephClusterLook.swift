@@ -70,6 +70,14 @@ struct CephClusterSettings {
         let pool_name: String
         let size: Int64
         let application_metadata: [String: [String: String]]?
+        /// Empty for one that holds copies.
+        let erasure_code_profile: String?
+
+        /// Whether an S3 gateway keeps copies of something in it. It makes most of
+        /// its pools by itself.
+        var holdsObjectCopies: Bool {
+            application_metadata?["rgw"] != nil && erasure_code_profile?.isEmpty != false
+        }
     }
     /// From `identitiesCommand`.
     struct Identity: Decodable {
@@ -131,6 +139,9 @@ struct CephClusterWork {
         let hostname: String?
         /// When it was last put on its host. A new disk and a new version do that.
         let created: String?
+        let service_name: String?
+        /// 1 while it runs.
+        let status: Int?
         var name: String { "\(daemon_type).\(daemon_id)" }
     }
     /// An OSD that the orchestrator empties, stops, removes and erases.
@@ -157,6 +168,8 @@ struct CephClusterWork {
     /// Where the storage controller notes which upgrade it started. The cluster
     /// keeps it, so that another controller finds it too.
     static let upgradeKey = "strato/upgrade"
+    /// Where it notes how it set up the S3 gateway, as `CephObjectGatewayPlan.mark`.
+    static let objectGatewayKey = "strato/object-gateway"
     static let commands = [
         ["ceph", "orch", "osd", "rm", "status", "--format", "json"], ["ceph", "orch", "ps", "--format", "json"],
         ["ceph", "orch", "upgrade", "status", "--format", "json"], ["ceph", "versions", "--format", "json"],
@@ -172,6 +185,7 @@ struct CephClusterWork {
     /// More than one during an upgrade.
     let versions: [String]
     let startedUpgrade: String?
+    let objectGateway: String?
     let crashes: [Crash]
 
     /// - Parameter output: What `commands` printed.
@@ -180,7 +194,9 @@ struct CephClusterWork {
         daemons = try CephOutput.daemons(output[1])
         upgrade = try CephOutput.upgrade(output[2])
         versions = try CephOutput.versions(output[3])
-        startedUpgrade = try CephOutput.configKeys(output[4])[Self.upgradeKey]
+        let notes = try CephOutput.configKeys(output[4])
+        startedUpgrade = notes[Self.upgradeKey]
+        objectGateway = notes[Self.objectGatewayKey]
         crashes = try CephOutput.crashes(output[5])
     }
 }

@@ -198,7 +198,8 @@ cluster. Choose **Take Host Out** in the host's menu. Ceph moves its data to the
 hosts, erases its disks in the cluster, and removes its own daemons. VMs on the host aren't
 affected, and they keep access to their volumes. **Keep Host** calls it off.
 
-At least three other hosts need disks with enough room, once there is a pool. If the
+At least three other hosts need disks with enough room, once there is a pool, and more if the
+cluster [splits objects](./object-storage.md#how-objects-are-kept) over four or six. If the
 host is the storage controller, [give that job to another one](#when-the-storage-controller-is-gone)
 first.
 
@@ -266,7 +267,8 @@ runs a monitor can get root on the others.
 The cluster goes on without it, but nothing can change it until it is back. The
 site shows this. **Move the storage controller** gives the job to another host with a
 monitor, or `PUT /api/sites/{id}/ceph-cluster/storage-controller` does. The agent that
-has the job can't be removed or moved to another site.
+has the job can't be removed or moved to another site. On a cluster that has or had an S3 gateway,
+the other host's agent must be new enough to run one.
 
 ## Remove the cluster
 
