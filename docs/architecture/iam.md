@@ -360,6 +360,7 @@ no value for at all.
 
 **An allow with labels never allows creating**, or listing and filling a container,
 because such a question is about the container and not about what will be in it.
+For a new DNS record, the container is its zone.
 Saving one with only such permissions is refused. A block that is narrowed does look
 at them: it compares with the labels that the request asks for.
 
