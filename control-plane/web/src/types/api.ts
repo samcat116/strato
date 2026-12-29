@@ -78,6 +78,7 @@ export type AccessExplanation = OpenAPISchemas["AccessExplanation"];
 // Groups
 export type Group = WithRequired<OpenAPISchemas["GroupDetail"], "id">;
 export type GroupMember = WithRequired<OpenAPISchemas["GroupMember"], "id">;
+export type GroupMachine = OpenAPISchemas["GroupMachine"];
 export type CreateGroupRequest = OpenAPISchemas["CreateGroupRequest"];
 export type UpdateGroupRequest = OpenAPISchemas["UpdateGroupRequest"];
 export type IAMRoleOwnerType = OpenAPISchemas["IAMRoleOwnerType"];

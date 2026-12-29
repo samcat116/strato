@@ -20,72 +20,80 @@ import Vapor
 /// The per-principal facts every check in a request needs: the memberships the
 /// tier-1 policies read and the groups whose bindings count as the principal's.
 ///
-/// Loaded once per user per request. Machine principals have none by design —
-/// the schema declares them memberships-less, so their grants are exactly their
-/// own bindings.
-struct IAMUserFacts: Sendable, Equatable {
+/// Loaded once per principal per request. A machine can be in groups (#2007), but
+/// it is never a system admin or a member of an organization.
+struct IAMPrincipalFacts: Sendable, Equatable {
     let isSystemAdmin: Bool
     let groupIDs: [UUID]
     let organizationIDs: [UUID]
 
-    /// The memberships-less principal: machine principals, and a user id with
+    /// What there is to know about a principal in no group, and about an id with
     /// no row behind it.
-    static let none = IAMUserFacts(isSystemAdmin: false, groupIDs: [], organizationIDs: [])
+    static let none = IAMPrincipalFacts(isSystemAdmin: false, groupIDs: [], organizationIDs: [])
 
-    /// Load the facts for `userID`, answering from `cache` when it holds them.
+    /// Load the facts for `principal`, answering from `cache` when it holds them.
     ///
     /// - Parameter cache: nil outside a request (background sweeps, tests),
     ///   which simply loads every time.
     static func load(
-        userID: UUID, cache: IAMRequestCache?, on db: any Database
-    ) async throws -> IAMUserFacts {
-        try await load(userIDs: [userID], cache: cache, on: db)[userID] ?? .none
+        _ principal: IAMPrincipal, cache: IAMRequestCache?, on db: any Database
+    ) async throws -> IAMPrincipalFacts {
+        try await load([principal], cache: cache, on: db)[principal] ?? .none
     }
 
-    /// Load the facts for many users at once (#687): three queries for the
-    /// whole set, however large.
+    /// Load the facts for many principals at once (#687): three queries for all
+    /// the users among them and one for all the machines, however many.
     ///
-    /// The single-user form above is a batch of one, so there is one code path
-    /// reading these three tables.
+    /// The single form above is a batch of one, so there is one code path
+    /// reading these tables.
     static func load(
-        userIDs: Set<UUID>, cache: IAMRequestCache?, on db: any Database
-    ) async throws -> [UUID: IAMUserFacts] {
-        var facts: [UUID: IAMUserFacts] = [:]
-        var pending: Set<UUID> = []
-        for userID in userIDs {
-            if let cached = cache?.userFacts(userID) { facts[userID] = cached } else { pending.insert(userID) }
+        _ principals: Set<IAMPrincipal>, cache: IAMRequestCache?, on db: any Database
+    ) async throws -> [IAMPrincipal: IAMPrincipalFacts] {
+        var facts: [IAMPrincipal: IAMPrincipalFacts] = [:]
+        var pending: Set<IAMPrincipal> = []
+        for principal in principals {
+            if let cached = cache?.facts(of: principal) { facts[principal] = cached } else { pending.insert(principal) }
         }
         guard !pending.isEmpty else { return facts }
 
         // The three loads are independent, so they go out together.
-        let ids = Array(pending)
-        async let groups = UserGroup.query(on: db).filter(\.$user.$id ~~ ids).all()
-        async let organizations = UserOrganization.query(on: db).filter(\.$user.$id ~~ ids).all()
+        let userIDs = Set(pending.filter { $0.type == .user }.map(\.id))
+        async let groups = GroupMembers.groups(of: pending, on: db)
+        async let organizations = organizationIDs(of: userIDs, on: db)
         // `seededUser` is the authenticated `User` the request already has in
         // `req.auth`: having it saves re-reading the row the session
         // authenticated with. Anyone else needs their row read for the
         // system-admin flag; a user with no row is memberships-less and not an
         // admin, which is `.none`.
         async let admins = systemAdminFlags(
-            for: pending.filter { cache?.seededUser($0) == nil }, on: db)
+            for: userIDs.filter { cache?.seededUser($0) == nil }, on: db)
 
-        var groupIDs: [UUID: [UUID]] = [:]
-        for membership in try await groups { groupIDs[membership.$user.id, default: []].append(membership.$group.id) }
-        var organizationIDs: [UUID: [UUID]] = [:]
-        for membership in try await organizations {
-            organizationIDs[membership.$user.id, default: []].append(membership.$organization.id)
-        }
+        let groupIDs = try await groups
+        let organizationIDs = try await organizations
         let isSystemAdmin = try await admins
 
-        for userID in pending {
-            let loaded = IAMUserFacts(
-                isSystemAdmin: cache?.seededUser(userID)?.isSystemAdmin ?? isSystemAdmin[userID] ?? false,
-                groupIDs: groupIDs[userID] ?? [],
-                organizationIDs: organizationIDs[userID] ?? [])
-            cache?.store(userFacts: loaded, for: userID)
-            facts[userID] = loaded
+        for principal in pending {
+            var loaded = IAMPrincipalFacts(
+                isSystemAdmin: false, groupIDs: groupIDs[principal] ?? [], organizationIDs: [])
+            if principal.type == .user {
+                loaded = IAMPrincipalFacts(
+                    isSystemAdmin: cache?.seededUser(principal.id)?.isSystemAdmin ?? isSystemAdmin[principal.id]
+                        ?? false,
+                    groupIDs: loaded.groupIDs, organizationIDs: organizationIDs[principal.id] ?? [])
+            }
+            cache?.store(facts: loaded, of: principal)
+            facts[principal] = loaded
         }
         return facts
+    }
+
+    /// The organizations each of these users is a member of.
+    private static func organizationIDs(
+        of userIDs: Set<UUID>, on db: any Database
+    ) async throws -> [UUID: [UUID]] {
+        guard !userIDs.isEmpty else { return [:] }
+        return try await UserOrganization.query(on: db).filter(\.$user.$id ~~ Array(userIDs)).all()
+            .reduce(into: [:]) { $0[$1.$user.id, default: []].append($1.$organization.id) }
     }
 
     /// The `is_system_admin` flag for each user that has a row. An id with no
@@ -106,7 +114,7 @@ struct IAMUserFacts: Sendable, Equatable {
 ///
 /// Deliberately a dumb store: it holds values and never loads anything, so
 /// there is exactly one code path that reads the database for each kind of
-/// fact (`IAMUserFacts.load`, `IAMResourceTree.resolve`, the authorizer's
+/// fact (`IAMPrincipalFacts.load`, `IAMResourceTree.resolve`, the authorizer's
 /// evaluation) and the cache cannot drift from it.
 final class IAMRequestCache: Sendable {
     /// The identity of a decided check. Two checks with the same triple in one
@@ -143,7 +151,7 @@ final class IAMRequestCache: Sendable {
 
     private struct State {
         var seededUsers: [UUID: User] = [:]
-        var userFacts: [UUID: IAMUserFacts] = [:]
+        var facts: [IAMPrincipal: IAMPrincipalFacts] = [:]
         var chains: [IAMNode: IAMResourceTree.Resolution] = [:]
         var bindings: [BindingKey: [IAMBindingFact]] = [:]
         var blocks: [IAMNode: [IAMBlockFact]] = [:]
@@ -166,12 +174,12 @@ final class IAMRequestCache: Sendable {
         state.withLockedValue { $0.seededUsers[userID] }
     }
 
-    func userFacts(_ userID: UUID) -> IAMUserFacts? {
-        state.withLockedValue { $0.userFacts[userID] }
+    func facts(of principal: IAMPrincipal) -> IAMPrincipalFacts? {
+        state.withLockedValue { $0.facts[principal] }
     }
 
-    func store(userFacts: IAMUserFacts, for userID: UUID) {
-        state.withLockedValue { $0.userFacts[userID] = userFacts }
+    func store(facts: IAMPrincipalFacts, of principal: IAMPrincipal) {
+        state.withLockedValue { $0.facts[principal] = facts }
     }
 
     func chain(of node: IAMNode) -> IAMResourceTree.Resolution? {

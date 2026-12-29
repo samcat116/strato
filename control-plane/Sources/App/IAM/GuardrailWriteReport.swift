@@ -335,11 +335,7 @@ enum GuardrailWriteReport {
                 if ceilingGroupID == binding.principalID { return true }
                 return try await sharesMember(binding.principalID, ceilingGroupID, on: db)
             case .user(let userID):
-                let memberships = try await UserGroup.query(on: db)
-                    .filter(\.$user.$id == userID)
-                    .filter(\.$group.$id == binding.principalID)
-                    .count()
-                return memberships > 0
+                return try await members(of: binding.principalID, on: db).contains(.user(userID))
             case .externalToOrganization:
                 guard let organizationID else { return false }
                 return try await hasMemberOutside(
@@ -347,41 +343,34 @@ enum GuardrailWriteReport {
             }
 
         case .serviceAccount, .workload:
-            // A machine principal is in no group and a member of no org — so
-            // a user- or group-scoped ceiling never reaches it, and an
-            // external-principal ceiling always does (matching the compiled
-            // forbid, whose membership test is `is User`-guarded).
-            switch rendering.principalMatch {
-            case .any, .externalToOrganization:
-                return true
-            case .user, .group:
-                return false
-            }
+            return try await rendering.covers(
+                principalType: binding.principalType, principalID: binding.principalID,
+                organizationID: organizationID, on: db)
         }
     }
 
-    private static func sharesMember(_ a: UUID, _ b: UUID, on db: any Database) async throws -> Bool {
-        let aMembers = try await UserGroup.query(on: db).filter(\.$group.$id == a).all()
-            .map(\.$user.id)
-        guard !aMembers.isEmpty else { return false }
-        let shared = try await UserGroup.query(on: db)
-            .filter(\.$group.$id == b)
-            .filter(\.$user.$id ~~ aMembers)
-            .count()
-        return shared > 0
+    private static func members(of groupID: UUID, on db: any Database) async throws -> Set<IAMPrincipal> {
+        try await GroupMembers.members(of: [groupID], on: db)[groupID] ?? []
     }
 
+    private static func sharesMember(_ a: UUID, _ b: UUID, on db: any Database) async throws -> Bool {
+        let members = try await GroupMembers.members(of: [a, b], on: db)
+        return !(members[a] ?? []).isDisjoint(with: members[b] ?? [])
+    }
+
+    /// A machine is a member of no organization, so it is outside each one.
     private static func hasMemberOutside(
         _ organizationID: UUID, of groupID: UUID, on db: any Database
     ) async throws -> Bool {
-        let members = try await UserGroup.query(on: db).filter(\.$group.$id == groupID).all()
-            .map(\.$user.id)
-        guard !members.isEmpty else { return false }
+        let members = try await members(of: groupID, on: db)
+        let users = members.filter { $0.type == .user }.map(\.id)
+        guard users.count == members.count else { return true }
+        guard !users.isEmpty else { return false }
         let inside = try await UserOrganization.query(on: db)
             .filter(\.$organization.$id == organizationID)
-            .filter(\.$user.$id ~~ members)
+            .filter(\.$user.$id ~~ users)
             .count()
-        return inside < members.count
+        return inside < users.count
     }
 
     // MARK: - The symbolic side

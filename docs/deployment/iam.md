@@ -56,7 +56,7 @@ authorization model:
 | Field | Meaning |
 |---|---|
 | `groupsClaim` | The ID-token claim holding group or role values (for example `groups`). Unset disables claim mapping. |
-| `groupMappings` | `{claimValue, groupID}` pairs. Mapped groups are IdP-managed: every login adds or removes the user to match the token. Groups in no mapping are never touched. |
+| `groupMappings` | `{claimValue, groupID}` pairs. Mapped groups are IdP-managed: every login adds or removes the user to match the token. Groups in no mapping are never touched. A mapped group holds people only: machines can't be added to it, and a group with machines can't be mapped. |
 | `adminClaimValues` | Claim values that make someone an administrator of the organization. Every login gives or takes this. The last admin is never demoted, so a misconfigured IdP cannot lock the org out. |
 | `roleMappings` | `{claimValue, roleID}` pairs that grant other org roles, including custom ones, from IdP claims. |
 | `defaultRoleID` | Role for just-in-time provisioned users when no claim matches. Unset means bare organization membership. |
@@ -210,6 +210,16 @@ Three things work differently from then on:
   `project-grant` of VMs, and roles of organization members. They answer with a
   `Deprecation` header, and `strato` prints a warning. Use
   [policies](../guide/cli.md#give-access-with-policies) instead.
+
+## After updating: machines in groups
+
+VMs, sandboxes and service accounts can be in groups. Update every control plane
+server before you add the first one. Servers that aren't updated yet don't count
+machines in groups: they refuse what the group allows, and don't enforce what a
+policy blocks for the group.
+
+Custom policies in Cedar that say `principal in Group::"..."` without
+`principal is User` count for the machines you add.
 
 ## Decide access by label
 

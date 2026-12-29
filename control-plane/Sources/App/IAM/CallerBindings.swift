@@ -1,8 +1,8 @@
 import Fluent
 import Vapor
 
-/// Whose role bindings count as the caller's: a person's own and their groups',
-/// or the machine's own.
+/// Whose role bindings count as the caller's: its own, and those of the groups it
+/// is in.
 ///
 /// Lists use this to narrow a query before the evaluator decides each row, so
 /// it only has to find everything the caller could reach. It grants nothing.
@@ -12,12 +12,9 @@ struct CallerBindings: Sendable {
 
     static func load(on req: Request) async throws -> CallerBindings {
         let principal = try req.requireActingPrincipal()
-        guard principal.type == .user else {
-            return CallerBindings(isSystemAdmin: false, holders: [principal])
-        }
         // Cached for the request (#686): every check this endpoint goes on to
         // make reads the same facts.
-        let facts = try await IAMUserFacts.load(userID: principal.id, cache: req.iamCache, on: req.db)
+        let facts = try await IAMPrincipalFacts.load(principal, cache: req.iamCache, on: req.db)
         return CallerBindings(
             isSystemAdmin: facts.isSystemAdmin,
             holders: [principal] + facts.groupIDs.map { IAMPrincipal(type: .group, id: $0) })
@@ -60,7 +57,7 @@ extension Request {
     func callerOrganizationIDs() async throws -> [UUID] {
         let principal = try requireActingPrincipal()
         if principal.type == .user {
-            return try await IAMUserFacts.load(userID: principal.id, cache: iamCache, on: db).organizationIDs
+            return try await IAMPrincipalFacts.load(principal, cache: iamCache, on: db).organizationIDs
         }
         return try await CallerBindings.load(on: self).nodes([.organization], on: db).map(\.id)
     }

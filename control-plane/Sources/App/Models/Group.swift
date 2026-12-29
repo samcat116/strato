@@ -121,14 +121,17 @@ struct GroupResponse: Content {
     let description: String
     let organizationId: UUID
     let memberCount: Int?
+    /// Service accounts, VMs, sandboxes and other workloads.
+    let machineCount: Int?
     let createdAt: Date?
 
-    init(from group: Group, memberCount: Int? = nil) {
+    init(from group: Group, memberCount: Int? = nil, machineCount: Int? = nil) {
         self.id = group.id
         self.name = group.name
         self.description = group.description
         self.organizationId = group.$organization.id
         self.memberCount = memberCount
+        self.machineCount = machineCount
         self.createdAt = group.createdAt
     }
 }

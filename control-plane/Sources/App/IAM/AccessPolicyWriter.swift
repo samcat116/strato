@@ -250,11 +250,7 @@ struct AccessPolicyWriter {
     private func requireWayBack(from draft: AccessPolicyDraft, chains: [IAMNode: [IAMNode]]) async throws {
         guard draft.entries.covers(GuardrailStore.policyWriteAction) else { return }
         let author = try req.requireActingPrincipal()
-        var identities: Set<IAMPrincipal> = [author]
-        if author.type == .user {
-            let groups = try await UserGroup.query(on: req.db).filter(\.$user.$id == author.id).all()
-            identities.formUnion(groups.map { IAMPrincipal(type: .group, id: $0.$group.id) })
-        }
+        let identities = try await GroupMembers.identities(of: author, on: req.db)
         guard draft.everyone || !identities.isDisjoint(with: draft.names.who),
             identities.isDisjoint(with: draft.names.except)
         else { return }

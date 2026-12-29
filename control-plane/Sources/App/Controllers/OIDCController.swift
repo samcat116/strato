@@ -105,6 +105,7 @@ struct OIDCController: RouteCollection {
                 throw Abort(.notFound, reason: "Organization not found")
             }
             try await requireUnusedName(createRequest.name, organizationID: organizationID, on: db)
+            try await GroupManager.requirePeopleOnly(in: provider.managedGroupIDs, on: db)
             try await provider.save(on: db)
         }
 
@@ -241,7 +242,10 @@ struct OIDCController: RouteCollection {
 
         try await requireRoleAdministration(for: provider, req: req)
 
-        try await provider.save(on: req.db)
+        try await req.db.transaction { db in
+            try await GroupManager.requirePeopleOnly(in: provider.managedGroupIDs, on: db)
+            try await provider.save(on: db)
+        }
 
         // Mirror creation: when a discovery URL is (re)submitted, refresh the
         // stored endpoints from its document. Without this, rotating to a new

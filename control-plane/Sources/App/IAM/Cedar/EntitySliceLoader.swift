@@ -282,9 +282,9 @@ enum EntitySliceLoader {
     }
 
     /// Gather the slice for "may `principal` act on `node`?" — the typed form
-    /// covering machine principals (issue #491). A service-account or
-    /// workload principal has no group or org memberships to expand: its
-    /// grants are exactly its own bindings along the chain.
+    /// covering machine principals (issue #491). A machine is in groups like a
+    /// person (#2007), but a member of no organization: its grants are its own
+    /// bindings and those of its groups along the chain.
     /// - Parameter action: the action being checked, when the caller knows it.
     ///   Only used to decide whether to compute attributes expensive enough to
     ///   be worth skipping when no policy could read them (today: the agent
@@ -331,27 +331,25 @@ enum EntitySliceLoader {
         // and the memberships know nothing about the resources. Only the
         // bindings query below needs both.
         async let resolvedChains = IAMResourceTree.resolve(distinct.map(\.node), cache: cache, on: db)
-        async let principalFacts = IAMUserFacts.load(
-            userIDs: Set(distinct.compactMap { $0.principal.type == .user ? $0.principal.id : nil }),
-            cache: cache, on: db)
+        async let principalFacts = IAMPrincipalFacts.load(Set(distinct.map(\.principal)), cache: cache, on: db)
         let resolutions = try await resolvedChains
-        var userFacts = try await principalFacts
+        var facts = try await principalFacts
 
         // `User`'s schema attributes are required, so a user standing as the
         // *resource* — an admin reading somebody else's record — needs them
         // too, or the whole entity store fails schema validation and the check
         // fails closed. Which users those are is known only once the chains are
         // in hand.
-        let resourceUserIDs = Set(
-            resolutions.values.lazy.flatMap(\.chain).filter { $0.type == .user }.map(\.id)
-        ).subtracting(userFacts.keys)
-        if !resourceUserIDs.isEmpty {
-            let loaded = try await IAMUserFacts.load(userIDs: resourceUserIDs, cache: cache, on: db)
-            userFacts.merge(loaded) { current, _ in current }
+        let resourceUsers = Set(
+            resolutions.values.lazy.flatMap(\.chain).filter { $0.type == .user }.map { IAMPrincipal.user($0.id) }
+        ).subtracting(facts.keys)
+        if !resourceUsers.isEmpty {
+            let loaded = try await IAMPrincipalFacts.load(resourceUsers, cache: cache, on: db)
+            facts.merge(loaded) { current, _ in current }
         }
 
         let bindings = try await bindingsAlongChains(
-            for: distinct, resolutions: resolutions, userFacts: userFacts, cache: cache, on: db)
+            for: distinct, resolutions: resolutions, facts: facts, cache: cache, on: db)
         let blocks = try await blocksAlongChains(
             Set(distinct.lazy.compactMap { resolutions[$0.node]?.chain }.joined()), cache: cache, on: db)
         let foreignWorkloads = try await agentForeignWorkloads(
@@ -367,7 +365,7 @@ enum EntitySliceLoader {
                 resolution: resolutions[target.node]
                     ?? IAMResourceTree.Resolution(
                         chain: [target.node], leaf: IAMLeafFacts(), leafResolved: false),
-                userFacts: userFacts,
+                facts: facts,
                 bindings: bindings,
                 blocks: blocks,
                 labels: resolutions[target.node]?.leaf.labels ?? containerLabels[target.node] ?? [:],
@@ -418,16 +416,11 @@ enum EntitySliceLoader {
     }
 
     /// The binding subjects whose grants count as a principal's: itself, plus
-    /// every group it belongs to. Machine principals have no groups by design,
-    /// so their subject list is just themselves.
+    /// every group it belongs to.
     private static func bindingSubjects(
-        of principal: IAMPrincipal, userFacts: [UUID: IAMUserFacts]
+        of principal: IAMPrincipal, facts: [IAMPrincipal: IAMPrincipalFacts]
     ) -> [IAMPrincipal] {
-        var subjects = [principal]
-        if principal.type == .user {
-            subjects += (userFacts[principal.id]?.groupIDs ?? []).map { IAMPrincipal(type: .group, id: $0) }
-        }
-        return subjects
+        [principal] + (facts[principal]?.groupIDs ?? []).map { IAMPrincipal(type: .group, id: $0) }
     }
 
     /// Every active binding each target's principal (or its groups) holds
@@ -450,7 +443,7 @@ enum EntitySliceLoader {
     private static func bindingsAlongChains(
         for targets: Set<IAMCheckTarget>,
         resolutions: [IAMNode: IAMResourceTree.Resolution],
-        userFacts: [UUID: IAMUserFacts],
+        facts: [IAMPrincipal: IAMPrincipalFacts],
         cache: IAMRequestCache?,
         on db: any Database
     ) async throws -> [IAMRequestCache.BindingKey: [IAMBindingFact]] {
@@ -472,7 +465,7 @@ enum EntitySliceLoader {
         var subjectIDs: [IAMPrincipalType: Set<UUID>] = [:]
         var chainIDs: [IAMNodeType: Set<UUID>] = [:]
         for key in pending {
-            for subject in bindingSubjects(of: key.principal, userFacts: userFacts) {
+            for subject in bindingSubjects(of: key.principal, facts: facts) {
                 subjectIDs[subject.type, default: []].insert(subject.id)
             }
             chainIDs[key.node.type, default: []].insert(key.node.id)
@@ -519,10 +512,10 @@ enum EntitySliceLoader {
         // rows — the same filter `slice` used to apply. An empty result is
         // cached too: "no bindings here" is as reusable an answer as any.
         for key in pending {
-            let subjects = Set(bindingSubjects(of: key.principal, userFacts: userFacts))
-            let facts = (factsByNode[key.node] ?? []).filter { subjects.contains($0.subject) }
-            bindings[key] = facts
-            cache?.store(bindings: facts, at: key)
+            let subjects = Set(bindingSubjects(of: key.principal, facts: facts))
+            let own = (factsByNode[key.node] ?? []).filter { subjects.contains($0.subject) }
+            bindings[key] = own
+            cache?.store(bindings: own, at: key)
         }
         return bindings
     }
@@ -622,7 +615,7 @@ enum EntitySliceLoader {
     private static func slice(
         for target: IAMCheckTarget,
         resolution: IAMResourceTree.Resolution,
-        userFacts: [UUID: IAMUserFacts],
+        facts: [IAMPrincipal: IAMPrincipalFacts],
         bindings: [IAMRequestCache.BindingKey: [IAMBindingFact]],
         blocks: [IAMNode: [IAMBlockFact]],
         labels: [String: String],
@@ -631,22 +624,27 @@ enum EntitySliceLoader {
         let principal = target.principal
         let node = target.node
         let chain = resolution.chain
-        let facts = principal.type == .user ? (userFacts[principal.id] ?? .none) : .none
-        let groupIDs = facts.groupIDs
-        let organizationIDs = facts.organizationIDs
+        let own = facts[principal] ?? .none
+        let groupParents = own.groupIDs.map { CedarEntityUID(type: .group, id: $0) }.sorted { $0.id < $1.id }
 
         var grants = CedarRoleGrants()
         var skippedConditionedBindings = 0
         var allows: [IAMPolicyMatch] = []
         var matchedBlocks: [IAMPolicyMatch] = []
         var policiesByRole: [UUID: Set<UUID>] = [:]
-        let subjects = bindingSubjects(of: principal, userFacts: userFacts)
+        let subjects = bindingSubjects(of: principal, facts: facts)
+        // A role's permit, whose text is stored, looks for a person among the
+        // groups it names but for a machine only among the machines (#2007). So
+        // a machine that a group brings in goes there itself.
+        func named(_ subject: IAMPrincipal) -> IAMPrincipal { principal.type == .user ? subject : principal }
         for chainNode in chain {
-            matchedBlocks += (blocks[chainNode] ?? []).compactMap { $0.match(subjects) }
+            matchedBlocks += (blocks[chainNode] ?? []).compactMap { $0.match(subjects) }.map {
+                IAMPolicyMatch(policy: $0.policy, everyone: $0.everyone, subjects: Set($0.subjects.map(named)))
+            }
             for fact in bindings[IAMRequestCache.BindingKey(principal: principal, node: chainNode)] ?? [] {
                 if let policy = fact.policy {
                     guard policy.usesCustomRole else {
-                        allows.append(IAMPolicyMatch(policy: policy, everyone: false, subjects: [fact.subject]))
+                        allows.append(IAMPolicyMatch(policy: policy, everyone: false, subjects: [named(fact.subject)]))
                         continue
                     }
                     policiesByRole[fact.roleID, default: []].insert(policy.id)
@@ -658,11 +656,12 @@ enum EntitySliceLoader {
                 // Whether the id names a *live* role is the compiled set's
                 // call — `contextValue(roleIDs:)` filters against it at
                 // context-build time.
-                switch fact.subject.type {
-                case .user: grants.addUser(fact.subject.id, roleID: fact.roleID)
-                case .group: grants.addGroup(fact.subject.id, roleID: fact.roleID)
-                case .serviceAccount: grants.addServiceAccount(fact.subject.id, roleID: fact.roleID)
-                case .workload: grants.addWorkload(fact.subject.id, roleID: fact.roleID)
+                let subject = named(fact.subject)
+                switch subject.type {
+                case .user: grants.addUser(subject.id, roleID: fact.roleID)
+                case .group: grants.addGroup(subject.id, roleID: fact.roleID)
+                case .serviceAccount: grants.addServiceAccount(subject.id, roleID: fact.roleID)
+                case .workload: grants.addWorkload(subject.id, roleID: fact.roleID)
                 }
             }
         }
@@ -696,28 +695,21 @@ enum EntitySliceLoader {
         // chain entry would leave the store with none at all.
         let principalIsResource = principal.type == .user && node.cedarUID == principalUID
         if principal.type == .user {
-            var attrs = userAttrs(organizationIDs: organizationIDs, isSystemAdmin: facts.isSystemAdmin)
+            var attrs = userAttrs(organizationIDs: own.organizationIDs, isSystemAdmin: own.isSystemAdmin)
             if principalIsResource, let environment = resolution.leaf.environment {
                 attrs["environment"] = .string(environment)
             }
-            entities.append(
-                CedarEntity(
-                    uid: principalUID,
-                    attrs: attrs,
-                    parents: groupIDs.map { CedarEntityUID(type: .group, id: $0) }.sorted { $0.id < $1.id }
-                ))
+            entities.append(CedarEntity(uid: principalUID, attrs: attrs, parents: groupParents))
         } else if !chain.contains(where: { $0.cedarUID == principalUID }) {
-            // Machine principals are attribute- and parent-free by design:
-            // the schema declares them memberships-less, so the
-            // membership-shaped platform policies can never apply. When the
+            // A machine has groups but no attributes: it is never a member of
+            // an organization or a system admin, so the platform policies for
+            // those can't apply. When the
             // principal *is* the resource (a service account checked against
             // its own node), the chain entity below already carries the UID —
             // adding it twice would duplicate the entity in the store.
-            entities.append(CedarEntity(uid: principalUID, attrs: [:], parents: []))
+            entities.append(CedarEntity(uid: principalUID, attrs: [:], parents: groupParents))
         }
-        for groupID in groupIDs {
-            entities.append(CedarEntity(uid: CedarEntityUID(type: .group, id: groupID), attrs: [:], parents: []))
-        }
+        entities += groupParents.map { CedarEntity(uid: $0, attrs: [:], parents: []) }
 
         for (index, chainNode) in chain.enumerated() {
             // Already emitted above, attributes and all, by the self-check merge.
@@ -727,7 +719,7 @@ enum EntitySliceLoader {
                 // The resource-side user attributes prefetched above. (The
                 // self-check case never reaches here: it merged into the
                 // principal.)
-                let resourceUser = userFacts[chainNode.id] ?? .none
+                let resourceUser = facts[.user(chainNode.id)] ?? .none
                 attrs = userAttrs(
                     organizationIDs: resourceUser.organizationIDs, isSystemAdmin: resourceUser.isSystemAdmin)
             }
@@ -739,7 +731,9 @@ enum EntitySliceLoader {
                     attrs["hostsForeignWorkloads"] = .bool(hostsForeignWorkloads)
                 }
             }
-            let parents = index + 1 < chain.count ? [chain[index + 1].cedarUID] : []
+            var parents = index + 1 < chain.count ? [chain[index + 1].cedarUID] : []
+            // A service account that is asked about itself keeps its groups.
+            if chainNode.cedarUID == principalUID { parents += groupParents }
             // Only the resource itself has its labels here. They aren't
             // inherited, and Cedar has no way to ask for a parent's anyway.
             entities.append(

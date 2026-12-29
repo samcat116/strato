@@ -377,5 +377,7 @@ extension Application {
         migrations.add(CreatePolicyUsage())
         // #2009: sign-in takes back only what it gave.
         migrations.add(MarkSignInPolicies())
+        // #2007: machines in groups.
+        migrations.add(CreateGroupMachines())
     }
 }

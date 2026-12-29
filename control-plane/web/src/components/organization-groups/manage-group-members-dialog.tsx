@@ -21,6 +21,7 @@ import {
 } from "@/lib/hooks";
 import { toast } from "sonner";
 import type { Group } from "@/types/api";
+import { GroupMachines } from "./group-machines";
 
 interface ManageGroupMembersDialogProps {
   orgId: string;
@@ -151,12 +152,12 @@ function MembersManager({
         )}
         {canManage && !orgError && !membersError && (
           <div className="space-y-2">
-            <Label>Available members</Label>
+            <Label>Available people</Label>
             <div className="max-h-40 space-y-2 overflow-y-auto text-sm">
               {!candidates.length &&
                 (isOrgMembersLoading || isMembersLoading
-                  ? "Loading members…"
-                  : "No available members")}
+                  ? "Loading people…"
+                  : "Nobody to add")}
               {candidates.map((c) => (
                 <label key={c.id} className="flex items-center gap-2">
                   <input
@@ -185,7 +186,7 @@ function MembersManager({
 
         <div className="space-y-2">
           <Label className="text-foreground">
-            Members{members.length > 0 ? ` (${members.length})` : ""}
+            People{members.length > 0 ? ` (${members.length})` : ""}
           </Label>
           {isMembersLoading ? (
             <div className="space-y-2">
@@ -195,7 +196,7 @@ function MembersManager({
             </div>
           ) : members.length === 0 ? (
             <p className="text-sm text-muted-foreground py-4 text-center">
-              This group has no members yet.
+              No people in this group.
             </p>
           ) : (
             <ul className="divide-y divide-border rounded-md border border-border max-h-64 overflow-y-auto">
@@ -258,6 +259,8 @@ function MembersManager({
             </Button>
           )}
         </div>
+
+        <GroupMachines orgId={orgId} group={group} canManage={canManage} />
       </div>
     </>
   );

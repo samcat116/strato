@@ -181,7 +181,7 @@ How the question is answered (`GuardrailWriteReport`):
 - **The principal side is resolved from the database.** Group and org
   membership are facts; a solver told nothing about them would assume every
   principal might be in every group. A group binding is checked against the
-  group *and* its members.
+  group *and* everyone in it, machines included.
 - **The action side is resolved from the registry**, which is finite.
 - **The resource side is decided by the solver**: can a resource exist beneath
   *both* the binding's node and the ceiling's attach node, carrying the
@@ -353,8 +353,9 @@ a row from an older server that isn't linked yet, or one on a node that belongs
 to no organization.
 
 - **Principals** are users, groups, service accounts, and registered
-  workloads. Machine principals hold nothing by membership — no groups, no
-  orgs — so every grant they have is an explicit, listable binding.
+  workloads. People and machines can be in groups. A machine is never a member
+  of an organization, so every grant it has is a listable binding of its own or
+  of a group. See [Groups](#groups).
 - **Nodes** are any tree node: org, folder, project, or an individual
   resource.
 - Bindings are many-to-many. The one-parent rule constrains resources, never
@@ -718,6 +719,28 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
 - **Reaching a container is not reaching its contents.** An organization-level
   gate admits the caller to the container; each row inside it is still its own
   decision.
+
+### Groups
+
+People, service accounts, VMs, sandboxes and other registered workloads can be in
+a group. Whatever names the group then counts for all of them: policies that
+allow or block, exceptions, guardrails and custom policies written in Cedar.
+
+- **People are in `user_groups`, machines in `group_machines`.** A row of the
+  second names either a service account or a registration. `GroupMembers` reads
+  both, and every check, listing and report goes through it.
+- **A machine is only in groups of its own organization.** Adding one from
+  elsewhere is refused, and so is one whose organization isn't known. Moving a
+  project to another organization takes its machines out of their groups in the
+  same transaction.
+- **A group that an identity provider fills holds people only.** That is a group
+  made by SCIM and one that an OIDC provider maps a claim to (`GroupManager`).
+  Adding a machine there is refused, and so is mapping a claim to a group with
+  machines in it.
+- **Changing the machines takes `group:manage`**, like changing the people. The
+  API is `/api/organizations/{id}/groups/{id}/machines`.
+- **Servers from before this don't count machines in groups.** Until all of them
+  are updated, an answer depends on which one is asked, for blocks as well.
 
 ### Project transfers
 
@@ -1109,7 +1132,7 @@ Consequences:
 - **Each replica compiles the policy set once and holds it in memory.**
 - **The entity-slice loader** (`EntitySliceLoader`) is the security-critical
   component. Per check it gathers the resource's ancestor chain, the
-  principal's group memberships, the applicable bindings along the chain, and
+  principal's groups, the applicable bindings along the chain, and
   referenced attributes, and hands them to Cedar. Cedar only knows what it is
   given; a missing edge is an authorization bug.
 - **The engine** is [samcat116/swift-cedar](https://github.com/samcat116/swift-cedar),
@@ -1387,7 +1410,8 @@ Every registered route falls into exactly one class:
 
 `IAMRequestCache` (`req.iamCache`) memoizes for the life of one request:
 
-- per-user facts (`IAMUserFacts`: system-admin flag, group ids, org ids);
+- per-caller facts (`IAMPrincipalFacts`: group ids, and for a person the
+  system-admin flag and org ids);
 - the resolved ancestor chain per node;
 - the principal's bindings at each chain node (`IAMBindingFact` snapshots);
 - the verdict per `(principal, action, node)`.

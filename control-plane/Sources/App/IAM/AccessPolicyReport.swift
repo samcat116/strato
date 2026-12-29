@@ -141,14 +141,11 @@ struct AccessPolicyReport: Sendable {
 
     /// Who is behind the names: the members of groups, and the rest as themselves.
     private struct Callers {
-        private var membersByGroup: [UUID: Set<IAMPrincipal>] = [:]
+        private let membersByGroup: [UUID: Set<IAMPrincipal>]
 
         init(naming principals: Set<IAMPrincipal>, on db: any Database) async throws {
-            let groups = principals.filter { $0.type == .group }.map(\.id)
-            guard !groups.isEmpty else { return }
-            for row in try await UserGroup.query(on: db).filter(\.$group.$id ~~ groups).all() {
-                membersByGroup[row.$group.id, default: []].insert(.user(row.$user.id))
-            }
+            membersByGroup = try await GroupMembers.members(
+                of: principals.filter { $0.type == .group }.map(\.id), on: db)
         }
 
         /// A group counts as itself too, so that two policies for one empty group

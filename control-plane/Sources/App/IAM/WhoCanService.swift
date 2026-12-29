@@ -585,7 +585,7 @@ enum WhoCanService {
         }
     }
 
-    /// The holders of the bindings that give the action, plus the users each
+    /// The holders of the bindings that give the action, plus the members each
     /// group binding expands to.
     private static func bindingEntries(
         action: String, chain: [IAMNode], on db: any Database
@@ -597,22 +597,19 @@ enum WhoCanService {
             $0.entry(for: WhoCanPrincipalRef(type: $0.principalType, id: $0.binding.principalID))
         }
 
-        // Expand group bindings to their members. Groups are flat (`user_groups`
-        // has no group-in-group edge), so one pass fully resolves them; nested
+        // Expand group bindings to their members. Groups are flat (there is
+        // no group-in-group edge), so one pass fully resolves them; nested
         // groups would need this to iterate to a fixed point.
         let groupBindings = bindings.filter { $0.principalType == .group }
         guard !groupBindings.isEmpty else { return entries }
 
-        let memberships = try await UserGroup.query(on: db)
-            .filter(\.$group.$id ~~ Set(groupBindings.map(\.binding.principalID)))
-            .all()
-        let membersByGroup = Dictionary(grouping: memberships, by: { $0.$group.id })
+        let membersByGroup = try await GroupMembers.members(
+            of: Set(groupBindings.map(\.binding.principalID)), on: db)
 
         for granting in groupBindings {
             let group = WhoCanPrincipalRef(type: .group, id: granting.binding.principalID)
-            for membership in membersByGroup[group.id] ?? [] {
-                entries.append(
-                    granting.entry(for: WhoCanPrincipalRef(type: .user, id: membership.$user.id), via: group))
+            for member in membersByGroup[group.id] ?? [] {
+                entries.append(granting.entry(for: WhoCanPrincipalRef(type: member.type, id: member.id), via: group))
             }
         }
         return entries

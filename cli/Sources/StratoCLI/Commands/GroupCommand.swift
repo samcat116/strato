@@ -8,7 +8,7 @@ struct GroupCommand: AsyncParsableCommand {
         commandName: "group", abstract: "Manage organization groups.",
         subcommands: [
             List.self, Create.self, Get.self, Update.self, Delete.self, Members.self, MembersAdd.self,
-            MembersRemove.self, MemberRemove.self,
+            MembersRemove.self, MemberRemove.self, Machines.self, MachinesAdd.self, MachineRemove.self,
         ])
 
     struct List: APIResultCommand {
@@ -118,6 +118,54 @@ struct GroupCommand: AsyncParsableCommand {
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             _ = try await client.removeGroupMember(path: .init(organizationID: org, groupID: groupID, userID: user)).ok
             return ["status": "completed", "organizationID": org, "groupID": groupID, "userID": user]
+        }
+    }
+
+    struct Machines: APIResultCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "machines", abstract: "List the VMs, sandboxes and service accounts in a group.")
+        @OptionGroup var global: GlobalOptions
+        @Argument(help: "Org id.") var org: String
+        @Argument(help: "Group id.") var groupID: String
+        var tableColumns: [String]? { ["type", "name", "project", "id", "joinedAt"] }
+        func request(_ client: any APIProtocol) async throws -> some Encodable {
+            try await client.listGroupMachines(path: .init(organizationID: org, groupID: groupID)).ok.body.json
+        }
+    }
+
+    struct MachinesAdd: APIResultCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "machines-add", abstract: "Add VMs, sandboxes or service accounts to a group.")
+        @OptionGroup var global: GlobalOptions
+        @Argument(help: "Org id.") var org: String
+        @Argument(help: "Group id.") var groupID: String
+        @Argument(help: "What to add, such as vm/web-1, sandbox/ci-runner or service-account/deployer.")
+        var machines: [String]
+        func request(_ client: any APIProtocol) async throws -> some Encodable {
+            let found = try await PolicyClient(client: client, organization: org).machines(machines)
+            _ = try await client.addGroupMachines(
+                path: .init(organizationID: org, groupID: groupID),
+                body: .json(.init(machines: found.map { .init(_type: $0.type, id: $0.id) }))
+            ).noContent
+            return ["status": "completed", "organizationID": org, "groupID": groupID]
+        }
+    }
+
+    struct MachineRemove: APIResultCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "machine-remove", abstract: "Remove a VM, sandbox or service account from a group.")
+        @OptionGroup var global: GlobalOptions
+        @Argument(help: "Org id.") var org: String
+        @Argument(help: "Group id.") var groupID: String
+        @Argument(help: "What to remove, such as vm/web-1.") var machine: String
+        func request(_ client: any APIProtocol) async throws -> some Encodable {
+            for found in try await PolicyClient(client: client, organization: org).machines([machine]) {
+                _ = try await client.removeGroupMachine(
+                    path: .init(
+                        organizationID: org, groupID: groupID, machineType: found.type, machineID: found.id)
+                ).noContent
+            }
+            return ["status": "completed", "organizationID": org, "groupID": groupID, "machine": machine]
         }
     }
 }

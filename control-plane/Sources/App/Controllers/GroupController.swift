@@ -41,9 +41,13 @@ struct GroupController: RouteCollection {
         // One membership aggregate for the page instead of a COUNT per group.
         let memberCounts = try await UserGroup.counts(
             groupedBy: \.$group, in: groups.compactMap { $0.id }, on: req.db)
+        let machineCounts = try await GroupMachine.counts(
+            groupedBy: \.$group, in: groups.compactMap { $0.id }, on: req.db)
 
         return groups.map { group in
-            GroupResponse(from: group, memberCount: group.id.flatMap { memberCounts[$0] } ?? 0)
+            GroupResponse(
+                from: group, memberCount: group.id.flatMap { memberCounts[$0] } ?? 0,
+                machineCount: group.id.flatMap { machineCounts[$0] } ?? 0)
         }
     }
 
@@ -62,8 +66,7 @@ struct GroupController: RouteCollection {
             throw Abort(.badRequest, reason: "Group does not belong to the specified organization")
         }
 
-        let memberCount = try await group.getMemberCount(on: req.db)
-        return GroupResponse(from: group, memberCount: memberCount)
+        return try await Self.response(group, on: req.db)
     }
 
     func create(req: Request) async throws -> GroupResponse {
@@ -92,7 +95,7 @@ struct GroupController: RouteCollection {
 
         try await group.save(on: req.db)
 
-        return GroupResponse(from: group, memberCount: 0)
+        return GroupResponse(from: group, memberCount: 0, machineCount: 0)
     }
 
     func update(req: Request) async throws -> GroupResponse {
@@ -134,8 +137,7 @@ struct GroupController: RouteCollection {
 
         try await group.save(on: req.db)
 
-        let memberCount = try await group.getMemberCount(on: req.db)
-        return GroupResponse(from: group, memberCount: memberCount)
+        return try await Self.response(group, on: req.db)
     }
 
     func delete(req: Request) async throws -> HTTPStatus {
@@ -153,7 +155,7 @@ struct GroupController: RouteCollection {
             throw Abort(.badRequest, reason: "Group does not belong to the specified organization")
         }
 
-        // `user_groups` cascades with the group row; role bindings have no FK
+        // The members cascade with the group row; role bindings have no FK
         // by design and must be swept by
         // principal — across every org, since a group may hold cross-org
         // bindings (issue #485).
@@ -272,6 +274,12 @@ struct GroupController: RouteCollection {
 
     // MARK: - Helper Methods
 
+    private static func response(_ group: Group, on db: any Database) async throws -> GroupResponse {
+        GroupResponse(
+            from: group, memberCount: try await group.getMemberCount(on: db),
+            machineCount: try await GroupMachine.query(on: db).filter(\.$group.$id == group.requireID()).count())
+    }
+
     /// Enforces a `group:*` action on the organization that owns the groups.
     ///
     /// Groups are not nodes in the IAM tree, so the organization is the
@@ -280,7 +288,7 @@ struct GroupController: RouteCollection {
     /// `group:manage` in the vocabulary with nothing consulting them: any
     /// member could list groups and their members' emails, and a guardrail or
     /// custom role naming either action bound nothing.
-    private static func requireGroupAction(
+    static func requireGroupAction(
         _ action: String, organizationID: UUID, on req: Request
     ) async throws {
         try await req.authorize(action, on: IAMNode(type: .organization, id: organizationID), "Group access required")

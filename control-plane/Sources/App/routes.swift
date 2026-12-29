@@ -51,6 +51,7 @@ func routes(_ app: Application) throws {
 
     // Groups controller
     try app.register(collection: GroupController())
+    try app.register(collection: GroupMachineController())
 
     // OIDC controller
     try app.register(collection: OIDCController())

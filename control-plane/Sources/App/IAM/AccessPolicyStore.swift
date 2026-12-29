@@ -218,12 +218,7 @@ enum AccessPolicyStore {
     /// in, and blocks for everyone, without those that leave it out.
     static func ids(reaching principal: IAMPrincipal?, on db: any Database) async throws -> [UUID] {
         guard let principal else { return [] }
-        var subjects = [principal]
-        if principal.type == .user {
-            subjects += try await UserGroup.query(on: db).filter(\.$user.$id == principal.id).all()
-                .map { IAMPrincipal(type: .group, id: $0.$group.id) }
-        }
-        let byType = Dictionary(grouping: subjects, by: \.type)
+        let byType = Dictionary(grouping: try await GroupMembers.identities(of: principal, on: db), by: \.type)
         let bindings = try await RoleBinding.query(on: db)
             .group(.or) { any in
                 for (type, members) in byType {

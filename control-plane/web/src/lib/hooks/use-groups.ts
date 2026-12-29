@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { groupsApi } from "@/lib/api/groups";
 import { errorMessage } from "@/lib/errors";
-import type { CreateGroupRequest, UpdateGroupRequest } from "@/types/api";
+import type { CreateGroupRequest, GroupMachine, UpdateGroupRequest } from "@/types/api";
 
 export function useGroups(orgId: string) {
   return useQuery({
@@ -71,6 +71,7 @@ function useRefreshMembership(orgId: string, groupId: string) {
   return () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ["group-members", orgId, groupId] }),
+      queryClient.invalidateQueries({ queryKey: ["group-machines", orgId, groupId] }),
       queryClient.invalidateQueries({ queryKey: ["organization-groups", orgId] }),
     ]);
 }
@@ -93,6 +94,34 @@ export function useRemoveGroupMember(orgId: string, groupId: string) {
       Array.isArray(userId)
         ? groupsApi.removeMembers(orgId, groupId, userId)
         : groupsApi.removeMember(orgId, groupId, userId),
+    onSettled: refreshMembership,
+  });
+}
+
+export function useGroupMachines(orgId: string, groupId: string) {
+  return useQuery({
+    queryKey: ["group-machines", orgId, groupId],
+    queryFn: ({ signal }) => groupsApi.listMachines(orgId, groupId, signal),
+    enabled: !!orgId && !!groupId,
+  });
+}
+
+export function useAddGroupMachine(orgId: string, groupId: string) {
+  const refreshMembership = useRefreshMembership(orgId, groupId);
+
+  return useMutation({
+    mutationFn: (machine: Pick<GroupMachine, "type" | "id">) =>
+      groupsApi.addMachines(orgId, groupId, [machine]),
+    onSettled: refreshMembership,
+  });
+}
+
+export function useRemoveGroupMachine(orgId: string, groupId: string) {
+  const refreshMembership = useRefreshMembership(orgId, groupId);
+
+  return useMutation({
+    mutationFn: (machine: Pick<GroupMachine, "type" | "id">) =>
+      groupsApi.removeMachine(orgId, groupId, machine),
     onSettled: refreshMembership,
   });
 }

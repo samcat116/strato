@@ -3963,6 +3963,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{organizationID}/groups/{groupID}/machines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+                /** @description The group's id. */
+                groupID: components["parameters"]["GroupID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the machines in a group
+         * @description Requires `group:read` on the organization. Lists service accounts, VMs, sandboxes and other workloads, sorted by name.
+         */
+        get: operations["listGroupMachines"];
+        put?: never;
+        /**
+         * Add machines to a group
+         * @description Requires `group:manage` on the organization. Each machine must be in the group's organization, or none is added. A group that an identity provider fills takes no machines. Adding one that is in the group already changes nothing.
+         */
+        post: operations["addGroupMachines"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{organizationID}/groups/{groupID}/machines/{machineType}/{machineID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+                /** @description The group's id. */
+                groupID: components["parameters"]["GroupID"];
+                machineType: components["schemas"]["GroupMachineType"];
+                /** @description The ID of the service account, VM or sandbox, or of any other workload's registration. */
+                machineID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a machine from a group
+         * @description Requires `group:manage` on the organization. Removing one that isn't in the group still returns 204.
+         */
+        delete: operations["removeGroupMachine"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{organizationID}/hierarchy": {
         parameters: {
             query?: never;
@@ -10355,7 +10412,10 @@ export interface components {
             description: string;
             /** Format: uuid */
             organizationId: string;
+            /** @description How many people are in it. */
             memberCount?: number | null;
+            /** @description How many service accounts, VMs, sandboxes and other workloads are in it. */
+            machineCount?: number | null;
             /** Format: date-time */
             createdAt?: string;
         };
@@ -10376,6 +10436,28 @@ export interface components {
             email: string;
             /** Format: date-time */
             joinedAt?: string;
+        };
+        /**
+         * @description A `workload` is one that Strato doesn't run, by the ID of its registration.
+         * @enum {string}
+         */
+        GroupMachineType: "service_account" | "virtual_machine" | "sandbox" | "workload";
+        GroupMachine: {
+            type: components["schemas"]["GroupMachineType"];
+            /** Format: uuid */
+            id: string;
+            name?: string;
+            /** @description The name of its project, for what is in one. */
+            project?: string;
+            /** Format: date-time */
+            joinedAt?: string;
+        };
+        AddGroupMachinesRequest: {
+            machines: {
+                type: components["schemas"]["GroupMachineType"];
+                /** Format: uuid */
+                id: string;
+            }[];
         };
         GroupMembershipChangeRequest: {
             userIds: string[];
@@ -21909,6 +21991,85 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listGroupMachines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+                /** @description The group's id. */
+                groupID: components["parameters"]["GroupID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The machines in the group. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupMachine"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addGroupMachines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+                /** @description The group's id. */
+                groupID: components["parameters"]["GroupID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddGroupMachinesRequest"];
+            };
+        };
+        responses: {
+            204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    removeGroupMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+                /** @description The group's id. */
+                groupID: components["parameters"]["GroupID"];
+                machineType: components["schemas"]["GroupMachineType"];
+                /** @description The ID of the service account, VM or sandbox, or of any other workload's registration. */
+                machineID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: components["responses"]["NoContent"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

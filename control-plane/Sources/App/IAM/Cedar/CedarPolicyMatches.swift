@@ -89,7 +89,8 @@ struct CedarPolicyMatches: Equatable, Sendable {
     ]
 
     /// The same type guards as `RoleDescriptor.canonicalPermitText`, for the same
-    /// reason. A group matches through the caller's group edges.
+    /// reason. A group matches through a person's group edges; a machine in one is
+    /// named itself (`EntitySliceLoader`).
     private static func namesCaller(_ side: String) -> String {
         """
             (principal is User &&
@@ -132,7 +133,10 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
     /// The kinds of caller the policy can match. With just one, its condition may
     /// use what only that kind has, such as `principal.memberOfOrgs`.
     let callers: Set<IAMPrincipalType>
+    /// As the policy's row has it.
     let condition: String
+    /// See `askingOnlyAboutPeople`.
+    private(set) var asksOnlyAboutPeople = false
 
     /// The policy's Cedar text. The row has decided who, where and what already,
     /// so the text only adds the condition. The action list isn't needed for
@@ -149,6 +153,12 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
                     + IAMRoleRegistry.allActions.filter(permissions.covers).sorted()
                     .map { "Action::\(CedarText.stringLiteral($0))" }.joined(separator: ", ") + "]"
             }
+        let asked =
+            switch (asksOnlyAboutPeople, effect) {
+            case (false, _): condition
+            case (true, .allow): "(principal is User) && (\n\(condition)\n)"
+            case (true, .block): "!(principal is User) || (\n\(condition)\n)"
+            }
         return CedarPolicySource(
             id: policyID,
             text: """
@@ -159,9 +169,19 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
                     context.policies.conditional.contains(\(CedarText.stringLiteral(CedarPolicyMatches.contextID(id))))
                 }
                 when {
-                \(condition)
+                \(asked)
                 };
                 """)
+    }
+
+    /// The same policy with its condition asked only about people, for one from when
+    /// a group held nobody else (#2007). Such a condition may use what only a person
+    /// has. A machine then gets nothing from an allow, and a block holds for it
+    /// whatever the condition says.
+    var askingOnlyAboutPeople: ConditionalPolicyDescriptor {
+        var policy = self
+        policy.asksOnlyAboutPeople = true
+        return policy
     }
 
     /// Whether this text says what the policy says now, as far as this action and
@@ -172,12 +192,11 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
             && callers.contains { $0.cedarEntityType.rawValue == caller }
     }
 
-    /// The callers a policy that names these principals can match. A group's
-    /// members are people.
+    /// The callers a policy that names these principals can match. Anyone can be
+    /// in a group.
     static func callers(naming principals: some Sequence<IAMPrincipalType>, everyone: Bool) -> Set<IAMPrincipalType> {
-        everyone
-            ? [.user, .serviceAccount, .workload]
-            : Set(principals.map { $0 == .group ? .user : $0 })
+        let principals = Set(principals)
+        return everyone || principals.contains(.group) ? [.user, .serviceAccount, .workload] : principals
     }
 
     static func all(on db: any Database) async throws -> [ConditionalPolicyDescriptor] {

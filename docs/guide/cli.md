@@ -139,6 +139,13 @@ strato policy create no-deletes --block vm:delete --who everyone \
 
 `strato policy update` changes only what you pass. A list you pass replaces the whole list. It refuses if someone else changed the policy since it was read.
 
+To give several machines the same access, put them in a group and name the group in the policy:
+
+```bash
+strato group machines-add "$ORG" "$GROUP" vm/billing/web-1 sandbox/ci-runner service-account/deployer
+strato group machine-remove "$ORG" "$GROUP" sandbox/ci-runner
+```
+
 ### Keep policies in Git
 
 A folder holds one YAML file for each policy. The web interface shows the same text under "File".
@@ -183,7 +190,7 @@ Use the following commands to find the relevant scope and inspect existing setti
 | --- | --- |
 | Network access | `strato network acl "$NETWORK"`, `strato floating-ip pools`, `strato load-balancer list --project "$PROJECT"` |
 | Object storage | `strato object-storage list --project "$PROJECT"`, `strato bucket list --project "$PROJECT"`, `strato bucket key list --site "$SITE" --project "$PROJECT"`, `strato vm buckets grant "$VM" "$BUCKET"` |
-| Tenant resources | `strato org projects "$ORG"`, `strato folder list "$ORG"`, `strato group list "$ORG"`, `strato org members "$ORG"` |
+| Tenant resources | `strato org projects "$ORG"`, `strato folder list "$ORG"`, `strato group list "$ORG"`, `strato group machines "$ORG" "$GROUP"`, `strato org members "$ORG"` |
 | Quotas | `strato quota project-list "$PROJECT"`, `strato quota usage "$QUOTA"` |
 | Access | `strato policy list --where project/billing --inherited`, `strato policy list --who user/bob@example.com`, `strato iam actions` |
 | Custom roles and Cedar | `strato role list --owner-type project --owner "$PROJECT"`, `strato custom-policy validate --file policy.json` |

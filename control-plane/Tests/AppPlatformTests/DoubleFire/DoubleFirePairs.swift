@@ -55,6 +55,13 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
             """)
     }
 
+    /// Adds a machine to the group that nothing else uses.
+    private static func machine(_ type: String, _ id: String) -> DoubleFireRequest {
+        .init(
+            "POST /api/organizations/{org}/groups/{spareGroup}/machines",
+            #"{"machines":[{"type":"\#(type)","id":"\#(id)"}]}"#)
+    }
+
     /// Deleting something while another request starts to use it.
     private static let deletions: [DoubleFirePair] = [
         .init(
@@ -225,6 +232,15 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
             .init("DELETE /api/organizations/{org}/groups/{group}"),
             .init("POST /api/projects/{project}/groups", #"{"groupID":"{group}",\#(viewer)}"#)),
         .init(.init("DELETE /api/organizations/{org}/groups/{group}"), policy(who: "group/{group}")),
+        .init(.init("DELETE /api/organizations/{org}/groups/{spareGroup}"), machine("virtual_machine", "{runningVM}")),
+        .init(.init("DELETE /api/service-accounts/{serviceAccount}"), machine("service_account", "{serviceAccount}")),
+        // Whichever comes second is refused: sign-in fills a group with people only.
+        .init(
+            .init(
+                "POST /api/organizations/{org}/oidc-providers",
+                #"{"name":"fresh","clientID":"id","clientSecret":"secret","authorizationEndpoint":"https://idp.example.com/a","tokenEndpoint":"https://idp.example.com/t","jwksURI":"https://idp.example.com/j","groupsClaim":"groups","groupMappings":[{"claimValue":"a","groupID":"{spareGroup}"}]}"#
+            ),
+            machine("virtual_machine", "{runningVM}")),
         .init(.init("DELETE /api/users/{leaver}"), policy(who: "user/{leaver}")),
         .init(
             .init("DELETE /api/organizations/{org}/ous/{emptyFolder}"),

@@ -52,6 +52,19 @@ public struct PolicyClient: Sendable {
             })
     }
 
+    /// Who is meant, when only a machine will do.
+    public func machines(
+        _ references: [String]
+    ) async throws -> [(type: Components.Schemas.GroupMachineType, id: String)] {
+        try await zip(references, names(who: references, except: [], places: []).who).map { reference, found in
+            guard let type = Components.Schemas.GroupMachineType(rawValue: found._type.rawValue) else {
+                throw CLIError.config(
+                    "'\(reference)' is not a machine. Name a VM, a sandbox or a service account, such as vm/web-1.")
+            }
+            return (type, found.id)
+        }
+    }
+
     private func unknown(_ type: String) -> CLIError {
         .unexpectedResponse("The server named the type '\(type)', which this version doesn't know.")
     }

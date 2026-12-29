@@ -13,6 +13,7 @@ vi.mock("@/lib/api/client", async (importOriginal) => ({
 vi.mock("@/providers/confirmation-provider", () => ({
   confirmAction: () => Promise.resolve(true),
 }));
+vi.mock("./group-machines", () => ({ GroupMachines: () => null }));
 vi.mock("@/lib/hooks", async () => ({
   ...(await import("@/lib/hooks/use-groups")),
   ...(await import("@/lib/hooks/use-organization-members")),

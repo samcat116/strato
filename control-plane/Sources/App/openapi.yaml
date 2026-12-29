@@ -6092,6 +6092,78 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/organizations/{organizationID}/groups/{groupID}/machines:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationID"
+      - $ref: "#/components/parameters/GroupID"
+    get:
+      operationId: listGroupMachines
+      summary: List the machines in a group
+      description: >-
+        Requires `group:read` on the organization. Lists service accounts, VMs,
+        sandboxes and other workloads, sorted by name.
+      tags: [Groups]
+      responses:
+        "200":
+          description: The machines in the group.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GroupMachine"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      operationId: addGroupMachines
+      summary: Add machines to a group
+      description: >-
+        Requires `group:manage` on the organization. Each machine must be in the
+        group's organization, or none is added. A group that an identity provider
+        fills takes no machines. Adding one that is in the group already changes
+        nothing.
+      tags: [Groups]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddGroupMachinesRequest"
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/organizations/{organizationID}/groups/{groupID}/machines/{machineType}/{machineID}:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationID"
+      - $ref: "#/components/parameters/GroupID"
+      - name: machineType
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/GroupMachineType" }
+      - name: machineID
+        in: path
+        required: true
+        description: The ID of the service account, VM or sandbox, or of any other workload's registration.
+        schema: { type: string, format: uuid }
+    delete:
+      operationId: removeGroupMachine
+      summary: Remove a machine from a group
+      description: >-
+        Requires `group:manage` on the organization. Removing one that isn't in the
+        group still returns 204.
+      tags: [Groups]
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/organizations/{organizationID}/hierarchy:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -18493,6 +18565,11 @@ components:
         memberCount:
           type: integer
           nullable: true
+          description: How many people are in it.
+        machineCount:
+          type: integer
+          nullable: true
+          description: How many service accounts, VMs, sandboxes and other workloads are in it.
         createdAt:
           type: string
           format: date-time
@@ -18531,6 +18608,38 @@ components:
         joinedAt:
           type: string
           format: date-time
+
+    GroupMachineType:
+      type: string
+      description: A `workload` is one that Strato doesn't run, by the ID of its registration.
+      enum: [service_account, virtual_machine, sandbox, workload]
+
+    GroupMachine:
+      type: object
+      required: [type, id]
+      properties:
+        type: { $ref: "#/components/schemas/GroupMachineType" }
+        id: { type: string, format: uuid }
+        name: { type: string }
+        project:
+          type: string
+          description: The name of its project, for what is in one.
+        joinedAt: { type: string, format: date-time }
+
+    AddGroupMachinesRequest:
+      type: object
+      required: [machines]
+      properties:
+        machines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [type, id]
+            properties:
+              type: { $ref: "#/components/schemas/GroupMachineType" }
+              id: { type: string, format: uuid }
 
     GroupMembershipChangeRequest:
       type: object
