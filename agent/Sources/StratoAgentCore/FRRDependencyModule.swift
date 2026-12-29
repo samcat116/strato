@@ -35,6 +35,7 @@ public struct FRRDependencyModule: NodeDependencyModule {
 
     private let systemd: any SystemdControlling
     private let version: @Sendable () async -> String?
+    private let runningVersion: @Sendable () async -> String?
     private let expectation: @Sendable () async -> Expectation
     private let sessions: @Sendable () async throws -> [FRRSession]
     private let vrrpGroups: @Sendable () async throws -> [VRRPGroup]
@@ -42,12 +43,14 @@ public struct FRRDependencyModule: NodeDependencyModule {
     public init(
         systemd: any SystemdControlling,
         version: @escaping @Sendable () async -> String?,
+        runningVersion: @escaping @Sendable () async -> String? = { nil },
         expectation: @escaping @Sendable () async -> Expectation,
         sessions: @escaping @Sendable () async throws -> [FRRSession],
         vrrpGroups: @escaping @Sendable () async throws -> [VRRPGroup]
     ) {
         self.systemd = systemd
         self.version = version
+        self.runningVersion = runningVersion
         self.expectation = expectation
         self.sessions = sessions
         self.vrrpGroups = vrrpGroups
@@ -56,7 +59,8 @@ public struct FRRDependencyModule: NodeDependencyModule {
     public func inspect() async -> NodeDependencyInspection {
         async let unit = systemd.inspect(unit: FRRHost.service)
         async let installedVersion = version()
-        let (service, installed, expected) = await (unit, installedVersion, expectation())
+        async let daemonVersion = runningVersion()
+        let (service, installed, expected, running) = await (unit, installedVersion, expectation(), daemonVersion)
 
         let problem = Self.serviceProblem(service, isInstalled: installed != nil)
         var health = NodeDependencyFunctionalHealth(state: .healthy, reason: problem)
@@ -74,7 +78,9 @@ public struct FRRDependencyModule: NodeDependencyModule {
             supervisorState: isElsewhere ? .notApplicable : service.supervisorState,
             installedVersion: installed, compatibility: .compatible, functionalState: health.state,
             reason: health.reason, isNeeded: expected.isRequired
-        ).judged(by: .frr, version: installed, isRequired: expected.isRequired)
+        )
+        .judged(by: .frr, version: running ?? installed, isRequired: expected.isRequired)
+        .reportingRunningVersion(running, software: "FRR")
     }
 
     private static func serviceProblem(
