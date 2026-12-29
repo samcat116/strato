@@ -111,7 +111,9 @@ struct AccessPolicyWriter {
         try await req.requirePlatformAction(
             "platform:manageSystemAdmins", "Only a system administrator can make someone system administrator")
         try await requireExisting(draft.names.who.subtracting(before?.names.who ?? []))
-        return Checked(draft: draft, organizationID: nil, external: [], newMembers: [])
+        // Refuses keys to lock: the installation isn't a place for a lock.
+        let labelLocks = try await labelLocks(for: draft, replacing: before, chains: [:])
+        return Checked(draft: draft, organizationID: nil, external: [], newMembers: [], labelLocks: labelLocks)
     }
 
     static let noAdministratorLeft = Abort(
