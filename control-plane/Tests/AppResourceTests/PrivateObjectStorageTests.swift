@@ -130,4 +130,14 @@ struct PrivateObjectStorageTests {
             #expect(try await desired(space) == nil, "guests find the way by the gateway's name")
         }
     }
+
+    @Test(
+        "Only an endpoint with a name can have a private way, also one that ends with the root's dot",
+        arguments: [
+            ("https://s3.example.com", true), ("https://s3.example.com.:7480", true), ("https://192.0.2.10", false),
+            ("https://[fd00::1]:7480", false), ("https://.", false),
+        ])
+    func names(endpoint: String, isName: Bool) {
+        #expect(PrivateObjectStorage.hasName(endpoint) == isName)
+    }
 }

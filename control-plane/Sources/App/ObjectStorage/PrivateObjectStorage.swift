@@ -30,7 +30,9 @@ enum PrivateObjectStorage {
 
     /// Guests find the way by the gateway's name, so an address can't have one.
     static func hasName(_ endpoint: String) -> Bool {
-        guard let host = URLComponents(string: endpoint)?.host else { return false }
+        guard var host = URLComponents(string: endpoint)?.host else { return false }
+        // A complete name may end with the dot of the root. Agents take it off too.
+        if host.hasSuffix(".") { host.removeLast() }
         return DNSNameSyntax.isValidDomainName(host) && !IPFamily.ipv4.matches(host)
     }
 
