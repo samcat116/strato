@@ -9,7 +9,7 @@ agent, selected from released artifacts (or explicitly via manual dispatch).
 The installer downloads and verifies that agent's checksum. This tests the
 current script against the named released pair, not unreleased Swift code.
 
-The first slice checks:
+The fixture checks:
 
 - Ubuntu 24.04, non-root and missing download/checksum preflight refusals;
   the same one-time token must subsequently register successfully without a
@@ -18,11 +18,19 @@ The first slice checks:
   and SPIRE/mTLS, with a control-plane heartbeat at the selected version.
 - Reinstallation preserving the registered agent ID and demonstrating a
   fresh heartbeat from the restarted service. An independently supervised
-  Alloy running before the rerun must retain its files and process.
+  Alloy running before the rerun must retain its files, state and process.
+- An actual installer from the published `main-94118430026b` release (pinned
+  by full commit and SHA256) sets up another host with the former Alloy unit
+  and paths. The checkout's installer upgrades that host, preserves its
+  registered identity, moves its legacy configuration/state, and starts
+  the new service. Both use the same current published agent/control-plane
+  pair: this proves installer state migration, not a binary/wire upgrade.
+- A distinct Ubuntu 26.04 host has its own functioning Alloy before the
+  first enrollment, and the current installer must preserve its separate
+  process, executable, configuration, unit and state.
 
 This deliberately uses user-mode rather than OVN networking: it does not
 boot a VM, depend on KVM or test host Open vSwitch/FRR dataplane behavior.
-A previous-release install followed by upgrade, default OVN mode, and a
-separate fresh host with operator-owned Alloy are still outstanding for #1967.
+Default OVN mode remains outstanding for #1967.
 There is no production control plane, host, or persistent state in this
 fixture. Do not run its privileged containers on a shared/self-hosted runner.
