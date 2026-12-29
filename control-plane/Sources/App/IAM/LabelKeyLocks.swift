@@ -147,7 +147,9 @@ enum LabelKeyLocks {
     private static var changedPlace: Abort {
         Abort(
             .conflict,
-            reason: "This was just moved to where a label is locked. Nothing was saved. Load it again and retry.")
+            reason:
+                "A label of this was just locked, or this was moved to where one is. Nothing was saved. Load it again and retry."
+        )
     }
 
     /// The keys whose value differs, so what a request adds, changes or removes.
@@ -262,14 +264,20 @@ extension Request {
 
     /// Refuses to copy something with the labels `keys` to a place that locks one
     /// of them, for the same reason as `requireLabelLocksAllowMove`. A lock that
-    /// holds at the source too is no obstacle: it held when the label was set.
-    func requireLabelLocksAllowCopy(of keys: Set<String>, from: IAMNode, to: IAMNode) async throws {
-        guard from != to, !keys.isEmpty else { return }
-        let chains = try await IAMResourceTree.resolve([from, to], cache: iamCache, on: db)
+    /// holds at the source too is no obstacle: the label is in its reach already.
+    ///
+    /// - Returns: every lock of `keys` at the destination. Each was checked, or
+    ///   holds at the source too.
+    func requireLabelLocksAllowCopy(
+        of keys: Set<String>, from: IAMNode, to: IAMNode
+    ) async throws -> Set<UUID> {
+        guard !keys.isEmpty else { return [] }
+        let chains = try await IAMResourceTree.resolve(Array(Set([from, to])), cache: iamCache, on: db)
         let old = chains[from]?.chain ?? []
-        let new = (chains[to]?.chain ?? []).filter { !old.contains($0) }
+        let locks = try await LabelKeyLocks.along(chains[to]?.chain ?? [], keys: keys, on: db)
         try await requireLabelLocksAllow(
-            try await LabelKeyLocks.along(new, keys: keys, on: db), "Copying something with it in")
+            locks.filter { !old.contains($0.place) }, "Copying something with it in")
+        return Set(try locks.map { try $0.requireID() })
     }
 
     /// Refuses to move a project or folder to a place that locks a label key
