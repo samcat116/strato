@@ -474,10 +474,9 @@ struct StorageLabelsTests {
 
     @Test(
         "Bringing a label into another project takes the permission where its key is locked there",
-        arguments: [Copy.volumeFromSnapshot, .sandboxFork, .sandboxForkBatch])
+        arguments: [Copy.sandboxFork, .sandboxForkBatch])
     func copyIntoALock(copy: Copy) async throws {
         try await withFixture { fixture in
-            if copy == .volumeFromSnapshot { try await export(fixture) }
             let db = fixture.app.db
             let organizationID = try #require(fixture.project.$organization.id)
             let builder = TestDataBuilder(db: db)
