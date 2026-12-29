@@ -674,10 +674,17 @@ struct NetworkController: RouteCollection {
     ///
     /// `network:announce` is apart from `network:update`, because outside clients
     /// share one routing table: announcing a range takes it from every other
-    /// project at the site.
+    /// project at the site. That is for whoever runs the site to allow, so it is
+    /// asked on the site as well. A project's admins can write roles and policies
+    /// for their own project, but not for the site (#1947).
     @Sendable
     func setAnnouncement(req: Request) async throws -> NetworkResponse {
-        let networkID = try await fetchNetworkWithAction(req: req, action: "network:announce").requireID()
+        let existing = try await fetchNetworkWithAction(req: req, action: "network:announce")
+        let networkID = try existing.requireID()
+        guard try await req.can("network:announce", on: IAMNode(type: .site, id: existing.$site.id)) else {
+            throw Abort(
+                .forbidden, reason: "You don't have permission to announce networks at this network's site")
+        }
         let kind = try req.content.decode(SetNetworkAnnouncementRequest.self).type
         let (network, changed) = try await DatabaseTransactionRetry.run(on: req.db) { db in
             try await NetworkAnnouncementService.set(kind, networkID: networkID, on: db)

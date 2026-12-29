@@ -130,9 +130,17 @@ from the fixed vocabulary below **or** a hand-written Cedar `forbid`
   refused. Conditioned ceilings over it ("contractors may not set policy
   here") stay legal. For an authored guardrail the check is structural and
   conservative: it fires on an unconstrained principal, no conditions, and an
-  action scope that could reach `iam:setPolicy`. A guardrail is managed by
-  admins of its attach node *or any container above it*, so a lower one is
-  always removable from above.
+  action scope that could reach `iam:setPolicy`.
+- **A rule is always removable from above.** A conditioned forbid can exempt
+  only its author and so shut everyone else out of the node, admins of the
+  organization and system admins included. Reading, changing and deleting an
+  existing guardrail or authored policy is therefore asked at its node first,
+  then at each container above it, and last as `platform:manageRules` on the
+  platform. A rule reaches no higher than its own node, so it cannot close that
+  way (`Request.requireRuleAdministration`). The admin removes the rule first
+  and then does whatever it forbade. If the rule also hides the project from
+  them, they need the API for this: `GET /api/iam/guardrails` and
+  `GET /api/iam/policies` with the project's ID.
 - **Guardrails can be disabled without being deleted.** The row remains the
   record of what was in force.
 - `GuardrailStore.forbidding` returns *every* ceiling in the way, not the
@@ -430,7 +438,9 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
 - **Preserve policy administration.** Authored policies and guardrails reject
   an unconditional `forbid` with an unrestricted principal and an action scope
   that could include `iam:setPolicy`. This structural check does not analyze
-  `when` or `unless` conditions. Enabling a disabled row revalidates its text.
+  `when` or `unless` conditions, so the admins above can
+  [always remove a rule](#the-guardrail-store). Enabling a disabled row
+  revalidates its text.
 - **Use lowercase UUIDs in Cedar entity references.** Cedar compares IDs as
   strings. Policies, guardrails and roles reject uppercase or mixed-case UUIDs
   with a `400`, including inside conditions. Convert UUIDs copied from API
@@ -1168,6 +1178,7 @@ behind it. Handlers ask through `req.requirePlatformAction(_:)`.
 | `platform:readWorkloadIdentities`, `platform:manageWorkloadIdentities` | `/api/workload-registrations`, `GET /api/workload-identity`, `GET /api/workload-identity/hosts` |
 | `platform:manageFloatingIPPools` | Changing a floating IP pool that has no organization |
 | `platform:manageInboundDNS` | `PUT /api/dns-zones/{id}/inbound` |
+| `platform:manageRules` | Reading, changing or deleting a guardrail or authored policy that denies it at every node above |
 
 **A row with no organization is decided here too, on its own action**:
 `agent:*` for an agent or enrollment with no organization, `quota:read` and
@@ -1201,7 +1212,9 @@ Only `platform-system-admin` permits anything on this node:
     `platform-agent-foreign-workloads` as the determining policy.
 - **`agent:updateArtifact`** — overriding an agent update's artifact URL. That
   binary is installed and run as the agent on the hypervisor host, a strictly
-  larger power than `agent:manage`.
+  larger power than `agent:manage`. It comes on top of `agent:manage`, so
+  `platform-agent-foreign-workloads` covers it too. An organization's admins can
+  grant it on the organization's own hosts.
 - **`agent:renewCredentials`** — giving a registered node a new SPIRE
   identity. Whoever redeems the result can act as the node and read the
   configuration of every workload placed on it, which can include projects a
@@ -1209,7 +1222,11 @@ Only `platform-system-admin` permits anything on this node:
 - **`network:announce`** — announcing a network's private subnets outside its
   site. The outside has one routing table for all projects, so the first to
   announce a range keeps others from it.
-  `PUT /api/networks/{id}/announcement` checks it on the network.
+  `PUT /api/networks/{id}/announcement` checks it on the network **and on its
+  site**. The site is the organization's or folder's, so a project's admins,
+  who can write roles and policies for the project, cannot grant it to
+  themselves. A role that carries it is bound on the organization, or on both the
+  site and the project.
 
 No seeded role carries the last three (`IAMRoleRegistry.systemAdminOnlyActions`).
 
