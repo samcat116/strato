@@ -248,6 +248,14 @@ enum ManagedObjectStorageGateway {
         gateway.$certificateKey.id = nil
         gateway.dataLayout = nil
         gateway.deployedAt = nil
+        // Changes that the cluster didn't get will never be made.
+        if let last = gateway.deployedSettings, last != address(of: gateway) {
+            gateway.endpoint = last.endpoint
+            gateway.adminEndpoint = last.endpoint
+            gateway.caCertificates = last.caCertificates
+            try await gateway.forgetObservation(on: db)
+        }
+        gateway.deployedSettings = nil
         try await gateway.save(on: db)
         if let secretID { try await StoredSecret.query(on: db).filter(\.$id == secretID).delete() }
     }
@@ -287,10 +295,14 @@ enum ManagedObjectStorageGateway {
             let secretKey = try await StoredSecret.find(gateway.$secretKey.id, on: db)
         else { throw Abort(.internalServerError, reason: "The cluster's S3 gateway is incomplete") }
         return DesiredCephObjectGateway(
-            hostname: hostname, port: Int64(gateway.port), virtualAddress: address,
+            revision: gateway.generation, hostname: hostname, port: Int64(gateway.port), virtualAddress: address,
             certificateAndKey: certificate + (try secrets.decrypt(certificateKey.encryptedValue)),
             accessKey: gateway.accessKey, secretKey: try secrets.decrypt(secretKey.encryptedValue),
             erasureCode: gateway.dataLayout?.erasureCode)
+    }
+
+    private static func address(of gateway: ObjectStorageGateway) -> ObjectStorageGatewayAddress {
+        ObjectStorageGatewayAddress(endpoint: gateway.endpoint, caCertificates: gateway.caCertificates)
     }
 
     /// Records that the gateway runs. Returns whether that is news, for then an
@@ -298,12 +310,17 @@ enum ManagedObjectStorageGateway {
     static func record(
         _ report: ObservedCephObjectGateway, of cluster: CephCluster, at instant: ClusterInstant, on db: any Database
     ) async throws -> Bool {
-        guard report.isRunning, let known = try await gateway(of: cluster, on: db), known.deployedAt == nil,
+        guard report.isRunning, let known = try await gateway(of: cluster, on: db),
+            // One with other settings says nothing about these.
+            report.revision == known.generation,
+            known.deployedAt == nil || known.deployedSettings != address(of: known),
             let gateway = try await ObjectStorageAuthority.locked(known.requireID(), on: db)
         else { return false }
-        gateway.deployedAt = instant.date
+        let isNews = gateway.deployedAt == nil
+        if isNews { gateway.deployedAt = instant.date }
+        gateway.deployedSettings = address(of: gateway)
         try await gateway.save(on: db)
-        return true
+        return isNews
     }
 
     // MARK: Response

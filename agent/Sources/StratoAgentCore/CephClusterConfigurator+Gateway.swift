@@ -138,7 +138,7 @@ extension CephClusterConfigurator {
     func keepObjectGateway(_ settings: CephClusterSettings, poolIsReady: Bool, _ outcome: inout Outcome) async {
         do {
             guard let wanted = desired.optionalObjectGateway else { return try await removeObjectGateway(settings) }
-            outcome.objectGateway = ObservedCephObjectGateway(isRunning: false)
+            outcome.objectGateway = ObservedCephObjectGateway(revision: wanted.revision, isRunning: false)
             // What it waits for is what the cluster waits for.
             guard poolIsReady, let pool = desired.optionalPool else { return }
             try await setUp(CephObjectGatewayPlan(wanted: wanted), beside: pool, settings, &outcome)
@@ -204,7 +204,8 @@ extension CephClusterConfigurator {
         // Without all of them it still works, and Ceph's health tells what is missing.
         if !isRunning { outcome.waits.append("starting the S3 gateway") }
         outcome.objectGateway = ObservedCephObjectGateway(
-            isRunning: isRunning, hostnames: Set(gateways.compactMap(\.hostname)).sorted())
+            revision: plan.wanted.revision, isRunning: isRunning,
+            hostnames: Set(gateways.compactMap(\.hostname)).sorted())
     }
 
     /// Whether the pool for objects is there. Ceph would make one with the first

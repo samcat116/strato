@@ -1858,6 +1858,9 @@ message DesiredCephObjectGateway {
   // cluster keeps of volumes. It can't change once there are objects.
   // Optional:
   DesiredCephErasureCode erasure_code = 7;
+  // Goes up with every change to these settings.
+  // Required:
+  optional int64 revision = 8;
 }
 
 // Splits each object into parts on different hosts. Any `data_parts` of them are
@@ -2059,6 +2062,9 @@ message ObservedCephObjectGateway {
   // Why it couldn't be set up.
   // Optional:
   optional string last_error = 3;
+  // The `DesiredCephObjectGateway.revision` that this is about.
+  // Required:
+  optional int64 revision = 4;
 }
 
 // Collection presence is separate from its contents; the enclosing field

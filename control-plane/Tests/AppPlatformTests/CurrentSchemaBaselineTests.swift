@@ -318,10 +318,10 @@ struct CurrentSchemaBaselineTests {
             // four columns, a key, two foreign keys, a unique, a check, another index).
             // What is measured on them adds six columns to accounts and three to buckets.
             // Private object storage adds one to networks. Gateways on a site's own
-            // cluster add six columns, a foreign key and a unique, and replace the check
+            // cluster add seven columns, a foreign key and a unique, and replace the check
             // on secrets once more.
             #expect(upgradedCounts.tables == 106)
-            #expect(upgradedCounts.columns == 1439)
+            #expect(upgradedCounts.columns == 1440)
             #expect(upgradedCounts.constraints == 542)
             #expect(upgradedCounts.indexes == 381)
             #expect(upgradedCounts.enums == baselineCounts.enums)
