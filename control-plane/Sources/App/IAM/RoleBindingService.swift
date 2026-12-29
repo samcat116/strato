@@ -118,7 +118,9 @@ enum RoleBindingService {
     /// checks atomic with the membership and binding writes.
     ///
     /// A grant also names its role and principal, which then can't be deleted
-    /// before the grant commits.
+    /// before the grant commits. Every caller that changes a user's membership
+    /// has to name the user: deleting a user locks the user first and then the
+    /// memberships, so the other order can end in a deadlock.
     static func withMembershipNodeLocked<T: Sendable>(
         _ node: IAMNode,
         granting roleID: UUID? = nil,

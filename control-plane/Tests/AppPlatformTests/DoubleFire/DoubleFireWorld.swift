@@ -439,7 +439,8 @@ final class DoubleFireWorldBuilder {
 
         let session = UUID()
         try await VMExecSessionLimits.reserve(
-            id: session, vmID: id("runningVM"), userID: id("admin"), username: admin.username, on: db)
+            id: session, vmID: id("runningVM"), caller: IAMPrincipal(type: .user, id: id("admin")),
+            username: admin.username, on: db)
         try await VMExecSessionLimits.attach(id: session, on: db)
         set("execSession", session)
 

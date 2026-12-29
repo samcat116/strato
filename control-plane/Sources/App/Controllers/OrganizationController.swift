@@ -502,7 +502,7 @@ struct OrganizationController: RouteCollection {
             resolved = nil
         }
 
-        try await RoleBindingService.withMembershipNodeLocked(node, on: req.db) { db in
+        try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, targetID), on: req.db) { db in
             try await Self.requireNonMember(targetID, organizationID: organizationID, on: db)
             if let pending = try await OrganizationInvitation.query(on: db)
                 .filter(\.$user.$id == targetID)
@@ -558,7 +558,7 @@ struct OrganizationController: RouteCollection {
         }
 
         let node = IAMNode(type: .organization, id: organizationID)
-        try await RoleBindingService.withMembershipNodeLocked(node, on: req.db) { db in
+        try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, userID), on: req.db) { db in
             guard
                 let membership = try await UserOrganization.query(on: db)
                     .filter(\.$user.$id == userID)
@@ -629,7 +629,7 @@ struct OrganizationController: RouteCollection {
         }
 
         let actorID = req.actingUserID
-        try await RoleBindingService.withMembershipNodeLocked(node, on: req.db) { db in
+        try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, userID), on: req.db) { db in
             guard
                 let membership = try await UserOrganization.query(on: db)
                     .filter(\.$user.$id == userID)

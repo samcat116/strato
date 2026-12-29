@@ -165,6 +165,10 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
             .init("DELETE /api/users/{leaver}"),
             .init("POST /api/organizations/{org}/groups/{group}/members", #"{"userIds":["{leaver}"]}"#)),
         .init(
+            .init("DELETE /api/users/{leaver}"),
+            .init("PATCH /api/organizations/{org}/members/{leaver}", #"{"role":"{editorRole}"}"#)),
+        .init(.init("DELETE /api/users/{leaver}"), .init("DELETE /api/organizations/{org}/members/{leaver}")),
+        .init(
             .init("DELETE /api/iam/roles/{role}"),
             .init("POST /api/projects/{project}/members", #"{"userID":"{member}","role":"{role}"}"#)),
         .init(
