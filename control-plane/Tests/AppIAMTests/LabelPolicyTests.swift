@@ -623,6 +623,25 @@ struct LabelPolicyTests {
                 ])
             #expect(try await own("admin").isEmpty)
 
+            // A block that goes by a label gives nobody a reason to set it, and a label
+            // that stops someone from creating isn't set for them.
+            let narrowed: [String: Any] = ["everyone": true, "unlabeled": "allow"]
+            func block(_ permission: String, _ key: String, _ value: String) async throws -> Policy {
+                let place = try fixture.shop(["labels": [["key": key, "value": value]]])
+                return try await fixture.add(
+                    "\(key)-block", "block", [permission], narrowed.merging(["where": [place]]) { $1 })
+            }
+            _ = try await block("vm:stop", "floor", "3")
+            #expect(try await own("payments").map(\.usedInPolicies) == [true, true, false])
+            let everything = try await fixture.add("images", "block", ["image:create"], ["everyone": true])
+            #expect(try await own("payments").filter(\.prefill).map(\.key) == ["team"])
+            let creating = try await block("vm:create", "team", "payments")
+            #expect(try await own("payments").map(\.usedInPolicies) == [true, true, false])
+            #expect(try await own("payments").allSatisfy { !$0.prefill })
+            for policy in [everything, creating] {
+                #expect(try await fixture.send(.DELETE, "/api/policies/\(policy.id)").status == .noContent)
+            }
+
             // What a block refuses would only make a form fail that fills it in.
             try await fixture.add(
                 "not-us", "block", ["label:manage"],

@@ -13189,9 +13189,9 @@ export interface components {
                 key: string;
                 /** @description More than one when groups give different values. */
                 values: string[];
-                /** @description Whether a policy that applies in the project matches this label. It then covers a new resource only if that has the label. */
+                /** @description Whether a policy that allows something in the project matches this label. It then covers a new resource only if that has the label. */
                 usedInPolicies: boolean;
-                /** @description Whether a form can set this label by itself, along with the others that have this: a policy matches it, it has one value, and no policy blocks setting them all together. */
+                /** @description Whether a form can set this label by itself, along with the others that have this: a policy matches it, it has one value, and no policy blocks setting them all together or creating something because of them. */
                 prefill: boolean;
             }[];
         };
