@@ -7,14 +7,23 @@ import { ResourceTable } from "@/components/ui/resource-table";
 import { ResourceListControls, useLabeledResourceList } from "@/components/ui/resource-list-controls";
 import { TableCell, TableRow } from "@/components/ui/table";
 import type { Metadata } from "@/lib/metadata";
-import type { LabelKey } from "@/lib/hooks/use-label-keys";
+import type { LabelKey, OwnLabel } from "@/lib/hooks/use-label-keys";
 import type { ActionCheckItem } from "@/types/api";
-import { LabelBadges, MetadataCard, useLabelSelection, type MetadataTarget } from ".";
+import {
+  LabelBadges,
+  MetadataCard,
+  MetadataFields,
+  projectNode,
+  useLabelSelection,
+  useMetadataDraft,
+  type MetadataTarget,
+} from ".";
 
 const mocks = vi.hoisted(() => ({
   denied: new Set<string>(),
   toastError: vi.fn(),
   marked: [] as LabelKey[],
+  own: [] as OwnLabel[],
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: mocks.toastError } }));
 vi.mock("@/lib/hooks/use-permissions", () => ({
@@ -30,6 +39,7 @@ vi.mock("@/lib/hooks/use-permissions", () => ({
 vi.mock("@/lib/hooks/use-label-keys", () => ({
   useLabelKeys: (place?: { id: string }) =>
     place ? [...mocks.marked, { key: "team", values: ["db", "web"] }] : [],
+  useOwnLabels: (project?: string) => (project ? mocks.own : undefined),
 }));
 
 function target(id: string, metadata: Metadata) {
@@ -59,6 +69,7 @@ const type = (label: string, value: string) =>
 beforeEach(() => {
   mocks.denied = new Set();
   mocks.marked = [];
+  mocks.own = [];
   window.history.replaceState(null, "", "/volumes");
 });
 afterEach(() => {
@@ -309,5 +320,73 @@ describe("a labeled list", () => {
     click("Select All 2");
     expect(screen.getByText("2 selected")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Select All/ })).toBeNull();
+  });
+});
+
+describe("labels of something new", () => {
+  const save = vi.fn();
+  function Form({ labels }: { labels?: Record<string, string> }) {
+    const draft = useMetadataDraft({ labels });
+    return (
+      <>
+        <MetadataFields draft={draft} node={projectNode("p-1")} labels={labels} />
+        <button onClick={() => save(draft.changes())}>Create</button>
+        <button onClick={() => draft.reset()}>Start Over</button>
+      </>
+    );
+  }
+  const created = () => {
+    click("Create");
+    return save.mock.lastCall?.[0];
+  };
+  const own = (key: string, values: string[], usedInPolicies = true) => ({ key, values, usedInPolicies });
+
+  it("fills in the user's own label that a policy goes by, which they can take out", () => {
+    mocks.denied.add("label:manage");
+    mocks.own = [own("team", ["payments"]), own("floor", ["3"], false)];
+    show(<Form />);
+    expect(created()).toEqual({ labels: { team: "payments" } });
+    expect(screen.queryByRole("button", { name: "Add Label" })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("team"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("floor"), { target: { value: "0" } });
+    expect(created()).toEqual({ labels: { floor: "3" } });
+    expect(screen.getByText(/Policies here go by this label/)).toBeInTheDocument();
+
+    click("Start Over");
+    expect(created()).toEqual({ labels: { team: "payments" } });
+  });
+
+  it("asks which one when the user has several", () => {
+    mocks.own = [own("team", ["payments", "search"])];
+    for (const mayLabel of [false, true]) {
+      mocks.denied = new Set(mayLabel ? [] : ["label:manage"]);
+      show(<Form />);
+      expect(created()).toEqual({});
+      fireEvent.change(screen.getByLabelText("team"), { target: { value: "1" } });
+      expect(created()).toEqual({ labels: { team: "search" } });
+      cleanup();
+    }
+  });
+
+  it("keeps what somebody typed who may set any label", () => {
+    mocks.own = [own("team", ["payments"])];
+    show(<Form />);
+    type("Label 1 value", "web");
+    click("Add Label");
+    type("Label 2 key", "env");
+    expect(created()).toEqual({ labels: { env: "", team: "web" } });
+  });
+
+  it("fills in nothing for a copy, which has the labels of its source", () => {
+    mocks.own = [own("team", ["payments"])];
+    show(<Form labels={{}} />);
+    expect(created()).toEqual({});
+  });
+
+  it("says so when there is nothing the user may set", () => {
+    mocks.denied.add("label:manage");
+    show(<Form />);
+    expect(screen.getByText("You don't have permission to change labels here.")).toBeInTheDocument();
   });
 });

@@ -30,3 +30,20 @@ export function useLabelKeys(place: LabelPlace | undefined): LabelKey[] {
   });
   return data?.items ?? [];
 }
+
+export type OwnLabel = components["schemas"]["OwnLabelList"]["items"][number];
+
+/**
+ * The labels that the user's groups have, which they may give to something new in a
+ * project without the permission to change labels. Undefined while loading, and
+ * without a project.
+ */
+export function useOwnLabels(projectId: string | undefined): OwnLabel[] | undefined {
+  const { data } = useQuery({
+    queryKey: ["own-labels", projectId],
+    queryFn: ({ signal }) =>
+      api.get<{ items: OwnLabel[] }>(`/api/projects/${projectId}/own-labels`, undefined, signal),
+    enabled: !!projectId,
+  });
+  return data?.items;
+}

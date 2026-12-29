@@ -12,7 +12,10 @@ const { push, updateAccount, register, permissions, toastError } = vi.hoisted(()
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: {} }) }));
-vi.mock("@/lib/hooks/use-label-keys", () => ({ useLabelKeys: () => [] }));
+vi.mock("@/lib/hooks/use-label-keys", () => ({
+  useLabelKeys: () => [],
+  useOwnLabels: () => undefined,
+}));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: toastError } }));
 vi.mock("@/lib/hooks", () => ({ usePermissions: () => ({ permissions }) }));
 vi.mock("@/lib/hooks/use-project-integrations", () => ({

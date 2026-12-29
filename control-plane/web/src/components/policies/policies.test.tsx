@@ -42,7 +42,10 @@ vi.mock("@/lib/hooks", async (original) => ({
     ],
   }),
 }));
-vi.mock("@/lib/hooks/use-label-keys", () => ({ useLabelKeys: () => [] }));
+vi.mock("@/lib/hooks/use-label-keys", () => ({
+  useLabelKeys: () => [],
+  useOwnLabels: () => undefined,
+}));
 vi.mock("@/providers/confirmation-provider", () => ({ confirmAction: vi.fn() }));
 vi.mock("@/components/layout/org-access-page", () => ({
   PageActions: ({ children }: { children: React.ReactNode }) => children,

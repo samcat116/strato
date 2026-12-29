@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
 
 import { changedFields } from "@/lib/changed-fields";
@@ -9,6 +9,8 @@ export interface DraftEntry {
   id: number;
   key: string;
   value: string;
+  /** Put there by the form, and not touched since. */
+  filled?: boolean;
 }
 
 let nextID = 0;
@@ -49,6 +51,23 @@ const rowsOf = ({ labels, annotations }: Metadata): Record<MetadataKind, DraftEn
 export function useMetadataDraft(initial: Metadata = {}) {
   const [opened, setOpened] = useState(() => mapsOf(initial));
   const [entries, setEntries] = useState(() => rowsOf(initial));
+  const [resets, setResets] = useState(0);
+
+  /**
+   * Starts a new resource with these labels, in place of the ones filled in
+   * before. What the user typed stays.
+   */
+  const fillLabels = useCallback(
+    (labels: Record<string, string>) =>
+      setEntries((current) => {
+        const typed = current.labels.filter(({ filled }) => !filled);
+        const added = sortedEntries(labels)
+          .filter(([key]) => !typed.some((entry) => entry.key === key))
+          .map(([key, value]) => ({ ...draftEntry(key, value), filled: true }));
+        return { ...current, labels: [...added, ...typed] };
+      }),
+    []
+  );
 
   /**
    * What to send: only the maps the user changed. Throws when a key is
@@ -67,6 +86,9 @@ export function useMetadataDraft(initial: Metadata = {}) {
     entries,
     setEntries: (kind: MetadataKind, next: DraftEntry[]) =>
       setEntries((current) => ({ ...current, [kind]: next })),
+    fillLabels,
+    /** How often it started over. */
+    resets,
     changes,
     /** The same for a form that checks itself: says what is wrong and gives nothing. */
     checkedChanges(): Metadata | undefined {
@@ -81,6 +103,7 @@ export function useMetadataDraft(initial: Metadata = {}) {
     reset(next: Metadata = {}) {
       setOpened(mapsOf(next));
       setEntries(rowsOf(next));
+      setResets((count) => count + 1);
     },
   };
 }

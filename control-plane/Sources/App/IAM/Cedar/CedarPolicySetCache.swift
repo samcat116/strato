@@ -87,6 +87,12 @@ struct CedarCheckDecision: Equatable, Sendable {
         if determiningPolicyIDs.contains(where: { $0.hasPrefix("policy-") }) { return "policy" }
         return "default-deny"
     }
+
+    /// Whether a rule forbids it, rather than nobody having allowed it or the
+    /// credential being too narrow.
+    var isBlocked: Bool {
+        !allowed && determiningPolicyIDs.contains { $0 != Self.credentialRestrictionPolicyID }
+    }
 }
 
 /// A compiled artifact ready to evaluate checks: with the real engine, parsed

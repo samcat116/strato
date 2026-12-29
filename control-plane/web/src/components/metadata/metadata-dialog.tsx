@@ -100,7 +100,7 @@ function EditMetadataDialog({
         draft={draft}
         node={target.node}
         place={target.place}
-        labels={opened.labels}
+        labels={opened.labels ?? {}}
         labelsNote={target.labelsNote}
         note={target.annotationsNote}
       />

@@ -161,16 +161,25 @@ extension Request {
     }
 
     /// The labels a new resource starts with. Setting any takes the label
-    /// action on `container`, because the resource doesn't exist yet.
+    /// action on `container`, because the resource doesn't exist yet. Those that
+    /// the caller carries (`OwnLabels`) don't take it, also where their key is
+    /// locked: an admin gave them that value. A block of the label action still
+    /// counts.
+    ///
+    /// - Parameter acceptingOwn: false for a group, whose labels are carried by
+    ///   its members. Whoever makes groups would pass on their own access.
     ///
     /// Asks for `action` on `container` once more, now with the labels, because
     /// a policy may say which labels a new resource can have. The caller has
     /// asked without them before, so that nobody without the action gets here.
     func authorizedInitialLabels(
-        _ requested: [String: String]?, in container: IAMNode, creatingWith action: String
+        _ requested: [String: String]?, in container: IAMNode, creatingWith action: String, acceptingOwn: Bool = true
     ) async throws -> AuthorizedInitialLabels {
         let labels = requested ?? [:]
-        if !labels.isEmpty { try await requireLabelChange(from: [:], to: labels, on: container) }
+        if !labels.isEmpty {
+            let own = acceptingOwn ? try await ownLabels(among: labels, in: container) : []
+            try await requireNewLabels(labels, own: own, in: container)
+        }
         try await requireCreation(action, on: container, labels: labels)
         return try await initialLabels(labels, in: container)
     }
@@ -235,6 +244,22 @@ extension Request {
             "Changing labels requires '\(IAMRoleRegistry.labelAction)'. Nothing was saved.", hint: "Nothing was saved.")
         return try await requireLabelLocksAllow(
             LabelKeyLocks.changed(from: old, to: new), at: node, "Changing it")
+    }
+
+    private func requireNewLabels(_ labels: [String: String], own: Set<String>, in container: IAMNode) async throws {
+        let decision = try await decision(IAMRoleRegistry.labelAction, on: container, newLabels: labels)
+        let others = labels.filter { !own.contains($0.key) }
+        guard decision.allowed || (others.isEmpty && !decision.isBlocked) else {
+            let list = others.map { "'\($0.key): \($0.value)'" }.sorted().joined(separator: ", ")
+            let hint =
+                others.isEmpty
+                ? "Nothing was saved."
+                : "Without it, you can only set labels that you carry through a group, not \(list). Nothing was saved."
+            throw try await refusal(
+                of: IAMRoleRegistry.labelAction, on: container,
+                "Setting labels requires '\(IAMRoleRegistry.labelAction)'. \(hint)", hint: hint, decision: decision)
+        }
+        try await requireLabelLocksAllow(Set(others.keys), at: container, "Setting it")
     }
 
     private func requireCreation(_ action: String, on node: IAMNode, labels: [String: String]) async throws {

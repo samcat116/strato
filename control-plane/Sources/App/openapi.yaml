@@ -10083,6 +10083,34 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/projects/{projectID}/own-labels:
+    parameters:
+      - name: projectID
+        in: path
+        required: true
+        description: The project's id.
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listOwnLabels
+      summary: List the labels you may set on something new
+      description: >-
+        The labels that the caller carries through groups of the project's
+        organization. Whoever creates a resource in the project may give it these
+        without `label:manage`, also when their key is locked. Changing or
+        removing one later takes that permission. Takes `project:read`.
+      tags: [IAM]
+      responses:
+        "200":
+          description: The labels, those that a policy matches in the project first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnLabelList"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/projects/{projectID}/label-keys:
     parameters:
       - name: projectID
@@ -24132,6 +24160,28 @@ components:
         createdAt:
           type: string
           format: date-time
+    OwnLabelList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [key, values, usedInPolicies]
+            properties:
+              key:
+                type: string
+              values:
+                type: array
+                description: More than one when groups give different values.
+                items:
+                  type: string
+              usedInPolicies:
+                type: boolean
+                description: >-
+                  Whether a policy that applies in the project matches this label.
+                  It then covers a new resource only if that has the label.
     LabelKeyList:
       type: object
       required: [items]

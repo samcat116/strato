@@ -22,6 +22,7 @@ struct LabelKeyController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         routes.grouped("api", "organizations", ":organizationID", "label-keys").get(use: listForOrganization)
         routes.grouped("api", "projects", ":projectID", "label-keys").get(use: listForProject)
+        routes.grouped("api", "projects", ":projectID", "own-labels").get(use: own)
         routes.grouped("api", "iam", "label-coverage").get(use: coverage)
     }
 
@@ -61,6 +62,22 @@ struct LabelKeyController: RouteCollection {
         return try await Self.keys(
             organizationID: organizationID, projectID: managesOrganization ? nil : id,
             for: IAMNode(type: .project, id: id), on: req)
+    }
+
+    /// `GET /api/projects/:projectID/own-labels`: the labels that the caller may
+    /// give to something new in a project without the label permission (#2012),
+    /// those that a policy there matches first.
+    func own(req: Request) async throws -> OwnLabelListResponse {
+        let project = IAMNode(
+            type: .project, id: try req.requireUUIDParameter("projectID", reason: "Invalid project ID"))
+        try await req.authorize("project:read", on: project)
+        let carried = try await OwnLabels.carried(
+            by: req.requireActingPrincipal(), for: project, cache: req.iamCache, on: req.db)
+        let matched = try await OwnLabels.keys(of: carried, matchedIn: project, on: req.db)
+        let items = carried.sorted { $0.key < $1.key }.map {
+            OwnLabelListResponse.Item(key: $0, values: $1.sorted(), usedInPolicies: matched.contains($0))
+        }
+        return OwnLabelListResponse(items: items.filter(\.usedInPolicies) + items.filter { !$0.usedInPolicies })
     }
 
     /// `GET /api/iam/label-coverage?nodeType=&nodeId=&key=`: how many resources in
@@ -138,6 +155,19 @@ struct LabelKeyController: RouteCollection {
         }
         return items.filter(\.isMarked) + items.filter { !$0.isMarked }
     }
+}
+
+struct OwnLabelListResponse: Content {
+    struct Item: Content, Equatable {
+        let key: String
+        /// More than one when groups give different values.
+        let values: [String]
+        /// Whether a policy that applies in the project matches the label, so
+        /// that a new resource is covered only with it.
+        let usedInPolicies: Bool
+    }
+
+    let items: [Item]
 }
 
 struct LabelKeyListResponse: Content {
