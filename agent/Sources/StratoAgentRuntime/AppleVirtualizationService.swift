@@ -183,11 +183,20 @@ actor AppleVirtualizationService: HypervisorService {
         Set(specs.keys)
     }
 
+    /// How long all guests together get to shut down when the agent stops.
+    /// Shorter than a requested shutdown: the agent has to be gone before its
+    /// watchdog, or a Mac that is shutting down itself, ends it.
+    private static let agentStopGracePeriodSeconds = 10
+
+    /// The grace period, the time to force guests in transition, and some room.
+    nonisolated var shutdownBudgetSeconds: Int { Self.agentStopGracePeriodSeconds + 4 }
+
+    /// The guests end with this process, so they get the chance to write their
+    /// data to disk first.
     func shutdown() async {
-        for id in specs.keys {
-            do { try await host.remove(id: id) } catch {
-                logger.error("Could not stop Apple VM \(id) during agent shutdown: \(error)")
-            }
+        let failures = await host.stopAll(gracePeriod: .seconds(Self.agentStopGracePeriodSeconds))
+        for (id, error) in failures {
+            logger.error("Could not stop Apple VM \(id) during agent shutdown: \(error)")
         }
     }
 }
@@ -358,6 +367,23 @@ final class AppleVirtualizationHost {
             }
             try await Task.sleep(for: .milliseconds(100))
         }
+    }
+
+    /// Stops every VM, asking the guests first. Returns those that still run.
+    func stopAll(gracePeriod: Duration) async -> [String: any Error] {
+        await GuestShutdown.stopAll(machines.mapValues { Guest(vm: $0) }, gracePeriod: gracePeriod)
+    }
+
+    private struct Guest: StoppableGuest {
+        let vm: VZVirtualMachine
+
+        var isStopped: Bool { vm.state == .stopped || vm.state == .error }
+        var isPaused: Bool { vm.state == .paused }
+        var canRequestStop: Bool { vm.canRequestStop }
+        var canStop: Bool { vm.canStop }
+        func resume() async throws { try await vm.resume() }
+        func requestStop() throws { try vm.requestStop() }
+        func stop() async throws { try await vm.stop() }
     }
 
     func pause(id: String) async throws {

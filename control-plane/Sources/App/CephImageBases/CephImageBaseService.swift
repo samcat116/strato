@@ -224,7 +224,8 @@ struct CephImageBaseService: Sendable {
 
     // MARK: - Helpers
 
-    /// The online agents that reach the pool and know image bases.
+    /// The online agents that reach the pool, serve its project, and know image
+    /// bases.
     private func capableAgents(for pool: StoragePool, on db: any Database) async throws -> [String] {
         struct Row: Decodable { let id: UUID }
         let capable = try await sql(db).raw(
@@ -233,9 +234,10 @@ struct CephImageBaseService: Sendable {
                 @> to_jsonb(\(bind: AgentProtocolCompatibility.cephImageBase)::text)
             """
         ).all(decoding: Row.self).map(\.id)
-        guard !capable.isEmpty else { return [] }
+        guard !capable.isEmpty, let access = try await pool.$cephProjectAccess.get(on: db) else { return [] }
         let instant = try await ClusterClock.read(on: db)
         return try await Agent.query(on: db).filter(\.$id ~~ capable).all()
+            .serving(projectID: access.$project.id, on: db)
             .filter { StoragePool.agentCanReach(agent: $0, pool: pool, replicaAgentIds: [], at: instant) }
             .compactMap { $0.id?.uuidString }
             .sorted()

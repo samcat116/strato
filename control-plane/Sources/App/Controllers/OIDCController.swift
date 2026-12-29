@@ -96,7 +96,17 @@ struct OIDCController: RouteCollection {
             defaultRoleID: createRequest.defaultRoleID
         )
 
-        try await provider.save(on: req.db)
+        try await requireRoleAdministration(for: provider, req: req)
+
+        try await req.db.transaction { db in
+            // Checked again under a lock: two identical requests can both pass
+            // the check above.
+            guard try await Organization.lockRow(organizationID, on: db) else {
+                throw Abort(.notFound, reason: "Organization not found")
+            }
+            try await requireUnusedName(createRequest.name, organizationID: organizationID, on: db)
+            try await provider.save(on: db)
+        }
 
         // If discovery URL is provided, attempt to fetch configuration.
         // discoveryChanged is false here: omission-clearing exists to purge
@@ -151,6 +161,7 @@ struct OIDCController: RouteCollection {
         }
 
         let updateRequest = try req.content.decode(UpdateOIDCProviderRequest.self)
+        try await requireRoleAdministration(for: provider, req: req)
 
         if let name = updateRequest.name { provider.name = name }
         if let clientID = updateRequest.clientID { provider.clientID = clientID }
@@ -227,6 +238,8 @@ struct OIDCController: RouteCollection {
                     "Provider must keep either a discovery URL or all of authorization endpoint, token endpoint, and JWKS URI"
             )
         }
+
+        try await requireRoleAdministration(for: provider, req: req)
 
         try await provider.save(on: req.db)
 
@@ -563,8 +576,7 @@ struct OIDCController: RouteCollection {
             )
 
             // Authenticate user
-            req.auth.login(user)
-            req.stampSessionEpoch(for: user)
+            try await req.beginSession(for: user)
 
             // Retain what RP-initiated logout needs: the provider that issued
             // this session and the raw ID token (sent as id_token_hint so the
@@ -605,15 +617,25 @@ struct OIDCController: RouteCollection {
     // `oidc:*` action family.
 
     private func verifyOrganizationAccess(req: Request, organizationID: UUID) async throws {
-        _ = try req.auth.require(User.self)
         guard try await req.can("org:read", on: IAMNode(type: .organization, id: organizationID)) else {
             throw Abort(.forbidden, reason: "Access denied to organization")
         }
     }
 
     private func verifyOrganizationAdminAccess(req: Request, organizationID: UUID) async throws {
-        _ = try req.auth.require(User.self)
         try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+    }
+
+    /// A provider that gives the people who sign in a role or a group grants
+    /// access, which is `iam:setPolicy`. Every setting of such a provider counts:
+    /// pointing it at another identity service decides who gets that access.
+    private func requireRoleAdministration(for provider: OIDCProvider, req: Request) async throws {
+        guard
+            provider.defaultRoleID != nil || !provider.roleMappingsArray.isEmpty
+                || !provider.adminClaimValuesArray.isEmpty || !provider.groupMappingsArray.isEmpty
+        else { return }
+        try await OrganizationAccessService.requireOrganizationAction(
+            "iam:setPolicy", organizationID: provider.$organization.id, on: req)
     }
 
     /// Read paths remain member-accessible and redact admin-only detail when
@@ -623,18 +645,20 @@ struct OIDCController: RouteCollection {
         try await req.can("org:update", on: IAMNode(type: .organization, id: organizationID))
     }
 
+    private func requireUnusedName(_ name: String, organizationID: UUID, on db: any Database) async throws {
+        let existingProvider = try await OIDCProvider.query(on: db)
+            .filter(\.$organization.$id == organizationID)
+            .filter(\.$name == name)
+            .first()
+        guard existingProvider == nil else {
+            throw Abort(.badRequest, reason: "A provider with this name already exists in the organization")
+        }
+    }
+
     private func validateProviderConfiguration(
         _ request: CreateOIDCProviderRequest, on database: Database, organizationID: UUID
     ) async throws {
-        // Check for duplicate provider names within the organization
-        let existingProvider = try await OIDCProvider.query(on: database)
-            .filter(\.$organization.$id == organizationID)
-            .filter(\.$name == request.name)
-            .first()
-
-        if existingProvider != nil {
-            throw Abort(.badRequest, reason: "A provider with this name already exists in the organization")
-        }
+        try await requireUnusedName(request.name, organizationID: organizationID, on: database)
 
         // Validate that either discovery URL or required endpoints are provided
         if let discoveryURL = request.discoveryURL, !discoveryURL.isEmpty {

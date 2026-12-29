@@ -402,7 +402,7 @@ VM reboot.
 ### Placement
 
 `VolumeService.selectAndReserveVolumeAgent` places a `local` volume on an online, QEMU-capable
-agent whose committed disk availability can hold the requested virtual size, and reserves that
+agent that [serves the volume's project](./scheduler.md#who-an-agent-serves) and whose committed disk availability can hold the requested virtual size, and reserves that
 capacity atomically in the coordination store.
 
 - Create selects and reserves an agent before it accepts, and commits the replica row in the same
@@ -676,7 +676,8 @@ has stopped using its files. Therefore:
 - Disk and varstore retries use new staging paths and keep the aborted output and prepared inputs.
 - An aborted updater keeps its workspace and cannot replace the live binary.
 - Sandbox ext4 staging and RBD mutations write a building marker before they start. RBD markers
-  are scoped to the image the command touches.
+  are scoped to the image the command touches, and block further changes to it. Reading the image
+  still works, so one marker doesn't hold up the host's other volumes.
 - A Firecracker krbd map records a durable refusal before it runs, because an aborted map may have
   created a device without reporting its path. The refusal survives a restart and covers every
   access mode and credential for that image.
@@ -684,3 +685,6 @@ has stopped using its files. Therefore:
 Nothing cleans these up by age. To recover, confirm that the process has stopped, and for a krbd
 map inspect `rbd device list` and unmap or verify the exact cluster, pool, namespace, and image
 device. Then remove the retained staging or marker.
+
+The agent records its Firecracker krbd maps in `/var/lib/strato/ceph/krbd-mappings.json`. If that
+file exists but can't be read, the agent keeps it and refuses Ceph disks on Firecracker until it can.

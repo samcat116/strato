@@ -146,6 +146,17 @@ actor AgentMaintenanceLoop {
         await ImageImportLease.recoverAbandoned(app: app)
         try checkTickPreconditions()
 
+        // Servers from before policies write bindings without one (#2002). Those
+        // work as they are, so there is no hurry.
+        if tick % 20 == 0 {
+            do {
+                try await PolicyLinker.linkBindings(on: app.db, logger: app.logger)
+            } catch {
+                app.logger.error("Could not look for role bindings without a policy: \(error)")
+            }
+        }
+        try checkTickPreconditions()
+
         // Prune expired idempotency keys every 120 ticks. Its predicate uses
         // PostgreSQL `now()` directly, so it needs no bound tick instant.
         if tick % 120 == 0 {
@@ -335,12 +346,14 @@ actor AgentMaintenanceLoop {
                     continue
                 }
 
+                // Only one replica may report the loss: subscribers get an event
+                // for it. A heartbeat that landed since the read wins, too.
+                guard try await Self.claimStale(agent, at: now, on: app.db) else { continue }
                 agent.status = .offline
                 Telemetry.recordDependenciesUnavailable(
                     agentName: agent.name,
                     observations: agent.dependencyObservations,
                     factory: dependencyMetricsFactory)
-                try await agent.save(on: app.db)
 
                 Telemetry.agentDisconnected(reason: "stale")
                 await WebhookEvents.emitAgentPresence(
@@ -353,6 +366,21 @@ actor AgentMaintenanceLoop {
         } catch {
             app.logger.error("Stale-agent sweep failed: \(error)")
         }
+    }
+
+    /// Marks the agent offline, unless another replica just did or a newer
+    /// heartbeat arrived. Returns whether this call did it.
+    private static func claimStale(_ agent: Agent, at now: Date, on db: any Database) async throws -> Bool {
+        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        return try await sql.raw(
+            """
+            UPDATE agents SET status = 'offline', updated_at = now()
+            WHERE id = \(bind: agent.requireID()) AND status = 'online'
+              AND (last_heartbeat IS NULL OR last_heartbeat > \(bind: now)
+                   OR last_heartbeat < \(bind: now.addingTimeInterval(-TimeInterval(staleHeartbeatSeconds))))
+            RETURNING id
+            """
+        ).first() != nil
     }
 
     /// Warns when a stale agent owns a site's shared network topology.

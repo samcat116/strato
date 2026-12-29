@@ -30,14 +30,14 @@ extension VMController {
     // MARK: - Create
 
     /// POST /api/vms/:vmID/snapshots
-    /// Body: { "name"?: string, "description"?: string, "ttlSeconds"?: int }
+    /// Body: { "name"?: string, "description"?: string, "ttlSeconds"?: int,
+    ///         "labels"?: object, "annotations"?: object }
     ///
     /// Checkpoints the VM: the agent has QEMU write guest RAM and device state
     /// into an internal snapshot of the disks. The guest keeps running — QEMU
     /// pauses it only for the duration of the save — so no VM desired state
     /// changes here.
     func createSnapshot(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Checkpointing a VM")
         let actor = try req.requireMutationActor()
         let vm = try await authorizedVM(req: req, action: "vm:snapshot")
         let vmID = try vm.requireID()
@@ -86,6 +86,9 @@ extension VMController {
             (trimmedName?.isEmpty == false)
             ? trimmedName! : "checkpoint-\(Int(Date().timeIntervalSince1970))"
 
+        let labels = try await req.authorizedCopyLabels(
+            request.labels, of: vm, in: IAMNode(type: .project, id: vm.$project.id))
+
         let snapshot = VMSnapshot(
             name: name,
             description: request.description ?? "",
@@ -95,6 +98,7 @@ extension VMController {
             agentId: agentId,
             expiresAt: nil,
             createdByID: req.actingUserID)
+        snapshot.startAsCopy(of: vm, labels: labels, annotations: request.annotations)
         // Admission estimate: the machine state is bounded by the memory the
         // guest was granted. Replaced by the agent's actual figure once its
         // observed report carries one.
@@ -154,6 +158,18 @@ extension VMController {
         return paging.page(snapshots.map { VMSnapshotResponse(from: $0) })
     }
 
+    // MARK: - Update
+
+    /// PUT /api/vms/:vmID/snapshots/:snapshotID
+    /// Body: { "labels"?: object, "annotations"?: object }
+    func updateSnapshot(req: Request) async throws -> VMSnapshotResponse {
+        let vm = try await authorizedVM(req: req, action: "vm:read")
+        let snapshot = try await fetchSnapshot(req: req, vm: vm)
+        try await req.authorize("vm:snapshot", on: IAMNode(type: .vmSnapshot, id: snapshot.requireID()))
+        try await req.updateLabels(of: snapshot)
+        return VMSnapshotResponse(from: snapshot)
+    }
+
     // MARK: - Delete
 
     /// DELETE /api/vms/:vmID/snapshots/:snapshotID
@@ -163,7 +179,6 @@ extension VMController {
     /// observed report stops listing the artifact, which is what makes a delete
     /// durable across a control-plane restart.
     func deleteSnapshot(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Deleting a VM checkpoint")
         let actor = try req.requireMutationActor()
         let vm = try await authorizedVM(req: req, action: "vm:read")
         let snapshot = try await fetchSnapshot(req: req, vm: vm)
@@ -198,10 +213,12 @@ extension VMController {
     /// back into its QEMU process and resumes it — same VM, same identity,
     /// same agent. v1 pins restore placement to the agent that took the
     /// checkpoint, because the machine state lives inside disks on that host.
+    ///
+    /// Asks for the permission twice: on the VM, whose state this replaces, and
+    /// on the checkpoint, which a policy can protect separately.
     func restoreSnapshot(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Restoring a VM checkpoint")
         let actor = try req.requireMutationActor()
-        let vm = try await authorizedVM(req: req, action: "vm:read")
+        let vm = try await authorizedVM(req: req, action: "vm:restore")
         let snapshot = try await fetchSnapshot(req: req, vm: vm)
         let snapshotID = try snapshot.requireID()
         let vmID = try vm.requireID()

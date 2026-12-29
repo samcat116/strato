@@ -93,6 +93,8 @@ triggered by the same conditions.
 On `SIGTERM` the control plane flips to `draining` immediately: `/health/ready`
 starts returning 503 before the process stops accepting connections, so a load
 balancer still polling gets a definitive answer instead of a connection reset.
+It then closes the WebSockets of its agents, consoles and shells with code 1001
+(going away). Agents connect again by themselves.
 
 The process cannot delay its own shutdown once Vapor has begun it, so the drain
 *window* is the orchestrator's job.

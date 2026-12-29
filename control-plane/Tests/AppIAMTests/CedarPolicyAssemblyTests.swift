@@ -42,11 +42,12 @@ struct CedarPolicyAssemblyTests {
             #expect(text.contains("context.grants[\"\(role.grantsGroupsField)\"]"))
         }
 
-        // Tier separation: the static set carries exactly two forbids — the
-        // tier-1 cross-tenant agent interlock and the credential restriction
-        // (STR-115). Guardrail forbids stay tier 2, so a third `forbid`
-        // appearing here means one leaked into the static set.
-        #expect(text.components(separatedBy: "forbid").count - 1 == 2)
+        // Tier separation: the static set carries exactly three forbids — the
+        // tier-1 cross-tenant agent interlock, the credential restriction
+        // (STR-115) and the one for every policy that blocks (#2002). Guardrail
+        // forbids stay tier 2, so a fourth `forbid` appearing here means one leaked into the static set.
+        #expect(text.components(separatedBy: "forbid").count - 1 == 3)
+        #expect(text.contains("@id(\"policies-block\")"))
         #expect(text.contains("@id(\"platform-agent-foreign-workloads\")"))
         #expect(text.contains("@id(\"credential-restriction\")"))
         #expect(text.contains("when { context has credentialRestricted && context.credentialRestricted };"))

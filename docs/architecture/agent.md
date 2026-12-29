@@ -240,10 +240,12 @@ are rebuilt before the reboot nonce is acknowledged. Apple framework
 objects stay on the main dispatch queue behind a `@MainActor` owner; the agent
 and its driver exchange only Sendable plans and observations.
 
-VMs belong to the agent process. An agent exit stops them; adoption reports
-`adoptionTargetGone`, allowing reconciliation to recreate the VM from its
-surviving managed volumes and cold-boot when desired. This is not live adoption
-or stateful migration. The backend charges a fixed 512 MiB overhead per VM.
+VMs belong to the agent process. When the agent stops, it asks all guests to
+shut down at the same time, gives them 10 seconds together, and then forces the
+rest. That fits into the 20 seconds of the shutdown watchdog. After any agent
+exit, adoption reports `adoptionTargetGone`, allowing reconciliation to recreate
+the VM from its surviving managed volumes and cold-boot when desired. This is not
+live adoption or stateful migration. The backend charges a fixed 512 MiB overhead per VM.
 
 The driver has no OVN/TAP networking, Ceph disks, IMDS transport,
 serial socket bridge, VNC, guest-exec bridge, checkpoints, online resize, device
@@ -642,9 +644,10 @@ An interrupted stage is recovered only under an exclusive lease, with that exact
 identity and an allowlisted, agent-owned, unlinked tree. Unknown, replaced, foreign,
 linked, or concurrently leased stages are preserved and refused. Documents are
 created `0600`; the ISO tool writes into that private staging tree. A durable
-`.building` indicator is recorded before spawning and removed only after the tool
-returns. A stage retaining that indicator is refused even after the agent's lease
-is released: an orphaned ISO tool can survive an agent crash, so its exit cannot
+`.building` indicator is recorded before spawning and removed once the tool has
+returned, never started, or was killed after a timeout and seen to exit. A stage
+retaining that indicator is refused even after the agent's lease is released, and
+the VM's error names the path to remove: an orphaned ISO tool can survive an agent crash, so its exit cannot
 be inferred from age or a released lock. Crashes before provenance publication
 also remain refused. Completed/pre-build stages can be reclaimed automatically.
 The finished regular ISO is restricted to `0600`, synchronized, and renamed into

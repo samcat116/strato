@@ -335,6 +335,46 @@ final class FloatingIPControllerTests {
         }
     }
 
+    @Test("A repeated Idempotency-Key reserves one address, and keeps answering after its release")
+    func allocationReplay() async throws {
+        try await withFloatingIPTestApp { app, _, org, project, token in
+            let pool = try await self.createPool(app: app, org: org, token: token)
+            let otherProject = Project(
+                name: "Other", description: "", organizationID: try org.requireID(), path: "/other")
+            try await otherProject.save(on: app.db)
+
+            func allocate(projectID: UUID) async throws -> (HTTPStatus, FloatingIPResponse?) {
+                var result: (HTTPStatus, FloatingIPResponse?) = (.internalServerError, nil)
+                try await app.test(.POST, "/api/floating-ips") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    req.headers.replaceOrAdd(name: "Idempotency-Key", value: "reserve-once")
+                    try req.content.encode(["poolId": pool.id.uuidString, "projectId": projectID.uuidString])
+                } afterResponse: { res in
+                    result = (res.status, try? res.content.decode(FloatingIPResponse.self))
+                }
+                return result
+            }
+
+            let first = try await allocate(projectID: project.requireID())
+            let retry = try await allocate(projectID: project.requireID())
+            #expect(first.0 == .ok)
+            #expect(retry.0 == .ok)
+            let id = try #require(first.1?.id)
+            #expect(retry.1?.id == id)
+            #expect(retry.1?.address == first.1?.address)
+            #expect(try await FloatingIP.query(on: app.db).count() == 1)
+
+            #expect(try await allocate(projectID: otherProject.requireID()).0 == .unprocessableEntity)
+            #expect(try await FloatingIP.query(on: app.db).count() == 1)
+
+            try await FloatingIP.query(on: app.db).delete()
+            let afterRelease = try await allocate(projectID: project.requireID())
+            #expect(afterRelease.0 == .ok)
+            #expect(afterRelease.1?.id == id)
+            #expect(try await FloatingIP.query(on: app.db).count() == 0)
+        }
+    }
+
     @Test("Attach requires an egress network, matches projects, and bumps the network generation")
     func attachLifecycle() async throws {
         try await withFloatingIPTestApp { app, user, org, project, token in
@@ -886,6 +926,48 @@ final class FloatingIPControllerTests {
             } afterResponse: { res in
                 #expect(res.status == .ok)
             }
+        }
+    }
+
+    @Test("A load balancer keeps its network's external access and addressing in place")
+    func loadBalancerNetworkGuards() async throws {
+        try await withFloatingIPTestApp { app, _, org, project, token in
+            let pool = try await self.createPool(app: app, org: org, token: token)
+            let projectID = try project.requireID()
+            let network = LogicalNetwork(
+                name: "lb-guard-net", subnet: "10.61.0.0/24", gateway: "10.61.0.1",
+                projectID: projectID, externalAccess: true)
+            try await network.save(on: app.db)
+            let networkID = try network.requireID()
+            let loadBalancer = LoadBalancer(
+                name: "guarding", projectID: projectID, logicalNetworkID: networkID,
+                vip: "10.61.0.2", protocolName: .tcp)
+            try await loadBalancer.save(on: app.db)
+            let address = FloatingIP(
+                poolID: pool.id, address: "203.0.113.5", projectID: projectID,
+                loadBalancerID: try loadBalancer.requireID())
+            try await address.save(on: app.db)
+
+            func update(_ body: UpdateNetworkRequest, expecting status: HTTPStatus) async throws {
+                try await app.test(.PUT, "/api/networks/\(networkID)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(body)
+                } afterResponse: { res in
+                    #expect(res.status == status)
+                }
+            }
+            try await update(UpdateNetworkRequest(externalAccess: false), expecting: .conflict)
+            try await update(
+                UpdateNetworkRequest(subnet: "10.62.0.0/24", gateway: "10.62.0.1"), expecting: .conflict)
+            try await update(UpdateNetworkRequest(gateway: "10.61.0.254"), expecting: .conflict)
+
+            // Detached and deleted, neither stands in the way any more.
+            address.$loadBalancer.id = nil
+            try await address.save(on: app.db)
+            try await update(UpdateNetworkRequest(externalAccess: false), expecting: .ok)
+            try await loadBalancer.delete(on: app.db)
+            try await update(
+                UpdateNetworkRequest(subnet: "10.62.0.0/24", gateway: "10.62.0.1"), expecting: .ok)
         }
     }
 

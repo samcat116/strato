@@ -24,6 +24,7 @@ struct SandboxForkBatchTests {
         var ttlSeconds: Int?
         var environment: String?
         var securityGroupIds: [UUID]?
+        var projectId: UUID?
     }
 
     private struct Fixture {
@@ -305,6 +306,21 @@ struct SandboxForkBatchTests {
             try await forks[0].save(on: fixture.app.db)
             try await forks[1].delete(on: fixture.app.db)
 
+            // Legacy idempotency payloads do not have envValuesHidden.
+            let claim = try #require(
+                try await IdempotencyKey.query(on: fixture.app.db).filter(\.$key == key).first())
+            let cached = try #require(claim.responseBody)
+            var envelope = try #require(JSONSerialization.jsonObject(with: cached) as? [String: Any])
+            var legacyForks = try #require(envelope["forks"] as? [[String: Any]])
+            for index in legacyForks.indices {
+                var resource = try #require(legacyForks[index]["resource"] as? [String: Any])
+                resource.removeValue(forKey: "envValuesHidden")
+                legacyForks[index]["resource"] = resource
+            }
+            envelope["forks"] = legacyForks
+            claim.responseBody = try JSONSerialization.data(withJSONObject: envelope)
+            try await claim.save(on: fixture.app.db)
+
             let response = try await fixture.fork(Body(count: 2), idempotencyKey: key)
             #expect(response.status == .accepted)
             let second = try response.content.decode(ForkSandboxSnapshotResponse.self).forks
@@ -312,6 +328,86 @@ struct SandboxForkBatchTests {
             #expect(second.map(\.mutationId) == first.map(\.mutationId))
             #expect(second.map(\.targetGeneration) == first.map(\.targetGeneration))
             #expect(second.map(\.resource.name) == ["renamed", first[1].resource.name])
+            #expect(!first[1].resource.env.isEmpty)
+            #expect(second[0].resource.env == first[0].resource.env)
+            #expect(!second[0].resource.envValuesHidden)
+            #expect(second[1].resource.env == first[1].resource.env.mapValues { _ in "" })
+            #expect(second[1].resource.envValuesHidden)
+        }
+    }
+
+    @Test("A batch that was accepted before sandboxes had labels can still be repeated")
+    func replayOfOlderResponse() async throws {
+        try await withFixture { fixture in
+            let key = UUID().uuidString
+            let first = try await fixture.fork(Body(count: 1), idempotencyKey: key)
+                .content.decode(ForkSandboxSnapshotResponse.self).forks
+            let stored = try #require(
+                try await IdempotencyKey.query(on: fixture.app.db).filter(\.$key == key).first())
+            let saved = try #require(stored.responseBody)
+            var body = try #require(try JSONSerialization.jsonObject(with: saved) as? [String: Any])
+            var forks = try #require(body["forks"] as? [[String: Any]])
+            var sandbox = try #require(forks[0]["resource"] as? [String: Any])
+            #expect(sandbox.removeValue(forKey: "labels") != nil)
+            #expect(sandbox.removeValue(forKey: "annotations") != nil)
+            forks[0]["resource"] = sandbox
+            body["forks"] = forks
+            stored.responseBody = try JSONSerialization.data(withJSONObject: body)
+            try await stored.save(on: fixture.app.db)
+
+            let response = try await fixture.fork(Body(count: 1), idempotencyKey: key)
+            #expect(response.status == .accepted)
+            let second = try response.content.decode(ForkSandboxSnapshotResponse.self).forks
+            #expect(second.map(\.resource.id) == first.map(\.resource.id))
+            #expect(second[0].resource.labels == [:])
+        }
+    }
+
+    /// The person owns the fork, so forking hands them the source's memory and
+    /// files. Neither way in may ask less than downloading those does.
+    @Test("Someone who can only read the source cannot fork it into their own project")
+    func viewerCannotForkIntoOwnProject() async throws {
+        struct Create: Content {
+            let name: String
+            let projectId: UUID
+            let restoreFrom: UUID
+        }
+        try await withFixture { fixture in
+            let db = fixture.app.db
+            let builder = TestDataBuilder(db: db)
+            let person = try await builder.createUser(username: "fork-taker", email: "fork-taker@example.com")
+            let own = try await builder.createProject(
+                name: "Own", description: "Theirs", organization: fixture.organization)
+            func grant(_ role: IAMRole, on project: Project) async throws {
+                try await RoleBindingService.grant(
+                    principalType: .user, principalID: person.requireID(), role: role,
+                    nodeType: .project, nodeID: project.requireID(), createdBy: nil, on: db)
+            }
+            try await grant(.viewer, on: fixture.project)
+            try await grant(.admin, on: own)
+            let token = try await person.generateAPIKey(on: db)
+            let ownID = try own.requireID()
+
+            func attempts() async throws -> [HTTPStatus] {
+                var statuses: [HTTPStatus] = []
+                try await fixture.app.test(.POST, "/api/sandboxes") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(
+                        Create(name: "taken", projectId: ownID, restoreFrom: fixture.snapshot.requireID()))
+                } afterResponse: {
+                    statuses.append($0.status)
+                }
+                try await statuses.append(
+                    fixture.fork(Body(count: 1, projectId: ownID), token: token).status)
+                return statuses
+            }
+
+            #expect(try await attempts() == [.forbidden, .forbidden])
+            #expect(try await fixture.storedForks().isEmpty)
+
+            try await grant(.editor, on: fixture.project)
+            #expect(try await attempts() == [.accepted, .accepted])
+            #expect(try await fixture.storedForks().allSatisfy { $0.$project.id == ownID })
         }
     }
 

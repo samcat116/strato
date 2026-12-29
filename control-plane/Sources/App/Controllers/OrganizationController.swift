@@ -1,6 +1,7 @@
 import Foundation
 import Vapor
 import Fluent
+import SQLKit
 
 struct OrganizationController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
@@ -18,6 +19,7 @@ struct OrganizationController: RouteCollection {
             org.get("members", use: getMembers)
             org.post("members", use: addMember)
             org.get("invitations", use: sentInvitations)
+            org.get("invitations", "account", use: invitableAccount)
             org.post("invitations", ":invitationID", "accept", use: acceptInvitation)
             org.delete("invitations", ":invitationID", use: cancelInvitation)
             org.delete("members", ":userID", use: removeMember)
@@ -41,32 +43,16 @@ struct OrganizationController: RouteCollection {
     }
 
     func index(req: Request) async throws -> [OrganizationResponse] {
-        let user = try req.auth.require(User.self)
         // Membership bounds the list; `org:read` decides each row, exactly as
         // `show` does. Membership grants that action, so a member loses a row
         // only to a guardrail or a restricted credential.
-        try await user.$organizations.load(on: req.db)
         let readable = try await req.canFilter(
-            "org:read", on: user.organizations.compactMap { $0.id }.map { IAMNode(type: .organization, id: $0) })
-        let organizations = user.organizations.filter { organization in
-            organization.id.map { readable.contains(IAMNode(type: .organization, id: $0)) } ?? false
-        }
-
-        // The roles come from the same pivot rows the load above walked, so
-        // read them once for the whole list rather than once per organization.
-        let organizationIDs = organizations.compactMap { $0.id }
-        var roles: [UUID: UUID] = [:]
-        if !organizationIDs.isEmpty {
-            let memberships = try await UserOrganization.query(on: req.db)
-                .filter(\.$user.$id == user.id!)
-                .filter(\.$organization.$id ~~ organizationIDs)
-                .all()
-            for membership in memberships {
-                if let roleID = membership.roleID {
-                    roles[membership.$organization.id] = roleID
-                }
-            }
-        }
+            "org:read", on: try await req.callerOrganizationIDs().map { IAMNode(type: .organization, id: $0) }
+        ).map(\.id)
+        let organizations =
+            readable.isEmpty
+            ? [] : try await Organization.query(on: req.db).filter(\.$id ~~ readable).sort(\.$name).all()
+        let roles = try await Self.memberRoles(of: req.actingUserID, in: readable, on: req.db)
 
         return organizations.map { organization in
             OrganizationResponse(
@@ -77,8 +63,6 @@ struct OrganizationController: RouteCollection {
     }
 
     func show(req: Request) async throws -> OrganizationResponse {
-        let user = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         guard let organization = try await Organization.find(organizationID, on: req.db) else {
@@ -90,16 +74,29 @@ struct OrganizationController: RouteCollection {
         // display the caller's role — nil for a system admin who isn't a member.
         try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
 
-        let userOrg = try await UserOrganization.query(on: req.db)
-            .filter(\.$user.$id == user.id!)
-            .filter(\.$organization.$id == organizationID)
-            .first()
+        let roles = try await Self.memberRoles(of: req.actingUserID, in: [organizationID], on: req.db)
+        return OrganizationResponse(from: organization, userRole: roles[organizationID])
+    }
 
-        return OrganizationResponse(from: organization, userRole: userOrg?.roleID)
+    /// The role a person's membership shows in each organization. Empty for a
+    /// machine, which is no member of any.
+    private static func memberRoles(
+        of userID: UUID?, in organizationIDs: [UUID], on db: any Database
+    ) async throws -> [UUID: UUID] {
+        guard let userID, !organizationIDs.isEmpty else { return [:] }
+        let memberships = try await UserOrganization.query(on: db)
+            .filter(\.$user.$id == userID)
+            .filter(\.$organization.$id ~~ organizationIDs)
+            .all()
+        return memberships.reduce(into: [:]) { roles, membership in
+            roles[membership.$organization.id] = membership.roleID
+        }
     }
 
     func create(req: Request) async throws -> OrganizationResponse {
-        let user = try req.auth.require(User.self)
+        // A person only: they become the organization's first member and admin,
+        // and membership is a relation between people and organizations.
+        let user = try req.requireActingUser("Creating an organization")
         // Open by design: any authenticated user may start an organization
         // (they become its admin below). Declared so the default-deny
         // middleware's handler assertion knows this is deliberate.
@@ -213,8 +210,6 @@ struct OrganizationController: RouteCollection {
     }
 
     func update(req: Request) async throws -> OrganizationResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         guard let organization = try await Organization.find(organizationID, on: req.db) else {
@@ -309,8 +304,6 @@ struct OrganizationController: RouteCollection {
     }
 
     func delete(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         guard let organization = try await Organization.find(organizationID, on: req.db) else {
@@ -328,11 +321,9 @@ struct OrganizationController: RouteCollection {
             throw Abort(.badRequest, reason: "Cannot delete the default organization")
         }
 
-        // The projects that cascade away with the organization: the workload
-        // check below names them, and the roles and policies they own go with
-        // them. Their *bindings* are swept inside the transaction instead, by
-        // `ResourceBindingCleanup`, which re-reads this set there rather than
-        // trusting a snapshot taken outside it.
+        // The projects that would cascade away with the organization, for the
+        // checks below, which name them. The delete itself reads them again
+        // under a lock, because one can move to another organization until then.
         let orgProjectIDs = try await Project.query(on: req.db)
             .filter(\.$organization.$id == organizationID)
             .all(\.$id)
@@ -373,10 +364,18 @@ struct OrganizationController: RouteCollection {
         let (removed, retiredSigner) = try await PolicySetVersionService.withPolicySetChange(on: req.db) {
             db -> (Int, GuestSigner?) in
             let retiredSigner: GuestSigner?
+            let projectIDs = try await Self.lockProjects(ofOrganization: organizationID, on: db)
             // Bindings first: the sweep reads the rows the delete cascades
             // away — the org node, its folders, its projects, and everything
             // each project carries (STR-137) — so it cannot run after them.
             try await ResourceBindingCleanup.revokeBindings(forDeletedOrganization: organizationID, on: db)
+            // A rule may name a security group as its remote, the way every
+            // project's default group names itself, and that reference refuses
+            // the cascade.
+            let securityGroupIDs = try await SecurityGroup.query(on: db)
+                .filter(\.$project.$id ~~ projectIDs).all(\.$id)
+            try await SecurityGroupRule.query(on: db)
+                .filter(\.$securityGroup.$id ~~ securityGroupIDs).delete()
             // Projects cascade away with the organization, and VM rows used to
             // cascade away with them — hard-deleted by the database, with no
             // `.absent`, no operation, and no audit, leaving running guests
@@ -389,15 +388,15 @@ struct OrganizationController: RouteCollection {
             } catch let error as any DatabaseError where error.isConstraintFailure {
                 throw Abort(
                     .conflict,
-                    reason: "Cannot delete organization: its projects still contain VMs, sandboxes, "
-                        + "or external Ceph storage access. Delete or move the workloads and revoke "
-                        + "Ceph project access first.")
+                    reason: "Cannot delete organization: it still has sites, or its projects still contain "
+                        + "VMs, sandboxes, or external Ceph storage access. Delete the sites, delete or move "
+                        + "the workloads and revoke Ceph project access first.")
             }
             var removedRoles = try await RoleStore.deleteOwned(
                 by: .organization, ownerID: organizationID, on: db)
             var removedPolicies = try await PolicyStore.deleteOwned(
                 by: .organization, ownerID: organizationID, on: db)
-            for projectID in cascadedProjectIDs {
+            for projectID in projectIDs {
                 removedRoles += try await RoleStore.deleteOwned(by: .project, ownerID: projectID, on: db)
                 removedPolicies += try await PolicyStore.deleteOwned(by: .project, ownerID: projectID, on: db)
             }
@@ -422,10 +421,25 @@ struct OrganizationController: RouteCollection {
         return .noContent
     }
 
+    /// The projects in an organization and its folders, locked so that none can
+    /// move away before the transaction ends. One that was moving is left out.
+    private static func lockProjects(ofOrganization id: UUID, on db: any Database) async throws -> [UUID] {
+        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        return try await sql.raw(
+            """
+            SELECT id FROM projects
+            WHERE organization_id = \(bind: id) OR organizational_unit_id IN (
+                SELECT id FROM organizational_units WHERE organization_id = \(bind: id))
+            ORDER BY id FOR UPDATE
+            """
+        ).all().map { try $0.decode(column: "id", as: UUID.self) }
+    }
+
     // MARK: - Organization Switching
 
     func switchToOrganization(req: Request) async throws -> HTTPStatus {
-        let user = try req.auth.require(User.self)
+        // A person only: this is the organization their browser opens next.
+        let user = try req.requireActingUser("Switching organization")
 
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
@@ -443,8 +457,6 @@ struct OrganizationController: RouteCollection {
     // MARK: - Member Management
 
     func getMembers(req: Request) async throws -> [OrganizationMemberResponse] {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         // Membership check through the Cedar evaluator; the member list stays
@@ -472,7 +484,8 @@ struct OrganizationController: RouteCollection {
     }
 
     func addMember(req: Request) async throws -> Response {
-        let currentUser = try req.auth.require(User.self)
+        // A person only: the invitation says who sent it.
+        let currentUser = try req.requireActingUser("Inviting a member")
 
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
@@ -481,20 +494,27 @@ struct OrganizationController: RouteCollection {
 
         struct AddMemberRequest: Content {
             let userEmail: String
+            /// The account the inviter means. The address alone may lead to
+            /// someone else's, because nobody checks who owns it.
+            let username: String?
+            /// Immutable identity returned by the account lookup.
+            let accountID: UUID?
             let role: UUID?
         }
 
         let addRequest = try req.content.decode(AddMemberRequest.self)
-
-        guard
-            let targetUser = try await User.query(on: req.db)
-                .filter(\.$email == addRequest.userEmail)
-                .first()
-        else {
-            throw Abort(.notFound, reason: "User not found")
+        if addRequest.role != nil {
+            try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
         }
 
+        let targetUser = try await Self.account(withEmail: addRequest.userEmail, on: req.db)
         let targetID = try targetUser.requireID()
+        guard addRequest.username == nil || addRequest.username == targetUser.username,
+            addRequest.accountID == nil || addRequest.accountID == targetID
+        else {
+            throw Abort(.conflict, reason: "This email address belongs to a different account")
+        }
+
         let actorID = try currentUser.requireID()
         let node = IAMNode(type: .organization, id: organizationID)
         let resolved: MemberRoleResolver.Resolved?
@@ -504,7 +524,7 @@ struct OrganizationController: RouteCollection {
             resolved = nil
         }
 
-        try await RoleBindingService.withMembershipNodeLocked(node, on: req.db) { db in
+        try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, targetID), on: req.db) { db in
             try await Self.requireNonMember(targetID, organizationID: organizationID, on: db)
             if let pending = try await OrganizationInvitation.query(on: db)
                 .filter(\.$user.$id == targetID)
@@ -543,14 +563,14 @@ struct OrganizationController: RouteCollection {
     }
 
     func removeMember(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
 
-        // Org-admin check through the Cedar evaluator.
+        // Org-admin check through the Cedar evaluator. The member also loses
+        // every role they hold anywhere in the organization.
         try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
 
         guard
             try await UserOrganization.query(on: req.db)
@@ -562,7 +582,7 @@ struct OrganizationController: RouteCollection {
         }
 
         let node = IAMNode(type: .organization, id: organizationID)
-        try await RoleBindingService.withMembershipNodeLocked(node, on: req.db) { db in
+        try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, userID), on: req.db) { db in
             guard
                 let membership = try await UserOrganization.query(on: db)
                     .filter(\.$user.$id == userID)
@@ -571,9 +591,7 @@ struct OrganizationController: RouteCollection {
             else {
                 throw Abort(.notFound, reason: "User is not a member of this organization")
             }
-            if try await Self.hasAdminBinding(userID: userID, organizationID: organizationID, on: db),
-                try await Self.adminBindingCount(organizationID: organizationID, on: db) <= 1
-            {
+            if try await OrganizationAdmins.isLast(userID, of: organizationID, on: db) {
                 throw Abort(.badRequest, reason: "Cannot remove the last admin from organization")
             }
             try await membership.delete(on: db)
@@ -589,14 +607,13 @@ struct OrganizationController: RouteCollection {
     }
 
     func updateMemberRole(req: Request) async throws -> Response {
-        let currentUser = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
 
         // Org-admin check through the Cedar evaluator.
         try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
 
         struct UpdateRoleRequest: Content {
             let role: UUID?
@@ -634,8 +651,8 @@ struct OrganizationController: RouteCollection {
             )
         }
 
-        let actorID = currentUser.id
-        try await RoleBindingService.withMembershipNodeLocked(node, on: req.db) { db in
+        let actorID = req.actingUserID
+        try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, userID), on: req.db) { db in
             guard
                 let membership = try await UserOrganization.query(on: db)
                     .filter(\.$user.$id == userID)
@@ -647,9 +664,8 @@ struct OrganizationController: RouteCollection {
             // Prevent changing role if this would remove the last admin. The
             // organization-row lock makes the count and write one invariant
             // across concurrent demotions and removals.
-            if try await Self.hasAdminBinding(userID: userID, organizationID: organizationID, on: db),
-                resolved?.id != IAMRole.admin.seededID,
-                try await Self.adminBindingCount(organizationID: organizationID, on: db) <= 1
+            if resolved?.id != IAMRole.admin.seededID,
+                try await OrganizationAdmins.isLast(userID, of: organizationID, on: db)
             {
                 throw Abort(.badRequest, reason: "Cannot change role of the last admin")
             }
@@ -663,28 +679,11 @@ struct OrganizationController: RouteCollection {
         return try await report(for: proposed, req: req).encodeResponse(status: .ok, for: req)
     }
 
-    private static func hasAdminBinding(
-        userID: UUID, organizationID: UUID, on db: any Database
-    ) async throws -> Bool {
-        try await RoleBinding.query(on: db)
-            .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-            .filter(\.$principalID == userID)
-            .filter(\.$roleID == IAMRole.admin.seededID)
-            .filter(\.$nodeType == IAMNodeType.organization.rawValue)
-            .filter(\.$nodeID == organizationID)
-            .active()
-            .first() != nil
-    }
-
-    private static func adminBindingCount(
-        organizationID: UUID, on db: any Database
-    ) async throws -> Int {
-        try await RoleBinding.query(on: db)
-            .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-            .filter(\.$roleID == IAMRole.admin.seededID)
-            .filter(\.$nodeType == IAMNodeType.organization.rawValue)
-            .filter(\.$nodeID == organizationID)
-            .active()
-            .count()
+    /// Granting, changing and removing a role is `iam:setPolicy`, as on every
+    /// other route that writes role bindings. `org:update` alone would let its
+    /// holder make themselves an admin (#1948).
+    private static func requireRoleAdministration(organizationID: UUID, on req: Request) async throws {
+        try await OrganizationAccessService.requireOrganizationAction(
+            "iam:setPolicy", organizationID: organizationID, on: req)
     }
 }

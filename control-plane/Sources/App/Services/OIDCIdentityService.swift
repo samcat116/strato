@@ -209,6 +209,7 @@ struct OIDCIdentityService {
                     nodeType: .organization,
                     nodeID: organizationID,
                     createdBy: nil,
+                    origin: .signIn,
                     on: transaction
                 )
             }
@@ -367,7 +368,7 @@ struct OIDCIdentityService {
         let resolved = await resolveDesiredOrgRole(
             provider: provider, organizationID: organizationID, groupValues: groupValues)
         let node = IAMNode(type: .organization, id: organizationID)
-        try await RoleBindingService.withMembershipNodeLocked(node, on: db) { transaction in
+        try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, userID), on: db) { transaction in
             guard
                 let membership = try await UserOrganization.query(on: transaction)
                     .filter(\.$user.$id == userID)
@@ -377,9 +378,13 @@ struct OIDCIdentityService {
                 return
             }
 
-            let currentBindings = try await RoleBindingService.activeBindings(
+            // Policies that say more than a role are someone's own work, and no
+            // business of the provider's mapping.
+            let allBindings = try await RoleBindingService.activeBindings(
                 principalType: .user, principalID: userID,
                 nodeType: .organization, nodeID: organizationID, on: transaction)
+            let shared = try await AccessPolicyStore.shared(among: allBindings, on: transaction)
+            let currentBindings = allBindings.filter { $0.policyID.map { shared[$0] == nil } ?? true }
             let desiredBindingMatches =
                 if let roleID = resolved?.id {
                     currentBindings.count == 1 && currentBindings[0].roleID == roleID
@@ -388,43 +393,27 @@ struct OIDCIdentityService {
                 }
             guard membership.roleID != resolved?.id || !desiredBindingMatches else { return }
 
-            let heldAdminBinding = currentBindings.contains { $0.roleID == IAMRole.admin.seededID }
-            if heldAdminBinding {
-                // Only admins who can actually sign in count: an admin disabled
-                // by SSF or deactivated via SCIM keeps their membership row but
-                // is blocked at login, so demoting the last *usable* admin would
-                // still lock the org out. The org-row lock serializes this with
-                // every other membership demotion and removal.
-                let otherAdmins = try await RoleBinding.query(on: transaction)
-                    .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-                    .filter(\.$principalID != userID)
-                    .filter(\.$roleID == IAMRole.admin.seededID)
-                    .filter(\.$nodeType == IAMNodeType.organization.rawValue)
-                    .filter(\.$nodeID == organizationID)
-                    .active()
-                    .join(User.self, on: \RoleBinding.$principalID == \User.$id)
-                    .filter(User.self, \.$disabledAt == nil)
-                    .group(.or) { active in
-                        active.filter(User.self, \.$scimProvisioned == false)
-                        active.filter(User.self, \.$scimActive == true)
-                    }
-                    .count()
-                if otherAdmins == 0 {
-                    logger.warning(
-                        "OIDC role mapping would demote the organization's last admin; skipping",
-                        metadata: [
-                            "user_id": .string(userID.uuidString),
-                            "organization_id": .string(organizationID.uuidString),
-                        ])
-                    return
-                }
+            // An admin disabled by SSF or deactivated via SCIM is blocked at
+            // login, so `isLast` doesn't count them: demoting the last *usable*
+            // admin would still lock the org out. The org-row lock serializes
+            // this with every other membership demotion and removal.
+            if resolved?.id != IAMRole.admin.seededID,
+                try await OrganizationAdmins.isLast(userID, of: organizationID, on: transaction)
+            {
+                logger.warning(
+                    "OIDC role mapping would demote the organization's last admin; skipping",
+                    metadata: [
+                        "user_id": .string(userID.uuidString),
+                        "organization_id": .string(organizationID.uuidString),
+                    ])
+                return
             }
 
             membership.roleID = resolved?.id
             try await membership.save(on: transaction)
             try await RoleBindingService.setExclusiveGrant(
                 principalType: .user, principalID: userID, roleID: resolved?.id,
-                node: node, createdBy: nil, on: transaction)
+                node: node, createdBy: nil, origin: .signIn, keepingSharedPolicies: true, on: transaction)
         }
     }
 

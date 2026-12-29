@@ -140,7 +140,7 @@ struct VMController: RouteCollection {
             vm.get("exec-sessions", use: liveExecSessions)
             vm.post("exec-sessions", ":sessionID", "terminate", use: terminateExecSession)
             vm.group("actions") { actions in
-                actions.post("run", use: runCommand)
+                actions.post("run", use: runCommand).supportsIdempotency()
             }
             vm.get("interfaces", use: listInterfaces)
             vm.post("interfaces", use: attachInterface).supportsIdempotency()
@@ -153,6 +153,7 @@ struct VMController: RouteCollection {
             vm.post("snapshots", use: createSnapshot).supportsIdempotency()
             vm.get("snapshots", use: listSnapshots)
             vm.group("snapshots", ":snapshotID") { snapshot in
+                snapshot.put(use: updateSnapshot)
                 snapshot.delete(use: deleteSnapshot).supportsIdempotency()
                 snapshot.post("restore", use: restoreSnapshot).supportsIdempotency()
             }
@@ -176,7 +177,6 @@ struct VMController: RouteCollection {
     }
 
     func attachInterface(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Attaching a VM network interface")
         let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:update")
         guard vm.hypervisorType == .qemu else {
@@ -249,6 +249,9 @@ struct VMController: RouteCollection {
                     deviceName: "net\(orderIndex)",
                     orderIndex: orderIndex)
                 interface.attachGeneration = targetGeneration
+                // Before the insert, whose foreign key locks the network's row:
+                // a network update takes these two locks in this order.
+                try await IPAMService.lockNetworkAllocations([networkID], on: db)
                 try await interface.save(on: db)
 
                 let groupIDs: [UUID]
@@ -272,16 +275,18 @@ struct VMController: RouteCollection {
                     family: .ipv4,
                     address: allocation.ipAddress,
                     prefixLength: allocation.prefixLength,
-                    gateway: network.gateway
+                    gateway: allocation.gateway
                 ).save(on: db)
-                if let allocation6 = try await IPAMService.allocateIPv6(for: network, on: db) {
+                if let allocation6 = try await IPAMService.allocateIPv6(
+                    for: network, mtu: request.mtu, on: db)
+                {
                     try await VMInterfaceAddress(
                         interfaceID: interfaceID,
                         logicalNetworkID: networkID,
                         family: .ipv6,
                         address: allocation6.ipAddress,
                         prefixLength: allocation6.prefixLength,
-                        gateway: network.gateway6
+                        gateway: allocation6.gateway
                     ).save(on: db)
                 }
             }
@@ -298,7 +303,6 @@ struct VMController: RouteCollection {
     }
 
     private func mutateInterface(req: Request, requestedKind: VMOperationKind?) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a VM network interface")
         let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:update")
         guard vm.hypervisorType == .qemu else {
@@ -342,6 +346,15 @@ struct VMController: RouteCollection {
                     .first()
             else {
                 throw Abort(.notFound, reason: "Network interface no longer exists")
+            }
+            // A retry answers the failure it was sent for. An identical request
+            // may have answered it already.
+            guard
+                requestedKind != nil
+                    || (interface.attachGeneration == initial.attachGeneration
+                        && interface.detachGeneration == initial.detachGeneration)
+            else {
+                throw Abort(.conflict, reason: "This network interface has no failed mutation to retry")
             }
             if kind == .attach {
                 guard interface.detachGeneration == nil else {
@@ -667,7 +680,6 @@ struct VMController: RouteCollection {
     /// Metadata-only updates keep their historical `200` + VM body. Changing
     /// labels also takes `IAMRoleRegistry.labelAction` (STR-465).
     func update(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a VM")
         let actor = try req.requireMutationActor()
         let existingVM = try await fetchVMWithAction(req: req, action: "vm:update")
         let existingVMID = try existingVM.requireID()
@@ -1016,7 +1028,6 @@ struct VMController: RouteCollection {
     /// through the replica-aware desired-state doorbell so the new document
     /// lands promptly rather than waiting for its periodic fetch.
     func patchMetadata(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating VM instance metadata")
         let existingVM = try await fetchVMWithAction(req: req, action: "vm:update")
         let patch = try req.content.decodeValidated(PatchVMMetadataRequest.self)
         let vmID = try existingVM.requireID()
@@ -1435,10 +1446,12 @@ struct VMController: RouteCollection {
     /// `POST /api/vms/:id/actions/run`: accept a durable captured command and
     /// queue its exec stream on the replica that owns the VM's agent socket.
     func runCommand(req: Request) async throws -> Response {
+        let vm = try await fetchVMWithAction(req: req, action: "vm:runCommand")
+        let vmID = try vm.requireID()
         let run = try req.content.decodeValidated(VMRunCommandRequest.self)
-        guard let vmID = req.parameters.get("vmID", as: UUID.self) else { throw Abort(.badRequest) }
         let executionID = UUID()
-        let execution = try await acceptRunCommand(req: req, vmID: vmID, run: run, executionID: executionID, on: req.db)
+        let execution = try await acceptRunCommand(
+            req: req, vm: vm, run: run, executionID: executionID, idempotency: req.idempotencyContext, on: req.db)
         do {
             try await req.application.replicaBridge.deliver(
                 GuestExecStartMessage(
@@ -1473,14 +1486,14 @@ struct VMController: RouteCollection {
     }
 
     /// Shared acceptance path: the fleet owns queueing, but every child uses
-    /// the same permission, eligibility, attribution and durable command contract.
+    /// the same eligibility, attribution and durable command contract. The caller
+    /// has checked `vm:runCommand` on `vm`.
     func acceptRunCommand(
-        req: Request, vmID: UUID, run: VMRunCommandRequest, executionID: UUID = UUID(),
-        on db: any Database, recordAudit: Bool = true
+        req: Request, vm: VM, run: VMRunCommandRequest, executionID: UUID = UUID(),
+        idempotency: IdempotencyRequestContext? = nil, on db: any Database, recordAudit: Bool = true
     ) async throws -> VMCommandExecution {
-        _ = try req.requireActingUser("Running a command on a VM")
         let actor = try req.requireActingPrincipal()
-        let vm = try await req.authorizedVM(vmID, action: "vm:runCommand")
+        let vmID = try vm.requireID()
 
         guard vm.isRunning else {
             throw Abort(
@@ -1511,6 +1524,8 @@ struct VMController: RouteCollection {
             argv: run.command,
             on: req)
         let execution = try await db.transaction { db in
+            // First, so that a repeat uses up no slot of the limits.
+            try await IdempotencyService.reserve(idempotency, actor: MutationActor(principal: actor), on: db)
             try await VMExecSessionLimits.admitRun(projectID: vm.$project.id, vmID: vmID, on: db)
             let acceptedAt = try await ClusterClock.read(on: db)
             let execution = VMCommandExecution(
@@ -1527,6 +1542,15 @@ struct VMController: RouteCollection {
                 sourceIP: auditContext.sourceIP,
                 adminBypass: auditContext.adminBypass)
             try await execution.create(command: run.command, on: db)
+            if let idempotency {
+                // Kept from the start, because a later answer can hold output,
+                // which may not outlive the command's own record.
+                let body = Response(status: .accepted)
+                try body.content.encode(try execution.operationResponse(payload: nil), as: .json)
+                try await IdempotencyService.completeSynchronousResponse(
+                    idempotency, actor: MutationActor(principal: actor), resourceKind: .vmCommand,
+                    resourceID: executionID, responseStatus: .accepted, responseBody: body.body.data, on: db)
+            }
             return execution
         }
         if recordAudit {
@@ -1541,13 +1565,12 @@ struct VMController: RouteCollection {
     /// The process starts only when the caller attaches to the returned
     /// WebSocket path.
     func exec(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a VM")
+        let caller = try req.requireActingPrincipal()
+        let vm = try await fetchVMWithAction(req: req, action: "vm:exec")
+        let vmID = try vm.requireID()
 
         let execRequest = try req.content.decode(GuestExecRequest.self)
         try execRequest.validate()
-
-        let vm = try await fetchVMWithAction(req: req, action: "vm:exec")
-        let vmID = try vm.requireID()
 
         guard vm.isRunning else {
             throw Abort(
@@ -1600,14 +1623,13 @@ struct VMController: RouteCollection {
             argv: execRequest.command,
             on: req)
         try await VMExecSessionLimits.reserve(
-            id: sessionUUID, vmID: vmID, userID: try user.requireID(),
-            username: user.username, on: req.db)
+            id: sessionUUID, vmID: vmID, caller: caller, username: req.auditUsername, on: req.db)
         let session = req.guestExecSessionManager.createPendingSession(
             sessionId: sessionId,
             resourceKind: .virtualMachine,
             resourceId: vmID.uuidString,
             agentKey: agent.identity.key,
-            userId: try user.requireID().uuidString,
+            ownerID: caller.id,
             command: execRequest.command,
             env: execRequest.env,
             workingDir: execRequest.workingDir,
@@ -1638,7 +1660,6 @@ struct VMController: RouteCollection {
     }
 
     func terminateExecSession(req: Request) async throws -> HTTPStatus {
-        _ = try req.requireActingUser("Terminating a VM exec session")
         let vm = try await fetchVMWithAction(req: req, action: "vm:exec")
         guard let id = req.parameters.get("sessionID", as: UUID.self) else { throw Abort(.badRequest) }
         try await VMExecSessionLimits.requestTermination(id: id, vmID: vm.requireID(), on: req.db)
@@ -1646,7 +1667,6 @@ struct VMController: RouteCollection {
     }
 
     func delete(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a VM")
         let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:delete")
 
@@ -1763,7 +1783,6 @@ struct VMController: RouteCollection {
     }
 
     func pause(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a VM")
         let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:pause")
 
@@ -1786,7 +1805,6 @@ struct VMController: RouteCollection {
     }
 
     func resume(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a VM")
         let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:resume")
 
@@ -1819,7 +1837,6 @@ struct VMController: RouteCollection {
     }
 
     func start(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a VM")
         let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:start")
 
@@ -1871,7 +1888,6 @@ struct VMController: RouteCollection {
     }
 
     func stop(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a VM")
         let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:stop")
 
@@ -1891,7 +1907,6 @@ struct VMController: RouteCollection {
     }
 
     func restart(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a VM")
         let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:restart")
 

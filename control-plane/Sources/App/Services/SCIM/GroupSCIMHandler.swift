@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 import Vapor
 import SwiftSCIM
 
@@ -34,31 +35,13 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
             organizationID: organizationID,
             scimProvisioned: true
         )
-        try await group.save(on: db)
-
-        guard let groupID = group.id else {
-            throw SCIMServerError.internalError(detail: "Failed to create group")
+        let groupID = try await db.transaction { transaction in
+            try await save(group, on: transaction)
+            let groupID = try group.requireID()
+            try await addMembers(memberIDs(of: resource), to: groupID, on: transaction)
+            return groupID
         }
-
-        // Store external ID mapping if provided
-        if let externalId = resource.externalId {
-            try await SCIMExternalID.upsert(
-                organizationID: organizationID,
-                resourceType: .group,
-                externalId: externalId,
-                internalId: groupID,
-                on: db
-            )
-        }
-
-        // Add members if provided
-        if let members = resource.members {
-            for member in members {
-                if let memberID = member.value, let uuid = UUID(uuidString: memberID) {
-                    try await addMemberToGroup(userID: uuid, groupID: groupID)
-                }
-            }
-        }
+        try await store(externalID: resource.externalId, of: groupID)
 
         return try await groupToSCIMGroup(group, context: context)
     }
@@ -85,58 +68,16 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
     // MARK: - Replace
 
     func replace(id: String, with resource: SCIMGroup, context: SCIMRequestContext) async throws -> SCIMGroup {
-        guard let uuid = UUID(uuidString: id) else {
-            throw SCIMServerError.notFound(resourceType: "Group", id: id)
+        // In one step, because a replacement that fails halfway would leave the
+        // group without members and take away what they may do.
+        let group = try await db.transaction { transaction in
+            let group = try await lockGroup(id: id, on: transaction)
+            try await rename(group, to: resource.displayName, on: transaction)
+            try await save(group, on: transaction)
+            try await replaceMembers(of: group.requireID(), with: memberIDs(of: resource), on: transaction)
+            return group
         }
-
-        guard
-            let group = try await App.Group.query(on: db)
-                .filter(\.$id == uuid)
-                .filter(\.$organization.$id == organizationID)
-                .first()
-        else {
-            throw SCIMServerError.notFound(resourceType: "Group", id: id)
-        }
-
-        // Check if new name is already taken by another group in this organization
-        if group.name != resource.displayName {
-            let existingGroup = try await App.Group.query(on: db)
-                .filter(\.$name == resource.displayName)
-                .filter(\.$organization.$id == organizationID)
-                .filter(\.$id != uuid)
-                .first()
-            if existingGroup != nil {
-                throw SCIMServerError.conflict(
-                    detail: "Group with name '\(resource.displayName)' already exists in this organization")
-            }
-        }
-
-        // Update group fields
-        group.name = resource.displayName
-        try await group.save(on: db)
-
-        // Update external ID mapping if provided
-        if let externalId = resource.externalId {
-            try await SCIMExternalID.upsert(
-                organizationID: organizationID,
-                resourceType: .group,
-                externalId: externalId,
-                internalId: uuid,
-                on: db
-            )
-        }
-
-        // Replace members - remove all existing and add new ones
-        try await removeAllMembersFromGroup(groupID: uuid)
-
-        if let members = resource.members {
-            for member in members {
-                if let memberID = member.value, let memberUUID = UUID(uuidString: memberID) {
-                    try await addMemberToGroup(userID: memberUUID, groupID: uuid)
-                }
-            }
-        }
-
+        try await store(externalID: resource.externalId, of: group.requireID())
         return try await groupToSCIMGroup(group, context: context)
     }
 
@@ -190,6 +131,8 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
         // Apply pagination
         let groups =
             try await groupQuery
+            .sort(\.$createdAt)
+            .sort(\.$id)
             .offset(query.offset)
             .limit(query.count)
             .all()
@@ -205,32 +148,24 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
             totalResults: totalCount,
             resources: scimGroups,
             startIndex: query.startIndex,
-            itemsPerPage: query.count
+            itemsPerPage: scimGroups.count
         )
     }
 
     // MARK: - Patch (override default implementation for member updates)
 
     func patch(id: String, operations: [SCIMPatchOperation], context: SCIMRequestContext) async throws -> SCIMGroup {
-        guard let uuid = UUID(uuidString: id) else {
-            throw SCIMServerError.notFound(resourceType: "Group", id: id)
+        // All operations or none (RFC 7644, section 3.5.2).
+        let (group, externalID) = try await db.transaction { transaction in
+            let group = try await lockGroup(id: id, on: transaction)
+            var externalID: String?
+            for operation in operations {
+                try await applyPatchOperation(operation, to: group, externalID: &externalID, on: transaction)
+            }
+            try await save(group, on: transaction)
+            return (group, externalID)
         }
-
-        guard
-            let group = try await App.Group.query(on: db)
-                .filter(\.$id == uuid)
-                .filter(\.$organization.$id == organizationID)
-                .first()
-        else {
-            throw SCIMServerError.notFound(resourceType: "Group", id: id)
-        }
-
-        for operation in operations {
-            try await applyPatchOperation(operation, to: group, groupID: uuid)
-        }
-
-        try await group.save(on: db)
-
+        try await store(externalID: externalID, of: group.requireID())
         return try await groupToSCIMGroup(group, context: context)
     }
 
@@ -286,131 +221,165 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
         )
     }
 
-    private func addMemberToGroup(userID: UUID, groupID: UUID) async throws {
-        // Check if user is in this organization
-        let userInOrg =
-            try await UserOrganization.query(on: db)
-            .filter(\.$user.$id == userID)
-            .filter(\.$organization.$id == organizationID)
-            .first() != nil
-
-        guard userInOrg else {
-            // User not in organization - log and skip
-            db.logger.warning(
-                "SCIM Group membership add skipped: user \(userID) is not in organization \(organizationID) for group \(groupID)"
-            )
-            return
+    /// Finds the group, and has other changes to it wait until this one is done.
+    private func lockGroup(id: String, on transaction: any Database) async throws -> App.Group {
+        guard let uuid = UUID(uuidString: id) else {
+            throw SCIMServerError.notFound(resourceType: "Group", id: id)
         }
+        try await sql(transaction).raw("SELECT id FROM groups WHERE id = \(bind: uuid) FOR UPDATE").run()
+        guard
+            let group = try await App.Group.query(on: transaction)
+                .filter(\.$id == uuid)
+                .filter(\.$organization.$id == organizationID)
+                .first()
+        else {
+            throw SCIMServerError.notFound(resourceType: "Group", id: id)
+        }
+        return group
+    }
 
-        // Try to create membership, handling race conditions where another request
-        // might create the same membership concurrently
-        let membership = App.UserGroup(userID: userID, groupID: groupID)
+    private func save(_ group: App.Group, on transaction: any Database) async throws {
         do {
-            try await membership.save(on: db)
-        } catch {
-            // Check if this was a duplicate key error (membership already exists)
-            let errorDescription = String(describing: error).lowercased()
-            if errorDescription.contains("unique") || errorDescription.contains("duplicate") {
-                // Membership already exists, which is fine
-            } else {
-                throw error
-            }
+            try await group.save(on: transaction)
+        } catch  where DatabaseTransactionFailure.uniqueConstraint(error) != nil {
+            throw SCIMServerError.conflict(
+                detail: "Group with name '\(group.name)' already exists in this organization")
         }
     }
 
-    private func removeMemberFromGroup(userID: UUID, groupID: UUID) async throws {
-        try await App.UserGroup.query(on: db)
-            .filter(\.$user.$id == userID)
+    private func rename(_ group: App.Group, to name: String, on transaction: any Database) async throws {
+        guard group.name != name else { return }
+        let isTaken =
+            try await App.Group.query(on: transaction)
+            .filter(\.$name == name)
+            .filter(\.$organization.$id == organizationID)
+            .filter(\.$id != group.requireID())
+            .first() != nil
+        guard !isTaken else {
+            throw SCIMServerError.conflict(detail: "Group with name '\(name)' already exists in this organization")
+        }
+        group.name = name
+    }
+
+    /// Outside of the transaction that changes the group: it recovers from another
+    /// request that stores the same mapping, which it can't do inside of one.
+    private func store(externalID: String?, of groupID: UUID) async throws {
+        guard let externalID else { return }
+        try await SCIMExternalID.upsert(
+            organizationID: organizationID, resourceType: .group, externalId: externalID, internalId: groupID, on: db)
+    }
+
+    private func memberIDs(of resource: SCIMGroup) -> [UUID] {
+        (resource.members ?? []).compactMap { $0.value.flatMap(UUID.init(uuidString:)) }
+    }
+
+    /// Adds those who belong to the organization, and returns them.
+    @discardableResult
+    private func addMembers(
+        _ userIDs: [UUID], to groupID: UUID, on transaction: any Database
+    ) async throws -> Set<UUID> {
+        guard !userIDs.isEmpty else { return [] }
+        // Locked, so that nobody who is leaving the organization right now gets
+        // back into the group after that has cleared their memberships.
+        let eligible = Set(
+            try await sql(transaction).raw(
+                """
+                SELECT user_id FROM user_organizations
+                WHERE organization_id = \(bind: organizationID) AND user_id = ANY(\(bind: userIDs))
+                ORDER BY user_id
+                FOR SHARE
+                """
+            ).all(decodingColumn: "user_id", as: UUID.self))
+        let others = Set(userIDs).subtracting(eligible)
+        if !others.isEmpty {
+            transaction.logger.warning(
+                "SCIM group members skipped because they are not in the organization",
+                metadata: [
+                    "groupId": .string(groupID.uuidString), "organizationId": .string(organizationID.uuidString),
+                    "userIds": .array(others.map { .string($0.uuidString) }),
+                ])
+        }
+        for userID in eligible {
+            try await App.UserGroup.add(userID: userID, toGroup: groupID, on: transaction)
+        }
+        return eligible
+    }
+
+    private func replaceMembers(
+        of groupID: UUID, with userIDs: [UUID], on transaction: any Database
+    ) async throws {
+        let staying = try await addMembers(userIDs, to: groupID, on: transaction)
+        let leaving = App.UserGroup.query(on: transaction).filter(\.$group.$id == groupID)
+        if !staying.isEmpty { leaving.filter(\.$user.$id !~ Array(staying)) }
+        try await leaving.delete()
+    }
+
+    private func removeMembers(_ userIDs: [UUID], from groupID: UUID, on transaction: any Database) async throws {
+        guard !userIDs.isEmpty else { return }
+        try await App.UserGroup.query(on: transaction)
             .filter(\.$group.$id == groupID)
+            .filter(\.$user.$id ~~ userIDs)
             .delete()
     }
 
-    private func removeAllMembersFromGroup(groupID: UUID) async throws {
-        try await App.UserGroup.query(on: db)
-            .filter(\.$group.$id == groupID)
-            .delete()
+    private func sql(_ database: any Database) throws -> any SQLDatabase {
+        guard let sql = database as? any SQLDatabase else {
+            throw SCIMServerError.internalError(detail: "SCIM groups require an SQL database")
+        }
+        return sql
     }
 
-    private func applyPatchOperation(_ operation: SCIMPatchOperation, to group: App.Group, groupID: UUID) async throws {
+    /// - Parameter externalID: Set when the operation gives the group a new one.
+    private func applyPatchOperation(
+        _ operation: SCIMPatchOperation, to group: App.Group, externalID: inout String?,
+        on transaction: any Database
+    ) async throws {
         guard let path = operation.path else {
-            // No path - apply to root object
-            if let value = operation.value {
-                switch operation.op {
-                case .add, .replace:
-                    if case .object(let dict) = value {
-                        if let displayName = dict["displayName"], case .string(let name) = displayName {
-                            group.name = name
-                        }
-                    }
-                case .remove:
-                    break
-                }
+            // Without a path, the value holds the attributes to change.
+            guard operation.op != .remove, case .object(let attributes)? = operation.value else { return }
+            for (name, value) in attributes {
+                try await applyPatchOperation(
+                    SCIMPatchOperation(op: operation.op, path: name, value: value), to: group,
+                    externalID: &externalID, on: transaction)
             }
             return
         }
 
-        let lowercasePath = path.lowercased()
-
-        switch lowercasePath {
+        let groupID = try group.requireID()
+        let attribute = SCIMQueryFilter.attributeName(path, schema: Self.schemaURI)
+        switch attribute {
         case "displayname":
-            if let value = operation.value, case .string(let name) = value {
-                switch operation.op {
-                case .add, .replace:
-                    group.name = name
-                case .remove:
-                    break  // Can't remove displayName
-                }
-            }
+            // It can't be removed.
+            guard operation.op != .remove, case .string(let name)? = operation.value else { return }
+            try await rename(group, to: name, on: transaction)
+
+        case "externalid":
+            guard operation.op != .remove, case .string(let value)? = operation.value else { return }
+            externalID = value
 
         case "members":
+            let userIDs = operation.value.map(extractMemberIDs)
             switch operation.op {
             case .add:
-                if let value = operation.value {
-                    let memberIDs = extractMemberIDs(from: value)
-                    for memberID in memberIDs {
-                        try await addMemberToGroup(userID: memberID, groupID: groupID)
-                    }
-                }
-
+                try await addMembers(userIDs ?? [], to: groupID, on: transaction)
             case .remove:
-                if let value = operation.value {
-                    let memberIDs = extractMemberIDs(from: value)
-                    for memberID in memberIDs {
-                        try await removeMemberFromGroup(userID: memberID, groupID: groupID)
-                    }
+                if let userIDs {
+                    try await removeMembers(userIDs, from: groupID, on: transaction)
                 } else {
-                    // Remove all members
-                    try await removeAllMembersFromGroup(groupID: groupID)
+                    try await replaceMembers(of: groupID, with: [], on: transaction)
                 }
-
             case .replace:
-                try await removeAllMembersFromGroup(groupID: groupID)
-                if let value = operation.value {
-                    let memberIDs = extractMemberIDs(from: value)
-                    for memberID in memberIDs {
-                        try await addMemberToGroup(userID: memberID, groupID: groupID)
-                    }
-                }
+                try await replaceMembers(of: groupID, with: userIDs ?? [], on: transaction)
             }
 
         default:
-            // Check for members[value eq "..."] path (member removal by value)
-            if lowercasePath.hasPrefix("members[") {
-                // Parse the filter to get the member ID
-                // Format: members[value eq "uuid"]
-                if let match = lowercasePath.range(of: "value eq \"", options: .caseInsensitive),
-                    let endQuote = lowercasePath.range(of: "\"", range: match.upperBound..<lowercasePath.endIndex)
-                {
-                    let memberIDString = String(lowercasePath[match.upperBound..<endQuote.lowerBound])
-                    if let memberID = UUID(uuidString: memberIDString) {
-                        switch operation.op {
-                        case .remove:
-                            try await removeMemberFromGroup(userID: memberID, groupID: groupID)
-                        default:
-                            break
-                        }
-                    }
-                }
+            // A single member: members[value eq "uuid"]
+            if operation.op == .remove, attribute.hasPrefix("members["),
+                let start = attribute.range(of: "value eq \""),
+                let end = attribute.range(of: "\"", range: start.upperBound..<attribute.endIndex),
+                let userID = UUID(uuidString: String(attribute[start.upperBound..<end.lowerBound]))
+            {
+                try await removeMembers([userID], from: groupID, on: transaction)
             }
         }
     }
@@ -452,7 +421,16 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
                 try applyAttributeFilter(path: path, op: op, value: value, to: query)
             },
             present: { path, query in
-                path.lowercased() == "displayname" ? query.filter(\.$name != "") : query
+                switch SCIMQueryFilter.attributeName(path, schema: Self.schemaURI) {
+                case "id", "displayname":
+                    // Every group has them.
+                    return query
+                case "externalid":
+                    return try SCIMQueryFilter.externalID(
+                        op: .present, value: nil, of: .group, in: organizationID, to: query)
+                default:
+                    throw SCIMQueryFilter.unsupported(attribute: path)
+                }
             })
     }
 
@@ -462,20 +440,33 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
         value: SCIMComparisonValue,
         to query: QueryBuilder<App.Group>
     ) throws -> QueryBuilder<App.Group> {
-        let lowercasePath = path.lowercased()
+        let text = try value.requireText(path: path)
 
-        switch lowercasePath {
+        switch SCIMQueryFilter.attributeName(path, schema: Self.schemaURI) {
+        case "id":
+            return try SCIMQueryFilter.id(op: op, value: text, to: query)
+
         case "displayname":
-            return SCIMQueryFilter.string(
-                keyPath: \App.Group.$name, column: "name", op: op,
-                value: try value.requireText(path: path), to: query)
+            return try SCIMQueryFilter.string(
+                keyPath: \App.Group.$name, column: "name", op: op, value: text, to: query)
 
         case "externalid":
-            // Would need to join with scim_external_ids
-            return query
+            return try SCIMQueryFilter.externalID(
+                op: op, value: text, of: .group, in: organizationID, to: query)
+
+        case "members", "members.value":
+            // Entra ID asks this way whether someone is in a group.
+            guard op == .equal else { throw SCIMQueryFilter.unsupported(op) }
+            let isMember: SQLQueryString = """
+                EXISTS (
+                    SELECT 1 FROM user_groups AS member
+                    WHERE member.group_id = groups.id AND member.user_id::text = LOWER(\(bind: text))
+                )
+                """
+            return query.filter(.custom(isMember))
 
         default:
-            return query
+            throw SCIMQueryFilter.unsupported(attribute: path)
         }
     }
 

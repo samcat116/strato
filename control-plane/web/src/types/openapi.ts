@@ -786,7 +786,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /**
+         * Update a virtual machine checkpoint
+         * @description Changes the labels and annotations; nothing else about it can change. Annotations take the permission to take snapshots, labels also `label:manage`.
+         */
+        put: operations["updateVMSnapshot"];
         post?: never;
         /**
          * Delete a virtual machine checkpoint
@@ -814,7 +818,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a virtual machine from a checkpoint
-         * @description Loads the captured memory and device state back into the VM and resumes it. The checkpoint lives inside the VM's disks, so this only works on the agent that took it. Asynchronous — refetch the VM and read its `conditions`.
+         * @description Loads the captured memory and device state back into the VM and resumes it. The checkpoint lives inside the VM's disks, so this only works on the agent that took it. Needs `vm:restore` on both the VM and the checkpoint. Asynchronous — refetch the VM and read its `conditions`.
          */
         post: operations["restoreVMSnapshot"];
         delete?: never;
@@ -1176,7 +1180,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /**
+         * Update a sandbox snapshot
+         * @description Changes the labels and annotations; nothing else about it can change. Annotations take the permission to take snapshots, labels also `label:manage`.
+         */
+        put: operations["updateSandboxSnapshot"];
         post?: never;
         /**
          * Delete a sandbox snapshot
@@ -1204,7 +1212,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a sandbox from a snapshot
-         * @description Rewinds the sandbox in place to the snapshot — same id, same addresses. Asynchronous — refetch the sandbox and read its `conditions`.
+         * @description Rewinds the sandbox in place to the snapshot — same id, same addresses. Needs `sandbox:restore` on both the sandbox and the snapshot. Asynchronous — refetch the sandbox and read its `conditions`.
          */
         post: operations["restoreSandboxSnapshot"];
         delete?: never;
@@ -1229,7 +1237,7 @@ export interface paths {
         put?: never;
         /**
          * Fork a sandbox snapshot into one or more new sandboxes
-         * @description Creates up to 32 running sandboxes from one checkpoint, each with its own identity and addresses. All of them are accepted or none are: a quota or address shortage refuses the whole request. They are placed and restored separately after that, so read the `conditions` of each one. Needs `sandbox:read` on the snapshot and `sandbox:create` on the project the forks land in.
+         * @description Creates up to 32 running sandboxes from one checkpoint, each with its own identity and addresses. All of them are accepted or none are: a quota or address shortage refuses the whole request. They are placed and restored separately after that, so read the `conditions` of each one. Needs `sandbox:export` on the snapshot, because a fork holds everything the source had in memory and on disk, and `sandbox:create` on the project the forks land in.
          */
         post: operations["forkSandboxSnapshot"];
         delete?: never;
@@ -1739,7 +1747,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /**
+         * Update a volume snapshot
+         * @description Changes the labels and annotations; nothing else about it can change. Annotations take the permission to take snapshots, labels also `label:manage`.
+         */
+        put: operations["updateVolumeSnapshot"];
         post?: never;
         /**
          * Delete a volume snapshot
@@ -1854,7 +1866,7 @@ export interface paths {
         get?: never;
         /**
          * Choose whether a network's private subnets are announced
-         * @description Turns the announcement of the network's private subnets on or off, so that outside clients reach its VMs at their private addresses without a static route. Security groups still apply. Idempotent. Requires `network:announce`, which no built-in role carries, because every project at the site shares the outside's one routing table.
+         * @description Turns the announcement of the network's private subnets on or off, so that outside clients reach its VMs at their private addresses without a static route. Security groups still apply. Idempotent. Requires `network:announce` on the network and on its site. No built-in role carries it, because every project at the site shares the outside's one routing table.
          *
          *     Turning it on is refused with `409` unless the network's site is of type `bgp` and has a range of uplink addresses, the network has external access, and its subnets are private ranges that overlap neither another announced network at the site nor the site's own ranges. While it is on, the network's subnets and external access can't change. A change is recorded as a `network.announcement_enabled` or `network.announcement_disabled` audit event.
          */
@@ -3230,6 +3242,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{organizationID}/invitations/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Find the account an invitation would reach (admins only)
+         * @description People enter their own email address and Strato doesn't check who owns it. Before inviting, check that the username is the person you mean.
+         */
+        get: operations["getInvitableAccount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{organizationID}/invitations/{invitationID}/accept": {
         parameters: {
             query?: never;
@@ -3349,7 +3384,7 @@ export interface paths {
         put?: never;
         /**
          * Invite an existing account to an organization
-         * @description Organization admins only. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members and pending invitations return 409. The response previews the guardrail ceilings on the proposed role.
+         * @description Requires `org:update` on the organization, and `iam:setPolicy` when a role is given. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members, pending invitations, and an address that belongs to another account than `accountID` or `username` return 409. The response previews the guardrail ceilings on the proposed role.
          */
         post: operations["addOrganizationMember"];
         delete?: never;
@@ -3375,14 +3410,14 @@ export interface paths {
         post?: never;
         /**
          * Remove a member from an organization
-         * @description Organization admins only. Removing the last remaining admin is rejected with 400.
+         * @description Requires `org:update` and `iam:setPolicy` on the organization, because the member loses every role they hold in it. Removing the last remaining admin is rejected with 400.
          */
         delete: operations["removeOrganizationMember"];
         options?: never;
         head?: never;
         /**
          * Change a member's organization role
-         * @description Organization admins only. Demoting the last remaining admin is rejected with 400. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
+         * @description Requires `org:update` and `iam:setPolicy` on the organization. Demoting the last remaining admin is rejected with 400. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
          */
         patch: operations["updateOrganizationMemberRole"];
         trace?: never;
@@ -3405,7 +3440,7 @@ export interface paths {
         put?: never;
         /**
          * Create a folder
-         * @description Requires `folder:create` on the organization, and on the parent folder when one is given. Pass `parentOuId` to nest the folder; otherwise it is created at the top level. Names must be unique within the parent scope. Folders nest at most 32 levels deep; a create past that is rejected with 400. A parent whose stored chain loops is rejected with 409.
+         * @description Requires `folder:create` on the parent folder, or on the organization for a folder at the top level. Pass `parentOuId` to nest the folder; otherwise it is created at the top level. Names must be unique within the parent scope. Folders nest at most 32 levels deep; a create past that is rejected with 400. A parent whose stored chain loops is rejected with 409.
          */
         post: operations["createFolder"];
         delete?: never;
@@ -3433,13 +3468,13 @@ export interface paths {
         get: operations["getFolder"];
         /**
          * Update a folder
-         * @description Requires `folder:update` on the organization and on the folder. Only `name` and `description` are mutable.
+         * @description Requires `folder:update` on the folder. The parent doesn't change here; use the move endpoint for that.
          */
         put: operations["updateFolder"];
         post?: never;
         /**
          * Delete a folder
-         * @description Requires `folder:delete` on the organization and on the folder. The folder must be empty: child folders or projects beneath it are rejected with 409.
+         * @description Requires `folder:delete` on the folder. The folder must be empty: child folders or projects beneath it are rejected with 409.
          */
         delete: operations["deleteFolder"];
         options?: never;
@@ -3488,7 +3523,7 @@ export interface paths {
         put?: never;
         /**
          * Move a folder
-         * @description Requires `folder:update` on the organization and on the folder, and `folder:create` on the destination. Reparents the folder (a null `newParentOuId` moves it to the top level) and rewrites the materialized paths and depths of every descendant. Moving a folder under itself or into its own descendant is rejected with 400, as is a move that would leave any folder in the subtree more than 32 levels deep. Moves within an organization are serialized and their ancestry is revalidated as they commit, so two concurrent moves cannot create a cycle. A destination whose stored chain already loops is rejected with 409. A folder whose own stored chain loops fails authorization for everyone; operators repair it with the `App reparent-folder` command.
+         * @description Requires `folder:update` on the folder and on every place it leaves, and `folder:create` on the destination. The places it leaves are its parent folder (or the organization at the top level) and each folder further up that isn't above the destination too. Reparents the folder (a null `newParentOuId` moves it to the top level) and rewrites the materialized paths and depths of every descendant. Moving a folder under itself or into its own descendant is rejected with 400, as is a move that would leave any folder in the subtree more than 32 levels deep. Moves within an organization are serialized and their ancestry is revalidated as they commit, so two concurrent moves cannot create a cycle. A destination whose stored chain already loops is rejected with 409. A folder whose own stored chain loops fails authorization for everyone; operators repair it with the `App reparent-folder` command.
          */
         post: operations["moveFolder"];
         delete?: never;
@@ -3514,7 +3549,7 @@ export interface paths {
         put?: never;
         /**
          * Create a child folder
-         * @description Requires `folder:create` on the organization and on the parent folder. The parent is taken from the path; any `parentOuId` in the body is ignored. Names must be unique within the parent. Folders nest at most 32 levels deep; a create past that is rejected with 400. A parent whose stored chain loops is rejected with 409.
+         * @description Requires `folder:create` on the parent folder. The parent is taken from the path; any `parentOuId` in the body is ignored. Names must be unique within the parent. Folders nest at most 32 levels deep; a create past that is rejected with 400. A parent whose stored chain loops is rejected with 409.
          */
         post: operations["createChildFolder"];
         delete?: never;
@@ -3978,7 +4013,7 @@ export interface paths {
         get: operations["getProject"];
         /**
          * Update a project
-         * @description Requires project admin. Removing an environment that VMs or sandboxes still use is rejected with `409`. Moving to another organization on update applies the same IAM checks as the transfer endpoint.
+         * @description Requires project admin. Removing an environment that VMs or sandboxes still use is rejected with `409`. Changing the parent on update applies the same IAM checks as the transfer endpoint.
          */
         put: operations["updateProject"];
         post?: never;
@@ -4052,7 +4087,7 @@ export interface paths {
         put?: never;
         /**
          * Move a project to another organization or folder
-         * @description Requires admin on the project and on the destination organization. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits. A cross-organization move returns `409` while the project or its resources have active role bindings, the project owns policies, roles or guardrails, or the source organization's policies, roles or guardrails reference the subtree.
+         * @description Requires `project:transfer` on the project and on every folder it leaves, plus admin on the destination organization. A move refused because the hierarchy changed concurrently returns `409`. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits. A cross-organization move returns `409` while the project or its resources have active role bindings, the project owns policies, roles or guardrails, or the source organization's policies, roles or guardrails reference the subtree.
          */
         post: operations["transferProject"];
         delete?: never;
@@ -4421,13 +4456,13 @@ export interface paths {
         get: operations["getResourceQuota"];
         /**
          * Update a resource quota
-         * @description Requires admin at the quota's scope. A new limit below the quota's current reservation or count is rejected with `400`.
+         * @description Requires `quota:manage` at the quota's scope, and for a folder's quota on the organization too. A new limit below the quota's current reservation or count is rejected with `400`.
          */
         put: operations["updateResourceQuota"];
         post?: never;
         /**
          * Delete a resource quota
-         * @description Requires admin at the quota's scope. Rejected with `409` while the quota holds any reservation or resource count.
+         * @description Requires `quota:manage` at the quota's scope, and for a folder's quota on the organization too. Rejected with `409` while the quota holds any reservation or resource count.
          */
         delete: operations["deleteResourceQuota"];
         options?: never;
@@ -4473,7 +4508,7 @@ export interface paths {
         put?: never;
         /**
          * Create a resource quota on an organization
-         * @description Requires organization admin.
+         * @description Requires `quota:manage` on the organization.
          */
         post: operations["createOrganizationQuota"];
         delete?: never;
@@ -4499,7 +4534,7 @@ export interface paths {
         put?: never;
         /**
          * Create a resource quota on a folder
-         * @description Requires admin on the folder's organization.
+         * @description Requires `quota:manage` on the folder and on its organization.
          */
         post: operations["createFolderQuota"];
         delete?: never;
@@ -5626,7 +5661,7 @@ export interface paths {
         };
         /**
          * List guardrails on a node
-         * @description By default the guardrails attached directly to the node. With `effective=true`, every enabled guardrail in force there — the node's own plus everything inherited from above — together with the ancestor chain the set was assembled from. Guardrails intersect: the effective set is the whole list, not the nearest entry. Admin-gated on the node.
+         * @description By default the guardrails attached directly to the node. With `effective=true`, every enabled guardrail in force there — the node's own plus everything inherited from above — together with the ancestor chain the set was assembled from. Guardrails intersect: the effective set is the whole list, not the nearest entry. Admin-gated on the node, or on one above it.
          */
         get: operations["listGuardrails"];
         put?: never;
@@ -5653,7 +5688,7 @@ export interface paths {
         };
         /**
          * Get a guardrail
-         * @description Admin-gated on the node the guardrail attaches to.
+         * @description Admin-gated on the node the guardrail attaches to, or on one above it.
          */
         get: operations["getGuardrail"];
         put?: never;
@@ -5823,7 +5858,7 @@ export interface paths {
         };
         /**
          * Get an authored policy
-         * @description Admin-gated on the policy's owner (`iam:readPolicy`).
+         * @description Admin-gated on the policy's owner, or on a node above it (`iam:readPolicy`).
          */
         get: operations["getPolicy"];
         put?: never;
@@ -5983,7 +6018,7 @@ export interface paths {
         put?: never;
         /**
          * Create an OIDC provider
-         * @description Requires organization admin. Either `discoveryURL` or all of `authorizationEndpoint`, `tokenEndpoint` and `jwksURI` must be supplied. When a discovery URL is given its metadata is fetched and stored; a failed fetch is logged, not fatal.
+         * @description Requires organization admin. A provider that maps claims to groups or roles, or has a default role, also requires `iam:setPolicy` on the organization. Either `discoveryURL` or all of `authorizationEndpoint`, `tokenEndpoint` and `jwksURI` must be supplied. When a discovery URL is given its metadata is fetched and stored; a failed fetch is logged, not fatal.
          */
         post: operations["createOIDCProvider"];
         delete?: never;
@@ -6011,7 +6046,7 @@ export interface paths {
         get: operations["getOIDCProvider"];
         /**
          * Update an OIDC provider
-         * @description Requires organization admin. Omitted URL fields keep their stored value; an empty string clears them. Resubmitting a discovery URL refreshes the stored endpoints from its metadata document.
+         * @description Requires organization admin, and `iam:setPolicy` on the organization if the provider hands out groups or roles before or after the change. Omitted URL fields keep their stored value; an empty string clears them. Resubmitting a discovery URL refreshes the stored endpoints from its metadata document.
          */
         put: operations["updateOIDCProvider"];
         post?: never;
@@ -7442,11 +7477,13 @@ export interface components {
         CreateSandboxRequest: {
             resourceClass?: components["schemas"]["WorkloadResourceClassReference"];
             name: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description OCI image reference. */
             image?: string;
             /**
              * Format: uuid
-             * @description Snapshot id to fork from. Of the machine and process fields, only `env` can be combined with it. A fork inherits the checkpoint's NIC shape: it takes the source sandbox's network unless `networkId`/`networkName` names one, and is refused if it names a network the checkpoint has no device for. A checkpoint whose guest held an identity credential is refused with `409` and a `Retry-After` header until that credential has expired.
+             * @description Snapshot id to fork from. Needs `sandbox:export` on the snapshot, like the fork endpoint. Of the machine and process fields, only `env` can be combined with it. A fork inherits the checkpoint's NIC shape: it takes the source sandbox's network unless `networkId`/`networkName` names one, and is refused if it names a network the checkpoint has no device for. A checkpoint whose guest held an identity credential is refused with `409` and a `Retry-After` header until that credential has expired.
              */
             restoreFrom?: string;
             /** Format: uuid */
@@ -7491,8 +7528,19 @@ export interface components {
         LiveVMExecSession: {
             /** Format: uuid */
             sessionId: string;
+            /**
+             * @description Whether a person, a service account or a workload holds the session.
+             * @enum {string}
+             */
+            actorType: "user" | "service_account" | "workload";
             /** Format: uuid */
-            userId: string;
+            actorId: string;
+            /**
+             * Format: uuid
+             * @description The same id as `actorId`, when a person holds the session.
+             */
+            userId?: string;
+            /** @description A username, or the SPIFFE ID a machine signed in with. */
             username?: string;
             /** Format: date-time */
             attachedAt: string;
@@ -7567,6 +7615,8 @@ export interface components {
         };
         UpdateSandboxRequest: {
             name?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description Idle budget in seconds since the last admitted activity. */
             ttlSeconds?: number;
         };
@@ -7586,6 +7636,8 @@ export interface components {
             /** Format: uuid */
             id?: string;
             name: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             projectId?: string;
             environment: string;
@@ -7601,9 +7653,12 @@ export interface components {
             disk?: number;
             entrypoint?: string[];
             cmd?: string[];
+            /** @description Values are empty for callers without `sandbox:exec` on the sandbox. */
             env: {
                 [key: string]: string;
             };
+            /** @description Whether values were left out of `env`. */
+            envValuesHidden: boolean;
             workingDir?: string;
             /** @description Idle budget in seconds since the last admitted activity. */
             ttlSeconds?: number;
@@ -7709,6 +7764,8 @@ export interface components {
         SandboxStatus: "Stopped" | "Suspended" | "Running" | "Exited" | "Starting" | "Stopping" | "Error" | "Unknown";
         CreateSandboxSnapshotRequest: {
             name?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description When true, checkpoint and stop; defaults to false. */
             stop?: boolean;
             /** @description Requires stop=true; opt into durable suspension after the user snapshot is recorded. */
@@ -7729,6 +7786,8 @@ export interface components {
                     [key: string]: string;
                 };
             }[];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description Base for generated names, as in `name-1`, `name-2`. A single fork gets the name as it is. Defaults to the source sandbox's name with `-fork` added. */
             name?: string;
             /** @description Variables laid over the source sandbox's; one that isn't named keeps its value. They reach the commands run in the fork with `exec`. A process that was already running when the snapshot was taken keeps the environment it started with, because nothing can change that from outside. */
@@ -7758,6 +7817,8 @@ export interface components {
             /** Format: uuid */
             id?: string;
             name: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             sandboxId?: string;
             /** Format: uuid */
@@ -7847,9 +7908,15 @@ export interface components {
             /** Format: date-time */
             finishedAt?: string;
         };
+        UpdateSnapshotRequest: {
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
+        };
         CreateVMSnapshotRequest: {
             name?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description How long to keep the snapshot. Omitted uses the fleet default (`SNAPSHOT_DEFAULT_TTL_SECONDS`, unset by default); `0` keeps it until someone deletes it, overriding that default. Resolved to an absolute `expiresAt` at creation. */
             ttlSeconds?: number;
         };
@@ -7858,6 +7925,8 @@ export interface components {
             id?: string;
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             vmId?: string;
             /** Format: uuid */
@@ -7889,6 +7958,8 @@ export interface components {
         CreateImageRequest: {
             name: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             sourceURL?: string;
             architecture?: components["schemas"]["CPUArchitecture"];
             /** @description 64-hex SHA-256. */
@@ -7903,6 +7974,8 @@ export interface components {
         UpdateImageRequest: {
             name?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             architecture?: components["schemas"]["CPUArchitecture"];
             defaultCpu?: number;
             /** Format: int64 */
@@ -7925,6 +7998,10 @@ export interface components {
             /** Format: int64 */
             defaultDisk?: number;
             defaultCmdline?: string;
+            /** @description A JSON object, as in `{"team": "web"}`. See `ResourceLabels`. */
+            labels?: string;
+            /** @description A JSON object, as in `{"owner": "Kim"}`. See `ResourceAnnotations`. */
+            annotations?: string;
         };
         /** @description Multipart upload of one typed artifact. */
         ArtifactUploadForm: {
@@ -7945,6 +8022,8 @@ export interface components {
             id?: string;
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             projectId?: string;
             /** @description Convenience projection of the disk-image artifact, when present. */
@@ -7960,6 +8039,7 @@ export interface components {
             architecture: components["schemas"]["CPUArchitecture"];
             checksum?: string;
             status: components["schemas"]["ImageStatus"];
+            /** @description Without user info, query and fragment, which may grant access to the file. */
             sourceURL?: string;
             downloadProgress?: number;
             errorMessage?: string;
@@ -7989,6 +8069,7 @@ export interface components {
             size: number;
             checksum: string;
             status: components["schemas"]["ArtifactStatus"];
+            /** @description Without user info, query and fragment, which may grant access to the file. */
             sourceURL?: string;
             downloadProgress?: number;
             errorMessage?: string;
@@ -8014,6 +8095,8 @@ export interface components {
         CreateVolumeRequest: {
             name: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             projectId: string;
             /**
@@ -8048,6 +8131,8 @@ export interface components {
         UpdateVolumeRequest: {
             name?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         AttachVolumeRequest: {
             /** Format: uuid */
@@ -8092,10 +8177,14 @@ export interface components {
         CloneVolumeRequest: {
             name: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         CreateVolumeSnapshotRequest: {
             name: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description How long to keep the snapshot. Omitted uses the fleet default (`SNAPSHOT_DEFAULT_TTL_SECONDS`, unset by default); `0` keeps it until someone deletes it, overriding that default. Resolved to an absolute `expiresAt` at creation. */
             ttlSeconds?: number;
         };
@@ -8104,6 +8193,8 @@ export interface components {
             id?: string;
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             projectId?: string;
             /** @description The project environment this volume's bytes are charged to. */
@@ -8216,6 +8307,8 @@ export interface components {
             id?: string;
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             volumeId?: string;
             /** Format: uuid */
@@ -9063,7 +9156,7 @@ export interface components {
         CreateAPIKeyRequest: {
             name: string;
             restriction?: components["schemas"]["CredentialRestriction"];
-            /** @description Optional lifetime in days (1–365). Omit for a non-expiring key. */
+            /** @description Optional lifetime in days (1–365). Omit for a non-expiring key. A key created with an expiring API key never outlives that key. */
             expiresInDays?: number;
         };
         /** @description The created key. `key` is the full secret and is returned only here. */
@@ -9160,7 +9253,11 @@ export interface components {
             /** Format: date-time */
             refreshTokenExpiresAt: string;
         };
-        /** @description Key/value labels for access decisions. A resource has only the labels set on it; nothing is inherited. Keys are non-empty, single-line, and at most 128 characters. In an update, omit this to keep the labels and send `{}` to remove them all. Changing labels takes `label:manage` on the resource, and setting some on a new resource takes it on the project, folder or organization the resource goes into. The `admin` role has it and `editor` doesn't. Without it, the whole request is refused. */
+        /**
+         * @description Key/value labels for access decisions. A resource has only the labels set on it; nothing is inherited. Keys are non-empty, single-line, and at most 128 characters. In an update, omit this to keep the labels and send `{}` to remove them all. Changing labels takes `label:manage` on the resource, and setting some on a new resource takes it on the project, folder or organization the resource goes into. The `admin` role has it and `editor` doesn't. Without it, the whole request is refused.
+         *
+         *     A copy starts with the labels and annotations of what it was made from, which takes no permission: a snapshot, a volume clone, a volume made from a snapshot, and a sandbox forked from one. Sending `labels` for a copy replaces them, and takes the permission if they differ.
+         */
         ResourceLabels: {
             [key: string]: string;
         };
@@ -9199,12 +9296,23 @@ export interface components {
             labels?: components["schemas"]["ResourceLabels"];
             annotations?: components["schemas"]["ResourceAnnotations"];
         };
+        InvitableAccount: {
+            /**
+             * Format: uuid
+             * @description Immutable identity to send when confirming the account.
+             */
+            accountID: string;
+            username: string;
+            displayName: string;
+        };
         OrganizationInvitation: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             organizationID: string;
             organizationName: string;
+            /** @description The invited account. Its email address isn't verified. */
+            username: string;
             userEmail: string;
             roleDisplayName?: string;
             /** Format: date-time */
@@ -9229,6 +9337,13 @@ export interface components {
         AddOrganizationMemberRequest: {
             /** @description Email address of an existing user to invite. */
             userEmail: string;
+            /**
+             * Format: uuid
+             * @description Immutable account identity from the lookup. Require this match to avoid recycled usernames and addresses.
+             */
+            accountID?: string;
+            /** @description The username you expect the address to belong to. Strato doesn't check who owns an address, so confirm the returned accountID as well. */
+            username?: string;
             role: components["schemas"]["OrganizationMemberRole"];
         };
         /**
@@ -11565,9 +11680,17 @@ export interface components {
             source: components["schemas"]["IAMWhoCanSource"];
             /**
              * Format: uuid
-             * @description The canonical role id that carries the action; absent for non-binding sources.
+             * @description The canonical role id that carries the action; absent for non-binding sources and for a policy that no single role describes.
              */
             role?: string;
+            /**
+             * Format: uuid
+             * @description The policy behind the binding; absent for the other sources.
+             */
+            policyID?: string;
+            policyName?: string;
+            /** @description The policy has a condition, so it gives the action only to a request that meets it. */
+            conditional?: boolean;
             /** @description The node the binding is attached to — the resource itself when the grant is direct, an ancestor when it is inherited. */
             grantedOn?: components["schemas"]["IAMNode"];
             /** @description The group the user inherited the binding through; absent when the binding names the user directly. */
@@ -11583,14 +11706,14 @@ export interface components {
             /** @description The ceiling policy ids that deny this grant (`guardrail-<id>` / `policy-<id>`), when `ceilinged`. May be empty even when `ceilinged` is true if the denial is structural — a fail-closed on an inconsistent/truncated ancestor chain — rather than a named ceiling. */
             ceilingPolicyIDs?: string[];
         };
-        /** @description A ceiling in force on the queried resource — a guardrail inherited down the tree, or an authored forbid policy scoped to it (#610). Which grants it neutralises is on the entries (`ceilinged`); this is the summary of what constrains the resource. */
+        /** @description A ceiling in force on the queried resource — a guardrail inherited down the tree, a policy that blocks, or an authored forbid policy scoped to it (#610). Which grants it neutralises is on the entries (`ceilinged`); this is the summary of what constrains the resource. */
         IAMWhoCanCeiling: {
             /** @enum {string} */
             kind: "guardrail" | "policy";
             /** Format: uuid */
             id: string;
             name: string;
-            /** @description The container a guardrail hangs on, or the owner of a policy. */
+            /** @description The container a guardrail hangs on, the place a policy blocks, or the owner of an authored policy. */
             node: components["schemas"]["IAMNode"];
         };
         IAMWhoCanResponse: {
@@ -14062,7 +14185,10 @@ export interface operations {
     runVMCommand: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Opaque caller-generated token for replay-safe mutation retries on this explicitly participating operation only. Unsupported mutation routes reject this header with `400` before handler side effects. Scoped to the authenticated principal and retained for 24 hours. Reuse with a different method, path, or JSON body is rejected with `422`. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 /** @description The virtual machine's id. */
                 vmID: components["parameters"]["VMID"];
@@ -14262,6 +14388,40 @@ export interface operations {
         };
         responses: {
             202: components["responses"]["AcceptedVMSnapshotMutation"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateVMSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+                /** @description The VM checkpoint's id. */
+                snapshotID: components["parameters"]["VMSnapshotID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description The snapshot as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMSnapshot"];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
@@ -15081,6 +15241,40 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    updateSandboxSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+                /** @description The sandbox snapshot's id. */
+                snapshotID: components["parameters"]["SandboxSnapshotID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description The snapshot as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxSnapshot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     deleteSandboxSnapshot: {
         parameters: {
             query?: never;
@@ -15317,6 +15511,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
         };
     };
@@ -15943,6 +16138,40 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    updateVolumeSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The volume's id. */
+                volumeId: components["parameters"]["VolumeID"];
+                /** @description The volume snapshot's id. */
+                snapshotId: components["parameters"]["VolumeSnapshotID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description The snapshot as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolumeSnapshot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     deleteVolumeSnapshot: {
@@ -16809,7 +17038,10 @@ export interface operations {
     allocateFloatingIP: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Opaque caller-generated token for replay-safe mutation retries on this explicitly participating operation only. Unsupported mutation routes reject this header with `400` before handler side effects. Scoped to the authenticated principal and retained for 24 hours. Reuse with a different method, path, or JSON body is rejected with `422`. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -17107,6 +17339,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     deleteSecurityGroupRule: {
@@ -18655,6 +18888,35 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getInvitableAccount: {
+        parameters: {
+            query: {
+                email: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account with this email address. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitableAccount"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     acceptOrganizationInvitation: {
@@ -23647,6 +23909,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
         };
     };
     getOIDCProvider: {
@@ -24870,6 +25133,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
         };
     };
     getSSFStream: {
@@ -25170,6 +25434,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
         };
     };
     getWebhook: {

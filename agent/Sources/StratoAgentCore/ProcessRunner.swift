@@ -48,6 +48,9 @@ public enum ProcessRunnerError: Error, CustomStringConvertible {
 public struct ProcessTimedOutError: Error, CustomStringConvertible, Sendable {
     public let executable: String
     public let timeout: Duration
+    /// Whether the child itself was seen to exit after it was killed. That
+    /// settles the matter only for a tool that starts no processes of its own.
+    public var childExited = false
 
     public var description: String {
         "\(executable) did not exit within \(timeout)"
@@ -205,9 +208,9 @@ public enum ProcessRunner {
         // the bounded wait just keeps bookkeeping tidy when the kill worked.
         if expired.isTripped || drainExpired.isTripped, let timeout {
             await watchdog?.value
-            _ = await exited.wait(upTo: exitObservationGrace)
+            let childExited = await exited.wait(upTo: exitObservationGrace)
             throw ProcessTimedOutError(
-                executable: executableURL.lastPathComponent, timeout: timeout)
+                executable: executableURL.lastPathComponent, timeout: timeout, childExited: childExited)
         }
 
         if let timeout, let exitDeadline {
@@ -224,7 +227,7 @@ public enum ProcessRunner {
 
         if expired.isTripped, let timeout {
             throw ProcessTimedOutError(
-                executable: executableURL.lastPathComponent, timeout: timeout)
+                executable: executableURL.lastPathComponent, timeout: timeout, childExited: true)
         }
 
         return ProcessResult(

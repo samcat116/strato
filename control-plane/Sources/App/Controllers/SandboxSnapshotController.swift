@@ -23,13 +23,13 @@ extension SandboxController {
     // MARK: - Create
 
     /// POST /api/sandboxes/:sandboxID/snapshots
-    /// Body: { "name"?: string, "stop"?: bool, "ttlSeconds"?: int }
+    /// Body: { "name"?: string, "stop"?: bool, "ttlSeconds"?: int,
+    ///         "labels"?: object, "annotations"?: object }
     ///
     /// Checkpoints the sandbox: the agent drains guest connections, pauses
     /// the microVM, captures memory + vmstate, copies the rootfs, then
     /// resumes — or stays stopped when `stop` is true (checkpoint-and-stop).
     func createSnapshot(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:snapshot")
         let sandboxID = try sandbox.requireID()
@@ -76,6 +76,9 @@ extension SandboxController {
             ? request.name!.trimmingCharacters(in: .whitespacesAndNewlines)
             : "snapshot-\(Int(Date().timeIntervalSince1970))"
 
+        let labels = try await req.authorizedCopyLabels(
+            request.labels, of: sandbox, in: IAMNode(type: .project, id: sandbox.$project.id))
+
         let snapshot = SandboxSnapshot(
             id: UUID(), name: name,
             sandboxID: sandboxID,
@@ -85,6 +88,7 @@ extension SandboxController {
             captureMode: stopAfterSnapshot ? .stop : .resume,
             expiresAt: nil,
             createdByID: req.actingUserID)
+        snapshot.startAsCopy(of: sandbox, labels: labels, annotations: request.annotations)
         // Admission estimate: the memory file dominates and is bounded by
         // guest RAM. Replaced by the agent's actual sizes once its observed
         // report carries them.
@@ -178,7 +182,6 @@ extension SandboxController {
     /// Query params: limit/offset (optional) — select the page.
     func listSnapshots(req: Request) async throws -> PagedResponse<SandboxSnapshotResponse> {
         let paging = try ListPaging.decode(from: req)
-        _ = try req.auth.require(User.self)
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
         let sandboxID = try sandbox.requireID()
 
@@ -190,6 +193,19 @@ extension SandboxController {
         return paging.page(snapshots.map { SandboxSnapshotResponse(from: $0) })
     }
 
+    // MARK: - Update
+
+    /// PUT /api/sandboxes/:sandboxID/snapshots/:snapshotID
+    /// Body: { "labels"?: object, "annotations"?: object }
+    func updateSnapshot(req: Request) async throws -> SandboxSnapshotResponse {
+        let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
+        let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
+        try await req.authorize(
+            "sandbox:snapshot", on: IAMNode(type: .sandboxSnapshot, id: snapshot.requireID()))
+        try await req.updateLabels(of: snapshot)
+        return SandboxSnapshotResponse(from: snapshot)
+    }
+
     // MARK: - Delete
 
     /// DELETE /api/sandboxes/:sandboxID/snapshots/:snapshotID
@@ -199,7 +215,6 @@ extension SandboxController {
     /// observed report stops listing the artifact, and `SandboxSnapshot.reap`
     /// removes the exported copy and the role bindings at that point.
     func deleteSnapshot(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
         let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
@@ -244,10 +259,12 @@ extension SandboxController {
     /// and boots the checkpoint — same sandbox, same identity, same agent
     /// (v1 pins restore placement to the snapshot's agent; the sandbox's
     /// IPAM allocations were never released, so its addresses still hold).
+    ///
+    /// Asks for the permission twice: on the sandbox, whose state this replaces,
+    /// and on the snapshot, which a policy can protect separately.
     func restoreSnapshot(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
-        let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
+        let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:restore")
         let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
         let snapshotID = try snapshot.requireID()
         let sandboxID = try sandbox.requireID()

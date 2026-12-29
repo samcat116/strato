@@ -1,5 +1,5 @@
 {
-  "originHash" : "21e1f1521456e153f7985196de581486531b88c6777eadf536eb568484e302b7",
+  "originHash" : "481f1e546fd8a1ca0cd3d6d3c43a366784f7c45ad8c09f8fde8cf998638a9e44",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -213,8 +213,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-async-algorithms.git",
       "state" : {
-        "revision" : "3da39bbc4e687d4192af7c9cf4eab805745a0b9c",
-        "version" : "1.1.5"
+        "revision" : "13713a4ffdee8abd929f92568ee9462a46ae26e0",
+        "version" : "1.1.7"
       }
     },
     {
@@ -249,8 +249,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-collections.git",
       "state" : {
-        "revision" : "a0cb0954ecb21e4e31b0070e6ed5674e8556685a",
-        "version" : "1.6.0"
+        "revision" : "c423e344e9d88520855da70b8e51c38624895e8b",
+        "version" : "1.7.8"
       }
     },
     {
@@ -491,8 +491,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/valkey-io/valkey-swift.git",
       "state" : {
-        "revision" : "541f50f8cb89fe8e15dbb50331be45f60a1d2f98",
-        "version" : "1.6.0"
+        "revision" : "f9f135efa52ef11ffb0d5374d06dab587c70e5aa",
+        "version" : "1.7.0"
       }
     },
     {

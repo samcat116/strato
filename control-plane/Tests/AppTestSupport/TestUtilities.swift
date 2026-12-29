@@ -118,6 +118,23 @@ package actor PostgresTestDatabases {
         return name
     }
 
+    /// Mint a database that outlives the calling test: a seeded template that
+    /// every case of a parameterized test clones. The next run's sweep drops it.
+    package func createSharedDatabase() async throws -> String {
+        let name = try await createDatabaseForTest()
+        await PostgresFixtureScope.current?.release(database: name)
+        return name
+    }
+
+    /// Clone `source` for one test. Nothing may be connected to `source`.
+    package func cloneDatabaseForTest(_ source: String) async throws -> String {
+        let scope = try PostgresFixtureScope.requireCurrent()
+        let name = "strato_test_db_\(testProcessID)_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        try await run(#"CREATE DATABASE "\#(name)" TEMPLATE "\#(source)""#)
+        await scope.register(database: name)
+        return name
+    }
+
     /// Destroy one test's clone. Best effort — leftovers are swept by the
     /// next run's buildTemplate().
     package func dropDatabase(_ name: String) async {
@@ -1213,7 +1230,7 @@ package func withConditionedRoleBindingsAllowed<T>(
         try await sql.raw(
             """
             ALTER TABLE "role_bindings" ADD CONSTRAINT \(unsafeRaw: constraint)
-            CHECK ("condition" IS NULL) NOT VALID
+            CHECK ("condition" IS NULL OR "policy_id" IS NOT NULL) NOT VALID
             """
         ).run()
     }
@@ -1252,6 +1269,27 @@ package func insertConditionedRoleBinding(
         binding.condition = condition
         try await binding.save(on: db)
     }
+}
+
+/// Write a `role_bindings` row that belongs to no policy, as a server from before
+/// policies does (#2002). It reaches the evaluator through `context.grants`.
+package func insertUnlinkedRoleBinding(
+    principalType: IAMPrincipalType, principalID: UUID, roleID: UUID, nodeType: IAMNodeType, nodeID: UUID,
+    createdBy: UUID? = nil, expiresAt: Date? = nil, on db: any Database
+) async throws {
+    try await RoleBinding(
+        principalType: principalType, principalID: principalID, roleID: roleID, nodeType: nodeType, nodeID: nodeID,
+        expiresAt: expiresAt, createdBy: createdBy
+    ).save(on: db)
+}
+
+package func insertUnlinkedRoleBinding(
+    principalType: IAMPrincipalType, principalID: UUID, role: IAMRole, nodeType: IAMNodeType, nodeID: UUID,
+    createdBy: UUID? = nil, expiresAt: Date? = nil, on db: any Database
+) async throws {
+    try await insertUnlinkedRoleBinding(
+        principalType: principalType, principalID: principalID, roleID: role.seededID, nodeType: nodeType,
+        nodeID: nodeID, createdBy: createdBy, expiresAt: expiresAt, on: db)
 }
 
 /// The state of the STR-108 write boundary on `role_bindings`.

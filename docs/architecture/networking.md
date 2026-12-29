@@ -1207,8 +1207,9 @@ groups apply as usual.
 
 **Who may turn it on.** Everything outside a site shares one routing table, so
 announcing a range takes it away from every other project there. The permission
-is its own, `network:announce`. No built-in role has it; a custom role can grant
-it.
+is its own, `network:announce`, and it is needed on the network and on its site.
+No built-in role has it; a custom role can grant it. A project's admins cannot
+grant it to themselves, because the site is not theirs.
 
 **What is refused.** The network needs external access, and the site needs a
 range of uplink addresses. Only private ranges can be announced (RFC 1918,

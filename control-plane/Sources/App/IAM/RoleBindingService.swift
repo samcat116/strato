@@ -3,8 +3,12 @@ import Foundation
 import SQLKit
 import Vapor
 
-/// The authoritative write and read path for grants. `role_bindings` is the
-/// only policy representation changed by a grant mutation.
+/// Gives and takes roles, for the endpoints and services that know access as one
+/// role for one principal on one node.
+///
+/// Each such role is a policy of its own (#2002), written here together with the
+/// `role_bindings` row that holds its names. Policies that say more than a role
+/// are changed through `AccessPolicyStore` only.
 enum RoleBindingService {
     /// Insert the only active membership grant a principal may hold on one
     /// organization, folder, or project. The node row lock serializes grants
@@ -16,10 +20,13 @@ enum RoleBindingService {
         roleID: UUID,
         node: IAMNode,
         createdBy: UUID?,
+        origin: AccessPolicyOrigin = .manual,
         authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
-        try await withMembershipNodeLocked(node, authorization: authorization, on: db) { transaction in
+        try await withMembershipNodeLocked(
+            node, granting: roleID, to: (principalType, principalID), authorization: authorization, on: db
+        ) { transaction in
             let existing = try await activeBindings(
                 principalType: principalType, principalID: principalID,
                 nodeType: node.type, nodeID: node.id, on: transaction)
@@ -28,7 +35,7 @@ enum RoleBindingService {
             }
             try await grant(
                 principalType: principalType, principalID: principalID, roleID: roleID,
-                nodeType: node.type, nodeID: node.id, createdBy: createdBy, on: transaction)
+                nodeType: node.type, nodeID: node.id, createdBy: createdBy, origin: origin, on: transaction)
         }
     }
 
@@ -40,10 +47,13 @@ enum RoleBindingService {
         roleID: UUID,
         node: IAMNode,
         createdBy: UUID?,
+        origin: AccessPolicyOrigin = .manual,
         authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
-        try await withMembershipNodeLocked(node, authorization: authorization, on: db) { transaction in
+        try await withMembershipNodeLocked(
+            node, granting: roleID, to: (principalType, principalID), authorization: authorization, on: db
+        ) { transaction in
             let existing = try await activeBindings(
                 principalType: principalType, principalID: principalID,
                 nodeType: node.type, nodeID: node.id, on: transaction)
@@ -55,30 +65,40 @@ enum RoleBindingService {
                 nodeType: node.type, nodeID: node.id, on: transaction)
             try await grant(
                 principalType: principalType, principalID: principalID, roleID: roleID,
-                nodeType: node.type, nodeID: node.id, createdBy: createdBy, on: transaction)
+                nodeType: node.type, nodeID: node.id, createdBy: createdBy, origin: origin, on: transaction)
         }
     }
 
     /// Set a membership node to exactly one role, or to bare membership when
     /// `roleID` is nil. Unlike `replaceExclusiveGrant`, this accepts either a
     /// bound or bare current state and is used by organization membership.
+    ///
+    /// - Parameter keepingSharedPolicies: whether to leave policies that say more
+    ///   than one role alone instead of refusing. For sign-in, which decides the
+    ///   role a provider gives and nothing else, and which mustn't fail.
     static func setExclusiveGrant(
         principalType: IAMPrincipalType,
         principalID: UUID,
         roleID: UUID?,
         node: IAMNode,
         createdBy: UUID?,
+        origin: AccessPolicyOrigin = .manual,
+        keepingSharedPolicies: Bool = false,
         authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
-        try await withMembershipNodeLocked(node, authorization: authorization, on: db) { transaction in
+        try await withMembershipNodeLocked(
+            node, granting: roleID, to: roleID == nil ? nil : (principalType, principalID),
+            authorization: authorization, on: db
+        ) { transaction in
             try await revoke(
                 principalType: principalType, principalID: principalID, roleID: nil,
-                nodeType: node.type, nodeID: node.id, on: transaction)
+                nodeType: node.type, nodeID: node.id, keepingSharedPolicies: keepingSharedPolicies,
+                on: transaction)
             if let roleID {
                 try await grant(
                     principalType: principalType, principalID: principalID, roleID: roleID,
-                    nodeType: node.type, nodeID: node.id, createdBy: createdBy, on: transaction)
+                    nodeType: node.type, nodeID: node.id, createdBy: createdBy, origin: origin, on: transaction)
             }
         }
     }
@@ -109,8 +129,15 @@ enum RoleBindingService {
     /// Serialize a membership mutation on its organization, folder, or project
     /// row. Organization callers also use this boundary to make last-admin
     /// checks atomic with the membership and binding writes.
+    ///
+    /// A grant also names its role and principal, which then can't be deleted
+    /// before the grant commits. Every caller that changes a user's membership
+    /// has to name the user: deleting a user locks the user first and then the
+    /// memberships, so the other order can end in a deadlock.
     static func withMembershipNodeLocked<T: Sendable>(
         _ node: IAMNode,
+        granting roleID: UUID? = nil,
+        to principal: (type: IAMPrincipalType, id: UUID)? = nil,
         authorization: IAMRequestCache? = nil,
         on db: Database,
         _ body: @Sendable @escaping (any Database) async throws -> T
@@ -129,6 +156,7 @@ enum RoleBindingService {
             guard let sql = transaction as? any SQLDatabase else {
                 throw Abort(.internalServerError, reason: "Membership grant writes require a SQL database")
             }
+            if let principal { try await keep(principal, on: transaction) }
             let rows = try await sql.raw(
                 "SELECT id FROM \(ident: table) WHERE id = \(bind: node.id) FOR UPDATE"
             ).all()
@@ -136,8 +164,24 @@ enum RoleBindingService {
             if let authorization {
                 try await ProjectTransferIAM.lockAuthorizedProject(node, cache: authorization, on: transaction)
             }
+            if let roleID, try await !IAMRoleDefinition.keepRow(roleID, on: transaction) {
+                throw Abort(.notFound, reason: "Role not found")
+            }
             return try await body(transaction)
         }
+    }
+
+    /// Keeps the principal of a grant until the transaction ends. Bindings have
+    /// no foreign key, so a delete at the same time would leave one behind.
+    static func keep(_ principal: (type: IAMPrincipalType, id: UUID), on db: any Database) async throws {
+        let kept =
+            switch principal.type {
+            case .user: try await User.keepRow(principal.id, on: db)
+            case .group: try await Group.keepRow(principal.id, on: db)
+            case .serviceAccount: try await ServiceAccount.keepRow(principal.id, on: db)
+            case .workload: try await WorkloadRegistration.keepRow(principal.id, on: db)
+            }
+        guard kept else { throw Abort(.notFound, reason: "The principal of this grant no longer exists") }
     }
 
     private static func nodeLabel(_ type: IAMNodeType) -> String {
@@ -153,6 +197,7 @@ enum RoleBindingService {
         nodeType: IAMNodeType,
         nodeID: UUID,
         createdBy: UUID?,
+        origin: AccessPolicyOrigin = .manual,
         expiresAt: Date? = nil,
         on db: Database
     ) async throws {
@@ -163,19 +208,23 @@ enum RoleBindingService {
             nodeType: nodeType,
             nodeID: nodeID,
             createdBy: createdBy,
+            origin: origin,
             expiresAt: expiresAt,
             on: db
         )
     }
 
     /// Idempotently grant the role with definition-row id `roleID` to a
-    /// principal on a node. An existing row for the same (principal, role,
-    /// node) is refreshed (its `expires_at` takes the new value) rather than
-    /// duplicated.
+    /// principal on a node. A policy that gives exactly this is refreshed (it
+    /// ends at `expiresAt` from now on) rather than duplicated. One that gives
+    /// it to others too is left as it is, unless it already ends then.
     ///
     /// Callers validate the id names a live, in-scope role *before* granting
     /// (the member controllers' resolver, issue #608); the binding row itself
     /// stores it blind — a dangling id is dropped by every read path.
+    ///
+    /// The database doesn't refuse a second policy for the same role. Callers
+    /// lock the principal or the node first when two of them can meet.
     static func grant(
         principalType: IAMPrincipalType,
         principalID: UUID,
@@ -183,30 +232,40 @@ enum RoleBindingService {
         nodeType: IAMNodeType,
         nodeID: UUID,
         createdBy: UUID?,
+        origin: AccessPolicyOrigin = .manual,
         expiresAt: Date? = nil,
         on db: Database
     ) async throws {
-        func find() async throws -> RoleBinding? {
-            try await RoleBinding.query(on: db)
-                .filter(\.$principalType == principalType.rawValue)
-                .filter(\.$principalID == principalID)
-                .filter(\.$roleID == roleID)
-                .filter(\.$nodeType == nodeType.rawValue)
-                .filter(\.$nodeID == nodeID)
-                .first()
-        }
-        func refresh(_ existing: RoleBinding) async throws {
-            if existing.expiresAt != expiresAt {
-                existing.expiresAt = expiresAt
-                try await existing.save(on: db)
-            }
-        }
+        let existing = try await RoleBinding.query(on: db)
+            .filter(\.$principalType == principalType.rawValue)
+            .filter(\.$principalID == principalID)
+            .filter(\.$roleID == roleID)
+            .filter(\.$nodeType == nodeType.rawValue)
+            .filter(\.$nodeID == nodeID)
+            .all()
+        if existing.contains(where: { $0.expiresAt == expiresAt }) { return }
 
-        if let existing = try await find() {
-            try await refresh(existing)
-            return
-        }
-        do {
+        // One transaction, because the policy and its row need each other. It
+        // nests as a savepoint when the caller has one open.
+        try await db.transaction { db in
+            for binding in existing {
+                if let policyID = binding.policyID {
+                    guard let policy = try await AccessPolicy.find(policyID, on: db),
+                        try await AccessPolicyStore.isOneRole(policy, on: db)
+                    else { continue }
+                    policy.endsAt = expiresAt
+                    policy.revision += 1
+                    try await policy.save(on: db)
+                }
+                binding.expiresAt = expiresAt
+                try await binding.save(on: db)
+                return
+            }
+            let principal = IAMPrincipal(type: principalType, id: principalID)
+            let node = IAMNode(type: nodeType, id: nodeID)
+            let policyID = try await AccessPolicyStore.insertRolePolicy(
+                principal: principal, roleID: roleID, node: node, endsAt: expiresAt, origin: origin,
+                createdBy: createdBy, on: db)
             try await RoleBinding(
                 principalType: principalType,
                 principalID: principalID,
@@ -214,17 +273,9 @@ enum RoleBindingService {
                 nodeType: nodeType,
                 nodeID: nodeID,
                 expiresAt: expiresAt,
-                createdBy: createdBy
+                createdBy: createdBy,
+                policyID: policyID
             ).save(on: db)
-        } catch {
-            guard let dbError = error as? any DatabaseError, dbError.isConstraintFailure else { throw error }
-            // A concurrent writer won the insert race on the uniqueness key. Outside a
-            // transaction this is recoverable: adopt the winner's row and
-            // apply our expiry. Inside an already-aborted Postgres transaction
-            // the re-read below fails and propagates, which is the correct
-            // outcome — the whole transaction retries or errors as a unit.
-            guard let existing = try await find() else { throw error }
-            try await refresh(existing)
         }
     }
 
@@ -251,12 +302,17 @@ enum RoleBindingService {
 
     /// Revoke a principal's binding(s) on a node — one role by definition-row
     /// id, or all of the principal's roles there when `roleID` is nil.
+    ///
+    /// Throws a 409 when a policy that says more than one role gives access here
+    /// too. Taking one pair out of it would leave a policy that no longer means
+    /// what it lists, so it is changed as a whole.
     static func revoke(
         principalType: IAMPrincipalType,
         principalID: UUID,
         roleID: UUID?,
         nodeType: IAMNodeType,
         nodeID: UUID,
+        keepingSharedPolicies: Bool = false,
         on db: Database
     ) async throws {
         let query = RoleBinding.query(on: db)
@@ -267,19 +323,40 @@ enum RoleBindingService {
         if let roleID {
             query.filter(\.$roleID == roleID)
         }
-        try await query.delete()
+        let rows = try await query.all()
+        let shared = try await AccessPolicyStore.shared(among: rows, on: db)
+        if !keepingSharedPolicies {
+            try refuseShared(rows, shared: shared)
+        }
+        let ids = try rows.filter { $0.policyID.map { shared[$0] == nil } ?? true }.map { try $0.requireID() }
+        guard !ids.isEmpty else { return }
+        try await RoleBinding.query(on: db).filter(\.$id ~~ ids).delete()
+    }
+
+    /// Refuses to change bindings through an endpoint that knows only roles when
+    /// one of them belongs to a policy that says more.
+    static func refuseShared(_ rows: [RoleBinding], shared: [UUID: AccessPolicy], now: Date = Date()) throws {
+        // One that has ended gives nothing, so it is in nobody's way.
+        let policy = rows.lazy.filter { $0.expiresAt.map { $0 > now } ?? true }
+            .compactMap { $0.policyID.flatMap { shared[$0] } }.first
+        guard let policy else { return }
+        throw Abort(
+            .conflict,
+            reason: "The policy '\(policy.name)' gives access here and says more than one role. "
+                + "Change that policy instead.")
     }
 
     /// Remove every binding held by a principal, on any node in any
     /// organization. Called when the principal itself ceases to exist (user or
     /// group deletion): a departing principal's bindings do not live only in
     /// its own org — cross-org bindings are supported by design (issue #485) —
-    /// so the sweep keys on the principal alone.
+    /// so the sweep keys on the principal alone. Blocks stop naming it too.
     static func revokeAll(principalType: IAMPrincipalType, principalID: UUID, on db: Database) async throws {
         try await RoleBinding.query(on: db)
             .filter(\.$principalType == principalType.rawValue)
             .filter(\.$principalID == principalID)
             .delete()
+        try await deletePolicyEntries(kinds: [.who, .except], type: principalType.rawValue, ids: [principalID], on: db)
     }
 
     /// Remove a principal's bindings on every node whose tree root is
@@ -294,6 +371,9 @@ enum RoleBindingService {
     /// no longer resolves to any org are left alone — they cannot be
     /// attributed to this org, and a dangling node's bindings are dropped when
     /// the node deletion's own `revokeAll(nodeType:nodeID:)` runs.
+    ///
+    /// Blocks keep naming the principal. Leaving the organization must not lift
+    /// one, because the same person can be invited again.
     static func revokeAll(
         principalType: IAMPrincipalType,
         principalID: UUID,
@@ -329,6 +409,7 @@ enum RoleBindingService {
             .filter(\.$nodeType == nodeType.rawValue)
             .filter(\.$nodeID == nodeID)
             .delete()
+        try await deletePolicyEntries(kinds: [.where], type: nodeType.rawValue, ids: [nodeID], on: db)
     }
 
     /// Remove every binding attached to any of `nodeIDs`, all of one type —
@@ -341,6 +422,7 @@ enum RoleBindingService {
                 .filter(\.$nodeType == nodeType.rawValue)
                 .filter(\.$nodeID ~~ chunk)
                 .delete()
+            try await deletePolicyEntries(kinds: [.where], type: nodeType.rawValue, ids: chunk, on: db)
         }
     }
 
@@ -356,7 +438,19 @@ enum RoleBindingService {
                 .filter(\.$principalType == principalType.rawValue)
                 .filter(\.$principalID ~~ chunk)
                 .delete()
+            try await deletePolicyEntries(
+                kinds: [.who, .except], type: principalType.rawValue, ids: chunk, on: db)
         }
+    }
+
+    private static func deletePolicyEntries(
+        kinds: [AccessPolicyEntry.Kind], type: String, ids: some Collection<UUID> & Sendable, on db: any Database
+    ) async throws {
+        try await AccessPolicyEntry.query(on: db)
+            .filter(\.$kind ~~ kinds)
+            .filter(\.$entityType == type)
+            .filter(\.$entityID ~~ Array(ids))
+            .delete()
     }
 
     /// `IN` lists are bounded: Postgres refuses a statement with more than
@@ -375,11 +469,18 @@ enum RoleBindingService {
     /// binding target (never its principal) and exclude the project's own
     /// membership grants. DNS records belong to a project through their zone.
     static func activeResourceBindings(in projectID: UUID, on db: any Database) -> QueryBuilder<RoleBinding> {
+        RoleBinding.query(on: db).active()
+            .filter(.sql(embed: resourceTargets(in: projectID, typeColumn: "node_type", idColumn: "node_id")))
+    }
+
+    /// Whether a row names a resource of the project, in the two columns that say
+    /// what it names.
+    static func resourceTargets(in projectID: UUID, typeColumn: String, idColumn: String) -> SQLQueryString {
         let targets = IAMNodeType.allCases.compactMap { type -> SQLQueryString? in
             switch type {
             case .dnsRecord:
                 return """
-                    (node_type = \(bind: type.rawValue) AND node_id IN (
+                    (\(ident: typeColumn) = \(bind: type.rawValue) AND \(ident: idColumn) IN (
                         SELECT r.id FROM dns_records r JOIN dns_zones z ON z.id = r.zone_id
                         WHERE z.project_id = \(bind: projectID)))
                     """
@@ -387,7 +488,7 @@ enum RoleBindingService {
                 .volume, .volumeSnapshot, .sandboxSnapshot, .vmSnapshot, .serviceAccount:
                 guard let table = type.table else { return nil }
                 return """
-                    (node_type = \(bind: type.rawValue) AND node_id IN (
+                    (\(ident: typeColumn) = \(bind: type.rawValue) AND \(ident: idColumn) IN (
                         SELECT id FROM \(ident: table) WHERE project_id = \(bind: projectID)))
                     """
             case .project, .organization, .organizationalUnit, .site, .agent, .user, .platform:
@@ -395,7 +496,7 @@ enum RoleBindingService {
             }
         }
         let predicate = targets.joined(separator: " OR ")
-        return RoleBinding.query(on: db).active().filter(.sql(embed: "(\(predicate))"))
+        return "(\(predicate))"
     }
 
     /// The unexpired bindings on a node.

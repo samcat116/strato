@@ -28,8 +28,6 @@ struct GroupController: RouteCollection {
     // MARK: - Group CRUD Operations
 
     func index(req: Request) async throws -> [GroupResponse] {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         try await Self.requireGroupAction("group:read", organizationID: organizationID, on: req)
@@ -50,8 +48,6 @@ struct GroupController: RouteCollection {
     }
 
     func show(req: Request) async throws -> GroupResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
         let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
 
@@ -71,8 +67,6 @@ struct GroupController: RouteCollection {
     }
 
     func create(req: Request) async throws -> GroupResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         let createRequest = try req.content.decodeValidated(CreateGroupRequest.self)
@@ -102,8 +96,6 @@ struct GroupController: RouteCollection {
     }
 
     func update(req: Request) async throws -> GroupResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
         let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
 
@@ -147,8 +139,6 @@ struct GroupController: RouteCollection {
     }
 
     func delete(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
         let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
 
@@ -168,6 +158,8 @@ struct GroupController: RouteCollection {
         // principal — across every org, since a group may hold cross-org
         // bindings (issue #485).
         try await req.db.transaction { db in
+            // A grant to the group at the same time has to end first.
+            guard try await Group.lockRow(groupID, on: db) else { throw Abort(.notFound, reason: "Group not found") }
             try await RoleBindingService.revokeAll(principalType: .group, principalID: groupID, on: db)
             try await group.delete(on: db)
         }
@@ -177,8 +169,6 @@ struct GroupController: RouteCollection {
     // MARK: - Group Membership Operations
 
     func getMembers(req: Request) async throws -> [GroupMemberResponse] {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
         let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
 
@@ -197,8 +187,6 @@ struct GroupController: RouteCollection {
     }
 
     func addMembers(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
         let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
 
@@ -236,8 +224,6 @@ struct GroupController: RouteCollection {
     }
 
     func removeMembers(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
         let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
 
@@ -263,8 +249,6 @@ struct GroupController: RouteCollection {
     }
 
     func removeMember(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter(
             "organizationID", reason: "Invalid organization, group, or user ID")
         let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization, group, or user ID")

@@ -329,6 +329,38 @@ struct JWTSVIDAuthenticationTests {
         }
     }
 
+    /// A try takes as long as the SPIRE client's timeout, and requests would wait for it.
+    @Test("While SPIRE is unreachable, held keys keep working and requests don't each retry it")
+    func failedRefreshIsHeldOff() async throws {
+        let signer = try TestJWTSVIDSigner()
+        let source = MutableJWTAuthoritySource(trustDomain: Self.trustDomain, jwks: signer.jwks)
+        func makeStore(cooldown: TimeInterval) -> JWTSVIDAuthorityStore {
+            JWTSVIDAuthorityStore(
+                source: source, audience: Self.audience, logger: Logger(label: "test.jwt-svid"),
+                refreshInterval: 0, failedRefreshCooldown: cooldown)
+        }
+        let token = try await signer.sign(
+            subject: "spiffe://strato.local/ci/builder", audience: [Self.audience])
+
+        for (cooldown, expectedTries) in [(3600.0, 1), (0.0, 3)] {
+            await source.setUnreachable(false)
+            let store = makeStore(cooldown: cooldown)
+            _ = try await store.verify(token: token)
+            await source.setUnreachable(true)
+            let before = await source.fetchCount
+            for _ in 0..<3 { _ = try await store.verify(token: token) }
+            #expect(await source.fetchCount - before == expectedTries)
+        }
+
+        // Without keys there is nothing to fall back on, so every request asks.
+        let cold = makeStore(cooldown: 3600)
+        let before = await source.fetchCount
+        for _ in 0..<2 {
+            await #expect(throws: (any Error).self) { _ = try await cold.verify(token: token) }
+        }
+        #expect(await source.fetchCount - before == 2)
+    }
+
     // MARK: - Authentication against the registry
 
     @Test("A registered service account authenticates and is authorized by its bindings")
@@ -354,7 +386,7 @@ struct JWTSVIDAuthenticationTests {
 
             // Without a binding the principal authenticates but sees nothing: the
             // token is identity, never authorization.
-            _ = try await builder.createVM(name: "jwt-vm", project: project)
+            let vm = try await builder.createVM(name: "jwt-vm", project: project)
             try await app.testing().test(
                 .GET, "/api/vms",
                 beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
@@ -384,19 +416,10 @@ struct JWTSVIDAuthenticationTests {
                     #expect(names == ["jwt-vm"])
                 })
 
-            // Mutations stay user-only for now: `resource_operations.user_id`
-            // is a non-null user id naming the initiator, and operation
-            // visibility falls back to "the initiator may read it". A machine
-            // principal has no user id to put there, so creating a VM is
-            // refused with a reason rather than recording a misleading
-            // initiator. Widening that needs a principal-typed initiator
-            // column — see docs/architecture/iam.md.
+            // The binding is also the limit: a viewer reads and nothing more.
             try await app.testing().test(
-                .POST, "/api/vms",
-                beforeRequest: { request in
-                    request.headers.bearerAuthorization = BearerAuthorization(token: token)
-                    try request.content.encode(["name": "from-ci"])
-                },
+                .DELETE, "/api/vms/\(vm.requireID())",
+                beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
                 afterResponse: { response in
                     #expect(response.status == .forbidden)
                 })
@@ -473,12 +496,10 @@ struct JWTSVIDAuthenticationTests {
 
     /// A handler that needs a user record used to answer the bare `401` of
     /// `req.auth.require(User.self)`, which tells a client its accepted token
-    /// is bad (STR-410). `/api/projects` is served by the generated OpenAPI
-    /// transport and the other two by hand-written controllers, so both error
-    /// paths are covered.
+    /// is bad (STR-410). Few are left since #2001; these two are about a person.
     @Test(
         "A workload credential is told an endpoint needs a user, not that its token is bad",
-        arguments: ["/api/projects", "/api/networks", "/api/volumes"])
+        arguments: ["/api/organizations", "/api/api-keys"])
     func userOnlyHandlersAnswerForbidden(path: String) async throws {
         try await withApp { app, signer in
             let builder = TestDataBuilder(db: app.db)
@@ -496,7 +517,7 @@ struct JWTSVIDAuthenticationTests {
                 subject: "spiffe://strato.local/ci/builder", audience: [Self.audience])
 
             try await app.testing().test(
-                .GET, path,
+                .POST, path,
                 beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
                 afterResponse: { response in
                     #expect(response.status == .forbidden, "\(response.status): \(response.body.string)")
@@ -505,7 +526,7 @@ struct JWTSVIDAuthenticationTests {
 
             // No credential at all is still a 401: there, a token would help.
             try await app.testing().test(
-                .GET, path,
+                .POST, path,
                 afterResponse: { response in
                     #expect(response.status == .unauthorized)
                 })
@@ -556,7 +577,7 @@ struct JWTSVIDAuthenticationTests {
 
 /// A JWT authority source whose keys can be swapped mid-test, standing in for
 /// SPIRE rotating its JWT signing key.
-private actor MutableJWTAuthoritySource: JWTAuthoritySource {
+actor MutableJWTAuthoritySource: JWTAuthoritySource {
     nonisolated let trustDomain: String
     private var jwks: Data
 
@@ -578,6 +599,12 @@ private actor MutableJWTAuthoritySource: JWTAuthoritySource {
         self.jwks = jwks
     }
 
+    private var isUnreachable = false
+
+    func setUnreachable(_ isUnreachable: Bool) {
+        self.isUnreachable = isUnreachable
+    }
+
     /// Make fetches block until `openGate()` is called.
     func closeGate() {
         let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
@@ -597,6 +624,7 @@ private actor MutableJWTAuthoritySource: JWTAuthoritySource {
             // Suspends until openGate() finishes the stream.
             for await _ in gateStream {}
         }
+        if isUnreachable { throw JWTSVIDVerificationError.noAuthorities(trustDomain: trustDomain) }
         return jwks
     }
 }

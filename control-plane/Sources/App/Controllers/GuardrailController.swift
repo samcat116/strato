@@ -4,9 +4,10 @@ import Vapor
 /// The tier-2 guardrail API (issue #479): ceilings on what grants beneath a
 /// node can reach, plus the policy-set version they live under.
 ///
-/// Every route is admin-gated on the node the guardrail attaches to — writing
-/// a ceiling is `iam:setPolicy`-shaped, and reading one tells you how the
-/// subtree is constrained.
+/// Every route is admin-gated on the node the guardrail attaches to, and for a
+/// guardrail that exists, on the nodes above it too. Writing a ceiling is
+/// `iam:setPolicy`-shaped, and reading one tells you how the subtree is
+/// constrained.
 struct GuardrailController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         let iam = routes.grouped("api", "iam")
@@ -188,14 +189,13 @@ struct GuardrailController: RouteCollection {
     /// inherited from above. They intersect; the effective set is the whole
     /// list, not the nearest entry.
     func list(req: Request) async throws -> GuardrailListResponse {
-        _ = try req.auth.require(User.self)
         guard let nodeType = req.query[String.self, at: "nodeType"],
             let nodeId = req.query[String.self, at: "nodeId"]
         else {
             throw Abort(.badRequest, reason: "nodeType and nodeId query parameters are required")
         }
         let node = try IAMNode(resourceType: nodeType, resourceId: nodeId)
-        try await requirePolicyAdmin(on: node, write: false, req: req)
+        try await requireRuleAdministration(on: node, write: false, req: req)
 
         let effective = req.query[Bool.self, at: "effective"] ?? false
         if effective {
@@ -215,18 +215,18 @@ struct GuardrailController: RouteCollection {
 
     /// GET /api/iam/guardrails/:guardrailID
     func get(req: Request) async throws -> GuardrailDTO {
-        _ = try req.auth.require(User.self)
         let guardrail = try await find(req)
-        try await requirePolicyAdmin(on: try nodeOf(guardrail), write: false, req: req)
+        try await requireRuleAdministration(on: nodeOf(guardrail), write: false, req: req)
         return try await dto(guardrail, on: req.db)
     }
 
     /// POST /api/iam/guardrails
     func create(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let payload = try req.content.decodeValidated(CreateGuardrailRequest.self)
         let node = try IAMNode(resourceType: payload.nodeType, resourceId: payload.nodeId)
-        try await requirePolicyAdmin(on: node, write: true, req: req)
+        guard try await req.can("iam:setPolicy", on: node) else {
+            throw Abort(.forbidden, reason: Self.deniedReason)
+        }
 
         // Two input modes, mirroring roles (#605): the structured matchers (the
         // builder assembles the forbid) or a hand-written `cedarText`. Both at
@@ -288,9 +288,8 @@ struct GuardrailController: RouteCollection {
 
     /// PATCH /api/iam/guardrails/:guardrailID
     func update(req: Request) async throws -> GuardrailWriteResponse {
-        _ = try req.auth.require(User.self)
         let existing = try await find(req)
-        try await requirePolicyAdmin(on: try nodeOf(existing), write: true, req: req)
+        try await requireRuleAdministration(on: nodeOf(existing), write: true, req: req)
 
         let payload = try req.content.decodeValidated(UpdateGuardrailRequest.self)
         let principalMatch = try payload.principalMatch?.toMatch()
@@ -332,15 +331,17 @@ struct GuardrailController: RouteCollection {
 
     /// DELETE /api/iam/guardrails/:guardrailID
     func delete(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
         let guardrail = try await find(req)
-        try await requirePolicyAdmin(on: try nodeOf(guardrail), write: true, req: req)
+        try await requireRuleAdministration(on: nodeOf(guardrail), write: true, req: req)
 
         let name = guardrail.name
         guard let id = guardrail.id else {
             throw Abort(.internalServerError, reason: "Guardrail row is missing its id")
         }
         try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
+            guard try await Guardrail.lockRow(id, on: db) else {
+                throw Abort(.notFound, reason: "Guardrail not found")
+            }
             try await Guardrail.query(on: db).filter(\.$id == id).delete()
             try await PolicySetVersionService.bump(
                 reason: "guardrail deleted: \(name)", changedBy: req.actingUserID, on: db)
@@ -452,10 +453,11 @@ struct GuardrailController: RouteCollection {
     /// Reading a node's guardrails is `iam:readPolicy`; changing them is
     /// `iam:setPolicy`. Both are admin-role actions, evaluated through the
     /// policy set (so system admins flow through `platform-system-admin` and
-    /// appear in decision logs).
-    private func requirePolicyAdmin(on node: IAMNode, write: Bool, req: Request) async throws {
-        guard try await req.can(write ? "iam:setPolicy" : "iam:readPolicy", on: node) else {
-            throw Abort(.forbidden, reason: "Managing guardrails requires admin on the node or a container above it")
-        }
+    /// appear in decision logs). A guardrail that denies them at its own node
+    /// still answers to the admins above.
+    private func requireRuleAdministration(on node: IAMNode, write: Bool, req: Request) async throws {
+        try await req.requireRuleAdministration(at: node, write: write, Self.deniedReason)
     }
+
+    private static let deniedReason = "Managing guardrails requires admin on the node or a container above it"
 }

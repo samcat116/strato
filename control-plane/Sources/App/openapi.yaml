@@ -27,7 +27,7 @@ info:
       enables it, authenticating a registered service account or workload
       rather than a user (see below).
     - `cookieAuth` — the `vapor-session` cookie set after a WebAuthn/passkey
-      login. HTTPS sign-ins offer Device Bound Session Credentials. Once enrolled,
+      login, named `__Host-vapor-session` over HTTPS. HTTPS sign-ins offer Device Bound Session Credentials. Once enrolled,
       the browser also supplies the short-lived `__Host-strato-dbsc` cookie.
       Send bearer credentials separately from enrolled browser sessions.
 
@@ -282,6 +282,7 @@ tags:
 security:
   - bearerAuth: []
   - cookieAuth: []
+  - secureCookieAuth: []
 
 paths:
   /health:
@@ -1089,6 +1090,8 @@ paths:
       - $ref: "#/components/parameters/VMID"
     post:
       operationId: runVMCommand
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       summary: Run a captured command in a virtual machine
       description: >-
         Requires `vm:runCommand`. Accepts a non-interactive guest command and
@@ -1270,6 +1273,32 @@ paths:
     parameters:
       - $ref: "#/components/parameters/VMID"
       - $ref: "#/components/parameters/VMSnapshotID"
+    put:
+      operationId: updateVMSnapshot
+      summary: Update a virtual machine checkpoint
+      description: >-
+        Changes the labels and annotations; nothing else about it can change.
+        Annotations take the permission to take snapshots, labels also
+        `label:manage`.
+      tags: [VM Snapshots]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSnapshotRequest"
+      responses:
+        "200":
+          description: The snapshot as it is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VMSnapshot"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
     delete:
       operationId: deleteVMSnapshot
       parameters:
@@ -1301,8 +1330,8 @@ paths:
       description: >-
         Loads the captured memory and device state back into the VM and resumes
         it. The checkpoint lives inside the VM's disks, so this only works on
-        the agent that took it. Asynchronous — refetch the VM and read its
-        `conditions`.
+        the agent that took it. Needs `vm:restore` on both the VM and the
+        checkpoint. Asynchronous — refetch the VM and read its `conditions`.
       tags: [VM Snapshots]
       responses:
         "202": { $ref: "#/components/responses/AcceptedVMMutation" }
@@ -1961,6 +1990,32 @@ paths:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
       - $ref: "#/components/parameters/SandboxSnapshotID"
+    put:
+      operationId: updateSandboxSnapshot
+      summary: Update a sandbox snapshot
+      description: >-
+        Changes the labels and annotations; nothing else about it can change.
+        Annotations take the permission to take snapshots, labels also
+        `label:manage`.
+      tags: [Sandbox Snapshots]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSnapshotRequest"
+      responses:
+        "200":
+          description: The snapshot as it is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxSnapshot"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
     delete:
       operationId: deleteSandboxSnapshot
       parameters:
@@ -1988,6 +2043,7 @@ paths:
       summary: Restore a sandbox from a snapshot
       description: >-
         Rewinds the sandbox in place to the snapshot — same id, same addresses.
+        Needs `sandbox:restore` on both the sandbox and the snapshot.
         Asynchronous — refetch the sandbox and read its `conditions`.
       tags: [Sandbox Snapshots]
       responses:
@@ -2011,8 +2067,9 @@ paths:
         own identity and addresses. All of them are accepted or none are: a
         quota or address shortage refuses the whole request. They are placed and
         restored separately after that, so read the `conditions` of each one.
-        Needs `sandbox:read` on the snapshot and `sandbox:create` on the project
-        the forks land in.
+        Needs `sandbox:export` on the snapshot, because a fork holds everything
+        the source had in memory and on disk, and `sandbox:create` on the
+        project the forks land in.
       tags: [Sandbox Snapshots]
       requestBody:
         required: true
@@ -2161,6 +2218,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
   /api/projects/{projectID}/images/{imageID}:
     parameters:
@@ -2733,6 +2791,32 @@ paths:
     parameters:
       - $ref: "#/components/parameters/VolumeID"
       - $ref: "#/components/parameters/VolumeSnapshotID"
+    put:
+      operationId: updateVolumeSnapshot
+      summary: Update a volume snapshot
+      description: >-
+        Changes the labels and annotations; nothing else about it can change.
+        Annotations take the permission to take snapshots, labels also
+        `label:manage`.
+      tags: [Volumes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSnapshotRequest"
+      responses:
+        "200":
+          description: The snapshot as it is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VolumeSnapshot"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
     delete:
       operationId: deleteVolumeSnapshot
       parameters:
@@ -2902,8 +2986,9 @@ paths:
         Turns the announcement of the network's private subnets on or off, so
         that outside clients reach its VMs at their private addresses without a
         static route. Security groups still apply. Idempotent. Requires
-        `network:announce`, which no built-in role carries, because every
-        project at the site shares the outside's one routing table.
+        `network:announce` on the network and on its site. No built-in role
+        carries it, because every project at the site shares the outside's one
+        routing table.
 
 
         Turning it on is refused with `409` unless the network's site is of type
@@ -3349,6 +3434,8 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       operationId: allocateFloatingIP
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       summary: Allocate a floating IP
       tags: [Floating IPs]
       requestBody:
@@ -3582,6 +3669,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/security-groups/{securityGroupId}/rules/{ruleId}:
     parameters:
       - $ref: "#/components/parameters/SecurityGroupID"
@@ -4337,6 +4425,7 @@ paths:
       tags: [Authentication]
       security:
         - cookieAuth: []
+        - secureCookieAuth: []
       parameters:
         - in: header
           name: Secure-Session-Response
@@ -4381,6 +4470,7 @@ paths:
       tags: [Authentication]
       security:
         - cookieAuth: []
+        - secureCookieAuth: []
       parameters:
         - in: header
           name: Sec-Secure-Session-Id
@@ -4879,6 +4969,32 @@ paths:
                   $ref: "#/components/schemas/OrganizationInvitation"
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/organizations/{organizationID}/invitations/account:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationID"
+    get:
+      operationId: getInvitableAccount
+      summary: Find the account an invitation would reach (admins only)
+      description: >-
+        People enter their own email address and Strato doesn't check who owns
+        it. Before inviting, check that the username is the person you mean.
+      tags: [Organizations]
+      parameters:
+        - name: email
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The account with this email address.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitableAccount"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/organizations/{organizationID}/invitations/{invitationID}/accept:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -5012,9 +5128,11 @@ paths:
       operationId: addOrganizationMember
       summary: Invite an existing account to an organization
       description: >-
-        Organization admins only. The invitation expires after seven days.
+        Requires `org:update` on the organization, and `iam:setPolicy` when a
+        role is given. The invitation expires after seven days.
         Membership and the proposed role take effect only when the invitee accepts.
-        Existing members and pending invitations return 409.
+        Existing members, pending invitations, and an address that belongs to
+        another account than `accountID` or `username` return 409.
         The response previews the guardrail ceilings on the proposed role.
       tags: [Organizations]
       requestBody:
@@ -5042,7 +5160,10 @@ paths:
     delete:
       operationId: removeOrganizationMember
       summary: Remove a member from an organization
-      description: Organization admins only. Removing the last remaining admin is rejected with 400.
+      description: >-
+        Requires `org:update` and `iam:setPolicy` on the organization, because
+        the member loses every role they hold in it. Removing the last remaining
+        admin is rejected with 400.
       tags: [Organizations]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -5054,8 +5175,8 @@ paths:
       operationId: updateOrganizationMemberRole
       summary: Change a member's organization role
       description: >-
-        Organization admins only. Demoting the last remaining admin is rejected
-        with 400.
+        Requires `org:update` and `iam:setPolicy` on the organization. Demoting
+        the last remaining admin is rejected with 400.
         Analyzed against the tier-2 guardrails in force on the node: the
         grant is never refused over one — ceilings subtract at evaluation —
         but every ceiling that narrows it comes back in `ceilings`, naming
@@ -5106,8 +5227,8 @@ paths:
       operationId: createFolder
       summary: Create a folder
       description: >-
-        Requires `folder:create` on the organization, and on the parent folder
-        when one is given. Pass `parentOuId` to nest the folder; otherwise it
+        Requires `folder:create` on the parent folder, or on the organization
+        for a folder at the top level. Pass `parentOuId` to nest the folder; otherwise it
         is created at the top level. Names must be unique within
         the parent scope. Folders nest at most 32 levels deep; a create
         past that is rejected with 400. A parent whose stored chain loops
@@ -5156,8 +5277,8 @@ paths:
       operationId: updateFolder
       summary: Update a folder
       description: >-
-        Requires `folder:update` on the organization and on the folder. Only
-        `name` and `description` are mutable.
+        Requires `folder:update` on the folder. The parent doesn't change here;
+        use the move endpoint for that.
       tags: [Folders]
       requestBody:
         required: true
@@ -5181,7 +5302,7 @@ paths:
       operationId: deleteFolder
       summary: Delete a folder
       description: >-
-        Requires `folder:delete` on the organization and on the folder. The
+        Requires `folder:delete` on the folder. The
         folder must be empty: child folders or projects beneath it are
         rejected with 409.
       tags: [Folders]
@@ -5225,10 +5346,11 @@ paths:
       operationId: moveFolder
       summary: Move a folder
       description: >-
-        Requires `folder:update` on the organization and on the folder, and
-        `folder:create` on the destination. Reparents the folder (a null
-        `newParentOuId`
-        moves it to the top level) and rewrites the materialized paths and
+        Requires `folder:update` on the folder and on every place it leaves, and
+        `folder:create` on the destination. The places it leaves are its parent
+        folder (or the organization at the top level) and each folder further up
+        that isn't above the destination too. Reparents the folder (a null
+        `newParentOuId` moves it to the top level) and rewrites the materialized paths and
         depths of every descendant. Moving a folder under itself or into its
         own descendant is rejected with 400, as is a move that would leave any
         folder in the subtree more than 32 levels deep. Moves within an
@@ -5281,7 +5403,7 @@ paths:
       operationId: createChildFolder
       summary: Create a child folder
       description: >-
-        Requires `folder:create` on the organization and on the parent folder.
+        Requires `folder:create` on the parent folder.
         The parent is taken from the path; any
         `parentOuId` in the body is ignored. Names must be unique within the
         parent. Folders nest at most 32 levels deep; a create past that is
@@ -5877,8 +5999,8 @@ paths:
       summary: Update a project
       description: >-
         Requires project admin. Removing an environment that VMs or sandboxes
-        still use is rejected with `409`. Moving to another organization
-        on update applies the same IAM checks as the transfer endpoint.
+        still use is rejected with `409`. Changing the parent on update applies
+        the same IAM checks as the transfer endpoint.
       tags: [Projects]
       requestBody:
         required: true
@@ -5959,7 +6081,9 @@ paths:
       operationId: transferProject
       summary: Move a project to another organization or folder
       description: >-
-        Requires admin on the project and on the destination organization.
+        Requires `project:transfer` on the project and on every folder it
+        leaves, plus admin on the destination organization. A move refused
+        because the hierarchy changed concurrently returns `409`.
         Exactly one destination must resolve: `organizationalUnitId` (a folder)
         or `organizationId`. Project-wide network quotas on the destination
         hierarchy are enforced before the move commits. A cross-organization
@@ -6512,7 +6636,8 @@ paths:
       operationId: updateResourceQuota
       summary: Update a resource quota
       description: >-
-        Requires admin at the quota's scope. A new limit below the quota's
+        Requires `quota:manage` at the quota's scope, and for a folder's quota
+        on the organization too. A new limit below the quota's
         current reservation or count is rejected with `400`.
       tags: [Quotas]
       requestBody:
@@ -6537,7 +6662,8 @@ paths:
       operationId: deleteResourceQuota
       summary: Delete a resource quota
       description: >-
-        Requires admin at the quota's scope. Rejected with `409` while the quota
+        Requires `quota:manage` at the quota's scope, and for a folder's quota
+        on the organization too. Rejected with `409` while the quota
         holds any reservation or resource count.
       tags: [Quotas]
       responses:
@@ -6599,7 +6725,7 @@ paths:
     post:
       operationId: createOrganizationQuota
       summary: Create a resource quota on an organization
-      description: Requires organization admin.
+      description: Requires `quota:manage` on the organization.
       tags: [Quotas]
       requestBody:
         required: true
@@ -6654,7 +6780,7 @@ paths:
     post:
       operationId: createFolderQuota
       summary: Create a resource quota on a folder
-      description: Requires admin on the folder's organization.
+      description: Requires `quota:manage` on the folder and on its organization.
       tags: [Quotas]
       requestBody:
         required: true
@@ -8651,7 +8777,8 @@ paths:
         `effective=true`, every enabled guardrail in force there — the node's
         own plus everything inherited from above — together with the ancestor
         chain the set was assembled from. Guardrails intersect: the effective
-        set is the whole list, not the nearest entry. Admin-gated on the node.
+        set is the whole list, not the nearest entry. Admin-gated on the node,
+        or on one above it.
       tags: [IAM]
       parameters:
         - $ref: "#/components/parameters/GuardrailNodeTypeQuery"
@@ -8698,7 +8825,7 @@ paths:
     get:
       operationId: getGuardrail
       summary: Get a guardrail
-      description: Admin-gated on the node the guardrail attaches to.
+      description: Admin-gated on the node the guardrail attaches to, or on one above it.
       tags: [IAM]
       responses:
         "200":
@@ -9005,7 +9132,7 @@ paths:
     get:
       operationId: getPolicy
       summary: Get an authored policy
-      description: Admin-gated on the policy's owner (`iam:readPolicy`).
+      description: Admin-gated on the policy's owner, or on a node above it (`iam:readPolicy`).
       tags: [IAM]
       responses:
         "200":
@@ -9254,7 +9381,9 @@ paths:
       operationId: createOIDCProvider
       summary: Create an OIDC provider
       description: >-
-        Requires organization admin. Either `discoveryURL` or all of
+        Requires organization admin. A provider that maps claims to groups or
+        roles, or has a default role, also requires `iam:setPolicy` on the
+        organization. Either `discoveryURL` or all of
         `authorizationEndpoint`, `tokenEndpoint` and `jwksURI` must be supplied.
         When a discovery URL is given its metadata is fetched and stored; a
         failed fetch is logged, not fatal.
@@ -9275,6 +9404,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/organizations/{organizationID}/oidc-providers/{providerID}:
     parameters:
       - name: organizationID
@@ -9303,7 +9433,9 @@ paths:
       operationId: updateOIDCProvider
       summary: Update an OIDC provider
       description: >-
-        Requires organization admin. Omitted URL fields keep their stored value;
+        Requires organization admin, and `iam:setPolicy` on the organization if
+        the provider hands out groups or roles before or after the change.
+        Omitted URL fields keep their stored value;
         an empty string clears them. Resubmitting a discovery URL refreshes the
         stored endpoints from its metadata document.
       tags: [OIDC]
@@ -10232,6 +10364,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/organizations/{organizationID}/ssf-streams/{streamID}:
     parameters:
       - name: organizationID
@@ -10484,6 +10617,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/organizations/{organizationID}/webhooks/{webhookID}:
     parameters:
       - name: organizationID
@@ -10757,7 +10891,16 @@ components:
       type: apiKey
       in: cookie
       name: vapor-session
-      description: The session cookie set after a WebAuthn/passkey login.
+      description: >-
+        The session cookie set after a WebAuthn/passkey login on a deployment
+        served over plain HTTP.
+    secureCookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-vapor-session
+      description: >-
+        The session cookie set after a WebAuthn/passkey login on a deployment
+        served over HTTPS.
     scimBearerAuth:
       type: http
       scheme: bearer
@@ -12988,6 +13131,10 @@ components:
           $ref: "#/components/schemas/WorkloadResourceClassReference"
         name:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         image:
           type: string
           description: OCI image reference.
@@ -12995,7 +13142,8 @@ components:
           type: string
           format: uuid
           description: >-
-            Snapshot id to fork from. Of the machine and process fields, only
+            Snapshot id to fork from. Needs `sandbox:export` on the snapshot,
+            like the fork endpoint. Of the machine and process fields, only
             `env` can be combined with it. A fork inherits the checkpoint's NIC shape: it
             takes the source sandbox's network unless `networkId`/`networkName`
             names one, and is refused if it names a network the checkpoint has
@@ -13086,11 +13234,21 @@ components:
         stderr. Omission selects raw for compatibility with browser terminals.
     LiveVMExecSession:
       type: object
-      required: [sessionId, userId, attachedAt, lastActivityAt, terminationRequested]
+      required: [sessionId, actorType, actorId, attachedAt, lastActivityAt, terminationRequested]
       properties:
         sessionId: { type: string, format: uuid }
-        userId: { type: string, format: uuid }
-        username: { type: string }
+        actorType:
+          type: string
+          enum: [user, service_account, workload]
+          description: Whether a person, a service account or a workload holds the session.
+        actorId: { type: string, format: uuid }
+        userId:
+          type: string
+          format: uuid
+          description: The same id as `actorId`, when a person holds the session.
+        username:
+          type: string
+          description: A username, or the SPIFFE ID a machine signed in with.
         attachedAt: { type: string, format: date-time }
         lastActivityAt: { type: string, format: date-time }
         terminationRequested: { type: boolean }
@@ -13219,6 +13377,10 @@ components:
       properties:
         name:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         ttlSeconds:
           type: integer
           minimum: 1
@@ -13232,6 +13394,7 @@ components:
         - cpus
         - memory
         - env
+        - envValuesHidden
         - status
         - conditions
       properties:
@@ -13254,6 +13417,10 @@ components:
           format: uuid
         name:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         projectId:
           type: string
           format: uuid
@@ -13286,8 +13453,12 @@ components:
             type: string
         env:
           type: object
+          description: Values are empty for callers without `sandbox:exec` on the sandbox.
           additionalProperties:
             type: string
+        envValuesHidden:
+          type: boolean
+          description: Whether values were left out of `env`.
         workingDir:
           type: string
         ttlSeconds:
@@ -13472,6 +13643,10 @@ components:
       properties:
         name:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         stop:
           type: boolean
           description: When true, checkpoint and stop; defaults to false.
@@ -13514,6 +13689,10 @@ components:
                 description: Variables for this fork alone. They win over the request's `env`.
                 additionalProperties:
                   type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         name:
           type: string
           maxLength: 128
@@ -13572,6 +13751,10 @@ components:
           format: uuid
         name:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         sandboxId:
           type: string
           format: uuid
@@ -13699,6 +13882,13 @@ components:
         finishedAt:
           type: string
           format: date-time
+    UpdateSnapshotRequest:
+      type: object
+      properties:
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     CreateVMSnapshotRequest:
       type: object
       properties:
@@ -13706,6 +13896,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         ttlSeconds:
           type: integer
           description: >-
@@ -13724,6 +13918,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         vmId:
           type: string
           format: uuid
@@ -13773,6 +13971,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         sourceURL:
           type: string
         architecture:
@@ -13797,6 +13999,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         architecture:
           $ref: "#/components/schemas/CPUArchitecture"
         defaultCpu:
@@ -13835,6 +14041,14 @@ components:
           format: int64
         defaultCmdline:
           type: string
+        labels:
+          type: string
+          description: >-
+            A JSON object, as in `{"team": "web"}`. See `ResourceLabels`.
+        annotations:
+          type: string
+          description: >-
+            A JSON object, as in `{"owner": "Kim"}`. See `ResourceAnnotations`.
     ArtifactUploadForm:
       type: object
       description: Multipart upload of one typed artifact.
@@ -13875,6 +14089,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         projectId:
           type: string
           format: uuid
@@ -13898,6 +14116,7 @@ components:
           $ref: "#/components/schemas/ImageStatus"
         sourceURL:
           type: string
+          description: Without user info, query and fragment, which may grant access to the file.
         downloadProgress:
           type: integer
         errorMessage:
@@ -13953,6 +14172,7 @@ components:
           $ref: "#/components/schemas/ArtifactStatus"
         sourceURL:
           type: string
+          description: Without user info, query and fragment, which may grant access to the file.
         downloadProgress:
           type: integer
         errorMessage:
@@ -13996,6 +14216,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         projectId:
           type: string
           format: uuid
@@ -14052,6 +14276,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     AttachVolumeRequest:
       type: object
       required: [vmId]
@@ -14132,6 +14360,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
     CreateVolumeSnapshotRequest:
       type: object
       required: [name]
@@ -14140,6 +14372,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         ttlSeconds:
           type: integer
           description: >-
@@ -14170,6 +14406,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         projectId:
           type: string
           format: uuid
@@ -14399,6 +14639,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         volumeId:
           type: string
           format: uuid
@@ -16018,7 +16262,9 @@ components:
           $ref: "#/components/schemas/CredentialRestriction"
         expiresInDays:
           type: integer
-          description: Optional lifetime in days (1–365). Omit for a non-expiring key.
+          description: >-
+            Optional lifetime in days (1–365). Omit for a non-expiring key. A
+            key created with an expiring API key never outlives that key.
           minimum: 1
           maximum: 365
 
@@ -16217,6 +16463,12 @@ components:
         resource, and setting some on a new resource takes it on the project,
         folder or organization the resource goes into. The `admin` role has it
         and `editor` doesn't. Without it, the whole request is refused.
+
+
+        A copy starts with the labels and annotations of what it was made from,
+        which takes no permission: a snapshot, a volume clone, a volume made
+        from a snapshot, and a sandbox forked from one. Sending `labels` for a
+        copy replaces them, and takes the permission if they differ.
     ResourceAnnotations:
       type: object
       maxProperties: 64
@@ -16287,9 +16539,22 @@ components:
         annotations:
           $ref: "#/components/schemas/ResourceAnnotations"
 
+    InvitableAccount:
+      type: object
+      required: [accountID, username, displayName]
+      properties:
+        accountID:
+          type: string
+          format: uuid
+          description: Immutable identity to send when confirming the account.
+        username:
+          type: string
+        displayName:
+          type: string
+
     OrganizationInvitation:
       type: object
-      required: [id, organizationID, organizationName, userEmail, expiresAt]
+      required: [id, organizationID, organizationName, username, userEmail, expiresAt]
       properties:
         id:
           type: string
@@ -16299,6 +16564,9 @@ components:
           format: uuid
         organizationName:
           type: string
+        username:
+          type: string
+          description: The invited account. Its email address isn't verified.
         userEmail:
           type: string
         roleDisplayName:
@@ -16340,6 +16608,15 @@ components:
         userEmail:
           type: string
           description: Email address of an existing user to invite.
+        accountID:
+          type: string
+          format: uuid
+          description: Immutable account identity from the lookup. Require this match to avoid recycled usernames and addresses.
+        username:
+          type: string
+          description: >-
+            The username you expect the address to belong to. Strato doesn't
+            check who owns an address, so confirm the returned accountID as well.
         role:
           $ref: "#/components/schemas/OrganizationMemberRole"
 
@@ -20966,7 +21243,20 @@ components:
         role:
           type: string
           format: uuid
-          description: The canonical role id that carries the action; absent for non-binding sources.
+          description: >-
+            The canonical role id that carries the action; absent for
+            non-binding sources and for a policy that no single role describes.
+        policyID:
+          type: string
+          format: uuid
+          description: The policy behind the binding; absent for the other sources.
+        policyName:
+          type: string
+        conditional:
+          type: boolean
+          description: >-
+            The policy has a condition, so it gives the action only to a request
+            that meets it.
         grantedOn:
           allOf:
             - $ref: "#/components/schemas/IAMNode"
@@ -21017,7 +21307,8 @@ components:
       type: object
       description: >-
         A ceiling in force on the queried resource — a guardrail inherited down
-        the tree, or an authored forbid policy scoped to it (#610). Which grants
+        the tree, a policy that blocks, or an authored forbid policy scoped to
+        it (#610). Which grants
         it neutralises is on the entries (`ceilinged`); this is the summary of
         what constrains the resource.
       required: [kind, id, name, node]
@@ -21033,7 +21324,7 @@ components:
         node:
           allOf:
             - $ref: "#/components/schemas/IAMNode"
-          description: The container a guardrail hangs on, or the owner of a policy.
+          description: The container a guardrail hangs on, the place a policy blocks, or the owner of an authored policy.
 
     IAMWhoCanResponse:
       type: object

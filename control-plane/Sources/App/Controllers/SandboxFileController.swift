@@ -17,7 +17,6 @@ extension SandboxController {
     /// Stores the request body as one file, or unpacks it into a directory if
     /// it is a tar archive (`Content-Type: application/x-tar`).
     func uploadFiles(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
         let query = try req.query.decode(FileQuery.self)
         let path = try Self.filePath(query)
@@ -36,7 +35,7 @@ extension SandboxController {
             to: .writeFiles(path: path, archive: isArchive, mode: mode), in: sandbox, req: req)
         let upload: SandboxFileTransfer.Upload
         do {
-            upload = try await SandboxFileTransfer(stream, limits: limits).upload(req.body)
+            upload = try await SandboxFileTransfer(stream, limits: limits).upload(req.bodyChunks)
         } catch {
             await stream.close()
             throw Self.transferFailure(error)
@@ -58,7 +57,6 @@ extension SandboxController {
         // It wakes a suspended sandbox, which a page in a preview must not do
         // with its visitor's session.
         try CrossOriginRequestMiddleware(configuration: req.controlPlaneConfiguration).requireOwnPage(req)
-        _ = try req.requireActingUser("Reading files from a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
         let path = try Self.filePath(try req.query.decode(FileQuery.self))
         let stream = try await openFileStream(to: .readFiles(path: path), in: sandbox, req: req)
@@ -98,6 +96,9 @@ extension SandboxController {
                     throw error
                 }
             }, count: download.sizeBytes ?? -1)
+        // The answer to HEAD has no body, so nothing would run the closure above,
+        // and the stream would stay open and keep the sandbox awake.
+        if req.method == .HEAD { await stream.close() }
         return response
     }
 

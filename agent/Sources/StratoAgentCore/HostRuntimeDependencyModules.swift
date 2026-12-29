@@ -341,35 +341,40 @@ public struct FirecrackerDependencyModule: NodeDependencyModule {
 
 // MARK: - Sandbox guest image
 
-/// The guest base image every sandbox boots from. Firecracker VMs do not use
-/// it, so a missing image withdraws only sandbox placement.
+/// The guest base image every sandbox boots from, checked the way a sandbox
+/// uses it: a current manifest with a build for this CPU, and that build's
+/// files. Firecracker VMs do not use it, so an unusable image withdraws only
+/// sandbox placement.
 public struct SandboxGuestImageDependencyModule: NodeDependencyModule {
     public let id: NodeDependencyID = .sandboxGuestImage
     public let role: NodeDependencyRole = .compute
     public let affectedCapabilities: [NodeCapability] = [.sandboxPlacement]
 
     private let path: String
-    private let fileSystem: any HostRuntimeFileSystem
+    private let architecture: CPUArchitecture
     private let gate: BlockingProbeGate
 
     public init(
         path: String,
-        fileSystem: any HostRuntimeFileSystem = LiveHostRuntimeFileSystem(),
+        architecture: CPUArchitecture = .current,
         gate: BlockingProbeGate = BlockingProbeGate(label: "strato.dependency.sandbox-guest-image")
     ) {
         self.path = path
-        self.fileSystem = fileSystem
+        self.architecture = architecture
         self.gate = gate
     }
 
     public func inspect() async -> NodeDependencyInspection {
-        let path = self.path
-        let fileSystem = self.fileSystem
-        guard let present = await gate.run({ fileSystem.exists(atPath: path) }) else {
-            return stuckProbeInspection("sandbox guest image")
+        let (path, architecture) = (path, architecture)
+        let failures = await gate.run { () -> [String] in
+            do {
+                _ = try SandboxGuestImage.resolve(atDirectory: path, architecture: architecture)
+                return []
+            } catch {
+                return [error.localizedDescription]
+            }
         }
-        return inspection(
-            failures: present ? [] : ["sandbox guest base image is not present at \(path)"],
-            code: .functionalProbeFailed)
+        guard let failures else { return stuckProbeInspection("sandbox guest image") }
+        return inspection(failures: failures, code: .functionalProbeFailed)
     }
 }

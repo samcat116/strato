@@ -4,6 +4,7 @@ import X509
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
+import NIOPosix
 import NIOWebSocket
 import StratoShared
 import SwiftProtobuf
@@ -105,6 +106,53 @@ struct AgentWebSocketIntegrationTests {
                 }
                 #expect(try await WorkloadRegistry.resolve(spiffeID: identity.key, on: holder.db) == nil)
             }
+        }
+    }
+
+    @Test("The control plane stops cleanly while an agent is still connected")
+    func stopsWithConnectedAgent() async throws {
+        let connected = NIOLockedValueBox<AgentTestClient?>(nil)
+        try await withTestApp { app in
+            app.http.server.configuration.shutdownTimeout = .milliseconds(200)
+            self.enableSPIRE(on: app)
+            let org = try await self.makeOrg(app: app)
+            let agent = try await TestDataBuilder(db: app.db).createAgent(
+                named: "still-connected", status: .online, organizationScope: .organization(try org.requireID()))
+            // The way the process starts it, so that Vapor stops it that way too.
+            app.environment.arguments = ["strato", "serve", "--hostname", "127.0.0.1", "--port", "0"]
+            try await app.startup()
+            let port = try #require(app.http.server.shared.localAddress?.port)
+            let client = try await AgentTestClient.connect(
+                app: app, port: port, name: agent.name, headers: self.xfccHeaders(agentName: agent.name))
+            client.send(try encodeRegister(agentName: agent.name))
+            #expect(try await client.nextEnvelope().type == .agentRegisterResponse)
+            connected.withLockedValue { $0 = client }
+        }
+        let client = try #require(connected.withLockedValue { $0 })
+        #expect(try await client.waitForClose(timeout: .seconds(2)) == .goingAway)
+    }
+
+    @Test("Stopping cuts off a peer that doesn't answer the close, and takes no new sockets")
+    func stopsWithSilentPeer() async throws {
+        try await withRunningApp { app, port in
+            self.enableSPIRE(on: app)
+            let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+                .connect(host: "127.0.0.1", port: port).get()
+            try await channel.writeAndFlush(
+                ByteBuffer(
+                    string: "GET /agent/ws?name=silent HTTP/1.1\r\nHost: x\r\nConnection: upgrade\r\n"
+                        + "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+                        + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"))
+            for _ in 0..<500 where app.openWebSockets.count == 0 { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(app.openWebSockets.count == 1)
+
+            await app.openWebSockets.closeAll(limit: .seconds(30))
+            #expect(app.openWebSockets.count == 0)
+            try await channel.closeFuture.get()
+
+            let late = try await AgentTestClient.connect(
+                app: app, port: port, name: "late", headers: self.xfccHeaders(agentName: "late"))
+            #expect(try await late.waitForClose() == .goingAway)
         }
     }
 
@@ -437,12 +485,12 @@ struct AgentWebSocketIntegrationTests {
 
             let manager = app.guestExecSessionManager
             let resourceId = UUID().uuidString
-            let userId = UUID().uuidString
+            let userId = UUID()
             let attached = manager.createPendingSession(
                 resourceKind: .virtualMachine,
                 resourceId: resourceId,
                 agentKey: agentKey(agentName),
-                userId: userId,
+                ownerID: userId,
                 command: ["/bin/sh"],
                 env: nil,
                 workingDir: nil,
@@ -454,14 +502,14 @@ struct AgentWebSocketIntegrationTests {
                 sessionId: attached.sessionId,
                 resourceKind: attached.resourceKind,
                 resourceId: attached.resourceId,
-                userId: attached.userId,
+                ownerID: attached.ownerID,
                 websocket: nil
             )
             let pending = manager.createPendingSession(
                 resourceKind: .virtualMachine,
                 resourceId: resourceId,
                 agentKey: agentKey(agentName),
-                userId: userId,
+                ownerID: userId,
                 command: ["/bin/true"],
                 env: nil,
                 workingDir: nil,

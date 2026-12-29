@@ -44,6 +44,10 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
     // Placements share the key. Deregistration takes it exclusively before
     // checking references and withdrawing the agent's SPIRE identity.
     case agentPlacement = 17
+    // Security-group project and rule count admissions acquire no other advisory locks.
+    case securityGroupAdmission = 18
+    // One resource's external ID changes. Nothing else is locked while holding it.
+    case scimExternalID = 19
 
     /// Stable, bounded label used in logs, metrics, and operator tooling.
     var name: String {
@@ -66,6 +70,8 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
         case .folderTree: "folder_tree"
         case .dnsExport: "dns_export"
         case .agentPlacement: "agent_placement"
+        case .securityGroupAdmission: "security_group_admission"
+        case .scimExternalID: "scim_external_id"
         }
     }
 }

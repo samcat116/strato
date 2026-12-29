@@ -42,8 +42,6 @@ struct WebhookSubscriptionController: RouteCollection {
 
     func create(req: Request) async throws -> Response {
         let organizationID = try await authorizedOrganizationID("webhook:manage", on: req)
-        _ = try req.requireActingUser("Creating a webhook subscription")
-
         let request = try req.content.decodeValidated(CreateWebhookSubscriptionRequest.self)
         try await validateTargetURL(request.url, on: req)
         let eventTypes = try parseEventTypes(request.eventTypes)
@@ -61,7 +59,25 @@ struct WebhookSubscriptionController: RouteCollection {
             signingSecret: try req.secretsEncryption.encrypt(secret),
             createdByID: req.actingUserID
         )
-        try await subscription.save(on: req.db)
+        try await req.db.transaction { db in
+            // A second subscription that wants the same events at the same URL
+            // would make the receiver get each of them twice.
+            guard try await Organization.lockRow(organizationID, on: db) else {
+                throw Abort(.notFound, reason: "Organization not found")
+            }
+            let existing = try await WebhookSubscription.query(on: db)
+                .filter(\.$organization.$id == organizationID)
+                .filter(\.$url == request.url)
+                .all()
+            guard
+                !existing.contains(where: {
+                    $0.$project.id == request.projectId && $0.eventTypes == subscription.eventTypes
+                })
+            else {
+                throw Abort(.conflict, reason: "A webhook for the same events and URL already exists")
+            }
+            try await subscription.save(on: db)
+        }
 
         let body = WebhookSubscriptionWithSecretResponse(
             subscription: WebhookSubscriptionResponse(from: subscription),

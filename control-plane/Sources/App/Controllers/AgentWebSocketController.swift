@@ -64,6 +64,8 @@ struct AgentWebSocketController: RouteCollection {
 
     // Non-async handler - runs on WebSocket's event loop
     private func websocketHandler(req: Request, ws: WebSocket) {
+        guard req.application.openWebSockets.add(ws) else { return }
+
         // Register message handlers IMMEDIATELY (before any await) so no frame
         // can slip through while authentication is in flight.
         let state = MessageState(MessageStateValue(), eventLoop: ws.eventLoop)
@@ -715,8 +717,9 @@ struct AgentWebSocketController: RouteCollection {
 
                 // Frames accepted before EOF belong ahead of disconnect
                 // cleanup. In particular, final exec output/exit must reach
-                // the browser before its session is torn down.
-                Task {
+                // the browser before its session is torn down. Tracked, because
+                // this uses the database, which shutdown closes.
+                req.application.backgroundTasks.spawn {
                     await authorityTask.value
                     await processor.finishAndDrain()
                     guard

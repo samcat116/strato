@@ -196,13 +196,9 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     static func routerPortNeedsReparent(
         portUUID: String,
         desiredRouter: String,
-        routerPortUUIDsByRouter: [String: Set<String>]
+        routers: [(name: String, portUUIDs: Set<String>)]
     ) -> Bool {
-        let parents = Set(
-            routerPortUUIDsByRouter.compactMap { routerName, portUUIDs in
-                portUUIDs.contains(portUUID) ? routerName : nil
-            })
-        return parents != [desiredRouter]
+        routers.filter { $0.portUUIDs.contains(portUUID) }.map(\.name) != [desiredRouter]
     }
 
     /// OVN logical switch port name for one NIC of any workload. Sandbox NICs

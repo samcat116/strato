@@ -13,8 +13,28 @@ extension OrganizationController {
         }
     }
 
+    static func account(withEmail email: String, on db: any Database) async throws -> User {
+        guard let user = try await User.query(on: db).filter(\.$email == email).first() else {
+            throw Abort(.notFound, reason: "User not found")
+        }
+        return user
+    }
+
+    /// Whom an invitation to an email address would reach. People enter their
+    /// own address and Strato doesn't check it, so the inviter has to recognize
+    /// the account (#1951).
+    func invitableAccount(req: Request) async throws -> InvitableAccountResponse {
+        let orgID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
+        try await OrganizationAccessService.requireAdmin(organizationID: orgID, on: req)
+        let user = try await Self.account(withEmail: req.query.get(at: "email"), on: req.db)
+        return InvitableAccountResponse(
+            accountID: try user.requireID(), username: user.username, displayName: user.displayName)
+    }
+
+    /// Asks for a person: machines aren't invited to organizations, a role is
+    /// all they need.
     func myInvitations(req: Request) async throws -> [OrganizationInvitationResponse] {
-        let userID = try req.auth.require(User.self).requireID()
+        let userID = try req.requireActingUser("Reading your invitations").requireID()
         try await req.authorize("user:read", on: IAMNode(type: .user, id: userID))
         return try await invitations(for: .user(userID), on: req.db)
     }
@@ -44,34 +64,41 @@ extension OrganizationController {
         return try pending.map {
             OrganizationInvitationResponse(
                 id: try $0.requireID(), organizationID: $0.$organization.id,
-                organizationName: $0.organization.name, userEmail: $0.user.email,
+                organizationName: $0.organization.name, username: $0.user.username, userEmail: $0.user.email,
                 roleDisplayName: $0.roleID.map(names.displayName(forRoleID:)), expiresAt: $0.expiresAt)
         }
     }
 
     func acceptInvitation(req: Request) async throws -> HTTPStatus {
-        let userID = try req.auth.require(User.self).requireID()
+        let userID = try req.requireActingUser("Accepting an invitation").requireID()
         try await req.authorize("user:update", on: IAMNode(type: .user, id: userID))
         let orgID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
         let invitationID = try req.requireUUIDParameter("invitationID", reason: "Invalid invitation ID")
         let node = IAMNode(type: .organization, id: orgID)
 
-        try await RoleBindingService.withMembershipNodeLocked(node, on: req.db) { db in
+        try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, userID), on: req.db) { db in
             guard let invite = try await OrganizationInvitation.find(invitationID, on: db),
                 invite.$organization.id == orgID, invite.$user.id == userID, invite.expiresAt > Date()
             else {
                 throw Abort(.notFound, reason: "Invitation not found or expired")
             }
-            // The inviter may have lost authority while the invitation was pending.
+            // The inviter may have lost authority while the invitation was
+            // pending, over members or over the role they offered.
             guard let inviter = try await User.find(invite.invitedBy, on: db),
-                inviter.disabledAt == nil, !inviter.scimProvisioned || inviter.scimActive,
-                try await IAMAuthorizer.authorize(
-                    userID: invite.invitedBy, action: "org:update", node: node,
-                    context: IAMCheckContext(path: req.url.path, method: req.method.rawValue, requestID: req.id),
-                    state: IAMRequestAuthState(), app: req.application, db: db
-                ).allowed
+                inviter.disabledAt == nil, !inviter.scimProvisioned || inviter.scimActive
             else {
                 throw Abort(.forbidden, reason: "Inviter can no longer manage this organization")
+            }
+            for action in invite.roleID == nil ? ["org:update"] : ["org:update", "iam:setPolicy"] {
+                guard
+                    try await IAMAuthorizer.authorize(
+                        userID: invite.invitedBy, action: action, node: node,
+                        context: IAMCheckContext(path: req.url.path, method: req.method.rawValue, requestID: req.id),
+                        state: IAMRequestAuthState(), app: req.application, db: db
+                    ).allowed
+                else {
+                    throw Abort(.forbidden, reason: "Inviter can no longer manage this organization")
+                }
             }
 
             try await Self.requireNonMember(userID, organizationID: orgID, on: db)
@@ -80,7 +107,7 @@ extension OrganizationController {
                 _ = try await MemberRoleResolver.resolve(roleID, scopeNode: node, on: db)
                 try await RoleBindingService.insertExclusiveGrant(
                     principalType: .user, principalID: userID, roleID: roleID,
-                    node: node, createdBy: invite.invitedBy, on: db)
+                    node: node, createdBy: invite.invitedBy, origin: .invitation, on: db)
             }
             try await User.query(on: db)
                 .filter(\.$id == userID)
@@ -94,7 +121,7 @@ extension OrganizationController {
 
     /// Invitees can decline their own invitation. Admins can withdraw one.
     func cancelInvitation(req: Request) async throws -> HTTPStatus {
-        let userID = try req.auth.require(User.self).requireID()
+        let caller = try req.requireActingPrincipal()
         let orgID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
         let invitationID = try req.requireUUIDParameter("invitationID", reason: "Invalid invitation ID")
         let node = IAMNode(type: .organization, id: orgID)
@@ -104,10 +131,10 @@ extension OrganizationController {
             else { throw Abort(.notFound, reason: "Invitation not found") }
             // Keep authorization on the connection holding the organization
             // lock. Other cancellations may already be waiting on that lock.
-            let declining = invite.$user.id == userID
+            let declining = caller == .user(invite.$user.id)
             let decision = try await IAMAuthorizer.authorize(
-                userID: userID, action: declining ? "user:update" : "org:update",
-                node: declining ? IAMNode(type: .user, id: userID) : node,
+                principal: caller, action: declining ? "user:update" : "org:update",
+                node: declining ? IAMNode(type: .user, id: caller.id) : node,
                 context: IAMCheckContext(path: req.url.path, method: req.method.rawValue, requestID: req.id),
                 state: req.iamAuthState, app: req.application, db: db)
             guard decision.allowed else {

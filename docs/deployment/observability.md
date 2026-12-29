@@ -258,6 +258,8 @@ PostgreSQL's two-`int4` advisory-lock space:
 | 6 | `ipam` | 15 | `folder_tree` |
 | 7 | `floating_ip_pool` | 16 | `dns_export` |
 | 8 | `resolver_index` | 17 | `agent_placement` |
+|   |   | 18 | `security_group_admission` |
+|   |   | 19 | `scim_external_id` |
 
 List held and waiting Strato locks with signed digests that match the
 application's logs:
