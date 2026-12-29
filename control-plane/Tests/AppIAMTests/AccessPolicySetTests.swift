@@ -236,6 +236,37 @@ struct AccessPolicySetTests {
         }
     }
 
+    @Test("Leaving somebody out of a block, or no longer, shows in the plan")
+    func exceptions() async throws {
+        try await withFixture { fixture in
+            func block(_ except: [String], _ permissions: [String] = ["vm:delete"]) -> [String: Any] {
+                var file = Self.file("hold", permissions, ["effect": "block", "everyone": true, "except": except])
+                file["who"] = nil
+                return file
+            }
+            let added = try await fixture.apply([block(["user/mia"])])
+            #expect(added.access.map(\.who) == [nil], "Nothing changes for someone who is left out from the start")
+
+            let stops = try await fixture.apply([block([])])
+            #expect(stops.access.map(\.effect) == [.block] && stops.access.map(\.who) == ["user/mia"])
+            #expect(stops.access.map(\.added) == [["vm:delete"]] && stops.access.map(\.removed) == [[]])
+
+            let starts = try await fixture.apply([block(["user/petra"])])
+            #expect(starts.access.map(\.who) == ["user/petra"])
+            #expect(starts.access.map(\.removed) == [["vm:delete"]] && starts.access.map(\.added) == [[]])
+
+            // With other permissions too, each is told what changes for them.
+            let both = try await fixture.plan([block(["user/mia"], ["vm:restart"])])
+            #expect(both.access.map(\.who) == [nil, "user/mia", "user/petra"])
+            #expect(both.access.map(\.added) == [["vm:restart"], [], ["vm:restart"]])
+            #expect(both.access.map(\.removed) == [["vm:delete"], ["vm:delete"], []])
+
+            // An allow has no exceptions to compare with.
+            let allow = try await fixture.plan([Self.file("hold", ["vm:delete"])])
+            #expect(allow.access.map(\.effect) == [.block, .allow] && allow.access.map(\.who) == [nil, "user/mia"])
+        }
+    }
+
     @Test("An allow can become a block")
     func otherEffect() async throws {
         try await withFixture { fixture in
@@ -276,6 +307,40 @@ struct AccessPolicySetTests {
                 "organizationId": try fixture.organization.requireID().uuidString, "set": "infra", "policies": next,
             ]
             #expect(try await fixture.send(.POST, "/apply", body).status == .badRequest, "An apply takes a plan")
+        }
+    }
+
+    @Test("Someone who left since the plan isn't let back in by it")
+    func departed() async throws {
+        try await withFixture { fixture in
+            let files = [Self.file("ops", who: ["user/mia", "user/petra"]), Self.file("other")]
+            try await fixture.apply(files)
+            let next = [files[0], Self.file("other", ["vm:operator"])]
+            let plan = try await fixture.plan(next)
+            #expect(plan.changes.map(\.name) == ["other"])
+
+            // As when they leave the organization, which takes them out of each
+            // policy and leaves its revision.
+            let petra = try await fixture.user("petra")
+            try await RoleBinding.query(on: fixture.app.db).filter(\.$principalID == petra)
+                .filter(\.$policyID != nil).delete()
+            #expect(try await fixture.apply(next, fingerprint: plan.fingerprint) == .conflict)
+            #expect(try await fixture.plan(next).changes.map(\.name) == ["ops", "other"])
+        }
+    }
+
+    @Test("A place in another organization is refused")
+    func otherOrganization() async throws {
+        try await withFixture { fixture in
+            let olga = try #require(try await User.find(fixture.user("olga"), on: fixture.app.db))
+            let other = try await fixture.builder.createOrganization(name: "Beta")
+            try await fixture.builder.addUserToOrganization(user: olga, organization: other, role: "admin")
+            let theirs = try await fixture.builder.createProject(name: "Far", description: "", organization: other)
+            let refused = try await fixture.refusal([
+                Self.file("far", where: ["project/\(try theirs.requireID().uuidString)"])
+            ])
+            #expect(refused.status == .badRequest && refused.reason.hasPrefix("'far': "), "\(refused.reason)")
+            #expect(try await fixture.policies()["far"] == nil)
         }
     }
 
