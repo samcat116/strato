@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 import Vapor
 import Foundation
 
@@ -68,26 +69,50 @@ final class UserGroup: Model, @unchecked Sendable {
     @Parent(key: "group_id")
     var group: Group
 
+    /// Who added them. Nil when nobody wrote it down (`RecordGroupMemberSource`).
+    @OptionalField(key: "source")
+    var source: Source?
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
+
+    enum Source: String, Codable, Sendable {
+        case manual
+        case scim
+        case signIn = "sign_in"
+        /// Both named them, so they stay while either still does.
+        case scimAndSignIn = "scim_and_sign_in"
+    }
 
     init() {}
 
     init(
         id: UUID? = nil,
         userID: UUID,
-        groupID: UUID
+        groupID: UUID,
+        source: Source? = nil
     ) {
         self.id = id
+        self.source = source
         self.$user.id = userID
         self.$group.id = groupID
     }
 
-    /// Does nothing when the user is already a member.
-    static func add(userID: UUID, toGroup groupID: UUID, on db: any Database) async throws {
-        let membership = UserGroup(userID: userID, groupID: groupID)
+    /// When the user is already a member, only notes that a provider named them.
+    static func add(userID: UUID, toGroup groupID: UUID, source: Source, on db: any Database) async throws {
+        let membership = UserGroup(userID: userID, groupID: groupID, source: source)
         membership.createdAt = Date()
-        try await membership.insertUnlessPresent(on: db)
+        guard try await !membership.insertUnlessPresent(on: db), source != .manual else { return }
+        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let both = Source.scimAndSignIn.rawValue
+        try await sql.raw(
+            """
+            UPDATE user_groups
+            SET source = CASE WHEN source IN ('scim', 'sign_in') THEN \(bind: both) ELSE \(bind: source.rawValue) END
+            WHERE user_id = \(bind: userID) AND group_id = \(bind: groupID)
+                AND (source IS NULL OR source NOT IN (\(bind: source.rawValue), \(bind: both)))
+            """
+        ).run()
     }
 }
 
@@ -123,9 +148,14 @@ struct GroupResponse: Content {
     let memberCount: Int?
     /// Service accounts, VMs, sandboxes and other workloads.
     let machineCount: Int?
+    /// What fills it from outside Strato, if anything does.
+    let managedBy: GroupManager?
     let createdAt: Date?
 
-    init(from group: Group, memberCount: Int? = nil, machineCount: Int? = nil) {
+    init(
+        from group: Group, memberCount: Int? = nil, machineCount: Int? = nil, managedBy: GroupManager? = nil
+    ) {
+        self.managedBy = managedBy
         self.id = group.id
         self.name = group.name
         self.description = group.description
@@ -141,9 +171,15 @@ struct GroupMemberResponse: Content {
     let username: String
     let displayName: String
     let email: String
+    /// Who added them, when that was written down.
+    let source: UserGroup.Source?
+    /// Whether a provider decides about them, so that nobody removes them by hand.
+    let managed: Bool
     let joinedAt: Date?
 
-    init(from user: User, joinedAt: Date? = nil) {
+    init(from user: User, source: UserGroup.Source? = nil, managed: Bool = false, joinedAt: Date? = nil) {
+        self.source = source
+        self.managed = managed
         self.id = user.id
         self.username = user.username
         self.displayName = user.displayName
@@ -179,8 +215,8 @@ extension Group {
     }
 
     /// Add a user to this group
-    func addMember(_ userID: UUID, on db: Database) async throws {
-        try await UserGroup.add(userID: userID, toGroup: self.id!, on: db)
+    func addMember(_ userID: UUID, source: UserGroup.Source = .manual, on db: Database) async throws {
+        try await UserGroup.add(userID: userID, toGroup: self.id!, source: source, on: db)
     }
 
     /// Remove a user from this group
@@ -198,9 +234,14 @@ extension Group {
             .with(\.$user)
             .all()
 
+        let id = try requireID()
+        let manager = try await GroupManager.of([id], on: db)[id]
         return memberships.map { membership in
             GroupMemberResponse(
                 from: membership.user,
+                source: membership.source,
+                managed: manager?.decides(
+                    about: membership.source, using: membership.user.$oidcProvider.id) ?? false,
                 joinedAt: membership.createdAt
             )
         }

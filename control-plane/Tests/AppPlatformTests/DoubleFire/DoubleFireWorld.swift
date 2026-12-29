@@ -541,8 +541,11 @@ final class DoubleFireWorldBuilder {
         try await api(.POST, "/api/api-keys", #"{"name":"spare"}"#, as: "apiKey")
         try await api(
             .POST, "/api/projects/{project}/service-accounts", #"{"name":"robot"}"#, as: "serviceAccount")
+        // A group of its own: one with a machine can't be synced or filled by sign-in.
         try await api(
-            .POST, "/api/organizations/{org}/groups/{group}/machines",
+            .POST, "/api/organizations/{org}/groups", #"{"name":"Machines","description":""}"#, as: "machineGroup")
+        try await api(
+            .POST, "/api/organizations/{org}/groups/{machineGroup}/machines",
             #"{"machines":[{"type":"service_account","id":"{serviceAccount}"}]}"#)
         try await api(
             .POST, "/api/service-accounts/{serviceAccount}/registrations",

@@ -480,7 +480,6 @@ struct AccessPolicyEndpointTests {
                     .filter(\.$user.$id == memberID).filter(\.$organization.$id == organizationID).delete()
                 try await OffboardingSweep.userLeftOrganization(
                     userID: memberID, organizationID: organizationID, on: db)
-                let sql = try #require(db as? any SQLDatabase)
                 let saving = Task {
                     try await fixture.send(
                         .PATCH, "/\(policy.id)",
@@ -488,18 +487,7 @@ struct AccessPolicyEndpointTests {
                             $1
                         })
                 }
-                var waiting = 0
-                for _ in 0..<400 where waiting == 0 {
-                    try await Task.sleep(for: .milliseconds(25))
-                    waiting =
-                        try await sql.raw(
-                            """
-                            SELECT count(*)::int AS waiting FROM pg_stat_activity
-                            WHERE datname = current_database() AND wait_event_type = 'Lock'
-                            """
-                        ).first(decodingColumn: "waiting", as: Int.self) ?? 0
-                }
-                #expect(waiting == 1)
+                try await waitForLockWaiters(1, on: app.db)
                 return saving
             }
             let answer = try await saving.value

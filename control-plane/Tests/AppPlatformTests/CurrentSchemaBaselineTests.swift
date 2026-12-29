@@ -93,6 +93,7 @@ struct CurrentSchemaBaselineTests {
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
+            try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
             try await AddManagedObjectStorageGateways().revert(on: app.db)
@@ -240,6 +241,7 @@ struct CurrentSchemaBaselineTests {
             try await AddManagedObjectStorageGateways().prepare(on: app.db)
             try await CreatePolicyUsage().prepare(on: app.db)
             try await CreateGroupMachines().prepare(on: app.db)
+            try await RecordGroupMemberSource().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -329,9 +331,10 @@ struct CurrentSchemaBaselineTests {
             // one policies column.
             // #2007 adds one table (five columns, primary key, three foreign keys, a
             // check, two unique constraints and two indexes).
+            // #2003 adds a user_groups column with a check.
             #expect(upgradedCounts.tables == 108)
-            #expect(upgradedCounts.columns == 1449)
-            #expect(upgradedCounts.constraints == 551)
+            #expect(upgradedCounts.columns == 1450)
+            #expect(upgradedCounts.constraints == 552)
             #expect(upgradedCounts.indexes == 387)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 50)
@@ -380,6 +383,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
             try await AddManagedObjectStorageGateways().revert(on: app.db)
@@ -483,6 +487,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
             try await AddManagedObjectStorageGateways().revert(on: app.db)

@@ -379,5 +379,6 @@ extension Application {
         migrations.add(MarkSignInPolicies())
         // #2007: machines in groups.
         migrations.add(CreateGroupMachines())
+        migrations.add(RecordGroupMemberSource())
     }
 }
