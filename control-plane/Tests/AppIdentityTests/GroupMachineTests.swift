@@ -179,7 +179,7 @@ struct GroupMachineTests {
             let list = try await fixture.send(.GET, "/api/vms", as: token)
             #expect(list.body.string.lowercased().contains(vm.uuidString.lowercased()))
             // It is the caller and the resource at once here, and in the group.
-            let own = "/api/projects/\(fixture.project.id!)/service-accounts/\(account.id)"
+            let own = "/api/service-accounts/\(account.id)"
             #expect(try await fixture.send(.GET, own, as: token).status == .ok)
             #expect(try await fixture.send(.DELETE, "/api/vms/\(vm)", as: token).status == .forbidden)
         }
