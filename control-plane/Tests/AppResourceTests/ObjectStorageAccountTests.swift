@@ -187,6 +187,26 @@ struct ObjectStorageAccountTests {
         }
     }
 
+    @Test("A project that moved while it reserved space gets none on a site that it left")
+    func movedMeanwhile() async throws {
+        try await withGateway { fixture, _ in
+            let db = fixture.app.db
+            let gateway = try #require(try await ObjectStorageGateway.query(on: db).first()).requireID()
+            // As the request saw the project before it had the lock.
+            let before = fixture.project
+            let elsewhere = try await fixture.builder.createOrganization(name: "Elsewhere").requireID()
+            let project = try #require(try await Project.find(before.requireID(), on: db))
+            project.$organization.id = elsewhere
+            try await project.save(on: db)
+            await #expect(throws: Abort.self) {
+                try await db.transaction { db in
+                    _ = try await ObjectStorageAccounts.reserve(1 << 30, for: before, on: gateway, in: db)
+                }
+            }
+            #expect(try await ObjectStorageAccount.query(on: db).count() == 0)
+        }
+    }
+
     @Test("A gateway with projects on it is kept, unless they are given up with it")
     func gatewayStays() async throws {
         try await withGateway { fixture, agent in

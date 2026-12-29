@@ -1,5 +1,6 @@
 import Fluent
 import Foundation
+import SQLKit
 import StratoShared
 import Testing
 import Vapor
@@ -152,6 +153,33 @@ struct ObjectStorageGatewayTests {
             try await fixture.setOnline(true, agent: agent)
             try await sweep(fixture)
             #expect(try await current(fixture).managingAgentId == other)
+        }
+    }
+
+    @Test("An agent that is too old for its task loses it once it can be told")
+    func outdated() async throws {
+        try await withManagedCephFixture { fixture in
+            let agent = try await fixture.addAgent("a", capabilities: Self.capability)
+            _ = try await put(fixture)
+            let row = try #require(try await Agent.find(agent, on: fixture.app.db))
+            row.lastHeartbeat = Date().addingTimeInterval(-200)
+            try await row.save(on: fixture.app.db)
+            try await #require(fixture.app.db as? any SQLDatabase).raw(
+                """
+                UPDATE agents SET protocol_capabilities = '["storage/object-storage-v1"]'::jsonb
+                WHERE id = \(bind: agent)
+                """
+            ).run()
+            #expect(try await desired(fixture, agent) == nil)
+            let other = try await fixture.addAgent("b", capabilities: Self.capability)
+            try await sweep(fixture)
+            #expect(try await current(fixture).managingAgentId == agent)
+
+            try await fixture.setOnline(true, agent: agent)
+            #expect(try await current(fixture).managingAgentIssue?.contains("too old") == true)
+            try await sweep(fixture)
+            let gateway = try await current(fixture)
+            #expect((gateway.managingAgentId, gateway.managingAgentIssue) == (other, nil))
         }
     }
 

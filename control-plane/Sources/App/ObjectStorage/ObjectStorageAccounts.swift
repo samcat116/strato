@@ -17,10 +17,16 @@ enum ObjectStorageAccounts {
         try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: projectID, on: db)
         guard try await ObjectStorageGateway.keepRow(gatewayID, on: db) else { throw noGateway }
         guard let existing = try await account(of: projectID, on: gatewayID, in: db) else {
-            // The project may have moved while the request waited for the lock.
+            // The project may have moved while the request waited for the lock, even
+            // to where the site doesn't serve it.
             guard let current = try await Project.find(projectID, on: db),
                 let organizationID = try await current.getRootOrganizationId(on: db)
             else { throw Abort(.notFound, reason: "Project not found") }
+            guard
+                let site = try await ObjectStorageGateway.query(on: db).filter(\.$id == gatewayID).with(\.$site)
+                    .first()?.site,
+                try await NetworkController.siteScopeContains(project: current, site: site, on: db)
+            else { throw Abort(.notFound, reason: "Site not found") }
             try await QuotaEnforcementService.reserveObjectStorage(for: current, bytes: bytes, on: db)
             let account = ObjectStorageAccount(
                 gatewayID: gatewayID, projectID: projectID,

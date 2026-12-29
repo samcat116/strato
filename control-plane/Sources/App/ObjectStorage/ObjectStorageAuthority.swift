@@ -23,7 +23,13 @@ enum ObjectStorageAuthority {
             siteID: siteID, supporting: AgentProtocolCompatibility.objectStorage, on: db)
         let agents = try await Agent.query(on: db).filter(\.$id ~~ Array(supported)).all()
         let current = gateway.$managingAgent.id
-        if let agent = agents.first(where: { $0.id == current }), !isGone(agent, at: instant) { return false }
+        if let current, let last = try await Agent.find(current, on: db), !isGone(last, at: instant),
+            // One that can't do all of it any more has to go, but only once it can be
+            // told to stop.
+            supported.contains(current) || !last.isOnline(at: instant)
+        {
+            return false
+        }
         // One agent on the network controller's host would be one more thing that
         // its crash takes down.
         let controllerID = try await Site.find(siteID, on: db)?.$networkControllerAgent.id
@@ -54,6 +60,13 @@ enum ObjectStorageAuthority {
         guard agent.isOnline(at: instant) else {
             return "Agent '\(agent.name)', which manages the gateway, is offline. Another one takes over after five "
                 + "minutes if the site has one"
+        }
+        guard
+            try await StorageControllerAuthority.agents(
+                siteID: gateway.$site.id, supporting: AgentProtocolCompatibility.objectStorage, on: db
+            ).contains(id)
+        else {
+            return "Agent '\(agent.name)' is too old to manage the gateway. Update it, or another agent of the site"
         }
         return nil
     }
