@@ -89,6 +89,7 @@ function EditNetworkForm({
     externalAccess: network.externalAccess,
     metadataEnabled: network.metadataEnabled,
     resolverEnabled: network.resolverEnabled,
+    privateObjectStorage: network.privateObjectStorage,
   }));
   const [gateway, setGateway] = useState(network.gateway ?? "");
   const [enableIpv6, setEnableIpv6] = useState(false);
@@ -96,6 +97,9 @@ function EditNetworkForm({
   const [externalAccess, setExternalAccess] = useState(network.externalAccess);
   const [metadataEnabled, setMetadataEnabled] = useState(network.metadataEnabled);
   const [resolverEnabled, setResolverEnabled] = useState(network.resolverEnabled);
+  const [privateObjectStorage, setPrivateObjectStorage] = useState(
+    network.privateObjectStorage
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,6 +114,7 @@ function EditNetworkForm({
           externalAccess,
           metadataEnabled,
           resolverEnabled,
+          privateObjectStorage,
         }),
         // Adding IPv6 is always safe (existing NICs stay v4); the server
         // generates a ULA /64 and re-syncs agents.
@@ -196,6 +201,8 @@ function EditNetworkForm({
           onResolverEnabledChange={setResolverEnabled}
           metadataEnabled={metadataEnabled}
           onMetadataEnabledChange={setMetadataEnabled}
+          privateObjectStorage={privateObjectStorage}
+          onPrivateObjectStorageChange={setPrivateObjectStorage}
           resolverAddresses={network.resolverAddresses}
         />
       </DialogForm>

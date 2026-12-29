@@ -1980,6 +1980,16 @@ extension Strato_Agent_V1_DesiredStateMessage {
             }
         }
     }
+    var _jsonPrivateObjectStorage: Strato_Agent_V1_DesiredPrivateObjectStorage? {
+        get { hasPrivateObjectStorage ? (privateObjectStorage) : nil }
+        set {
+            if let value = newValue {
+                self.privateObjectStorage = value
+            } else {
+                clearPrivateObjectStorage()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {
@@ -3984,6 +3994,16 @@ extension Strato_Agent_V1_InstanceMetadata {
                 self.guestIdentityRelease = value
             } else {
                 clearGuestIdentityRelease()
+            }
+        }
+    }
+    var _jsonBucketAccess: Strato_Agent_V1_InstanceBucketAccess? {
+        get { hasBucketAccess ? (bucketAccess) : nil }
+        set {
+            if let value = newValue {
+                self.bucketAccess = value
+            } else {
+                clearBucketAccess()
             }
         }
     }

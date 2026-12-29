@@ -498,8 +498,8 @@ enum RoleBindingService {
                         SELECT r.id FROM dns_records r JOIN dns_zones z ON z.id = r.zone_id
                         WHERE z.project_id = \(bind: projectID)))
                     """
-            case .virtualMachine, .sandbox, .image, .network, .floatingIP, .loadBalancer, .securityGroup, .dnsZone,
-                .volume, .volumeSnapshot, .sandboxSnapshot, .vmSnapshot, .serviceAccount:
+            case .virtualMachine, .sandbox, .image, .network, .floatingIP, .loadBalancer, .bucket, .securityGroup,
+                .dnsZone, .volume, .volumeSnapshot, .sandboxSnapshot, .vmSnapshot, .serviceAccount:
                 guard let table = type.table else { return nil }
                 return """
                     (\(ident: typeColumn) = \(bind: type.rawValue) AND \(ident: idColumn) IN (

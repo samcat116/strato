@@ -84,7 +84,8 @@ extension Strato_Agent_V1_InstanceMetadata: Codable {
         tags: [String: String] = [:],
         identity: IdentityPolicy? = nil,
         noCloudSeedToken: UUID? = nil,
-        serviceEnabled: Bool
+        serviceEnabled: Bool,
+        bucketAccess: InstanceBucketAccess? = nil
     ) {
         self.init()
         self._jsonInstanceId = instanceId
@@ -103,6 +104,7 @@ extension Strato_Agent_V1_InstanceMetadata: Codable {
         self._jsonIdentity = identity
         self._jsonNoCloudSeedToken = noCloudSeedToken
         self._jsonServiceEnabled = serviceEnabled
+        self.optionalBucketAccess = bucketAccess
     }
 
     // Custom decode so the collections tolerate absence, matching `VMSpec`:
@@ -132,12 +134,13 @@ extension Strato_Agent_V1_InstanceMetadata: Codable {
         _jsonIdentity = try c.decodeIfPresent(IdentityPolicy.self, forKey: .identity)
         _jsonNoCloudSeedToken = try c.decodeIfPresent(UUID.self, forKey: .noCloudSeedToken)
         _jsonServiceEnabled = try c.decode(Bool.self, forKey: .serviceEnabled)
+        optionalBucketAccess = try c.decodeIfPresent(InstanceBucketAccess.self, forKey: .bucketAccess)
     }
 
     private enum CodingKeys: String, CodingKey {
         case instanceId; case hostname; case projectId; case environment; case region; case availabilityZone; case nics;
         case sshAuthorizedKeys; case userData; case vendorData; case guestAgentRelease; case tags; case identity;
-        case noCloudSeedToken; case serviceEnabled; case guestIdentityRelease
+        case noCloudSeedToken; case serviceEnabled; case guestIdentityRelease; case bucketAccess
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -159,6 +162,7 @@ extension Strato_Agent_V1_InstanceMetadata: Codable {
         try container.encodeIfPresent(_jsonIdentity, forKey: .identity)
         try container.encodeIfPresent(_jsonNoCloudSeedToken, forKey: .noCloudSeedToken)
         try container.encode(_jsonServiceEnabled, forKey: .serviceEnabled)
+        try container.encodeIfPresent(optionalBucketAccess, forKey: .bucketAccess)
     }
 
 }
@@ -316,4 +320,38 @@ extension Strato_Agent_V1_IdentityPolicy: Codable {
         try container.encodeIfPresent(_jsonTtlSeconds, forKey: .ttlSeconds)
     }
 
+}
+
+// MARK: - Bucket access
+
+/// Where the host gets a VM's temporary S3 credentials (#1682).
+public typealias InstanceBucketAccess = Strato_Agent_V1_InstanceBucketAccess
+extension Strato_Agent_V1_InstanceBucketAccess: Codable {
+    /// Whom the identity token is for that the host trades for the credentials.
+    /// Guests don't get tokens for it through the metadata service.
+    public static let audience = "strato-object-storage"
+
+    public init(endpoint: String, caCertificates: String? = nil, roleARN: String) {
+        self.init()
+        self.endpoint = endpoint
+        self.optionalCaCertificates = caCertificates
+        self.roleArn = roleARN
+    }
+
+    private enum CodingKeys: String, CodingKey { case endpoint, caCertificates, roleARN }
+
+    public init(from decoder: any Swift.Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            endpoint: try values.decode(String.self, forKey: .endpoint),
+            caCertificates: try values.decodeIfPresent(String.self, forKey: .caCertificates),
+            roleARN: try values.decode(String.self, forKey: .roleARN))
+    }
+
+    public func encode(to encoder: any Swift.Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(endpoint, forKey: .endpoint)
+        try values.encodeIfPresent(optionalCaCertificates, forKey: .caCertificates)
+        try values.encode(roleArn, forKey: .roleARN)
+    }
 }

@@ -1,4 +1,5 @@
 import { api } from "@/lib/api/client";
+import type { Bucket } from "@/lib/api/object-storage";
 import { listAllPages } from "@/lib/api/pagination";
 import type { DNSRecord, DNSZone, FloatingIP, LoadBalancer, ServiceAccount } from "@/lib/api/platform-services";
 import type { Project } from "@/lib/api/projects";
@@ -185,6 +186,16 @@ export const metadataTargets = {
       action: "loadbalancer:update",
       path: `/api/load-balancers/${loadBalancer.id}`,
       queryKeys: ["load-balancers"],
+    }),
+  bucket: (bucket: Bucket) =>
+    target(bucket, {
+      name: bucket.name,
+      noun: "bucket",
+      place: projectNode(bucket.projectId),
+      node: { type: "bucket", id: bucket.id },
+      action: "bucket:update",
+      path: `/api/buckets/${bucket.id}`,
+      queryKeys: ["buckets"],
     }),
   securityGroup: (group: SecurityGroup) =>
     target(group, {

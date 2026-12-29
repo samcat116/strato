@@ -30,6 +30,7 @@ enum CedarEntityType: String, CaseIterable, Sendable {
     case network = "Network"
     case floatingIP = "FloatingIP"
     case loadBalancer = "LoadBalancer"
+    case bucket = "Bucket"
     case securityGroup = "SecurityGroup"
     case dnsZone = "DNSZone"
     case dnsRecord = "DNSRecord"
@@ -84,6 +85,7 @@ extension IAMNodeType {
         case .network: return .network
         case .floatingIP: return .floatingIP
         case .loadBalancer: return .loadBalancer
+        case .bucket: return .bucket
         case .securityGroup: return .securityGroup
         case .dnsZone: return .dnsZone
         case .dnsRecord: return .dnsRecord
