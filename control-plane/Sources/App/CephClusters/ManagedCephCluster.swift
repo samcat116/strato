@@ -137,6 +137,9 @@ struct ManagedCephClusterResponse: Content {
     /// Absent until enough hosts have disks. Projects can't use the cluster
     /// before that.
     let pool: Pool?
+    /// How the cluster keeps objects, for good. Nil until it first has an S3
+    /// gateway, and stays when that is removed.
+    let objectDataLayout: ObjectStorageDataLayout?
 }
 
 /// The Ceph clusters that Strato creates and runs (STR-157, ADR 0002).
@@ -211,6 +214,16 @@ enum ManagedCephCluster {
                 throw Abort(
                     .conflict,
                     reason: "Only a host that runs one of the cluster's monitors can take over as storage controller")
+            }
+            // An agent that doesn't know the gateway would neither change it nor
+            // take it down. The layout outlasts a removed gateway, whose services
+            // may still have to go.
+            if cluster.plan?.objectLayout != nil,
+                try await !ManagedObjectStorageGateway.canRunGateway(cluster, controllerID: agentID, on: db)
+            {
+                throw Abort(
+                    .conflict,
+                    reason: "The agent of this host is too old to look after the cluster's S3 gateway. Update it")
             }
             cluster.$storageControllerAgent.id = agentID
             cluster.convergencePhase = nil
@@ -292,7 +305,8 @@ enum ManagedCephCluster {
                 clients: try await clients(of: plan, secrets: secrets, on: db),
                 departures: plan.departures.map { DesiredCephDeparture(hostname: $0.hostname, isLost: $0.isLost) },
                 osdRemovals: plan.removals.map { DesiredCephOsdRemoval(osdId: Int64($0.osdID), keepsId: $0.keepsID) },
-                upgrade: plan.upgrade.map { DesiredCephUpgrade(image: $0.image, attempt: $0.attempt) })
+                upgrade: plan.upgrade.map { DesiredCephUpgrade(image: $0.image, attempt: $0.attempt) },
+                objectGateway: try await ManagedObjectStorageGateway.desired(for: cluster, secrets: secrets, on: db))
         }
         let record = try await CephClusterHostRecord.query(on: db)
             .filter(\.$cluster.$id == cluster.requireID()).filter(\.$agent.$id == agentID).first()
@@ -345,6 +359,7 @@ enum ManagedCephCluster {
                 return isChanged
             }
 
+            var isDeployed = false
             // An attempt that was given up may still be reported for a moment.
             if let controller = report.optionalController, controller.fsid.lowercased() == cluster.fsid {
                 if cluster.bootstrappedAt == nil { cluster.bootstrappedAt = instant.date }
@@ -352,12 +367,15 @@ enum ManagedCephCluster {
                 cluster.monEndpoints = controller.monEndpoints.values
                 if let status = controller.optionalStatus { cluster.record(status, at: instant.date) }
                 try await record(controller, of: cluster, on: db)
+                if let gateway = controller.optionalObjectGateway {
+                    isDeployed = try await ManagedObjectStorageGateway.record(gateway, of: cluster, at: instant, on: db)
+                }
             }
             recordConvergence(report, of: cluster, at: instant)
             // Also when the key is new: the controller's own host then joins.
             let isChanged = try await replan(cluster, at: instant, on: db)
             try await cluster.save(on: db)
-            return isChanged
+            return isChanged || isDeployed
         }
     }
 
@@ -399,6 +417,13 @@ enum ManagedCephCluster {
                 CephClusterContents.Upgrade(
                     attempt: $0.attempt, isDone: $0.isDone, progress: $0.optionalProgress,
                     message: $0.optionalMessage, error: $0.optionalError)
+            },
+            // One about earlier settings says nothing about these.
+            objectGateway: controller.optionalObjectGateway.flatMap {
+                $0.revision == cluster.plan?.objectGateway?.reportedRevision ? $0 : nil
+            }.map {
+                CephClusterContents.ObjectGateway(
+                    isRunning: $0.isRunning, hostnames: $0.hostnames.values, lastError: $0.optionalLastError)
             })
 
         let devices = try await StorageDevice.query(on: db).filter(\.$agent.$id ~~ records.map(\.$agent.id)).all()
@@ -549,7 +574,8 @@ enum ManagedCephCluster {
                     .init(
                         name: $0.name, replicaCount: replicaCount, storedBytes: $0.storedBytes,
                         availableBytes: $0.availableBytes)
-                }),
+                },
+                objectDataLayout: cluster.plan?.objectLayout),
             at: instant.date)
     }
 
