@@ -12,7 +12,12 @@ extension ObjectGatewayClient {
     func usage(of account: DesiredObjectAccount) async throws -> Usage {
         struct Bucket: Decodable {
             /// By what kind of objects they are, such as unfinished uploads.
-            struct Category: Decodable { let size: Int64, num_objects: Int64 }
+            struct Category: Decodable {
+                /// Each object rounded up to 4 KiB, which is how the gateway counts
+                /// for an account's limit.
+                let size_actual: Int64
+                let num_objects: Int64
+            }
             let bucket: String
             let owner: String
             let usage: [String: Category]
@@ -36,7 +41,7 @@ extension ObjectGatewayClient {
                 (
                     $0.bucket,
                     ObservedObjectBucketUsage(
-                        bytes: $0.usage.values.reduce(0) { $0 + $1.size },
+                        bytes: $0.usage.values.reduce(0) { $0 + $1.size_actual },
                         objects: $0.usage.values.reduce(0) { $0 + $1.num_objects })
                 )
             }
