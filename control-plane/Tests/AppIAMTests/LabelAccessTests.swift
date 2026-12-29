@@ -491,6 +491,56 @@ struct LabelAccessTests {
         }
     }
 
+    @Test("A label that is locked while something with it is created is refused, not stored unchecked")
+    func creatingWhileLocking() async throws {
+        try await withFixture { fixture in
+            let projectID = try fixture.project.requireID()
+            let organization = IAMNode(type: .organization, id: try fixture.organization.requireID())
+            let path = "/api/projects/\(projectID)/service-accounts"
+            let request = Body(name: "new", labels: ["class": "secret"])
+            let waiting = try await fixture.app.db.transaction { db in
+                let sql = try #require(db as? any SQLDatabase)
+                try await sql.raw("SELECT id FROM projects WHERE id = \(bind: projectID) FOR UPDATE").run()
+                let created = Task { try await fixture.send(.POST, path, as: fixture.projectAdmin, request) }
+                try await waitForSomebodyBlocked(by: sql)
+                _ = try await LabelKeyLocks.lock(["class"], at: organization, createdBy: nil, on: db)
+                return created
+            }
+            let refused = try await waiting.value
+            #expect(refused.status == .conflict, "\(refused.body.string)")
+            #expect(refused.body.string.contains("locked"), "\(refused.body.string)")
+            // Asked again, it is the lock that stops who may not pass it.
+            #expect(try await fixture.send(.POST, path, as: fixture.projectAdmin, request).status == .forbidden)
+            let made = try await fixture.send(.POST, path, as: fixture.admin, request)
+            #expect([.ok, .created].contains(made.status), "\(made.body.string)")
+        }
+    }
+
+    @Test("A new site that a label lock refuses isn't told that its name is taken")
+    func creatingSiteWhileLocking() async throws {
+        try await withFixture { fixture in
+            let folder = try fixture.folderNode
+            let request = Body(name: "Berlin", labels: ["class": "secret"], organizationalUnitId: folder.id)
+            let waiting = try await fixture.app.db.transaction { db in
+                let sql = try #require(db as? any SQLDatabase)
+                try await sql.raw("SELECT id FROM organizational_units WHERE id = \(bind: folder.id) FOR UPDATE").run()
+                let created = Task { try await fixture.send(.POST, "/api/sites", as: fixture.admin, request) }
+                try await waitForSomebodyBlocked(by: sql)
+                _ = try await LabelKeyLocks.lock(["class"], at: folder, createdBy: nil, on: db)
+                return created
+            }
+            let refused = try await waiting.value
+            #expect(refused.status == .conflict, "\(refused.body.string)")
+            #expect(refused.body.string.contains("was just locked"), "\(refused.body.string)")
+
+            for status in [HTTPStatus.ok, .conflict] {
+                let response = try await fixture.send(.POST, "/api/sites", as: fixture.admin, request)
+                #expect(response.status == status, "\(response.body.string)")
+                if status == .conflict { #expect(response.body.string.contains("already exists")) }
+            }
+        }
+    }
+
     /// Updates folders and projects everywhere, but manages no labels.
     private func mover(_ fixture: Fixture) async throws -> String {
         let builder = TestDataBuilder(db: fixture.app.db)
