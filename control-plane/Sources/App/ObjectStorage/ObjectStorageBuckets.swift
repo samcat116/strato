@@ -88,15 +88,15 @@ enum ObjectStorageBuckets {
                 let bucket = try await ObjectStorageBucket.find(id, on: db), bucket.$account.id == accountID
             else { continue }
             if let emptied = report.optionalEmptied, emptied == bucket.emptying, bucket.isEmptying {
-                bucket.emptied = emptied
-                bucket.emptyingError = report.optionalEmptyingError
+                bucket.change(\.emptied, to: emptied)
+                bucket.change(\.emptyingError, to: report.optionalEmptyingError)
             }
             // One about an earlier wish says nothing about this one.
             if report.generation == bucket.generation {
-                bucket.lastError = report.optionalLastError
+                bucket.change(\.lastError, to: report.optionalLastError)
                 if !report.hasLastError {
                     if bucket.deletionRequestedAt == nil {
-                        bucket.observedGeneration = report.generation
+                        bucket.change(\.observedGeneration, to: report.generation)
                     } else if report.optionalHoldsObjects == true {
                         // Nobody waits for a bucket to become empty by itself, and
                         // it must not vanish the day it does.
