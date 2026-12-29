@@ -451,7 +451,8 @@ anything below, setting that label, changing it, or removing it also takes
   except into another project where the key is locked: bringing it along or
   leaving it out both take the permission at that lock.
 - Moving a project or folder in takes the same permission if something in it has
-  the label.
+  the label. A move and a label change at the same moment wait for each other, and
+  the later one is refused with `409` if the lock now matters.
 - Locking and unlocking take `label:manage` at that place. A lock takes nothing
   from whoever has that, and a lock further down never opens one above.
 - Labels that are set already stay as they are.

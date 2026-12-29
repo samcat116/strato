@@ -63,8 +63,11 @@ extension LabeledResource {
 /// A change of labels that the caller may make, decided on the labels a resource
 /// had before the request took any lock.
 struct AuthorizedLabelChange: Sendable {
+    let node: IAMNode
     let old: [String: String]
     let new: [String: String]
+    /// The locks of the changed keys that the caller may pass.
+    let locks: Set<UUID>
 
     /// Puts the new labels on `resource`, which the caller saves in the same
     /// transaction. Prefer `save(labelsBy:changing:on:)` where the save is at hand.
@@ -72,7 +75,11 @@ struct AuthorizedLabelChange: Sendable {
     /// Refused with `409` when somebody else changed the labels since they were
     /// read. The new ones replace all of them, so storing them would undo that
     /// change, and nobody decided whether this caller may: the label could be
-    /// locked, or the resource now be in reach of a policy it wasn't before.
+    /// locked, or the resource now be in reach of a policy it wasn't before. The
+    /// same goes when the resource was moved to where a changed key is locked.
+    ///
+    /// Call it before the transaction takes a quota lock. It waits for moves,
+    /// which take those too.
     func apply<Resource: Model & LabeledResource>(
         to resource: Resource, on db: any Database
     ) async throws where Resource.IDValue == UUID {
@@ -89,6 +96,9 @@ struct AuthorizedLabelChange: Sendable {
                 .conflict,
                 reason: "Somebody else just changed these labels. Nothing was saved. Load them again and retry.")
         }
+        let chain = try await LabelKeyLocks.holdPlace(of: node, on: db)
+        let applying = try await LabelKeyLocks.along(chain, keys: LabelKeyLocks.changed(from: old, to: new), on: db)
+        guard try applying.allSatisfy({ try locks.contains($0.requireID()) }) else { throw LabelKeyLocks.changedPlace }
         resource.labels = new
     }
 }
@@ -118,9 +128,9 @@ extension Request {
         _ requested: [String: String]?, of resource: some LabeledResource, at node: IAMNode
     ) async throws -> AuthorizedLabelChange? {
         guard let requested, requested != resource.labels else { return nil }
-        let change = AuthorizedLabelChange(old: resource.labels, new: requested)
-        try await requireLabelChange(from: change.old, to: change.new, on: node)
-        return change
+        let old = resource.labels
+        let locks = try await requireLabelChange(from: old, to: requested, on: node)
+        return AuthorizedLabelChange(node: node, old: old, new: requested, locks: locks)
     }
 
     /// `authorizedLabelChange` for an update that saves `resource` as it was
@@ -189,15 +199,18 @@ extension Request {
     }
 
     /// The label action on `node`, and wherever a key that changes is locked.
+    /// Returns those locks.
+    @discardableResult
     private func requireLabelChange(
         from old: [String: String], to new: [String: String], on node: IAMNode
-    ) async throws {
+    ) async throws -> Set<UUID> {
         guard try await can(IAMRoleRegistry.labelAction, on: node, newLabels: new) else {
             throw Abort(
                 .forbidden,
                 reason: "Changing labels requires '\(IAMRoleRegistry.labelAction)'. Nothing was saved.")
         }
-        try await requireLabelLocksAllow(LabelKeyLocks.changed(from: old, to: new), at: node, "Changing it")
+        return try await requireLabelLocksAllow(
+            LabelKeyLocks.changed(from: old, to: new), at: node, "Changing it")
     }
 
     private func requireCreation(_ action: String, on node: IAMNode, labels: [String: String]) async throws {

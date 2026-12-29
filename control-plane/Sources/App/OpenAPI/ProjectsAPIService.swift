@@ -80,7 +80,7 @@ struct ProjectsAPIService: APIProtocol {
             required: false,
             on: req.db)
 
-        let moveAuthorization: ProjectTransferIAM.MoveAuthorization?
+        let moveAuthorization: (ProjectTransferIAM.MoveAuthorization, AuthorizedLabelMove)?
         if let destination {
             try await OrganizationAccessService.requireProjectAction(
                 "project:transfer", project: project, on: req)
@@ -128,7 +128,8 @@ struct ProjectsAPIService: APIProtocol {
             if let description = update.description {
                 project.description = description
             }
-            try await labels?.apply(to: project, on: db)
+            // A move takes its own locks first.
+            if destination == nil { try await labels?.apply(to: project, on: db) }
             if let annotations = update.annotations { project.annotations = annotations.additionalProperties }
 
             if let requestedEnvironments = update.environments {
@@ -184,7 +185,8 @@ struct ProjectsAPIService: APIProtocol {
             if let destination {
                 guard let moveAuthorization else { throw Abort(.internalServerError) }
                 try await Self.moveProject(
-                    project, projectID: projectID, to: destination, authorization: moveAuthorization, on: db)
+                    project, projectID: projectID, to: destination, authorization: moveAuthorization,
+                    changing: labels, on: db)
             } else {
                 project.path = try await project.buildPath(on: db)
                 try await project.save(on: db)
@@ -735,20 +737,20 @@ struct ProjectsAPIService: APIProtocol {
 
     private static func authorizeMove(
         projectID: UUID, to destination: ProjectDestination, on req: Request
-    ) async throws -> ProjectTransferIAM.MoveAuthorization {
+    ) async throws -> (ProjectTransferIAM.MoveAuthorization, AuthorizedLabelMove) {
         let project = IAMNode(type: .project, id: projectID)
         let move = try await ProjectTransferIAM.authorizeMove(
             project: project, destination: destination.node,
             destinationOrganization: destination.rootOrganizationID, on: req)
-        try await req.requireLabelLocksAllowMove(of: project, from: move.source, to: move.destination)
-        return move
+        return (move, try await req.requireLabelLocksAllowMove(of: project, from: move.source, to: move.destination))
     }
 
     private static func moveProject(
         _ project: Project,
         projectID: UUID,
         to destination: ProjectDestination,
-        authorization: ProjectTransferIAM.MoveAuthorization,
+        authorization: (move: ProjectTransferIAM.MoveAuthorization, labels: AuthorizedLabelMove),
+        changing labels: AuthorizedLabelChange? = nil,
         on db: any Database
     ) async throws {
         let cephAccessCount = try await CephProjectAccess.query(on: db)
@@ -764,6 +766,8 @@ struct ProjectsAPIService: APIProtocol {
         try await QuotaEnforcementService.lockProjectNetworkMutations(
             for: project, on: db)
         try await ProjectTransferIAM.requireSafeMove(project, to: destination.rootOrganizationID, on: db)
+        try await authorization.labels.confirm(on: db)
+        try await labels?.apply(to: project, on: db)
         let sourceQuotas = try await QuotaEnforcementService.applicableProjectWideQuotas(
             for: project, on: db)
         let networkCount = try await LogicalNetwork.query(on: db)
@@ -789,7 +793,7 @@ struct ProjectsAPIService: APIProtocol {
         // The existing project and quota locks precede the folder-tree lock in
         // the global lock order. Validate against the pinned tree immediately
         // before committing the parent change, including the destination.
-        try await ProjectTransferIAM.lockAuthorizedMove(authorization, on: db)
+        try await ProjectTransferIAM.lockAuthorizedMove(authorization.move, on: db)
         project.path = try await project.buildPath(on: db)
         try await project.save(on: db)
         try await QuotaEnforcementService.resyncAndSaveReservations(

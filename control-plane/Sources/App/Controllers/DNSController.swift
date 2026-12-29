@@ -398,6 +398,10 @@ struct DNSController: RouteCollection {
                 try await DNSZoneService.assertRRsetSettingsAgree(
                     zone: zone, name: name, type: request.type, ttl: record.ttl, view: record.view, on: db)
 
+                // Its foreign key names the zone, which a move of the project doesn't hold.
+                if !record.labels.isEmpty {
+                    try await LabelKeyLocks.holdPlace(of: IAMNode(type: .dnsZone, id: zoneID), on: db)
+                }
                 try await record.save(labelsBy: req.requireMutationActor(), on: db)
                 try await DNSZoneService.advanceNetworkGenerations(affectedNetworkIDs, on: db)
             }

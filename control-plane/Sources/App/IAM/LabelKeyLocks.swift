@@ -86,6 +86,52 @@ enum LabelKeyLocks {
             .all(decoding: Row.self).map(\.key)
     }
 
+    /// Keeps what `node` is in from being moved until the transaction ends, and
+    /// returns the live chain of `node`. A move holds the same rows (`holdSubtree`),
+    /// so one of the two sees what the other did.
+    @discardableResult
+    static func holdPlace(of node: IAMNode, on db: any Database) async throws -> [IAMNode] {
+        func container(_ chain: [IAMNode]) -> IAMNode? {
+            chain.dropFirst().first { $0.type == .project || $0.type == .organizationalUnit }
+        }
+        guard db.inTransaction, let sql = db as? any SQLDatabase else {
+            throw Abort(.internalServerError, reason: "Changing labels takes a transaction")
+        }
+        guard let place = container(try await IAMResourceTree.ancestors(of: node, on: db)) else {
+            return try await IAMResourceTree.ancestors(of: node, on: db)
+        }
+        let table = place.type == .project ? Project.schema : OrganizationalUnit.schema
+        try await sql.raw("SELECT id FROM \(ident: table) WHERE id = \(bind: place.id) FOR KEY SHARE").run()
+        let chain = try await IAMResourceTree.ancestors(of: node, on: db)
+        guard container(chain) == place else { throw changedPlace }
+        return chain
+    }
+
+    /// Waits for every label change in a project or folder that is about to move,
+    /// and keeps new ones out until the transaction ends. The insert of a new
+    /// resource waits too, because of its foreign key.
+    fileprivate static func holdSubtree(of node: IAMNode, on db: any Database) async throws {
+        guard let sql = db as? any SQLDatabase else { preconditionFailure("SQL required") }
+        guard node.type == .organizationalUnit else {
+            return try await sql.raw("SELECT id FROM projects WHERE id = \(bind: node.id) FOR UPDATE").run()
+        }
+        guard let folder = try await OrganizationalUnit.find(node.id, on: db) else { return }
+        let folders =
+            [node.id] + (try await OrganizationalUnit.descendants(ofPath: folder.path, on: db)).compactMap(\.id)
+        try await sql.raw(
+            "SELECT id FROM organizational_units WHERE id = ANY(\(bind: folders)) ORDER BY id FOR UPDATE"
+        ).run()
+        try await sql.raw(
+            "SELECT id FROM projects WHERE organizational_unit_id = ANY(\(bind: folders)) ORDER BY id FOR UPDATE"
+        ).run()
+    }
+
+    static var changedPlace: Abort {
+        Abort(
+            .conflict,
+            reason: "This was just moved to where a label is locked. Nothing was saved. Load it again and retry.")
+    }
+
     /// The keys whose value differs, so what a request adds, changes or removes.
     static func changed(from old: [String: String], to new: [String: String]) -> Set<String> {
         Set(old.keys).union(new.keys).filter { old[$0] != new[$0] }
@@ -174,13 +220,16 @@ extension Request {
     ///
     /// - Parameter change: what the caller tried, for the refusal, which says
     ///   that it takes the label action there.
-    func requireLabelLocksAllow(_ keys: Set<String>, at node: IAMNode, _ change: String) async throws {
-        guard !keys.isEmpty else { return }
+    /// - Returns: the locks, all of which the caller may pass.
+    @discardableResult
+    func requireLabelLocksAllow(_ keys: Set<String>, at node: IAMNode, _ change: String) async throws -> Set<UUID> {
+        guard !keys.isEmpty else { return [] }
         let chain = try await IAMResourceTree.resolve(node, cache: iamCache, on: db).chain
-        try await requireLabelLocksAllow(try await LabelKeyLocks.along(chain, keys: keys, on: db), change)
+        return try await requireLabelLocksAllow(try await LabelKeyLocks.along(chain, keys: keys, on: db), change)
     }
 
-    private func requireLabelLocksAllow(_ locks: [LabelKeyLock], _ change: String) async throws {
+    @discardableResult
+    private func requireLabelLocksAllow(_ locks: [LabelKeyLock], _ change: String) async throws -> Set<UUID> {
         for lock in locks {
             guard try await !can(IAMRoleRegistry.labelAction, on: lock.place) else { continue }
             let place = try await LabelLockResponse.Place.describe([lock], on: db)[lock.place]
@@ -190,6 +239,7 @@ extension Request {
                     "The label '\(lock.key)' is locked at \(place?.description ?? "a place above"). \(change) takes '\(IAMRoleRegistry.labelAction)' there. Nothing was saved."
             )
         }
+        return Set(try locks.map { try $0.requireID() })
     }
 
     /// Refuses to copy something with the labels `keys` to a place that locks one
@@ -207,10 +257,40 @@ extension Request {
     /// Refuses to move a project or folder to a place that locks a label key
     /// which something in it carries. The value was set where the key wasn't
     /// locked, so moving it in would be a way around the lock.
-    func requireLabelLocksAllowMove(of node: IAMNode, from: [IAMNode], to: [IAMNode]) async throws {
-        let locks = try await LabelKeyLocks.along(to.filter { !from.contains($0) }, on: db)
-        guard !locks.isEmpty else { return }
+    ///
+    /// - Returns: what the move has to `confirm` in its transaction.
+    func requireLabelLocksAllowMove(
+        of node: IAMNode, from: [IAMNode], to: [IAMNode]
+    ) async throws -> AuthorizedLabelMove {
+        let entered = to.filter { !from.contains($0) }
+        let locks = try await LabelKeyLocks.along(entered, on: db)
+        guard !locks.isEmpty else { return AuthorizedLabelMove(node: node, entered: entered, locks: []) }
         let used = Set(try await LabelKeyLocks.used(Set(locks.map(\.key)), in: node, on: db))
-        try await requireLabelLocksAllow(locks.filter { used.contains($0.key) }, "Moving something with it in")
+        let allowed = try await requireLabelLocksAllow(
+            locks.filter { used.contains($0.key) }, "Moving something with it in")
+        return AuthorizedLabelMove(node: node, entered: entered, locks: allowed)
+    }
+}
+
+/// A move that the label locks at its destination allowed, for the labels that
+/// were in what moves when they were asked.
+struct AuthorizedLabelMove: Sendable {
+    fileprivate let node: IAMNode
+    /// The places it is in after the move and wasn't before.
+    fileprivate let entered: [IAMNode]
+    fileprivate let locks: Set<UUID>
+
+    /// Refuses with `409` when something in it got a label since that is locked
+    /// there, and keeps out new ones until the move is committed.
+    func confirm(on db: any Database) async throws {
+        let applying = try await LabelKeyLocks.along(entered, on: db)
+            .filter { try !locks.contains($0.requireID()) }
+        guard !applying.isEmpty else { return }
+        try await LabelKeyLocks.holdSubtree(of: node, on: db)
+        let used = try await LabelKeyLocks.used(Set(applying.map(\.key)), in: node, on: db)
+        guard let key = used.first else { return }
+        throw Abort(
+            .conflict,
+            reason: "Something in it just got the label '\(key)', which is locked there. Nothing was moved. Try again.")
     }
 }

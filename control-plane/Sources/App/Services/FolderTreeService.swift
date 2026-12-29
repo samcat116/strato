@@ -152,7 +152,8 @@ enum FolderTreeService {
     /// `reparent-folder` command is the operator's path for a folder whose
     /// stored chain is already corrupt, which authorization refuses outright.
     static func move(
-        folderID: UUID, organizationID: UUID, under newParentID: UUID?, checked: Route? = nil, on db: Database
+        folderID: UUID, organizationID: UUID, under newParentID: UUID?, checked: Route? = nil,
+        labels: AuthorizedLabelMove? = nil, on db: Database
     ) async throws -> OrganizationalUnit {
         return try await db.transaction { db in
             try await lockFolderTree(organizationID: organizationID, on: db)
@@ -177,6 +178,8 @@ enum FolderTreeService {
                     throw Abort(.conflict, reason: "The folders above changed in the meantime. Reload and try again.")
                 }
             }
+
+            try await labels?.confirm(on: db)
 
             // The whole subtree moves with the folder, so its deepest member
             // has to fit too (STR-373). Checked before anything is written.

@@ -248,12 +248,12 @@ struct OrganizationalUnitController: RouteCollection {
             try await OrganizationAccessService.requireFolderAction("folder:update", on: place, req: req)
         }
 
-        try await req.requireLabelLocksAllowMove(
+        let labels = try await req.requireLabelLocksAllowMove(
             of: IAMNode(type: .organizationalUnit, id: ouID), from: route.from, to: route.to)
 
         let moved = try await FolderTreeService.move(
             folderID: ouID, organizationID: organizationID, under: moveRequest.newParentOuId, checked: route,
-            on: req.db)
+            labels: labels, on: req.db)
 
         // Get counts for response
         let childOuCount = try await OrganizationalUnit.query(on: req.db)

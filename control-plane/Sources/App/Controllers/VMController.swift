@@ -869,6 +869,7 @@ struct VMController: RouteCollection {
                     guard try await existingVM.lockAndRefresh(on: db) else {
                         throw Abort(.notFound, reason: "VM no longer exists")
                     }
+                    try await labels?.apply(to: existingVM, on: db)
                     // A start can commit before its first running observation.
                     // Never widen the spawn ceilings after that point.
                     guard existingVM.desiredStatus == .shutdown,
@@ -925,7 +926,7 @@ struct VMController: RouteCollection {
                             .internalServerError,
                             reason: "Failed to advance the locked VM generation")
                     }
-                    try await existingVM.save(labelsBy: actor, changing: labels, on: db)
+                    try await existingVM.save(labelsBy: actor, on: db)
                     try await IdempotencyService.completeSynchronousResponse(
                         req.idempotencyContext,
                         actor: actor,

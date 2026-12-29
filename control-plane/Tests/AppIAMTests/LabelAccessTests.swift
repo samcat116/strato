@@ -315,16 +315,7 @@ struct LabelAccessTests {
                     try await fixture.send(.PUT, path, as: caller, Body(labels: ["team": "web"]))
                 }
                 // It read the labels before this commits, and now waits for the row.
-                let deadline = ContinuousClock.now.advanced(by: .seconds(20))
-                while try await sql.raw(
-                    """
-                    SELECT count(*)::int AS count FROM pg_locks WHERE NOT granted
-                    AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
-                    """
-                ).first(decodingColumn: "count", as: Int.self) == 0 {
-                    try #require(ContinuousClock.now < deadline, "The update never waited for the row")
-                    try await Task.sleep(for: .milliseconds(10))
-                }
+                try await waitForSomebodyBlocked(by: sql)
                 return update
             }
 
@@ -370,24 +361,7 @@ struct LabelAccessTests {
             vm.labels = ["class": "prod"]
             try await vm.save(labelsBy: .serviceAccount(UUID()), on: fixture.app.db)
 
-            // Updates folders and projects everywhere, but manages no labels.
-            let user = try await builder.createUser(username: "access-mover", email: "mover@example.com")
-            let roleID = UUID()
-            let actions = [
-                "org:read", "org:update", "folder:read", "folder:update", "folder:create", "folder:delete",
-                "project:read", "project:update", "project:create", "project:transfer", "project:delete",
-            ]
-            try await IAMRoleDefinition(
-                id: roleID, name: "mover", ownerType: .organization, ownerID: organizationID,
-                cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: actions), actions: actions,
-                managed: false
-            ).save(on: fixture.app.db)
-            try await PolicySetVersionService.bump(reason: "test mover", on: fixture.app.db)
-            await fixture.app.announcePolicySetChange()
-            try await builder.addUserToOrganization(
-                user: user, organization: fixture.organization, role: roleID.uuidString)
-            let mover = try await user.generateAPIKey(on: fixture.app.db)
-
+            let mover = try await mover(fixture)
             #expect(try await fixture.lock("class", inFolder: true).status == .created)
             let folderID = try fixture.folder.requireID()
             let transfer = "/api/projects/\(try project.requireID())/transfer"
@@ -404,6 +378,100 @@ struct LabelAccessTests {
             try await vm.save(labelsBy: .serviceAccount(UUID()), on: fixture.app.db)
             let moved = try await fixture.send(.POST, transfer, as: mover, Body(organizationalUnitId: folderID))
             #expect(moved.status == .ok, "\(moved.body.string)")
+        }
+    }
+
+    @Test(
+        "A label added while its project or folder is moved can't end up where its key is locked",
+        arguments: ["project", "folder"], [true, false])
+    func movingWhileLabeling(what: String, labelFirst: Bool) async throws {
+        try await withFixture { fixture in
+            let builder = TestDataBuilder(db: fixture.app.db)
+            let organizationID = try fixture.organization.requireID()
+            let folderID = try fixture.folder.requireID()
+            let source = try await builder.createOU(
+                name: "Drafts", description: "d", organization: fixture.organization)
+            let sourceID = try source.requireID()
+            let project = try await builder.createProject(name: "Draft", description: "d", ou: source)
+            let projectID = try project.requireID()
+            let vm = try await builder.createVM(name: "draft-1", project: project)
+            let mover = try await mover(fixture)
+            #expect(try await fixture.lock("class", inFolder: true).status == .created)
+            let somebody = try #require(await User.query(on: fixture.app.db).first()).requireID()
+
+            let waiting = try await fixture.app.db.transaction { db in
+                let sql = try #require(db as? any SQLDatabase)
+                let second: Task<TestingHTTPResponse, any Error>
+                if labelFirst {
+                    try await LabelKeyLocks.holdPlace(of: IAMNode(type: .virtualMachine, id: vm.requireID()), on: db)
+                    let labeled = try #require(await VM.find(vm.id, on: db))
+                    labeled.labels = ["class": "secret"]
+                    try await labeled.save(labelsBy: .user(somebody), on: db)
+                    let (path, body) =
+                        what == "project"
+                        ? ("/api/projects/\(projectID)/transfer", Body(organizationalUnitId: folderID))
+                        : ("/api/organizations/\(organizationID)/ous/\(sourceID)/move", Body(newParentOuId: folderID))
+                    second = Task { try await fixture.send(.POST, path, as: mover, body) }
+                } else {
+                    try await sql.raw("SELECT id FROM projects WHERE id = \(bind: projectID) FOR UPDATE").run()
+                    try await sql.raw(
+                        what == "project"
+                            ? "UPDATE projects SET organizational_unit_id = \(bind: folderID) WHERE id = \(bind: projectID)"
+                            : "UPDATE organizational_units SET parent_ou_id = \(bind: folderID) WHERE id = \(bind: sourceID)"
+                    ).run()
+                    let path = "/api/vms/\(try vm.requireID())"
+                    second = Task {
+                        try await fixture.send(.PUT, path, as: fixture.admin, Body(labels: ["class": "secret"]))
+                    }
+                }
+                try await waitForSomebodyBlocked(by: sql)
+                return second
+            }
+
+            let refused = try await waiting.value
+            #expect(refused.status == .conflict, "\(refused.body.string)")
+            #expect(refused.body.string.contains("locked"), "\(refused.body.string)")
+            let chain = try await IAMResourceTree.ancestors(
+                of: IAMNode(type: .virtualMachine, id: vm.requireID()), on: fixture.app.db)
+            let labels = try #require(await VM.find(vm.id, on: fixture.app.db)).labels
+            #expect(labels == (labelFirst ? ["class": "secret"] : [:]))
+            #expect(chain.contains(IAMNode(type: .organizationalUnit, id: folderID)) == !labelFirst)
+        }
+    }
+
+    /// Updates folders and projects everywhere, but manages no labels.
+    private func mover(_ fixture: Fixture) async throws -> String {
+        let builder = TestDataBuilder(db: fixture.app.db)
+        let organizationID = try fixture.organization.requireID()
+        let user = try await builder.createUser(username: "access-mover", email: "mover@example.com")
+        let roleID = UUID()
+        let actions = [
+            "org:read", "org:update", "folder:read", "folder:update", "folder:create", "folder:delete",
+            "project:read", "project:update", "project:create", "project:transfer", "project:delete",
+        ]
+        try await IAMRoleDefinition(
+            id: roleID, name: "mover", ownerType: .organization, ownerID: organizationID,
+            cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: actions), actions: actions,
+            managed: false
+        ).save(on: fixture.app.db)
+        try await PolicySetVersionService.bump(reason: "test mover", on: fixture.app.db)
+        await fixture.app.announcePolicySetChange()
+        try await builder.addUserToOrganization(
+            user: user, organization: fixture.organization, role: roleID.uuidString)
+        return try await user.generateAPIKey(on: fixture.app.db)
+    }
+
+    /// Returns once another connection waits for a row that this transaction holds.
+    private func waitForSomebodyBlocked(by sql: any SQLDatabase) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+        while try await sql.raw(
+            """
+            SELECT count(*)::int AS count FROM pg_locks WHERE NOT granted
+            AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+            """
+        ).first(decodingColumn: "count", as: Int.self) == 0 {
+            try #require(ContinuousClock.now < deadline, "Nobody waited for the row")
+            try await Task.sleep(for: .milliseconds(10))
         }
     }
 
