@@ -18,11 +18,12 @@ struct CedarPolicyMatches: Equatable, Sendable {
     /// Policies whose own Cedar text decides the rest.
     let conditional: Set<UUID>
 
-    /// - Parameter compiled: the policies with a condition that the compiled set
-    ///   knows. One that it doesn't, because it was added a moment ago or its
-    ///   text no longer validates, can't be evaluated. An allow then gives
-    ///   nothing, and a block blocks as if its condition held.
-    init(slice: CedarEntitySlice, action: String, compiled: Set<UUID>) {
+    /// - Parameter compiled: the policies with a condition, as the compiled set
+    ///   knows them. One that it doesn't know, or knows from before an edit that
+    ///   matters here, can't be evaluated: it was saved a moment ago, or its text
+    ///   no longer validates. An allow then gives nothing, and a block blocks as
+    ///   if its condition held.
+    init(slice: CedarEntitySlice, action: String, compiled: [UUID: ConditionalPolicyDescriptor]) {
         let allows = slice.allows.filter {
             $0.policy.permissions.covers(action) && slice.labelsFit($0, effect: .allow, action: action)
         }
@@ -30,9 +31,9 @@ struct CedarPolicyMatches: Equatable, Sendable {
             $0.policy.permissions.covers(action) && slice.labelsFit($0, effect: .block, action: action)
         }
         func decidesItself(_ match: IAMPolicyMatch) -> Bool {
-            match.policy.conditional && compiled.contains(match.policy.id)
+            compiled[match.policy.id]?.decides(match.policy, action: action, for: slice.principal.type) == true
         }
-        self.allows = allows.filter { !$0.policy.conditional }
+        self.allows = allows.filter { $0.policy.condition == nil }
         self.blocks = blocks.filter { !decidesItself($0) }
         self.conditional = Set((allows + blocks).filter(decidesItself).map(\.policy.id))
     }
@@ -155,7 +156,10 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
     /// The kinds of caller the policy can match. With just one, its condition may
     /// use what only that kind has, such as `principal.memberOfOrgs`.
     let callers: Set<IAMPrincipalType>
+    /// As the policy's row has it.
     let condition: String
+    /// See `askingOnlyAboutPeople`.
+    private(set) var asksOnlyAboutPeople = false
 
     /// The policy's Cedar text. The row has decided who, where and what already,
     /// so the text only adds the condition. The action list isn't needed for
@@ -175,6 +179,12 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
                     .filter { IAMRoleRegistry.splitActions[$0] == nil || permissions.contains(.action($0)) }.sorted()
                     .map { "Action::\(CedarText.stringLiteral($0))" }.joined(separator: ", ") + "]"
             }
+        let asked =
+            switch (asksOnlyAboutPeople, effect) {
+            case (false, _): condition
+            case (true, .allow): "(principal is User) && (\n\(condition)\n)"
+            case (true, .block): "!(principal is User) || (\n\(condition)\n)"
+            }
         return CedarPolicySource(
             id: policyID,
             text: """
@@ -185,7 +195,7 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
                     context.policies.conditional.contains(\(CedarText.stringLiteral(CedarPolicyMatches.contextID(id))))
                 }
                 when {
-                \(condition)
+                \(asked)
                 };
                 """)
     }
@@ -195,10 +205,17 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
     /// has. A machine then gets nothing from an allow, and a block holds for it
     /// whatever the condition says.
     var askingOnlyAboutPeople: ConditionalPolicyDescriptor {
-        ConditionalPolicyDescriptor(
-            id: id, name: name, effect: effect, permissions: permissions, callers: callers,
-            condition: effect == .allow
-                ? "(principal is User) && (\n\(condition)\n)" : "!(principal is User) || (\n\(condition)\n)")
+        var policy = self
+        policy.asksOnlyAboutPeople = true
+        return policy
+    }
+
+    /// Whether this text says what the policy says now, as far as this action and
+    /// caller go. An edit counts at once, and the text is only compiled again
+    /// afterwards, on every server.
+    func decides(_ policy: IAMPolicyFact, action: String, for caller: String) -> Bool {
+        condition == policy.condition && permissions.covers(action)
+            && callers.contains { $0.cedarEntityType.rawValue == caller }
     }
 
     /// The callers a policy that names these principals can match. Anyone can be
