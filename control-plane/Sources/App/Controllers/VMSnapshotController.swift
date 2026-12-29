@@ -30,7 +30,8 @@ extension VMController {
     // MARK: - Create
 
     /// POST /api/vms/:vmID/snapshots
-    /// Body: { "name"?: string, "description"?: string, "ttlSeconds"?: int }
+    /// Body: { "name"?: string, "description"?: string, "ttlSeconds"?: int,
+    ///         "labels"?: object, "annotations"?: object }
     ///
     /// Checkpoints the VM: the agent has QEMU write guest RAM and device state
     /// into an internal snapshot of the disks. The guest keeps running — QEMU
@@ -85,6 +86,9 @@ extension VMController {
             (trimmedName?.isEmpty == false)
             ? trimmedName! : "checkpoint-\(Int(Date().timeIntervalSince1970))"
 
+        let labels = try await req.authorizedCopyLabels(
+            request.labels, of: vm, in: IAMNode(type: .project, id: vm.$project.id))
+
         let snapshot = VMSnapshot(
             name: name,
             description: request.description ?? "",
@@ -94,6 +98,7 @@ extension VMController {
             agentId: agentId,
             expiresAt: nil,
             createdByID: req.actingUserID)
+        snapshot.startAsCopy(of: vm, labels: labels, annotations: request.annotations)
         // Admission estimate: the machine state is bounded by the memory the
         // guest was granted. Replaced by the agent's actual figure once its
         // observed report carries one.
@@ -151,6 +156,18 @@ extension VMController {
             .sort(\.$id, .descending)
             .all()
         return paging.page(snapshots.map { VMSnapshotResponse(from: $0) })
+    }
+
+    // MARK: - Update
+
+    /// PUT /api/vms/:vmID/snapshots/:snapshotID
+    /// Body: { "labels"?: object, "annotations"?: object }
+    func updateSnapshot(req: Request) async throws -> VMSnapshotResponse {
+        let vm = try await authorizedVM(req: req, action: "vm:read")
+        let snapshot = try await fetchSnapshot(req: req, vm: vm)
+        try await req.authorize("vm:snapshot", on: IAMNode(type: .vmSnapshot, id: snapshot.requireID()))
+        try await req.updateLabels(of: snapshot)
+        return VMSnapshotResponse(from: snapshot)
     }
 
     // MARK: - Delete

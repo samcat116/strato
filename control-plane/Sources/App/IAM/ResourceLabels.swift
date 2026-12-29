@@ -9,6 +9,10 @@ import Vapor
 ///
 /// Neither is inherited: a project's labels say nothing about the VMs in it.
 ///
+/// A copy of a resource's data starts with the labels of what it came from
+/// (`Request.authorizedCopyLabels`). Without that, copying the data would be a
+/// way around the access decided for it.
+///
 /// To add a type: two columns in a migration, this conformance, `Validate` on
 /// its create and update bodies, and `Request.authorizedLabelChange` before the
 /// update is saved.
@@ -21,6 +25,33 @@ extension Organization: LabeledResource {}
 extension OrganizationalUnit: LabeledResource {}
 extension Project: LabeledResource {}
 extension VM: LabeledResource {}
+extension Sandbox: LabeledResource {}
+extension Image: LabeledResource {}
+extension Volume: LabeledResource {}
+extension VolumeSnapshot: LabeledResource {}
+extension SandboxSnapshot: LabeledResource {}
+extension VMSnapshot: LabeledResource {}
+
+extension LabeledResource {
+    /// Takes the labels and annotations a copy of `source` was authorized to
+    /// start with. Annotations need no permission, so the caller's replace the
+    /// source's when it sent any.
+    func startAsCopy(of source: some LabeledResource, labels: [String: String], annotations: [String: String]?) {
+        self.labels = labels
+        self.annotations = annotations ?? source.annotations
+    }
+}
+
+/// The labels and annotations of a snapshot are the only part of it that a
+/// caller can change.
+struct UpdateSnapshotRequest: Content, ValidatedRequestBody {
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
+
+    mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
+    }
+}
 
 extension Request {
     /// The labels an update has to store, or nil when it changes none.
@@ -49,6 +80,35 @@ extension Request {
         guard let requested, !requested.isEmpty else { return [:] }
         try await requireLabelAction(on: container)
         return requested
+    }
+
+    /// The labels a copy of `source` starts with: the source's own, which takes
+    /// no permission, or the ones requested. Adding, changing or removing one
+    /// takes the label action on `container`, because the copy doesn't exist yet.
+    func authorizedCopyLabels(
+        _ requested: [String: String]?, of source: some LabeledResource, in container: IAMNode
+    ) async throws -> [String: String] {
+        guard let requested, requested != source.labels else { return source.labels }
+        try await requireLabelAction(on: container)
+        return requested
+    }
+
+    /// Stores what the body changes of a snapshot's labels and annotations. The
+    /// agent isn't told: they are control-plane data only. The caller has
+    /// checked that the snapshot is the one the path names, and `action` on it.
+    func updateLabels<Snapshot: SnapshotArtifactResource & LabeledResource>(of snapshot: Snapshot) async throws {
+        let update = try content.decodeValidated(UpdateSnapshotRequest.self)
+        let labels = try await authorizedLabelChange(
+            update.labels, of: snapshot, at: IAMNode(type: Snapshot.iamNodeType, id: snapshot.requireID()))
+        try await db.transaction { db in
+            guard try await snapshot.lockAndRefresh(on: db) else {
+                throw Abort(.notFound, reason: "Snapshot no longer exists")
+            }
+            try snapshot.requireNotTerminating()
+            if let labels { snapshot.labels = labels }
+            if let annotations = update.annotations { snapshot.annotations = annotations }
+            try await snapshot.save(on: db)
+        }
     }
 
     private func requireLabelAction(on node: IAMNode) async throws {

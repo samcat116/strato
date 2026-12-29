@@ -23,7 +23,8 @@ extension SandboxController {
     // MARK: - Create
 
     /// POST /api/sandboxes/:sandboxID/snapshots
-    /// Body: { "name"?: string, "stop"?: bool, "ttlSeconds"?: int }
+    /// Body: { "name"?: string, "stop"?: bool, "ttlSeconds"?: int,
+    ///         "labels"?: object, "annotations"?: object }
     ///
     /// Checkpoints the sandbox: the agent drains guest connections, pauses
     /// the microVM, captures memory + vmstate, copies the rootfs, then
@@ -75,6 +76,9 @@ extension SandboxController {
             ? request.name!.trimmingCharacters(in: .whitespacesAndNewlines)
             : "snapshot-\(Int(Date().timeIntervalSince1970))"
 
+        let labels = try await req.authorizedCopyLabels(
+            request.labels, of: sandbox, in: IAMNode(type: .project, id: sandbox.$project.id))
+
         let snapshot = SandboxSnapshot(
             id: UUID(), name: name,
             sandboxID: sandboxID,
@@ -84,6 +88,7 @@ extension SandboxController {
             captureMode: stopAfterSnapshot ? .stop : .resume,
             expiresAt: nil,
             createdByID: req.actingUserID)
+        snapshot.startAsCopy(of: sandbox, labels: labels, annotations: request.annotations)
         // Admission estimate: the memory file dominates and is bounded by
         // guest RAM. Replaced by the agent's actual sizes once its observed
         // report carries them.
@@ -186,6 +191,19 @@ extension SandboxController {
             .sort(\.$id, .descending)
             .all()
         return paging.page(snapshots.map { SandboxSnapshotResponse(from: $0) })
+    }
+
+    // MARK: - Update
+
+    /// PUT /api/sandboxes/:sandboxID/snapshots/:snapshotID
+    /// Body: { "labels"?: object, "annotations"?: object }
+    func updateSnapshot(req: Request) async throws -> SandboxSnapshotResponse {
+        let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
+        let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
+        try await req.authorize(
+            "sandbox:snapshot", on: IAMNode(type: .sandboxSnapshot, id: snapshot.requireID()))
+        try await req.updateLabels(of: snapshot)
+        return SandboxSnapshotResponse(from: snapshot)
     }
 
     // MARK: - Delete

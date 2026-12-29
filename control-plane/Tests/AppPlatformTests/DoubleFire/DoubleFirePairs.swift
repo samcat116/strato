@@ -116,6 +116,12 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
             .init("DELETE /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}"),
             .init("POST /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}/restore")),
         .init(
+            .init("DELETE /api/sandboxes/{stoppedSandbox}"),
+            .init("POST /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}/restore")),
+        .init(
+            .init("DELETE /api/sandboxes/{stoppedSandbox}"),
+            .init("POST /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}/export")),
+        .init(
             .init("DELETE /api/volumes/{volume}/snapshots/{volumeSnapshot}"),
             .init("POST /api/volumes/{volume}/snapshots/{volumeSnapshot}/restore")),
         .init(
@@ -223,6 +229,12 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
         .init(
             .init("PATCH /api/projects/{project}/members/{grouped}", #"{"role":"{editorRole}"}"#),
             .init("DELETE /api/projects/{project}/members/{grouped}")),
+        .init(
+            .init("POST /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}/restore"),
+            .init("POST /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}/export")),
+        .init(
+            .init("POST /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}/restore"),
+            .init("POST /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}/fork", #"{"count":1}"#)),
         .init(
             .init("PUT /api/service-accounts/{serviceAccount}/project-role", #"{"role":"viewer"}"#),
             .init("PUT /api/service-accounts/{serviceAccount}/project-role", #"{"role":"editor"}"#)),

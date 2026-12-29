@@ -41,6 +41,14 @@ final class Image: Model, @unchecked Sendable {
     @Field(key: "description")
     var description: String
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     // Project ownership
     @Parent(key: "project_id")
     var project: Project
@@ -105,6 +113,8 @@ final class Image: Model, @unchecked Sendable {
         self.$project.id = projectID
         self.architecture = architecture
         self.status = status
+        self.labels = [:]
+        self.annotations = [:]
         self.$uploadedBy.id = uploadedByID
         self.defaultCpu = defaultCpu
         self.defaultMemory = defaultMemory
@@ -245,6 +255,8 @@ struct CreateImageRequest: Content, ValidatedRequestBody {
     let defaultMemory: Int64?
     let defaultDisk: Int64?
     let defaultCmdline: String?
+    let labels: [String: String]?
+    let annotations: [String: String]?
 
     // Explicit initializer so `architecture` (and the other optionals) can be
     // omitted by callers; JSON decoding is unaffected (Codable is still synthesized).
@@ -257,10 +269,14 @@ struct CreateImageRequest: Content, ValidatedRequestBody {
         defaultCpu: Int? = nil,
         defaultMemory: Int64? = nil,
         defaultDisk: Int64? = nil,
-        defaultCmdline: String? = nil
+        defaultCmdline: String? = nil,
+        labels: [String: String]? = nil,
+        annotations: [String: String]? = nil
     ) {
         self.name = name
         self.description = description
+        self.labels = labels
+        self.annotations = annotations
         self.sourceURL = sourceURL
         self.architecture = architecture
         self.checksum = checksum
@@ -277,6 +293,7 @@ struct CreateImageRequest: Content, ValidatedRequestBody {
         // An image's default is nobody's to fix at VM-create time, which is
         // exactly why it has to be bounded where it is authored.
         try Validate.text(defaultCmdline, "defaultCmdline")
+        try Validate.labels(labels, annotations: annotations)
     }
 }
 
@@ -288,6 +305,8 @@ struct UpdateImageRequest: Content, ValidatedRequestBody {
     let defaultMemory: Int64?
     let defaultDisk: Int64?
     let defaultCmdline: String?
+    let labels: [String: String]?
+    let annotations: [String: String]?
 
     init(
         name: String? = nil,
@@ -296,10 +315,14 @@ struct UpdateImageRequest: Content, ValidatedRequestBody {
         defaultCpu: Int? = nil,
         defaultMemory: Int64? = nil,
         defaultDisk: Int64? = nil,
-        defaultCmdline: String? = nil
+        defaultCmdline: String? = nil,
+        labels: [String: String]? = nil,
+        annotations: [String: String]? = nil
     ) {
         self.name = name
         self.description = description
+        self.labels = labels
+        self.annotations = annotations
         self.architecture = architecture
         self.defaultCpu = defaultCpu
         self.defaultMemory = defaultMemory
@@ -311,6 +334,7 @@ struct UpdateImageRequest: Content, ValidatedRequestBody {
         name = try Validate.name(name)
         try Validate.text(description)
         try Validate.text(defaultCmdline, "defaultCmdline")
+        try Validate.labels(labels, annotations: annotations)
     }
 }
 
@@ -318,6 +342,8 @@ struct ImageResponse: Content {
     let id: UUID?
     let name: String
     let description: String
+    let labels: [String: String]
+    let annotations: [String: String]
     let projectId: UUID?
     let filename: String?
     let size: Int64?
@@ -345,6 +371,8 @@ struct ImageResponse: Content {
         self.id = image.id
         self.name = image.name
         self.description = image.description
+        self.labels = image.labels
+        self.annotations = image.annotations
         self.projectId = image.$project.id
         let diskArtifact = image.diskArtifact
         self.filename = diskArtifact?.filename
