@@ -328,48 +328,37 @@ struct ResolverSupervisorTests {
         #expect(host.spawned() == 1)
     }
 
-    @Test("A confirmed update hands off a verified resolver; the successor's empty desired state stops it")
-    func updateHandoffAndDrain() async {
+    @Test("A controlled shutdown stops DNS even when the resolver owner is known, and fences late work")
+    func shutdownFencesLateReconcile() async {
+        let host = FakeResolverHost()
+        let original = supervisor(host: host)
+        await original.reconcile(request([a]))
+        host.setAdoptable(AdoptableResolver(pid: 1001))
+        await original.shutdown()
+        #expect(host.terminatedHandles() == 1)
+        #expect(host.removed() == 1)
+        await original.reconcile(request([b]))
+        await original.shutdown()
+        #expect(host.spawned() == 1)
+        #expect(host.written() == 1)
+        #expect(host.terminatedHandles() == 1)
+        #expect(await !original.isServing())
+    }
+
+    @Test("Shutdown fences a scheduled restart even when a failed child is already gone")
+    func shutdownFencesLateRestart() async {
         let host = FakeResolverHost()
         let clock = TestClock()
         let original = supervisor(host: host, clock: clock)
         await original.reconcile(request([a]))
-        host.setAdoptable(AdoptableResolver(pid: 1001))
-        await original.shutdown(preservingForUpdate: true)
-        #expect(host.terminatedHandles() == 0)
-        #expect(host.removed() == 0)
+        await host.kill()
+        #expect(clock.scheduledCount() == 1)
+        await original.shutdown()
+        #expect(clock.scheduledCount() == 0)
+        await clock.advance(by: 300)
         await original.reconcile(request([b]))
         #expect(host.spawned() == 1)
-        let successor = supervisor(host: host)
-        await successor.reconcile(request([a]))
-        #expect(host.spawned() == 1)
-        #expect(await successor.isServing())
-        await successor.reconcile(request([]))
-        #expect(host.terminatedPIDs() == [1001])
-        #expect(host.removed() == 1)
-        #expect(await !successor.isServing())
-    }
-
-    @Test("An update cannot hand off a resolver without a matching ownership record")
-    func updateWithoutOwnershipStops() async {
-        let host = FakeResolverHost()
-        let original = supervisor(host: host)
-        await original.reconcile(request([a]))
-        await original.shutdown(preservingForUpdate: true)
-        #expect(host.terminatedHandles() == 1)
-        #expect(host.removed() == 1)
-    }
-
-    @Test("A skipped network pass disallows a handoff of obsolete configuration")
-    func skippedNetworkPassStops() async {
-        let host = FakeResolverHost()
-        let original = supervisor(host: host)
-        await original.reconcile(request([a]))
-        host.setAdoptable(AdoptableResolver(pid: 1001))
-        await original.invalidateUpdateHandoff()
-        await original.shutdown(preservingForUpdate: true)
-        #expect(host.terminatedHandles() == 1)
-        #expect(host.removed() == 1)
+        #expect(await !original.isServing())
     }
 
     @Test("A replacement stopped before its first sync stops the recorded resolver")
@@ -382,13 +371,13 @@ struct ResolverSupervisorTests {
         #expect(host.removed() == 1)
     }
 
-    @Test("An update after drain does not start or hand off a resolver")
-    func drainedUpdateStops() async {
+    @Test("Shutdown after drain does not restart a resolver")
+    func shutdownAfterDrain() async {
         let host = FakeResolverHost()
         let original = supervisor(host: host)
         await original.reconcile(request([a]))
         await original.reconcile(request([]))
-        await original.shutdown(preservingForUpdate: true)
+        await original.shutdown()
         #expect(host.terminatedHandles() == 1)
         #expect(host.removed() == 1)
         #expect(host.spawned() == 1)

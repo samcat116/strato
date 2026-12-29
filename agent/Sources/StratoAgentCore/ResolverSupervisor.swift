@@ -125,7 +125,6 @@ public actor ResolverSupervisor {
     private var state = ResolverState()
     private var adopted = false
     private var shutDown = false
-    private var desiredStateConfirmed = false
     private var scheduledRestart: (deadline: Date, cancel: ResolverRestartScheduler.Cancellation)?
     /// An exit callback for this child is expected because the supervisor is
     /// deliberately terminating it, not because CoreDNS failed.
@@ -213,7 +212,6 @@ public actor ResolverSupervisor {
     /// something else is wrong the delay goes on growing.
     public func reconcile(_ request: ResolverRenderRequest?, addressesAppeared: Bool = false) async {
         guard !shutDown else { return }
-        desiredStateConfirmed = request != nil
         guard let request else { return }
         if !adopted {
             adoptFromDisk()
@@ -250,39 +248,17 @@ public actor ResolverSupervisor {
         _ = await applyActions(for: desired)
     }
 
-    /// Called when a network pass could not reach its resolver reconcile.
-    /// Retain normal last-known availability, but do not extend that stale
-    /// state into an intentional update handoff.
-    public func invalidateUpdateHandoff() {
-        desiredStateConfirmed = false
-    }
-
-    /// End supervision. Only a confirmed self-update, with an owned, running
-    /// resolver and a known non-empty, successfully written configuration, may
-    /// leave the process and its PID record for the replacement to adopt.
-    /// An ordinary stop is not distinguishable from a systemd restart here.
-    public func shutdown(preservingForUpdate: Bool = false) async {
+    /// End supervision, including a recorded resolver left by an abrupt exit.
+    /// No deliberate handoff: update success only means the replacement binary
+    /// was installed, not that a successor can start or reconcile. Leaving
+    /// DNS alive at a controlled stop could leave stale answers indefinitely.
+    public func shutdown() async {
         guard !shutDown else { return }
         shutDown = true
         cancelScheduledRestart()
         if !adopted {
             adoptFromDisk()
             adopted = true
-        }
-        if preservingForUpdate, desiredStateConfirmed,
-            let desired = state.rendering, !desired.servesNothing,
-            state.configurationDigest == desired.configurationDigest,
-            state.configurationFailure == nil,
-            let pid = state.handle?.processIdentifier ?? state.adoptedPID,
-            isServing(), host.adoptable(root: root)?.pid == pid
-        {
-            logger.info(
-                "Leaving the host resolver for agent update",
-                metadata: ["pid": .stringConvertible(pid)])
-            // Invalidate callbacks from the departing process. The replacement
-            // owns reconciliation and retries, not this supervisor.
-            state = ResolverState()
-            return
         }
         await stop()
     }
@@ -322,6 +298,7 @@ public actor ResolverSupervisor {
     /// The return value lets a scheduled restart retain autonomous ownership
     /// of the retry when the write at its deadline fails.
     private func applyActions(for desired: DesiredResolver) async -> Bool {
+        guard !shutDown else { return true }
         for action in ResolverSupervisionPolicy.actions(
             desired: desired, observed: observedState())
         {
@@ -358,6 +335,7 @@ public actor ResolverSupervisor {
     }
 
     private func start(_ desired: DesiredResolver) {
+        guard !shutDown else { return }
         if let allowed = state.nextStartAllowedAt, allowed > now() {
             // Still inside the backoff window. Returning silently is deliberate:
             // this runs on every sync, and a log line per suppressed retry would
@@ -469,6 +447,7 @@ public actor ResolverSupervisor {
 
     /// Own exactly one wakeup for the current backoff deadline.
     private func scheduleRestart(at deadline: Date) {
+        guard !shutDown else { return }
         if scheduledRestart?.deadline == deadline { return }
         cancelScheduledRestart()
         let cancel = restartScheduler.schedule(at: deadline) { [weak self] in

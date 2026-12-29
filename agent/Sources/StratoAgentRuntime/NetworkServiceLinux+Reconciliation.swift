@@ -30,9 +30,6 @@ extension NetworkServiceLinux {
         metadataNetworks: [UUID]?, resolverNetworks: [ResolverNetworkConfig]?,
         dnsZones: [DesiredDNSZone]?, siteUplink: DesiredSiteUplink?
     ) async -> NetworkReconcileOutcome {
-        // A failed/omitted network pass must not authorize preserving stale
-        // resolver state across a self-update. A real reconcile re-confirms it.
-        await resolverSupervisor?.invalidateUpdateHandoff()
         do {
             for network in networks { try network.validateProtocol() }
             for group in securityGroups ?? [] { try group.validateProtocol() }

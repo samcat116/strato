@@ -650,6 +650,14 @@ extension Agent {
         shutdownRequested = true
         isRunning = false
 
+        // Fence and stop DNS before draining work that might block. The
+        // resolver is a separate process; KillMode=process lets it survive
+        // agent exit. Even a successful binary update does not guarantee a
+        // replacement will run or reach a fresh desired-state reconciliation.
+        // Late work holds the same closed supervisor and cannot respawn it.
+        await resolverSupervisor?.shutdown()
+        resolverSupervisor = nil
+
         // The group that runs the agent has stopped these already, incoming
         // work first. Only an agent that no group runs still has them.
         await loops.stopAll()
@@ -678,12 +686,6 @@ extension Agent {
 
         reconnectState.finishLoop()
         dependencyManager = nil
-
-        // Preserve a verified resolver only for a confirmed agent self-update.
-        // The installed systemd unit signals only the agent (KillMode=process).
-        // An unqualified stop or drain must still stop the resolver.
-        await resolverSupervisor?.shutdown(preservingForUpdate: updateRestartPending)
-        resolverSupervisor = nil
 
         // Fail any in-flight registration wait so a caller parked on it (and its
         // timeout timer) doesn't linger past shutdown.
