@@ -63,7 +63,7 @@ struct ObjectStorageBucketController: RouteCollection {
                 try await bucket.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
                 return bucket
             }
-        } catch let error as any DatabaseError where error.isConstraintFailure {
+        } catch let error where DatabaseTransactionFailure.uniqueConstraint(error) != nil {
             throw Abort(
                 .conflict,
                 reason: "The organization already has a bucket named '\(input.name)' on this site. A deleted "
