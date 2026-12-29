@@ -10117,8 +10117,18 @@ paths:
         organization. Whoever creates a resource in the project may give it these
         without `label:manage`, also when their key is locked. Changing or
         removing one later takes that permission. A label that a policy blocks
-        the caller from setting isn't listed. Takes `project:read`.
+        the caller from setting isn't listed. Takes `project:read`, and
+        `dns:read` on the zone if one is given.
       tags: [IAM]
+      parameters:
+        - name: dns_zone_id
+          in: query
+          description: >-
+            A DNS zone of the project, to list the labels for a new record in it.
+            Policies on the zone count too.
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: The labels, those that a policy matches in the project first.

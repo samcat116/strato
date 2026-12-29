@@ -66,13 +66,21 @@ struct LabelKeyController: RouteCollection {
 
     /// `GET /api/projects/:projectID/own-labels`: the labels that the caller may
     /// give to something new in a project without the label permission (#2012),
-    /// those that a policy there matches first.
+    /// those that a policy there matches first. With `dns_zone_id`, for a record in
+    /// that zone, which is created in the zone and not directly in the project.
     func own(req: Request) async throws -> OwnLabelListResponse {
         let project = IAMNode(
             type: .project, id: try req.requireUUIDParameter("projectID", reason: "Invalid project ID"))
         try await req.authorize("project:read", on: project)
+        var container = project
+        if let zoneID: UUID = try req.query.get(UUID?.self, at: "dns_zone_id") {
+            container = IAMNode(type: .dnsZone, id: zoneID)
+            try await req.authorize("dns:read", on: container)
+            guard try await IAMResourceTree.resolve(container, cache: req.iamCache, on: req.db).chain.contains(project)
+            else { throw Abort(.notFound, reason: "DNS zone not found") }
+        }
         let carried = try await OwnLabels.carried(
-            by: req.requireActingPrincipal(), for: project, cache: req.iamCache, on: req.db)
+            by: req.requireActingPrincipal(), for: container, cache: req.iamCache, on: req.db)
         // What a block refuses isn't offered: forms fill these in by themselves, and
         // such a label would make them fail.
         let offered = try await PolicyUsage.asking {
@@ -80,13 +88,13 @@ struct LabelKeyController: RouteCollection {
             for (key, values) in carried {
                 for value in values {
                     let decision = try await req.decision(
-                        IAMRoleRegistry.labelAction, on: project, newLabels: [key: value])
+                        IAMRoleRegistry.labelAction, on: container, newLabels: [key: value])
                     if !decision.isBlocked { offered[key, default: []].insert(value) }
                 }
             }
             return offered
         }
-        let matched = try await OwnLabels.keys(of: offered, matchedIn: project, on: req.db)
+        let matched = try await OwnLabels.keys(of: offered, matchedIn: container, on: req.db)
         let items = offered.sorted { $0.key < $1.key }.map {
             OwnLabelListResponse.Item(key: $0, values: $1.sorted(), usedInPolicies: matched.contains($0))
         }
