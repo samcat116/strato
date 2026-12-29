@@ -18,6 +18,7 @@ struct OrganizationController: RouteCollection {
             org.get("members", use: getMembers)
             org.post("members", use: addMember)
             org.get("invitations", use: sentInvitations)
+            org.get("invitations", "account", use: invitableAccount)
             org.post("invitations", ":invitationID", "accept", use: acceptInvitation)
             org.delete("invitations", ":invitationID", use: cancelInvitation)
             org.delete("members", ":userID", use: removeMember)
@@ -472,20 +473,27 @@ struct OrganizationController: RouteCollection {
 
         struct AddMemberRequest: Content {
             let userEmail: String
+            /// The account the inviter means. The address alone may lead to
+            /// someone else's, because nobody checks who owns it.
+            let username: String?
+            /// Immutable identity returned by the account lookup.
+            let accountID: UUID?
             let role: UUID?
         }
 
         let addRequest = try req.content.decode(AddMemberRequest.self)
-
-        guard
-            let targetUser = try await User.query(on: req.db)
-                .filter(\.$email == addRequest.userEmail)
-                .first()
-        else {
-            throw Abort(.notFound, reason: "User not found")
+        if addRequest.role != nil {
+            try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
         }
 
+        let targetUser = try await Self.account(withEmail: addRequest.userEmail, on: req.db)
         let targetID = try targetUser.requireID()
+        guard addRequest.username == nil || addRequest.username == targetUser.username,
+            addRequest.accountID == nil || addRequest.accountID == targetID
+        else {
+            throw Abort(.conflict, reason: "This email address belongs to a different account")
+        }
+
         let actorID = try currentUser.requireID()
         let node = IAMNode(type: .organization, id: organizationID)
         let resolved: MemberRoleResolver.Resolved?
@@ -538,8 +546,10 @@ struct OrganizationController: RouteCollection {
 
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
 
-        // Org-admin check through the Cedar evaluator.
+        // Org-admin check through the Cedar evaluator. The member also loses
+        // every role they hold anywhere in the organization.
         try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
 
         guard
             try await UserOrganization.query(on: req.db)
@@ -582,6 +592,7 @@ struct OrganizationController: RouteCollection {
 
         // Org-admin check through the Cedar evaluator.
         try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
 
         struct UpdateRoleRequest: Content {
             let role: UUID?
@@ -645,5 +656,13 @@ struct OrganizationController: RouteCollection {
         }
 
         return try await report(for: proposed, req: req).encodeResponse(status: .ok, for: req)
+    }
+
+    /// Granting, changing and removing a role is `iam:setPolicy`, as on every
+    /// other route that writes role bindings. `org:update` alone would let its
+    /// holder make themselves an admin (#1948).
+    private static func requireRoleAdministration(organizationID: UUID, on req: Request) async throws {
+        try await OrganizationAccessService.requireOrganizationAction(
+            "iam:setPolicy", organizationID: organizationID, on: req)
     }
 }

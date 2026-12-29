@@ -165,4 +165,35 @@ final class APIKeyOwnershipTests {
             }
         }
     }
+
+    @Test("A key made with an expiring key ends no later than that key")
+    func successorExpiry() async throws {
+        try await withTwoUsers { app, alice, aliceToken, _, _ in
+            let issuer = try #require(
+                try await APIKey.query(on: app.db).filter(\.$user.$id == alice.requireID()).first())
+            struct Creation: Content {
+                let name: String
+                let expiresInDays: Int?
+            }
+            func create(expiresInDays: Int?) async throws -> Date? {
+                let response = try await app.sendRequest(.POST, "/api/api-keys") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: aliceToken)
+                    try req.content.encode(Creation(name: "successor", expiresInDays: expiresInDays))
+                }
+                #expect(response.status == .ok)
+                return try response.content.decode(CreateAPIKeyResponse.self).expiresAt
+            }
+            // A key without an end sets none.
+            #expect(try await create(expiresInDays: nil) == nil)
+
+            let end = Date().addingTimeInterval(3 * 86400)
+            issuer.expiresAt = end
+            try await issuer.save(on: app.db)
+            for days in [nil, 30] {
+                let expiresAt = try #require(try await create(expiresInDays: days))
+                #expect(abs(expiresAt.timeIntervalSince(end)) < 2)
+            }
+            #expect(try #require(try await create(expiresInDays: 1)) < end)
+        }
+    }
 }

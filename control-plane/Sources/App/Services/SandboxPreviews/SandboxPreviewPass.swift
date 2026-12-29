@@ -16,12 +16,7 @@ struct SandboxPreviewPass: Codable, Equatable, Sendable {
     }
 
     /// The sign-in that asked for the preview, which ends with it.
-    enum Source: Codable, Hashable {
-        case session(id: String)
-        case apiKey(id: UUID)
-        case cliSession(id: UUID)
-        case workload(spiffeID: String)
-    }
+    typealias Source = RequestSignIn.Source
 
     static let ticketLifetime: TimeInterval = 60
     static let accessLifetime: TimeInterval = 12 * 60 * 60
@@ -40,6 +35,11 @@ struct SandboxPreviewPass: Codable, Equatable, Sendable {
     /// Set by ``issued(as:path:now:)``; until then the pass opens nothing.
     var expiresAt = Date.distantPast
 
+    var signIn: RequestSignIn {
+        RequestSignIn(
+            principalType: principalType, principalID: principalID, sessionEpoch: sessionEpoch, source: source)
+    }
+
     /// The same pass as something else, valid from now on.
     func issued(as kind: Kind, path: String? = nil, now: Date = Date()) -> SandboxPreviewPass {
         var pass = self
@@ -48,19 +48,6 @@ struct SandboxPreviewPass: Codable, Equatable, Sendable {
         let expiresAt = now.addingTimeInterval(kind == .ticket ? Self.ticketLifetime : Self.accessLifetime)
         pass.expiresAt = min(expiresAt, credentialExpiresAt ?? expiresAt)
         return pass
-    }
-}
-
-extension Request {
-    /// The sign-in behind this request, as far as a preview can depend on it.
-    var sandboxPreviewSource: SandboxPreviewPass.Source? {
-        if let id = apiKey?.id { return .apiKey(id: id) }
-        if let id = cliSession?.id { return .cliSession(id: id) }
-        if let user = auth.get(User.self) {
-            guard hasSession, session.authenticated(User.self) == user.id else { return nil }
-            return session.id.map { .session(id: $0.string) }
-        }
-        return authenticatedWorkload.map { .workload(spiffeID: $0.spiffeID.uri) }
     }
 }
 
@@ -102,9 +89,7 @@ actor SandboxPreviewAccess {
 
     private struct Question: Hashable {
         let sandboxID: UUID
-        let principalID: UUID
-        let sessionEpoch: Int?
-        let source: SandboxPreviewPass.Source
+        let signIn: RequestSignIn
     }
 
     nonisolated let answerLifetime: Duration
@@ -130,9 +115,7 @@ actor SandboxPreviewAccess {
     func allows(_ pass: SandboxPreviewPass) async throws -> Bool {
         let now = ContinuousClock.now
         answers = answers.filter { now - $0.value.asked < answerLifetime }
-        let question = Question(
-            sandboxID: pass.target.sandboxID, principalID: pass.principalID, sessionEpoch: pass.sessionEpoch,
-            source: pass.source)
+        let question = Question(sandboxID: pass.target.sandboxID, signIn: pass.signIn)
         if let known = answers[question] { return try await known.answer.value }
         let answer = Task { [app] in try await Self.decide(pass, app: app) }
         answers[question] = (now, answer)
@@ -145,46 +128,9 @@ actor SandboxPreviewAccess {
     }
 
     private static func decide(_ pass: SandboxPreviewPass, app: Application) async throws -> Bool {
-        guard let principal = IAMPrincipal.requestPrincipal(type: pass.principalType, id: pass.principalID) else {
-            return false
-        }
-        if principal.type == .user {
-            guard let user = try await User.find(principal.id, on: app.db), user.disabledAt == nil,
-                user.sessionEpoch == pass.sessionEpoch
-            else { return false }
-        }
-        // A preview ends with the sign-in that asked for it, and can do no more
-        // than that.
-        var restriction = CredentialRestriction.unrestricted
-        var credential: CredentialReference?
-        switch pass.source {
-        case .session(let id):
-            // An open preview asks this all the time, which must not keep an
-            // idle session from expiring.
-            let sessionID = SessionID(string: id)
-            guard let data = try await app.peekSession(sessionID),
-                Session(id: sessionID, data: data).authenticated(User.self) == principal.id
-            else { return false }
-        case .workload(let spiffeID):
-            guard try await WorkloadRegistry.resolve(spiffeID: spiffeID, on: app.db)?.principal == principal else {
-                return false
-            }
-        case .apiKey(let id):
-            guard let key = try await APIKey.find(id, on: app.db), key.isValid else { return false }
-            restriction = key.restriction
-            credential = CredentialReference(kind: .apiKey, id: id)
-        case .cliSession(let id):
-            guard let session = try await CLISession.find(id, on: app.db), !session.isRevoked else { return false }
-            restriction = session.restriction
-            credential = CredentialReference(kind: .cliSession, id: id)
-        }
         guard try await Sandbox.find(pass.target.sandboxID, on: app.db) != nil else { return false }
-        return try await IAMAuthorizer.authorize(
-            principal: principal, action: "sandbox:exec",
-            node: IAMNode(type: .sandbox, id: pass.target.sandboxID),
-            context: IAMCheckContext(path: "sandbox-preview", method: "GET", requestID: nil),
-            state: IAMRequestAuthState(restriction: restriction, credential: credential),
-            app: app, db: app.db
-        ).allowed
+        return try await pass.signIn.allows(
+            "sandbox:exec", on: IAMNode(type: .sandbox, id: pass.target.sandboxID), path: "sandbox-preview",
+            app: app)
     }
 }

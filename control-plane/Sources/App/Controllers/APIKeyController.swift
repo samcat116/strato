@@ -89,6 +89,11 @@ struct APIKeyController: RouteCollection {
             }
             expiresAt = Calendar.current.date(byAdding: .day, value: expiresInDays, to: Date())
         }
+        // A key made with an expiring key ends with it. Otherwise whoever gets
+        // hold of a short-lived key could swap it for a permanent one.
+        if let issuerExpiresAt = req.apiKey?.expiresAt {
+            expiresAt = min(expiresAt ?? issuerExpiresAt, issuerExpiresAt)
+        }
 
         // Create the API key
         let apiKey = APIKey(

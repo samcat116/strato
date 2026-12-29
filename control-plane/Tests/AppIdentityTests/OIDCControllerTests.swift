@@ -434,6 +434,40 @@ final class OIDCControllerTests: BaseTestCase {
         }
     }
 
+    @Test("A provider that hands out roles needs the right to grant them")
+    func roleGrantingProviderNeedsPolicyAdministration() async throws {
+        try await withTestApp { app in
+            try await setupCommonTestData(on: app.db)
+            let key = try await testUser.generateAPIKey(
+                on: app.db, name: "settings",
+                restriction: CredentialRestriction.validated(
+                    actions: ["org:read", "org:update"], nodeType: nil, nodeID: nil))
+            let provider = try await makeProvider(
+                on: app.db, organizationID: testOrganization.requireID(), name: "Okta")
+            func update(_ body: [String: String], token: String) async throws -> HTTPStatus {
+                var status = HTTPStatus.internalServerError
+                try await app.test(
+                    .PUT,
+                    "/api/organizations/\(testOrganization.requireID())/oidc-providers/\(provider.requireID())"
+                ) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(body)
+                } afterResponse: {
+                    status = $0.status
+                }
+                return status
+            }
+            let admin = IAMRole.admin.seededID.uuidString
+
+            #expect(try await update(["name": "Okta Prod"], token: key) == .ok)
+            #expect(try await update(["defaultRoleID": admin], token: key) == .forbidden)
+            #expect(try await update(["defaultRoleID": admin], token: authToken) == .ok)
+            // Now the endpoints decide who becomes an admin.
+            #expect(
+                try await update(["tokenEndpoint": "https://other.example.com/token"], token: key) == .forbidden)
+        }
+    }
+
     @Test("Update provider distinguishes an omitted default role from explicit bare membership")
     func testUpdateProviderCanClearDefaultRole() async throws {
         try await withTestApp { app in

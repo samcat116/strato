@@ -222,8 +222,8 @@ final class Agent: Model, Content, @unchecked Sendable {
     var resourceTelemetryReceivedAt: Date?
 
     /// Owning organization (exactly one of organization / organizational unit;
-    /// see `organizationScope`). Agents are dedicated capacity: the scheduler
-    /// only places a VM on an agent whose root organization matches the VM's.
+    /// see `organizationScope`). Agents are dedicated capacity: placement only
+    /// considers those that serve the workload's project (`serving(projectID:on:)`).
     /// Assigned via the registration token, durable on the row afterwards.
     @OptionalParent(key: "organization_id")
     var organization: Organization?
@@ -808,7 +808,7 @@ extension Agent {
     }
 
     /// The root organization the agent is dedicated to (OU scope resolves to
-    /// its owning org). Placement compares this against the VM project's root.
+    /// its owning org).
     func rootOrganizationID(on db: Database) async throws -> UUID? {
         try await organizationScope?.rootOrganizationID(on: db)
     }
