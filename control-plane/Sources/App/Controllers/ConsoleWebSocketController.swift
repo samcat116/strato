@@ -7,26 +7,31 @@ struct ConsoleWebSocketController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         // WebSocket endpoint for VM console: /api/vms/:vmID/console
         let vmRoutes = routes.grouped("api", "vms")
-        vmRoutes.webSocket(":vmID", "console", onUpgrade: websocketHandler)
+        vmRoutes.get(":vmID", "console", use: connect)
+    }
+
+    /// The console is a keyboard: frames received on the socket are forwarded to
+    /// the VM as keystrokes. So this GET takes `vm:viewConsole`, an editor
+    /// action, and a credential's restriction is intersected against that and
+    /// not against the request's method (STR-115).
+    private func connect(req: Request) async throws -> Response {
+        let userID = try req.auth.require(User.self).requireID()
+        let vmID = try req.requireUUIDParameter("vmID", reason: "Invalid VM ID")
+        let vm = try await req.authorizedVM(vmID, action: "vm:viewConsole")
+        return try req.upgradeToWebSocket { ws in
+            serve(ws, vm: vm, vmId: vmID, userId: userID.uuidString, req: req)
+        }
     }
 
     // Non-async handler - runs on WebSocket's event loop
-    private func websocketHandler(req: Request, ws: WebSocket) {
-        // Extract VM ID from path
-        guard let vmIdString = req.parameters.get("vmID"),
-            let vmId = UUID(uuidString: vmIdString)
-        else {
-            ws.send("error: Invalid VM ID")
-            _ = ws.close(code: .unacceptableData)
-            return
-        }
+    private func serve(_ ws: WebSocket, vm: VM, vmId: UUID, userId: String, req: Request) {
+        let vmIdString = vmId.uuidString
 
         // Generate unique session ID
         let sessionId = UUID().uuidString
 
         Task {
-            // Validate session and VM access
-            guard let (agentKey, userId) = await validateConsoleAccess(req: req, ws: ws, vmId: vmId) else {
+            guard let agentKey = await agentKey(for: vm, req: req, ws: ws) else {
                 return
             }
 
@@ -139,66 +144,10 @@ struct ConsoleWebSocketController: RouteCollection {
         }
     }
 
-    /// Authenticates and authorizes the console request, then resolves the
-    /// VM's agent. Returns the agent's identity key and user ID on success; on any
-    /// failure it reports the error over the socket, closes it, and returns
-    /// nil.
-    private func validateConsoleAccess(
-        req: Request,
-        ws: WebSocket,
-        vmId: UUID
-    ) async -> (agentKey: String, userId: String?)? {
+    /// The identity key of the agent that runs the VM. On any failure it
+    /// reports the error over the socket, closes it, and returns nil.
+    private func agentKey(for vm: VM, req: Request, ws: WebSocket) async -> String? {
         do {
-            guard let user = req.auth.get(User.self) else {
-                req.logger.warning("Console WebSocket authentication failed - no user found")
-                try? await ws.send("error: Authentication required")
-                try? await ws.close(code: .policyViolation)
-                return nil
-            }
-
-            guard let userId = user.id?.uuidString, !userId.isEmpty else {
-                try? await ws.send("error: Invalid user session")
-                try? await ws.close(code: .policyViolation)
-                return nil
-            }
-
-            req.logger.debug("Console WebSocket authenticated as user: \(user.username)")
-
-            // Authorize before loading the VM, so unauthorized users cannot probe
-            // arbitrary VM UUIDs via distinct "VM not found" / "not running" errors.
-            //
-            // The console is an interactive *write* surface — frames received on
-            // this socket are forwarded to the VM as keystrokes — reached over a
-            // GET upgrade. That used to need a hand-written "the API key must
-            // hold `write`" carve-out here, because the scope middleware scored
-            // the upgrade by its HTTP method. It does not anymore: the check
-            // below resolves to `vm:viewConsole`, an editor action, and a
-            // credential's restriction is intersected against *that* (STR-115).
-            // A read-only credential is refused by the evaluator, with a
-            // decision row — and CLI sessions, which the old carve-out never
-            // looked at, are covered by the same path.
-            let hasPermission = try await req.can(
-                "vm:viewConsole", on: IAMNode(type: .virtualMachine, id: vmId))
-
-            guard hasPermission else {
-                req.logger.warning(
-                    "Console access denied",
-                    metadata: [
-                        "strato.vm.id": .string(vmId.uuidString),
-                        "userId": .string(userId),
-                    ])
-                try? await ws.send("error: You do not have permission to access this VM console")
-                try? await ws.close(code: .policyViolation)
-                return nil
-            }
-
-            // Query VM from database
-            guard let vm = try await VM.find(vmId, on: req.db) else {
-                try? await ws.send("error: VM not found")
-                try? await ws.close(code: .unacceptableData)
-                return nil
-            }
-
             // Check if VM is running
             guard vm.status == .running else {
                 try? await ws.send("error: VM is not running")
@@ -223,7 +172,7 @@ struct ConsoleWebSocketController: RouteCollection {
                 return nil
             }
 
-            return (agent.identity.key, userId)
+            return agent.identity.key
         } catch {
             req.logger.error("Console WebSocket handler error: \(error)")
             try? await ws.close(code: .unexpectedServerError)

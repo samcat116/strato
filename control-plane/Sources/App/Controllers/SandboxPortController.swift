@@ -31,19 +31,12 @@ struct SandboxPortController: RouteCollection {
     func connect(req: Request) async throws -> Response {
         // Checked before the upgrade, so that a refusal is an ordinary response.
         let target = try await authorizedPort(req)
-        guard req.headers[canonicalForm: "upgrade"].contains(where: { $0.lowercased() == "websocket" }) else {
-            throw Abort(.upgradeRequired, reason: "This endpoint only speaks WebSocket")
+        return try req.upgradeToWebSocket(
+            maxFrameSize: .init(integerLiteral: SandboxStreamLimits.maxDataBytes)
+        ) { websocket in
+            let client = WebSocketByteStream(websocket)
+            Task { await Self.serve(client, target: target, on: req) }
         }
-
-        let response = Response(status: .switchingProtocols)
-        response.upgrader = WebSocketUpgrader(
-            maxFrameSize: .init(integerLiteral: SandboxStreamLimits.maxDataBytes),
-            shouldUpgrade: { req.eventLoop.makeSucceededFuture([:]) },
-            onUpgrade: { websocket in
-                let client = WebSocketByteStream(websocket)
-                Task { await Self.serve(client, target: target, on: req) }
-            })
-        return response
     }
 
     /// How long the sandbox may take to accept what a client sent before it left.

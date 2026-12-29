@@ -175,8 +175,9 @@ struct VMFleetRunController: RouteCollection {
                 do {
                     let vmID = current.entries[index].vmID
                     _ = try await req.authorizedVM(vmID, action: "vm:read")
+                    let vm = try await req.authorizedVM(vmID, action: "vm:runCommand")
                     let execution = try await VMController().acceptRunCommand(
-                        req: req, vmID: vmID,
+                        req: req, vm: vm,
                         run: VMRunCommandRequest(command: current.command), on: db, recordAudit: false)
                     // Queue deadlines are separate from a dispatched child's capture budget.
                     execution.deadline = now.date.addingTimeInterval(7200)
