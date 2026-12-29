@@ -367,7 +367,10 @@ struct AccessPolicyController: RouteCollection {
 
         let report = try await AccessPolicyReport.make(
             for: checked.draft, id: current?.id, organizationID: checked.organizationID, on: req.db)
-        let above = Set(checked.chains.joined())
+        // Whoever may read the policies at a place may read those that reach it
+        // from above. Setting policies doesn't include reading them.
+        let places = try await req.ruleAdministration(of: checked.draft.names.places, write: false)
+        let above = Set(checked.chains.filter { $0.first.map(places.contains) == true }.joined())
         let readable = try await Self.readable(
             report.related.map { AccessPolicyStore.Names(places: $0.places) }, known: above, req: req)
         let visible = report.related.filter { !$0.places.isDisjoint(with: readable) }

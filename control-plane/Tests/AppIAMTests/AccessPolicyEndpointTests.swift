@@ -686,6 +686,17 @@ struct AccessPolicyEndpointTests {
             let partial = try await ask(block, as: fixture.projectAdmin.token)
             #expect(partial.affected.count == 2 && partial.hiddenAffected == 0)
             #expect(try await AccessPolicy.query(on: db).count() == count)
+
+            // Setting policies doesn't include reading them.
+            _ = try await fixture.add([
+                "name": "sets-only", "effect": "allow", "permissions": ["iam:setPolicy"],
+                "who": [Self.ref("user", fixture.member.user.id)],
+                "where": [Self.ref("project", fixture.project.id)],
+            ])
+            let unread = try await ask(
+                block.merging(["everyone": false, "who": [Self.ref("user", fixture.projectAdmin.user.id)]]) { $1 },
+                as: fixture.member.token)
+            #expect(unread.affected.isEmpty && unread.hiddenAffected == 1)
         }
     }
 
