@@ -79,7 +79,7 @@ struct PolicyFileSet {
             let added: [String]
             /// Actions that are no longer allowed, or no longer blocked.
             let removed: [String]
-            /// One of the policies behind it has a condition.
+            /// It holds only under the condition of a policy.
             let conditional: Bool
         }
     }
@@ -381,17 +381,19 @@ struct PolicyFileSet {
     }
 
     /// Who gains or loses what. Taken over the whole set, so moving a permission
-    /// from one policy to another shows no change.
+    /// from one policy to another shows no change. What holds under a condition is
+    /// apart from what always does, so a changed condition shows as one that goes
+    /// and one that comes.
     private static func access(of steps: [Step], same: [AccessPolicyDraft], _ words: Words) -> [Plan.Access] {
         struct Key: Hashable {
             let effect: AccessPolicyEffect
             let principal: IAMPrincipal?
             let place: IAMNode
+            let condition: String?
         }
         struct Reach {
             var before: Set<String> = []
             var after: Set<String> = []
-            var conditional = false
         }
         var reaches: [Key: Reach] = [:]
         func add(
@@ -404,10 +406,10 @@ struct PolicyFileSet {
                 excepted.map { [$0] } ?? (draft.everyone ? [nil] : draft.names.who.map { $0 })
             for principal in principals {
                 for place in draft.names.places {
-                    let key = Key(effect: draft.effect, principal: principal, place: place)
+                    let key = Key(
+                        effect: draft.effect, principal: principal, place: place, condition: draft.condition)
                     guard new || reaches[key] != nil else { continue }
                     for side in sides { reaches[key, default: Reach()][keyPath: side].formUnion(actions) }
-                    if draft.condition != nil { reaches[key]?.conditional = true }
                 }
             }
         }
@@ -429,9 +431,12 @@ struct PolicyFileSet {
             return Plan.Access(
                 effect: key.effect, who: key.principal.flatMap { words.who[$0] }, where: words.places[key.place] ?? "",
                 added: reach.after.subtracting(reach.before).sorted(),
-                removed: reach.before.subtracting(reach.after).sorted(), conditional: reach.conditional)
+                removed: reach.before.subtracting(reach.after).sorted(), conditional: key.condition != nil)
         }
-        .sorted { ($0.who ?? "", $0.where, $0.effect.rawValue) < ($1.who ?? "", $1.where, $1.effect.rawValue) }
+        .sorted {
+            ($0.who ?? "", $0.where, $0.effect.rawValue, $0.conditional ? 1 : 0, $0.added.count)
+                < ($1.who ?? "", $1.where, $1.effect.rawValue, $1.conditional ? 1 : 0, $1.added.count)
+        }
     }
 }
 

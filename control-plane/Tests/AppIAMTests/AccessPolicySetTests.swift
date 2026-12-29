@@ -267,6 +267,29 @@ struct AccessPolicySetTests {
         }
     }
 
+    @Test("A condition that comes, goes or changes shows in the plan")
+    func conditions() async throws {
+        try await withFixture { fixture in
+            func file(_ condition: String?) -> [[String: Any]] {
+                [Self.file("ops", ["vm:restart"], condition.map { ["when": $0] } ?? [:])]
+            }
+            let production = "resource has environment && resource.environment == \"production\""
+            let first = try await fixture.apply(file(production))
+            #expect(first.access.map(\.conditional) == [true] && first.access.map(\.added) == [["vm:restart"]])
+
+            let other = try await fixture.plan(file("!(\(production))"))
+            #expect(other.access.map(\.conditional) == [true, true])
+            #expect(other.access.map(\.removed) == [["vm:restart"], []])
+            #expect(other.access.map(\.added) == [[], ["vm:restart"]])
+
+            // Without it, they always may.
+            let always = try await fixture.plan(file(nil))
+            #expect(always.access.map(\.conditional) == [false, true])
+            #expect(always.access.map(\.added) == [["vm:restart"], []])
+            #expect(always.access.map(\.removed) == [[], ["vm:restart"]])
+        }
+    }
+
     @Test("An allow can become a block")
     func otherEffect() async throws {
         try await withFixture { fixture in

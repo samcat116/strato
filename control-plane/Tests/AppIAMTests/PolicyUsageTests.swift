@@ -145,6 +145,31 @@ struct PolicyUsageTests {
         }
     }
 
+    @Test("Seeing which labels are locked doesn't use the permission to unlock them")
+    func locks() async throws {
+        try await withFixture { fixture in
+            let organization = try fixture.organization.requireID().uuidString
+            let path = "/api/organizations/\(organization)/label-locks"
+            let lock = try await fixture.send(.POST, path, ["key": "team"], as: fixture.admin)
+            try #require(lock.status == .created, "\(lock.body.string)")
+            let made = try await fixture.send(
+                .POST, "/api/policies",
+                [
+                    "name": "test-labels", "effect": "allow", "permissions": ["label:manage"],
+                    "who": [["type": "user", "id": try fixture.member.requireID().uuidString]],
+                    "where": [["type": "organization", "id": organization]],
+                ], as: fixture.admin)
+            try #require(made.status == .created, "\(made.body.string)")
+
+            let shown = try await fixture.send(.GET, path, as: fixture.token)
+            #expect(shown.body.string.contains("\"canManage\":true"), "\(shown.body.string)")
+            #expect(try await fixture.recorded().isEmpty)
+
+            _ = try await fixture.send(.POST, path, ["key": "class"], as: fixture.token)
+            #expect(try await fixture.recorded().map(\.action) == ["label:manage"])
+        }
+    }
+
     @Test("A day is written once, a later day replaces it, and a failed write is tried again")
     func days() async throws {
         try await withFixture { fixture in
