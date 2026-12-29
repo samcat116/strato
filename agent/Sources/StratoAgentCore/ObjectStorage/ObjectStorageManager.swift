@@ -27,7 +27,13 @@ public actor ObjectStorageManager {
     private var lastLook: ContinuousClock.Instant?
     private var work: Task<Void, Never>?
     private var followUp: Task<Void, Never>?
-    public private(set) var observed: ObservedObjectStorage?
+    private var result: (observed: ObservedObjectStorage, at: ContinuousClock.Instant)?
+
+    /// What the last look found. Reports go out more often than looks and count as
+    /// news, so it ends when the looks do.
+    public var observed: ObservedObjectStorage? {
+        result.flatMap { now() < $0.at + Self.lease ? $0.observed : nil }
+    }
 
     /// `onChange` runs when there is something new to report.
     public init(logger: Logger, onChange: @escaping @Sendable () async -> Void) {
@@ -54,7 +60,7 @@ public actor ObjectStorageManager {
             self.desired = desired
             lastLook = nil
             // It was about other settings.
-            observed = nil
+            result = nil
         }
         startIfDue()
     }
@@ -78,15 +84,16 @@ public actor ObjectStorageManager {
     }
 
     private func run(_ settings: DesiredObjectStorage) async {
-        let result = await look(at: settings)
+        let found = await look(at: settings)
         work = nil
         // Another gateway, or none, may be wanted by now.
-        if desired == settings, observed != result {
-            if result.hasLastError, observed?.optionalLastError != result.lastError {
-                logger.warning("The site's object storage gateway can't be used: \(result.lastError)")
+        if desired == settings {
+            let before = observed
+            result = (found, now())
+            if found.hasLastError, before?.optionalLastError != found.lastError {
+                logger.warning("The site's object storage gateway can't be used: \(found.lastError)")
             }
-            observed = result
-            await onChange()
+            if before != found { await onChange() }
         }
         startIfDue()
         guard followUp == nil, desired != nil else { return }

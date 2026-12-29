@@ -135,7 +135,10 @@ struct ObjectStorageManagerTests {
         let manager = manager(gateway)
         await manager.apply(desired)
         await manager.settle()
+        #expect(await manager.observed != nil)
         clock.advance(by: ObjectStorageManager.lease)
+        // Reports keep going out, and must not pass this off as news.
+        #expect(await manager.observed == nil)
         await manager.followUpNow()
         await manager.settle()
         #expect(gateway.requests.withLock { $0.count } == 3)
