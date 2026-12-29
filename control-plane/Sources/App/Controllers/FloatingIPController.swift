@@ -470,8 +470,8 @@ struct FloatingIPController: RouteCollection {
             at: IAMNode(type: .floatingIP, id: floatingIP.requireID()))
         try await floatingIP.save(labelsBy: req.requireMutationActor(), on: req.db)
         return try FloatingIPResponse(
-            from: floatingIP, interface: try await loadedInterface(of: floatingIP, on: req.db),
-            loadBalancer: try await loadedLoadBalancer(of: floatingIP, on: req.db))
+            from: floatingIP, interface: try await Self.loadedInterface(of: floatingIP, on: req.db),
+            loadBalancer: try await Self.loadedLoadBalancer(of: floatingIP, on: req.db))
     }
 
     /// DELETE /api/floating-ips/:floatingIpId — release the address back to
