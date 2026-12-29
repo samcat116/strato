@@ -786,7 +786,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /**
+         * Update a virtual machine checkpoint
+         * @description Changes the labels and annotations; nothing else about it can change. Annotations take the permission to take snapshots, labels also `label:manage`.
+         */
+        put: operations["updateVMSnapshot"];
         post?: never;
         /**
          * Delete a virtual machine checkpoint
@@ -1176,7 +1180,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /**
+         * Update a sandbox snapshot
+         * @description Changes the labels and annotations; nothing else about it can change. Annotations take the permission to take snapshots, labels also `label:manage`.
+         */
+        put: operations["updateSandboxSnapshot"];
         post?: never;
         /**
          * Delete a sandbox snapshot
@@ -1739,7 +1747,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /**
+         * Update a volume snapshot
+         * @description Changes the labels and annotations; nothing else about it can change. Annotations take the permission to take snapshots, labels also `label:manage`.
+         */
+        put: operations["updateVolumeSnapshot"];
         post?: never;
         /**
          * Delete a volume snapshot
@@ -7465,6 +7477,8 @@ export interface components {
         CreateSandboxRequest: {
             resourceClass?: components["schemas"]["WorkloadResourceClassReference"];
             name: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description OCI image reference. */
             image?: string;
             /**
@@ -7601,6 +7615,8 @@ export interface components {
         };
         UpdateSandboxRequest: {
             name?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description Idle budget in seconds since the last admitted activity. */
             ttlSeconds?: number;
         };
@@ -7620,6 +7636,8 @@ export interface components {
             /** Format: uuid */
             id?: string;
             name: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             projectId?: string;
             environment: string;
@@ -7746,6 +7764,8 @@ export interface components {
         SandboxStatus: "Stopped" | "Suspended" | "Running" | "Exited" | "Starting" | "Stopping" | "Error" | "Unknown";
         CreateSandboxSnapshotRequest: {
             name?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description When true, checkpoint and stop; defaults to false. */
             stop?: boolean;
             /** @description Requires stop=true; opt into durable suspension after the user snapshot is recorded. */
@@ -7766,6 +7786,8 @@ export interface components {
                     [key: string]: string;
                 };
             }[];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description Base for generated names, as in `name-1`, `name-2`. A single fork gets the name as it is. Defaults to the source sandbox's name with `-fork` added. */
             name?: string;
             /** @description Variables laid over the source sandbox's; one that isn't named keeps its value. They reach the commands run in the fork with `exec`. A process that was already running when the snapshot was taken keeps the environment it started with, because nothing can change that from outside. */
@@ -7795,6 +7817,8 @@ export interface components {
             /** Format: uuid */
             id?: string;
             name: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             sandboxId?: string;
             /** Format: uuid */
@@ -7884,9 +7908,15 @@ export interface components {
             /** Format: date-time */
             finishedAt?: string;
         };
+        UpdateSnapshotRequest: {
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
+        };
         CreateVMSnapshotRequest: {
             name?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description How long to keep the snapshot. Omitted uses the fleet default (`SNAPSHOT_DEFAULT_TTL_SECONDS`, unset by default); `0` keeps it until someone deletes it, overriding that default. Resolved to an absolute `expiresAt` at creation. */
             ttlSeconds?: number;
         };
@@ -7895,6 +7925,8 @@ export interface components {
             id?: string;
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             vmId?: string;
             /** Format: uuid */
@@ -7926,6 +7958,8 @@ export interface components {
         CreateImageRequest: {
             name: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             sourceURL?: string;
             architecture?: components["schemas"]["CPUArchitecture"];
             /** @description 64-hex SHA-256. */
@@ -7940,6 +7974,8 @@ export interface components {
         UpdateImageRequest: {
             name?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             architecture?: components["schemas"]["CPUArchitecture"];
             defaultCpu?: number;
             /** Format: int64 */
@@ -7962,6 +7998,10 @@ export interface components {
             /** Format: int64 */
             defaultDisk?: number;
             defaultCmdline?: string;
+            /** @description A JSON object, as in `{"team": "web"}`. See `ResourceLabels`. */
+            labels?: string;
+            /** @description A JSON object, as in `{"owner": "Kim"}`. See `ResourceAnnotations`. */
+            annotations?: string;
         };
         /** @description Multipart upload of one typed artifact. */
         ArtifactUploadForm: {
@@ -7982,6 +8022,8 @@ export interface components {
             id?: string;
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             projectId?: string;
             /** @description Convenience projection of the disk-image artifact, when present. */
@@ -8053,6 +8095,8 @@ export interface components {
         CreateVolumeRequest: {
             name: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             projectId: string;
             /**
@@ -8087,6 +8131,8 @@ export interface components {
         UpdateVolumeRequest: {
             name?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         AttachVolumeRequest: {
             /** Format: uuid */
@@ -8131,10 +8177,14 @@ export interface components {
         CloneVolumeRequest: {
             name: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         CreateVolumeSnapshotRequest: {
             name: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description How long to keep the snapshot. Omitted uses the fleet default (`SNAPSHOT_DEFAULT_TTL_SECONDS`, unset by default); `0` keeps it until someone deletes it, overriding that default. Resolved to an absolute `expiresAt` at creation. */
             ttlSeconds?: number;
         };
@@ -8143,6 +8193,8 @@ export interface components {
             id?: string;
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             projectId?: string;
             /** @description The project environment this volume's bytes are charged to. */
@@ -8255,6 +8307,8 @@ export interface components {
             id?: string;
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: uuid */
             volumeId?: string;
             /** Format: uuid */
@@ -9199,7 +9253,11 @@ export interface components {
             /** Format: date-time */
             refreshTokenExpiresAt: string;
         };
-        /** @description Key/value labels for access decisions. A resource has only the labels set on it; nothing is inherited. Keys are non-empty, single-line, and at most 128 characters. In an update, omit this to keep the labels and send `{}` to remove them all. Changing labels takes `label:manage` on the resource, and setting some on a new resource takes it on the project, folder or organization the resource goes into. The `admin` role has it and `editor` doesn't. Without it, the whole request is refused. */
+        /**
+         * @description Key/value labels for access decisions. A resource has only the labels set on it; nothing is inherited. Keys are non-empty, single-line, and at most 128 characters. In an update, omit this to keep the labels and send `{}` to remove them all. Changing labels takes `label:manage` on the resource, and setting some on a new resource takes it on the project, folder or organization the resource goes into. The `admin` role has it and `editor` doesn't. Without it, the whole request is refused.
+         *
+         *     A copy starts with the labels and annotations of what it was made from, which takes no permission: a snapshot, a volume clone, a volume made from a snapshot, and a sandbox forked from one. Sending `labels` for a copy replaces them, and takes the permission if they differ.
+         */
         ResourceLabels: {
             [key: string]: string;
         };
@@ -14334,6 +14392,40 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    updateVMSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+                /** @description The VM checkpoint's id. */
+                snapshotID: components["parameters"]["VMSnapshotID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description The snapshot as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMSnapshot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     deleteVMSnapshot: {
         parameters: {
             query?: never;
@@ -15139,6 +15231,40 @@ export interface operations {
         };
         responses: {
             202: components["responses"]["AcceptedSandboxSnapshotMutation"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateSandboxSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+                /** @description The sandbox snapshot's id. */
+                snapshotID: components["parameters"]["SandboxSnapshotID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description The snapshot as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxSnapshot"];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
@@ -16008,6 +16134,40 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    updateVolumeSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The volume's id. */
+                volumeId: components["parameters"]["VolumeID"];
+                /** @description The volume snapshot's id. */
+                snapshotId: components["parameters"]["VolumeSnapshotID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description The snapshot as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolumeSnapshot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     deleteVolumeSnapshot: {
