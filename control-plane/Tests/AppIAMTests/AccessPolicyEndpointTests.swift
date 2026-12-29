@@ -376,8 +376,10 @@ struct AccessPolicyEndpointTests {
         }
     }
 
-    @Test("A policy isn't saved on a folder that moves away from its author at the same moment")
-    func movedFolder() async throws {
+    @Test(
+        "A policy isn't saved in a folder that moves away from its author at the same moment",
+        arguments: [IAMNodeType.organizationalUnit, .site, .agent])
+    func movedFolder(type: IAMNodeType) async throws {
         try await withFixture { fixture in
             let (app, organizationID) = (fixture.app, try fixture.organization.requireID())
             let home = try await fixture.builder.createOU(
@@ -385,6 +387,16 @@ struct AccessPolicyEndpointTests {
             let folder = try await fixture.builder.createOU(
                 name: "Team", description: "", organization: fixture.organization, parentOU: home)
             let folderID = try folder.requireID()
+            let placeID: UUID?
+            switch type {
+            case .site:
+                placeID = try await fixture.builder.createSite(organizationScope: .organizationalUnit(folderID)).id
+            case .agent:
+                placeID = try await fixture.builder.createAgent(
+                    named: "host", organizationScope: .organizationalUnit(folderID)
+                ).id
+            default: placeID = folderID
+            }
             // Mia may set policies in "Team" only because it is inside of "Home".
             try await RoleBindingService.grant(
                 principalType: .user, principalID: fixture.member.user.requireID(), role: .admin,
@@ -399,7 +411,7 @@ struct AccessPolicyEndpointTests {
                         [
                             "name": "late", "effect": "allow", "permissions": ["viewer"],
                             "who": [Self.ref("group", fixture.group.id)],
-                            "where": [Self.ref("organizational_unit", folderID)],
+                            "where": [Self.ref(type.rawValue, placeID)],
                         ], as: fixture.member.token)
                 }
                 let sql = try #require(db as? any SQLDatabase)
