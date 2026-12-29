@@ -21,6 +21,7 @@ struct PolicyUsageTests {
         let app: Application
         let builder: TestDataBuilder
         let organization: Organization
+        let project: Project
         let vm: VM
         let member: User
         let token: String
@@ -85,7 +86,7 @@ struct PolicyUsageTests {
             try await builder.addUserToOrganization(user: admin, organization: organization, role: "admin")
             try await test(
                 Fixture(
-                    app: app, builder: builder, organization: organization,
+                    app: app, builder: builder, organization: organization, project: project,
                     vm: builder.createVM(name: "web", project: project), member: member,
                     token: member.generateAPIKey(on: app.db), admin: admin.generateAPIKey(on: app.db)))
         }
@@ -243,6 +244,43 @@ struct PolicyUsageTests {
             let listed = try await fixture.send(.GET, "/api/policies/\(id)", as: fixture.admin)
             let shown = try listed.content.decode(AccessPolicyController.Policy.self)
             #expect(shown.usageSince == later.since)
+
+            // Without `volume:read` the volume couldn't stay in the policy, and the
+            // organization needs its administrator.
+            let volume = try await fixture.builder.createVolume(name: "data", project: fixture.project)
+            let both = try await fixture.send(
+                .POST, "/api/policies",
+                [
+                    "name": "test-both", "effect": "allow", "permissions": ["vm:read", "volume:read"],
+                    "who": [["type": "user", "id": try fixture.member.requireID().uuidString]],
+                    "where": [
+                        ["type": "virtual_machine", "id": try fixture.vm.requireID().uuidString],
+                        ["type": "volume", "id": try volume.requireID().uuidString],
+                    ],
+                ], as: fixture.admin)
+            try #require(both.status == .created, "\(both.body.string)")
+            let admin = try #require(
+                try await AccessPolicy.query(on: fixture.app.db).all().first { $0.permissions == ["admin"] })
+            let kept = [
+                try both.content.decode(AccessPolicyController.Policy.self).id, try admin.requireID(),
+            ]
+            for id in kept {
+                try await sql.raw(
+                    """
+                    INSERT INTO policy_usage (policy_id, action, last_day)
+                    VALUES (\(bind: id), 'vm:read', (now() AT TIME ZONE 'UTC')::date)
+                    ON CONFLICT DO NOTHING
+                    """
+                ).run()
+                try await sql.raw(
+                    """
+                    UPDATE policies SET usage_since = now() - INTERVAL '91 days', updated_at = NULL
+                    WHERE id = \(bind: id)
+                    """
+                ).run()
+                let answer = try await usage(id)
+                #expect(answer.enoughHistory && !answer.unused.isEmpty && answer.withoutUnused == nil)
+            }
 
             // Nobody tried, which doesn't make a block useless.
             let blocked = try await usage(block)

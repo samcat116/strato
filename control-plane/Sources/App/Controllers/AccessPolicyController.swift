@@ -410,7 +410,8 @@ struct AccessPolicyController: RouteCollection {
 
     /// GET /api/policies/:policyID/usage
     func usage(req: Request) async throws -> Usage {
-        let policy = try await find(req).policy
+        let current = try await find(req)
+        let policy = current.policy
         guard let sql = req.db as? any SQLDatabase else { throw Abort(.internalServerError) }
         let days = try await PolicyUsage.lastDays(ofActionsIn: policy.requireID(), on: sql)
         let role = try await IAMRoleDefinition.find(policy.customRoleID, on: req.db)
@@ -436,9 +437,11 @@ struct AccessPolicyController: RouteCollection {
         let unused = actions.map(\.action).filter { action in
             !used.contains(action) && !used.contains { PolicyPermission.action(action).covers($0) }
         }
+        let isLess = !reduced.isEmpty && Set(reduced) != Set(policy.permissions)
+        let canSave = try await isLess && AccessPolicyWriter(req: req).canReduce(current, to: reduced)
         return Usage(
             since: start, enoughHistory: true, actions: actions, unused: unused,
-            withoutUnused: reduced.isEmpty || Set(reduced) == Set(policy.permissions) ? nil : reduced)
+            withoutUnused: canSave ? reduced : nil)
     }
 
     /// POST /api/policies

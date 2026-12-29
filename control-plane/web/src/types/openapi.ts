@@ -12694,7 +12694,7 @@ export interface components {
             }[];
             /** @description The actions that nobody used in the last 90 days. */
             unused: string[];
-            /** @description The `permissions` of the policy without those. A set such as `editor` is replaced by what was used of it. Left out when nothing would change or nothing would be left, and for a block. */
+            /** @description The `permissions` of the policy without those. A set such as `editor` is replaced by what was used of it. Left out when nothing would change or nothing would be left, when the policy couldn't be saved with them, such as because a place would have none that apply there, and for a block. */
             withoutUnused?: string[];
         };
         AccessPolicyListPage: {
