@@ -9,7 +9,9 @@ import SQLKit
 /// name the person again.
 ///
 /// A group that was made here and then linked to one at the identity provider is
-/// synced from now on, like those that SCIM made.
+/// synced from now on, like those that SCIM made. One with machines isn't: a synced
+/// group can't have any, and nobody could take them out. Its next change over SCIM
+/// is refused until they are (`GroupSCIMHandler.adopt`).
 struct RecordGroupMemberSource: AsyncMigration {
     func prepare(on database: any Database) async throws {
         guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
@@ -25,6 +27,7 @@ struct RecordGroupMemberSource: AsyncMigration {
             WHERE NOT scim_provisioned AND EXISTS (
                 SELECT 1 FROM scim_external_ids AS linked
                 WHERE linked.resource_type = 'Group' AND linked.internal_id = groups.id)
+            AND NOT EXISTS (SELECT 1 FROM group_machines WHERE group_machines.group_id = groups.id)
             """
         ).run()
     }
