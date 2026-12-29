@@ -190,6 +190,17 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
                 """)
     }
 
+    /// The same policy with its condition asked only about people, for one from when
+    /// a group held nobody else (#2007). Such a condition may use what only a person
+    /// has. A machine then gets nothing from an allow, and a block holds for it
+    /// whatever the condition says.
+    var askingOnlyAboutPeople: ConditionalPolicyDescriptor {
+        ConditionalPolicyDescriptor(
+            id: id, name: name, effect: effect, permissions: permissions, callers: callers,
+            condition: effect == .allow
+                ? "(principal is User) && (\n\(condition)\n)" : "!(principal is User) || (\n\(condition)\n)")
+    }
+
     /// The callers a policy that names these principals can match. Anyone can be
     /// in a group, and so carry its labels.
     static func callers(naming principals: some Sequence<IAMPrincipalType>, everyone: Bool) -> Set<IAMPrincipalType> {

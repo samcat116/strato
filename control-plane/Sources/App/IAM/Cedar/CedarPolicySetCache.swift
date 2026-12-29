@@ -277,6 +277,13 @@ actor CedarPolicySetCache {
                     conditionalPolicies.append(policy)
                     continue
                 }
+                if policy.callers.contains(.user), policy.callers.count > 1 {
+                    let ofPeople = policy.askingOnlyAboutPeople
+                    if engine.policyIssue(schemaText: schemaText, policy: ofPeople.source) == nil {
+                        conditionalPolicies.append(ofPeople)
+                        continue
+                    }
+                }
                 logger.error(
                     policy.effect == .allow
                         ? "The condition of a policy can't be compiled; the policy gives nothing"

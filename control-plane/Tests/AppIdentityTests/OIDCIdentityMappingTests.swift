@@ -775,10 +775,26 @@ final class OIDCIdentityMappingTests {
                 let row = try #require(try await RoleBinding.find(binding.id, on: app.db))
                 return try #require(try await AccessPolicy.find(row.policyID, on: app.db))
             }
-            let signIn = try await policy(of: mapped)
-            #expect(signIn.origin == .signIn && signIn.originRef == provider.id!.uuidString)
-            #expect(try await policy(of: given).origin == .manual)
-            #expect(try await policy(of: bootstrapped).origin == .manual)
+            func expectOnlyMappedIsMarked() async throws {
+                let signIn = try await policy(of: mapped)
+                #expect(signIn.origin == .signIn && signIn.originRef == provider.id!.uuidString)
+                #expect(try await policy(of: given).origin == .manual)
+                #expect(try await policy(of: bootstrapped).origin == .manual)
+            }
+            try await expectOnlyMappedIsMarked()
+
+            // A build before the mark made all of them the same.
+            func unmark(revision: Int) async throws {
+                try await AccessPolicy.query(on: app.db).set(\.$origin, to: .manual).set(\.$originRef, to: nil)
+                    .set(\.$revision, to: revision).update()
+            }
+            try await unmark(revision: 1)
+            try await MarkSignInPolicies().prepare(on: app.db)
+            try await expectOnlyMappedIsMarked()
+            // Unless somebody has changed it since.
+            try await unmark(revision: 2)
+            try await MarkSignInPolicies().prepare(on: app.db)
+            #expect(try await policy(of: mapped).origin == .manual)
         }
     }
 
