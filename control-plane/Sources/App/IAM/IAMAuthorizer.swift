@@ -107,10 +107,18 @@ final class IAMRequestAuthState: Sendable {
         return IAMRequestAuthState(suspendingCeilingOf: self)
     }
 
+    /// Rule recovery applies the credential ceiling to the actual rule before
+    /// evaluating the principal's authority at a strict ancestor. Only the
+    /// dedicated recovery check in this file may derive this probe state.
+    fileprivate func ruleRecoveryProbe(action: String, targetChain: [IAMNode]) -> IAMRequestAuthState? {
+        guard !targetChain.isEmpty, restriction.permits(action: action, chain: targetChain) else { return nil }
+        return restriction.isUnrestricted ? self : IAMRequestAuthState(suspendingCeilingOf: self)
+    }
+
     /// The derived probe state. Frozen rather than refreshed, and that is safe
     /// here for the reason it would not be on the stored state: this object is
     /// built at the call site from a state the `Request.iamAuthState` accessor
-    /// has just refreshed, used for exactly one check, and dropped. It never
+    /// has just refreshed, used only for bounded probes, and dropped. It never
     /// reaches request storage, so `refreshCredential` never sees it.
     private init(suspendingCeilingOf other: IAMRequestAuthState) {
         self.adminPolicyUsed = other.adminPolicyUsed
@@ -454,6 +462,25 @@ extension Request {
             db: db
         )
         return decision.allowed
+    }
+
+    /// Check a principal's rule-administration authority at strict ancestors
+    /// after independently enforcing the credential ceiling on the affected
+    /// rule. This does not grant access to those ancestors or serve as a
+    /// general authorization primitive.
+    func canRecoverRuleOnAncestor(at node: IAMNode, write: Bool) async throws -> Bool {
+        let action = write ? "iam:setPolicy" : "iam:readPolicy"
+        let chain = try await IAMResourceTree.ancestors(of: node, on: db)
+        guard let probe = iamAuthState.ruleRecoveryProbe(action: action, targetChain: chain) else { return false }
+        let principal = try requireActingPrincipal()
+        for container in chain.dropFirst() {
+            let decision = try await IAMAuthorizer.authorize(
+                principal: principal, action: action, node: container,
+                context: IAMCheckContext(path: url.path, method: method.rawValue, requestID: id),
+                state: probe, cache: iamCache, app: application, db: db)
+            if decision.allowed { return true }
+        }
+        return false
     }
 
     /// Scope a list: the subset of `nodes` the current user may `action`,
