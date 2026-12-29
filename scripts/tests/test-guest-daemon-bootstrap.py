@@ -42,7 +42,7 @@ modes = ['x86_64', 'aarch64', 'latest', 'checksum', 'unsupported', 'download', '
 if spec['capability']:
     modes += ['capability', 'legacy-capability', 'malformed-capability']
 if spec.get('socket'):
-    modes += ['owned-socket', 'owned-dangling-socket']
+    modes += ['owned-socket', 'owned-dangling-socket', 'installed-again']
 for mode in modes:
     with tempfile.TemporaryDirectory() as directory:
         arch = 'aarch64' if mode == 'aarch64' else 'x86_64'
@@ -92,6 +92,9 @@ for mode in modes:
                 for entry in pathlib.Path(args[1]).iterdir():
                     entry.unlink()
                 return
+            if args[:2] == ['systemctl', 'is-active']:
+                assert args[2:] == ['--quiet', spec['units'][0]]
+                return subprocess.CompletedProcess(args, 0 if mode == 'installed-again' else 3)
             calls.append(args)
             if mode == 'service':
                 raise subprocess.CalledProcessError(1, args)
@@ -117,7 +120,7 @@ for mode in modes:
             assert repr(spec['socket']) in code
             owned = pathlib.Path(directory, 'agent.sock')
             code = code.replace(repr(spec['socket']), repr(str(owned)))
-            if mode == 'owned-socket':
+            if mode in ['owned-socket', 'installed-again']:
                 owned.touch()
             elif mode == 'owned-dangling-socket':
                 owned.symlink_to(directory + '/not-started-yet')
@@ -133,7 +136,7 @@ for mode in modes:
             except (Exception, KeyboardInterrupt):
                 failed = True
         owned_socket = mode.startswith('owned-')
-        expected_success = mode in ['x86_64', 'aarch64', 'latest'] or owned_socket or (
+        expected_success = mode in ['x86_64', 'aarch64', 'latest', 'installed-again'] or owned_socket or (
             disk and mode != 'disk-offline-without-package')
         assert failed != expected_success, mode
         files = [p for p in pathlib.Path(directory).rglob('*') if p.is_file()]

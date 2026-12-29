@@ -143,7 +143,8 @@ struct GuestDaemonInstaller {
             socketPath.map { path in
                 """
 
-                    if os.path.lexists('\(path)'):
+                    # Its own socket counts as free: this script may be run again.
+                    if os.path.lexists('\(path)') and subprocess.run(['systemctl', 'is-active', '--quiet', units[0]], check=False).returncode != 0:
                         print('\(label) is installed but not enabled: another program in this VM owns \(path)')
                         raise SystemExit(0)
                 """
