@@ -792,7 +792,8 @@ struct LabelAccessTests {
         let draft = AccessPolicyDraft(
             name: "it", effect: effect, permissions: [permission], everyone: false, names: .init(),
             condition: Self.isScratch)
-        #expect(draft.labelKeysToLock == (locks ? ["class"] : []))
+        let place = IAMNode(type: .organization, id: UUID())
+        #expect(draft.labelKeysToLock(at: place) == (locks ? ["class"] : []))
     }
 
     @Test("The keys to lock are read off the resource and the requested labels, not off people or notes")

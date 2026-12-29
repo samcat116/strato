@@ -481,6 +481,47 @@ struct LabelPolicyTests {
         }
     }
 
+    @Test("A block locks the label keys that narrow a place, at that place")
+    func locksKeys() async throws {
+        try await withFixture { fixture in
+            func locks() async throws -> [String] {
+                try await LabelKeyLock.query(on: fixture.app.db).sort(\.$key).all().map(\.key)
+            }
+            func add(
+                _ name: String, _ more: [String: Any], _ effect: String = "block", _ permission: String = "vm:exec"
+            ) async throws -> Policy {
+                try await fixture.add(name, effect, [permission], more)
+            }
+            let organization = try IAMNode(type: .organization, id: fixture.organization.requireID())
+            let everywhere: [String: Any] = ["type": "organization", "id": organization.id.uuidString]
+            let narrowed = everywhere.merging(["labels": [["key": "class"]], "sameLabels": ["team"]]) { $1 }
+
+            // Of who carries a label only the groups count, and nobody below changes those.
+            let whole = try await add("carried", ["who": [["type": "label", "key": "tier"]], "where": [everywhere]])
+            #expect(whole.lockedLabelKeys == nil)
+            // A project can't lock a key.
+            let inProject = try fixture.shop(["sameLabels": ["team"]])
+            _ = try await add("in-project", ["everyone": true, "unlabeled": "block", "where": [inProject]])
+            let who: [String: Any] = ["who": [["type": "user", "id": try fixture.person("search").id.uuidString]]]
+            _ = try await add("allows", who.merging(["where": [narrowed]]) { $1 }, "allow", "vm:restart")
+            #expect(try await locks().isEmpty)
+
+            let block = try await add(
+                "narrowed", ["everyone": true, "unlabeled": "allow", "where": [narrowed]])
+            #expect(block.lockedLabelKeys == ["class", "team"])
+            #expect(try await locks() == ["class", "team"])
+
+            // What was unlocked since stays so, and an edit locks what it adds.
+            try await LabelKeyLock.query(on: fixture.app.db).delete()
+            let more = everywhere.merging(["labels": [["key": "class"], ["key": "tier"]]]) { $1 }
+            let edited = try await fixture.send(
+                .PATCH, "/api/policies/\(block.id)", ["revision": block.revision, "where": [more]])
+            #expect(edited.status == .ok, "\(edited.body.string)")
+            #expect(try edited.content.decode(Policy.self).lockedLabelKeys == ["tier"])
+            #expect(try await locks() == ["tier"])
+        }
+    }
+
     @Test("A file names labels, and what is exported applies without a change")
     func files() async throws {
         try await withFixture { fixture in
