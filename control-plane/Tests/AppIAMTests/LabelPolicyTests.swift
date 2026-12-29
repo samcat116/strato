@@ -323,6 +323,41 @@ struct LabelPolicyTests {
         }
     }
 
+    @Test("What a DNS record is created with counts, and not the labels of its zone")
+    func creatingRecords() async throws {
+        try await withFixture { fixture in
+            let caller = try fixture.person("payments")
+            let zone = DNSZone(name: "shop.internal", projectID: try fixture.project.requireID())
+            try await zone.save(on: fixture.app.db)
+            let node = IAMNode(type: .dnsZone, id: try zone.requireID())
+            let restricted = try fixture.shop(["labels": [["key": "class", "value": "restricted"]]])
+
+            func canCreate(_ labels: [String: String]?) async throws -> Bool {
+                try await IAMDecisionEngine.decide(
+                    principal: caller, action: "dns:create", node: node,
+                    built: IAMDecisionEngine.compiledSet(fixture.app), newLabels: labels, on: fixture.app.db
+                ).verdict.allowed
+            }
+
+            try await fixture.add("narrow", "allow", ["dns:editor"], ["who": [Self.payments], "where": [restricted]])
+            zone.labels = ["class": "restricted"]
+            try await zone.save(on: fixture.app.db)
+            #expect(try await !canCreate(["class": "restricted"]))
+
+            try await fixture.add("create", "allow", ["dns:create"], ["who": [Self.payments]])
+            try await fixture.add(
+                "none", "block", ["dns:create"],
+                ["who": [Self.payments], "unlabeled": "allow", "where": [restricted]])
+            for labels in [["class": "restricted"], [:]] {
+                zone.labels = labels
+                try await zone.save(on: fixture.app.db)
+                #expect(try await !canCreate(["class": "restricted"]))
+                #expect(try await canCreate(["class": "public"]))
+                #expect(try await canCreate(nil))
+            }
+        }
+    }
+
     // MARK: - Blocks
 
     @Test("A block says what it does with what lacks the label", arguments: ["block", "allow"])

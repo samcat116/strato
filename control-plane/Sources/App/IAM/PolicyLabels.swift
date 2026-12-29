@@ -201,6 +201,8 @@ extension IAMRoleRegistry {
     /// there, and not about the container itself. The container's labels then say
     /// nothing about the answer.
     static func asksAboutContents(_ action: String, of node: IAMNodeType) -> Bool {
+        // A record is created in its zone, which is asked about as a resource otherwise.
+        if node == .dnsZone { return action == "dns:create" }
         let containers: Set<CedarEntityType> = [.project, .folder, .organization, .platform]
         guard containers.contains(node.cedarEntityType) else { return false }
         if action.hasSuffix(":create") { return true }
