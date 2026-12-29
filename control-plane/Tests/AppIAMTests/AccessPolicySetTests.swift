@@ -101,7 +101,8 @@ struct AccessPolicySetTests {
     }
 
     private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
-        try await withTestApp { app in
+        // Enough connections for a test that holds a lock while others wait for it.
+        try await withTestApp(maxConnectionsPerEventLoop: 4) { app in
             let builder = TestDataBuilder(db: app.db)
             let organization = try await builder.createOrganization(name: "Acme")
             func person(_ name: String, role: String = "member") async throws -> User {
