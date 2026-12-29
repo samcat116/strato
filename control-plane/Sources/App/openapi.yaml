@@ -9257,14 +9257,16 @@ paths:
           schema: { type: string }
         - name: inherited
           in: query
-          description: With `where`, also list the policies set above the place.
+          description: >-
+            With `where`, also list the policies set above the place. For a single
+            resource, those whose labels leave it out are not listed.
           schema: { type: boolean, default: false }
         - name: who
           in: query
           description: >-
             Someone, as `type/ID`, such as `group/ID` or `virtual_machine/ID`.
-            Lists the policies that name them or a group they are in, and the
-            blocks for everyone, without those that leave them out.
+            Lists the policies that name them, a group they are in or a label they
+            carry, and the blocks for everyone, without those that leave them out.
           schema: { type: string }
         - name: name
           in: query
@@ -22823,18 +22825,84 @@ components:
         type: { $ref: "#/components/schemas/AccessPolicyNameType" }
         id: { type: string, format: uuid }
 
+    AccessPolicyWhoType:
+      type: string
+      description: >-
+        `label` is for the members of every group in the organization that carries a
+        label. `workload` is one that Strato doesn't run, by the ID of its
+        registration.
+      enum: [user, group, service_account, virtual_machine, sandbox, workload, label]
+
+    AccessPolicyWho:
+      type: object
+      description: >-
+        Someone a policy names, by `id`, or everyone who carries a label, by `key`
+        and maybe `value`. People and machines carry the labels of their groups. A
+        VM's own labels don't count.
+      required: [type]
+      properties:
+        type: { $ref: "#/components/schemas/AccessPolicyWhoType" }
+        id:
+          type: string
+          format: uuid
+          description: Left out for a label. A VM or sandbox goes by its own ID.
+        key:
+          type: string
+          description: Only for a label.
+        value:
+          type: string
+          description: Only for a label. Without one, any value counts.
+
+    AccessPolicyLabel:
+      type: object
+      required: [key]
+      properties:
+        key: { type: string }
+        value:
+          type: string
+          description: Without one, any value counts.
+
+    AccessPolicyPlace:
+      type: object
+      description: >-
+        Somewhere a policy applies. With `labels` or `sameLabels`, only to the
+        resources there that have all of them as labels of their own. The same place
+        can be listed again with other labels, and then either is enough.
+      required: [type, id]
+      properties:
+        type: { $ref: "#/components/schemas/IAMNodeType" }
+        id: { type: string, format: uuid }
+        labels:
+          type: array
+          items: { $ref: "#/components/schemas/AccessPolicyLabel" }
+        sameLabels:
+          type: array
+          description: >-
+            Label keys of which the resource and whoever asks must have the same
+            value.
+          items: { type: string }
+
     AccessPolicyNamedPrincipal:
       type: object
       required: [type, id]
       properties:
-        type: { $ref: "#/components/schemas/AccessPolicyNameType" }
-        id: { type: string, format: uuid }
+        type: { $ref: "#/components/schemas/AccessPolicyWhoType" }
+        id:
+          type: string
+          format: uuid
+          description: Made from the key and value for a label.
         name:
           type: string
-          description: Left out when it no longer exists.
+          description: Left out when it no longer exists. `team=payments` for a label.
         project:
           type: string
           description: The name of its project, for what is in one.
+        key:
+          type: string
+          description: Only for a label.
+        value:
+          type: string
+          description: Only for a label that names one value.
 
     AccessPolicyNamedPlace:
       type: object
@@ -22848,6 +22916,14 @@ components:
         project:
           type: string
           description: The name of its project, for what is in one.
+        labels:
+          type: array
+          description: Only what has all of these there.
+          items: { $ref: "#/components/schemas/AccessPolicyLabel" }
+        sameLabels:
+          type: array
+          description: Only what has the same value of these as whoever asks.
+          items: { type: string }
 
     AccessPolicy:
       type: object
@@ -22896,12 +22972,18 @@ components:
           items: { $ref: "#/components/schemas/AccessPolicyNamedPrincipal" }
         where:
           type: array
+          description: A place that is narrowed in several ways is listed for each.
           items: { $ref: "#/components/schemas/AccessPolicyNamedPlace" }
         hiddenPlaces:
           type: integer
           description: >-
             How many places are left out of `where` because the caller can't read
             policies there.
+        unlabeled:
+          type: string
+          enum: [allow, block]
+          description: >-
+            Only on a block that is narrowed by labels. Whether it also blocks what lacks one of them.
         until: { type: string, format: date-time }
         ended:
           type: boolean
@@ -22978,9 +23060,33 @@ components:
           items: { type: string }
         where:
           type: array
-          items: { type: string, example: project/billing }
+          description: The name of a place, or an object when labels narrow it.
+          items:
+            oneOf:
+              - type: string
+                example: project/billing
+              - $ref: "#/components/schemas/AccessPolicyFilePlace"
+        unlabeled:
+          type: string
+          enum: [allow, block]
+          description: >-
+            Only for a block that is narrowed by labels, which must say it. Whether it
+            also blocks what lacks one of them.
         until: { type: string, format: date-time }
         when: { type: string }
+
+    AccessPolicyFilePlace:
+      type: object
+      required: [place]
+      properties:
+        place: { type: string, example: folder/production }
+        labels:
+          type: array
+          description: Each is `key=value`, or `key` for any value.
+          items: { type: string, example: team=payments }
+        sameLabels:
+          type: array
+          items: { type: string, example: team }
 
     AccessPolicyPlanRequest:
       type: object
@@ -23082,7 +23188,7 @@ components:
           items: { type: string }
         conditional:
           type: boolean
-          description: One of the policies behind it has a condition.
+          description: One of the policies behind it has a condition or is narrowed by labels.
 
     AccessPolicyExport:
       type: object
@@ -23137,6 +23243,12 @@ components:
         project:
           type: string
           description: The name of its project, for what is in one.
+        key:
+          type: string
+          description: Only for a label, which `who` takes instead of the ID.
+        value:
+          type: string
+          description: Only for a label.
 
     AccessPolicyCreateRequest:
       type: object
@@ -23169,12 +23281,12 @@ components:
         who:
           type: array
           maxItems: 1000
-          items: { $ref: "#/components/schemas/AccessPolicyName" }
+          items: { $ref: "#/components/schemas/AccessPolicyWho" }
         except:
           type: array
           maxItems: 1000
           description: Only for a block. Who it skips.
-          items: { $ref: "#/components/schemas/AccessPolicyName" }
+          items: { $ref: "#/components/schemas/AccessPolicyWho" }
         where:
           type: array
           minItems: 1
@@ -23182,8 +23294,14 @@ components:
           description: >-
             Organizations, folders, projects or single resources. The policy also
             applies to everything in them. An allow can have at most 1000 pairs of
-            who and where.
-          items: { $ref: "#/components/schemas/IAMNode" }
+            who and where. An allow that labels narrow gives no permission to create.
+          items: { $ref: "#/components/schemas/AccessPolicyPlace" }
+        unlabeled:
+          type: string
+          enum: [allow, block]
+          description: >-
+            Only for a block that is narrowed by labels, which must say it. Whether it
+            also blocks what lacks one of them.
         until:
           type: string
           format: date-time
@@ -23230,12 +23348,12 @@ components:
         who:
           type: array
           maxItems: 1000
-          items: { $ref: "#/components/schemas/AccessPolicyName" }
+          items: { $ref: "#/components/schemas/AccessPolicyWho" }
         except:
           type: array
           maxItems: 1000
           description: Only for a block. Who it skips.
-          items: { $ref: "#/components/schemas/AccessPolicyName" }
+          items: { $ref: "#/components/schemas/AccessPolicyWho" }
         where:
           type: array
           minItems: 1
@@ -23243,8 +23361,14 @@ components:
           description: >-
             Organizations, folders, projects or single resources. The policy also
             applies to everything in them. An allow can have at most 1000 pairs of
-            who and where.
-          items: { $ref: "#/components/schemas/IAMNode" }
+            who and where. An allow that labels narrow gives no permission to create.
+          items: { $ref: "#/components/schemas/AccessPolicyPlace" }
+        unlabeled:
+          type: string
+          enum: [allow, block]
+          description: >-
+            Only for a block that is narrowed by labels, which must say it. Whether it
+            also blocks what lacks one of them.
         until:
           type: string
           format: date-time
@@ -23293,12 +23417,12 @@ components:
         who:
           type: array
           maxItems: 1000
-          items: { $ref: "#/components/schemas/AccessPolicyName" }
+          items: { $ref: "#/components/schemas/AccessPolicyWho" }
         except:
           type: array
           maxItems: 1000
           description: Only for a block. Who it skips.
-          items: { $ref: "#/components/schemas/AccessPolicyName" }
+          items: { $ref: "#/components/schemas/AccessPolicyWho" }
         where:
           type: array
           minItems: 1
@@ -23306,8 +23430,15 @@ components:
           description: >-
             Organizations, folders, projects or single resources. The policy also
             applies to everything in them. An allow can have at most 1000 pairs of
-            who and where.
-          items: { $ref: "#/components/schemas/IAMNode" }
+            who and where. An allow that labels narrow gives no permission to create.
+          items: { $ref: "#/components/schemas/AccessPolicyPlace" }
+        unlabeled:
+          type: string
+          nullable: true
+          enum: [allow, block]
+          description: >-
+            Only for a block that is narrowed by labels, which must say it. Whether it
+            also blocks what lacks one of them.
         until:
           type: string
           format: date-time
@@ -23365,8 +23496,8 @@ components:
         conditional:
           type: boolean
           description: >-
-            It has a condition, or is a guardrail that may be for other people, so
-            it may not count.
+            It has a condition, is narrowed by labels, or is a guardrail that may be
+            for other people, so it may not count.
 
     IAMPolicyCreateRequest:
       type: object

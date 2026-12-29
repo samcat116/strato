@@ -194,7 +194,8 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
     /// in a group, and so carry its labels.
     static func callers(naming principals: some Sequence<IAMPrincipalType>, everyone: Bool) -> Set<IAMPrincipalType> {
         let principals = Set(principals)
-        return everyone || !principals.isDisjoint(with: [.group, .label]) ? [.user, .serviceAccount, .workload] : principals
+        return everyone || !principals.isDisjoint(with: [.group, .label])
+            ? [.user, .serviceAccount, .workload] : principals
     }
 
     static func all(on db: any Database) async throws -> [ConditionalPolicyDescriptor] {

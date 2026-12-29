@@ -48,7 +48,9 @@ extension AccessPolicyController {
         try Validate.list(file.who, "who", max: AccessPolicyDraft.maximumPairs)
         try Validate.list(file.except, "except", max: AccessPolicyDraft.maximumPairs)
         try Validate.list(file.where, "where", max: AccessPolicyDraft.maximumPairs)
-        for place in file.where { try Validate.list(place.labels + place.sameLabels, "labels", max: Validate.maxLabels) }
+        for place in file.where {
+            try Validate.list(place.labels + place.sameLabels, "labels", max: Validate.maxLabels)
+        }
         try Validate.text(file.when, "when")
     }
 

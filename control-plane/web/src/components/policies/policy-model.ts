@@ -2,12 +2,14 @@ import type {
   AccessPolicy,
   AccessPolicyCreateRequest,
   AccessPolicyEffect,
-  AccessPolicyNameType,
   AccessPolicyUpdateRequest,
+  AccessPolicyWho,
+  AccessPolicyWhoType,
   IAMNodeType,
 } from "@/types/api";
 import { changedFields } from "@/lib/changed-fields";
 import { formatDetailedDateTime, formatShortDate } from "@/lib/format-time";
+import { formatLabel, type LabelTerm } from "@/lib/metadata";
 import { NODE_TYPE_LABELS } from "@/components/governance/iam-nodes";
 
 /** Someone or somewhere a policy names, with what people call it. */
@@ -17,10 +19,35 @@ export interface Named<Type extends string = string> {
   name?: string;
   /** The project it is in, which tells two of one name apart. */
   project?: string;
+  /** Only for a label in `who`: everyone who carries it. */
+  label?: LabelTerm;
+  /** Only for a place: what a resource there must have, all of it. */
+  labels?: LabelTerm[];
+  /** Only for a place: the keys that the resource must have in common with whoever asks. */
+  sameLabels?: string[];
 }
 
-export type Principal = Named<AccessPolicyNameType>;
+export type Principal = Named<AccessPolicyWhoType>;
 export type Place = Named<IAMNodeType>;
+
+/** Everyone who carries a label. It has no ID of its own that a form could know. */
+export function labelPrincipal(label: LabelTerm): Principal {
+  const name = formatLabel(label);
+  return { type: "label", id: name, name, label };
+}
+
+export const isNarrowed = ({ labels, sameLabels }: Named) =>
+  !!labels?.length || !!sameLabels?.length;
+
+/** What a resource at a place must have, in the words of a list. */
+export const narrowingTexts = ({ labels = [], sameLabels = [] }: Named): string[] => [
+  ...labels.map(formatLabel),
+  ...sameLabels.map((key) => `same ${key}`),
+];
+
+/** The same for two that a policy can't tell apart. */
+export const itemKey = (item: Named) =>
+  [`${item.type}/${item.id}`, ...narrowingTexts(item).sort()].join(" ");
 
 /** Where the policies apply that make people system admins. They belong to no organization. */
 export const INSTALLATION: Place = {
@@ -39,6 +66,8 @@ export interface PolicyDraft {
   who: Principal[];
   except: Principal[];
   where: Place[];
+  /** For a block that labels narrow: whether it also blocks what lacks one. */
+  unlabeled: AccessPolicyEffect | null;
   /** An ISO timestamp, or null for no end. */
   until: string | null;
   /** A Cedar expression, or null for none. */
@@ -55,6 +84,7 @@ export function emptyDraft(where: Place[] = [], who: Principal[] = []): PolicyDr
     who,
     except: [],
     where,
+    unlabeled: null,
     until: null,
     when: null,
   };
@@ -74,34 +104,56 @@ const policyName = (text: string) =>
   text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(-63).replace(/^-/, "");
 
 export function draftOf(policy: AccessPolicy): PolicyDraft {
+  const people = (named: AccessPolicy["who"]): Principal[] =>
+    named.map(({ key, value, ...item }) =>
+      key === undefined ? item : labelPrincipal({ key, ...(value !== undefined && { value }) })
+    );
   return {
     name: policy.name,
     description: policy.description ?? "",
     effect: policy.effect,
     permissions: policy.permissions,
     everyone: policy.everyone,
-    who: policy.who,
-    except: policy.except,
+    who: people(policy.who),
+    except: people(policy.except),
     where: policy.where,
+    unlabeled: policy.unlabeled ?? null,
     until: policy.until ?? null,
     when: policy.when ?? null,
   };
 }
 
-const ids = <Type extends string>(named: Named<Type>[]) =>
-  named.map(({ type, id }) => ({ type, id }));
+/**
+ * What a block does with what lacks a label. Blocking it is the safe choice, so it
+ * is what the form starts with. Null where the question doesn't come up.
+ */
+export const unlabeledOf = (draft: PolicyDraft): AccessPolicyEffect | null =>
+  draft.effect === "block" && draft.where.some(isNarrowed) ? (draft.unlabeled ?? "block") : null;
+
+const people = (named: Principal[]): AccessPolicyWho[] =>
+  named.map(({ type, id, label }) => (label ? { type, ...label } : { type, id }));
+
+const places = (named: Place[]) =>
+  named.map(({ type, id, labels, sameLabels }) => ({
+    type,
+    id,
+    ...(labels?.length && { labels }),
+    ...(sameLabels?.length && { sameLabels }),
+  }));
 
 export function createRequest(draft: PolicyDraft): AccessPolicyCreateRequest {
   const blocks = draft.effect === "block";
+  const unlabeled = unlabeledOf(draft);
   return {
     name: draft.name,
     ...(draft.description && { description: draft.description }),
     effect: draft.effect,
     permissions: draft.permissions,
     everyone: blocks && draft.everyone,
-    who: blocks && draft.everyone ? [] : ids(draft.who),
-    except: blocks ? ids(draft.except) : [],
-    where: ids(draft.where),
+    who: blocks && draft.everyone ? [] : people(draft.who),
+    except: blocks ? people(draft.except) : [],
+    where: places(draft.where),
+    ...(unlabeled && { unlabeled }),
     ...(draft.until && { until: draft.until }),
     ...(draft.when?.trim() && { when: draft.when.trim() }),
   };
@@ -118,9 +170,10 @@ export function updateRequest(
     description: value.description || null,
     permissions: value.permissions,
     everyone: value.everyone,
-    who: value.everyone ? [] : ids(value.who),
-    except: ids(value.except),
-    where: ids(value.where),
+    who: value.everyone ? [] : people(value.who),
+    except: people(value.except),
+    where: places(value.where),
+    unlabeled: unlabeledOf(value),
     until: value.until,
     when: value.when?.trim() || null,
   });
@@ -142,19 +195,20 @@ export function missingPart(draft: PolicyDraft): string | null {
 
 // MARK: Words
 
-const PRINCIPAL_LABELS: Record<AccessPolicyNameType, string> = {
+const PRINCIPAL_LABELS: Record<AccessPolicyWhoType, string> = {
   user: "Person",
   group: "Group",
   service_account: "Service account",
   virtual_machine: "VM",
   sandbox: "Sandbox",
   workload: "Workload",
+  label: "Label",
 };
 
 export function typeLabel(type: string): string {
   if (type === "virtual_machine") return "VM";
   return (
-    PRINCIPAL_LABELS[type as AccessPolicyNameType] ??
+    PRINCIPAL_LABELS[type as AccessPolicyWhoType] ??
     NODE_TYPE_LABELS[type as IAMNodeType] ??
     type
   );

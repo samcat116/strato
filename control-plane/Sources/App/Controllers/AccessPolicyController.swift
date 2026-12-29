@@ -154,7 +154,8 @@ struct AccessPolicyController: RouteCollection {
         let when: Edit<String>
 
         enum CodingKeys: String, CodingKey {
-            case revision, name, description, effect, permissions, everyone, who, except, `where`, unlabeled, until, when
+            case revision, name, description, effect, permissions, everyone, who, except, `where`, unlabeled, until,
+                when
         }
 
         init(from decoder: any Decoder) throws {
@@ -332,6 +333,8 @@ struct AccessPolicyController: RouteCollection {
 
         let query = AccessPolicy.query(on: req.db)
         var known: Set<IAMNode> = []
+        // The labels of the one resource that the list is about.
+        var labels: [String: String]?
         if let place {
             let (type, id) = try Self.reference(place, "where")
             // Only policies are set for the installation, so no other endpoint takes it.
@@ -342,7 +345,11 @@ struct AccessPolicyController: RouteCollection {
             // Whoever may read the policies of a place may read all that reach it.
             known = [node]
             if req.query[Bool.self, at: "inherited"] ?? false {
-                known.formUnion(try await IAMResourceTree.resolve(node, cache: req.iamCache, on: req.db).chain)
+                let resolution = try await IAMResourceTree.resolve(node, cache: req.iamCache, on: req.db)
+                known.formUnion(resolution.chain)
+                if ![.platform, .organization, .organizationalUnit, .project].contains(node.type) {
+                    labels = try await EntitySliceLoader.labels(of: node, resolution, on: req.db)
+                }
             }
             query.filter(\.$id ~~ (try await AccessPolicyStore.ids(at: known, on: req.db)))
         } else if let who {
@@ -365,7 +372,11 @@ struct AccessPolicyController: RouteCollection {
         let names = try await AccessPolicyStore.names(of: policies.compactMap(\.id), on: req.db)
         let readable = try await Self.readable(names.values, known: known, req: req)
         let visible = policies.filter { policy in
-            policy.id.flatMap { names[$0] }?.places.isDisjoint(with: readable) == false
+            guard let own = policy.id.flatMap({ names[$0] }), !own.places.isDisjoint(with: readable) else {
+                return false
+            }
+            guard let labels else { return true }
+            return own.places.intersection(known).contains { own.narrowing.canApply(at: $0, to: labels) }
         }
         return PagedResponse(
             items: try await Self.render(paging.slice(visible), names: names, readable: readable, req: req),
@@ -598,11 +609,11 @@ struct AccessPolicyController: RouteCollection {
                             sameLabels: labels.same.isEmpty ? nil : labels.same)
                     }
                 }
-                    .sorted {
-                        ($0.type.rawValue, $0.name ?? "", $0.id.uuidString) < (
-                            $1.type.rawValue, $1.name ?? "", $1.id.uuidString
-                        )
-                    },
+                .sorted {
+                    ($0.type.rawValue, $0.name ?? "", $0.id.uuidString) < (
+                        $1.type.rawValue, $1.name ?? "", $1.id.uuidString
+                    )
+                },
                 hiddenPlaces: own.places.count - visible.count, unlabeled: own.narrowing.unlabeled,
                 until: policy.endsAt,
                 ended: policy.endsAt.map { $0 <= Date() } ?? false, when: policy.condition,

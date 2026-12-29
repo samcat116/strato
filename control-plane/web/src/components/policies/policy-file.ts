@@ -1,9 +1,13 @@
 import { parseDocument, stringify } from "yaml";
 
+import { formatLabel, parseLabel, type LabelTerm } from "@/lib/metadata";
 import {
+  isNarrowed,
+  labelPrincipal,
   longType,
   pathOf,
   shortType,
+  unlabeledOf,
   type Named,
   type PolicyDraft,
 } from "./policy-model";
@@ -17,6 +21,7 @@ const FIELDS = [
   "who",
   "except",
   "where",
+  "unlabeled",
   "until",
   "when",
 ];
@@ -35,8 +40,11 @@ export function policyFile(draft: PolicyDraft, known: Named[] = []): string {
   const list = (named: Named[]) =>
     named.map((item) => ({
       [shortType(item.type)]: ids.get(key(item))!.size > 1 ? item.id : pathOf(item),
+      ...oneOrMore("label", item.labels?.map(formatLabel)),
+      ...oneOrMore("same-label", item.sameLabels),
     }));
   const blocks = draft.effect === "block";
+  const unlabeled = unlabeledOf(draft);
   return stringify(
     {
       name: draft.name,
@@ -45,6 +53,7 @@ export function policyFile(draft: PolicyDraft, known: Named[] = []): string {
       who: blocks && draft.everyone ? "everyone" : list(draft.who),
       ...(blocks && draft.except.length > 0 && { except: list(draft.except) }),
       where: list(draft.where),
+      ...(unlabeled && { unlabeled }),
       ...(draft.until && { until: dayOrTime(draft.until) }),
       ...(draft.when != null && { when: draft.when }),
     },
@@ -52,8 +61,11 @@ export function policyFile(draft: PolicyDraft, known: Named[] = []): string {
   );
 }
 
+const oneOrMore = (key: string, texts: string[] = []) =>
+  texts.length > 0 && { [key]: texts.length === 1 ? texts[0] : texts };
+
 /** Someone or somewhere as a file writes it, before its ID is known. */
-export interface Reference {
+export interface Reference extends Pick<Named, "labels" | "sameLabels"> {
   type: string;
   path: string;
 }
@@ -99,6 +111,20 @@ export function parsePolicyFile(text: string): ParsedFile {
   if (effect === "allow" && fields.except != null) {
     throw new FileProblem('Only a block can have "except".');
   }
+  const where = references(fields.where, "where");
+  const unlabeled = optionalText(fields, "unlabeled");
+  if (unlabeled !== null && unlabeled !== "block" && unlabeled !== "allow") {
+    throw new FileProblem('"unlabeled" is block or allow.');
+  }
+  const narrowedBlock = effect === "block" && where.some((place) => isNarrowed({ ...place, id: "" }));
+  if (narrowedBlock && !unlabeled) {
+    throw new FileProblem(
+      'Add "unlabeled: block" or "unlabeled: allow" to say what happens to resources without the label.'
+    );
+  }
+  if (unlabeled && !narrowedBlock) {
+    throw new FileProblem('"unlabeled" is only for a block with a label in "where".');
+  }
   return {
     name: optionalText(fields, "name") ?? "",
     description: optionalText(fields, "description") ?? "",
@@ -107,7 +133,8 @@ export function parsePolicyFile(text: string): ParsedFile {
     everyone,
     who: everyone ? [] : references(fields.who, "who"),
     except: references(fields.except, "except"),
-    where: references(fields.where, "where"),
+    where,
+    unlabeled,
     until: end(optionalText(fields, "until")),
     when: optionalText(fields, "when"),
   };
@@ -140,13 +167,39 @@ function references(value: unknown, key: string): Reference[] {
   if (!Array.isArray(value)) throw problem;
   return value.map((item: unknown) => {
     if (typeof item !== "object" || item === null) throw problem;
-    const entries = Object.entries(item);
+    const { label, "same-label": sameLabel, ...rest } = item as Record<string, unknown>;
+    const entries = Object.entries(key === "where" ? rest : item);
     const [type, path] = entries[0] ?? [];
     if (entries.length !== 1 || (typeof path !== "string" && typeof path !== "number")) {
       throw problem;
     }
-    return { type: longType(type), path: String(path) };
+    if (key !== "where") {
+      if (type === "label") readLabel(String(path));
+      return { type: longType(type), path: String(path) };
+    }
+    const labels = texts(label, "label").map(readLabel);
+    const sameLabels = texts(sameLabel, "same-label").map((text) => readLabel(text).key);
+    return {
+      type: longType(type),
+      path: String(path),
+      ...(labels.length > 0 && { labels }),
+      ...(sameLabels.length > 0 && { sameLabels }),
+    };
   });
+}
+
+function texts(value: unknown, key: string): string[] {
+  const list = value == null ? [] : Array.isArray(value) ? value : [value];
+  return list.map((item) => {
+    if (typeof item === "string" || typeof item === "number") return String(item);
+    throw new FileProblem(`"${key}" takes a label such as team=payments, or a list of them.`);
+  });
+}
+
+function readLabel(text: string): LabelTerm {
+  const label = parseLabel(text);
+  if (!label) throw new FileProblem(`"${text}" isn't a label such as team=payments.`);
+  return label;
 }
 
 /** An end at midnight UTC is what a bare day means, so it is written as one. */
@@ -176,11 +229,23 @@ export function matchKnown<Type extends string>(
   references: Reference[],
   known: Named<Type>[]
 ): (Named<Type> | null)[] {
-  return references.map(({ type, path }) => {
+  return references.map((reference) => {
+    const { type, path } = reference;
+    // A label is all there is to know about it.
+    if (type === "label") return labelPrincipal(parseLabel(path)!) as Named<string> as Named<Type>;
     const ofType = known.filter((item) => item.type === type);
     const byId = ofType.find(({ id }) => id === path);
-    if (byId) return byId;
+    if (byId) return narrowed(byId, reference);
     const byName = ofType.filter((item) => pathOf(item) === path);
-    return byName.every(({ id }) => id === byName[0].id) ? (byName[0] ?? null) : null;
+    const [first] = byName;
+    return first && byName.every(({ id }) => id === first.id) ? narrowed(first, reference) : null;
   });
+}
+
+/** Something that was found, with the labels that this mention of it has. */
+export function narrowed<Item extends Named>(item: Item, { labels, sameLabels }: Reference): Item {
+  const place = { ...item };
+  delete place.labels;
+  delete place.sameLabels;
+  return { ...place, ...(labels && { labels }), ...(sameLabels && { sameLabels }) };
 }

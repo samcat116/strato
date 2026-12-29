@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { matchKnown, parsePolicyFile, policyFile } from "./policy-file";
-import { emptyDraft, endText, lastDay, updateRequest, draftOf, type PolicyDraft } from "./policy-model";
+import {
+  createRequest, emptyDraft, endText, labelPrincipal, lastDay, updateRequest, draftOf, type PolicyDraft,
+} from "./policy-model";
 import type { AccessPolicy } from "@/types/api";
 
 const web = { type: "virtual_machine" as const, id: "vm-1", name: "web-1", project: "billing" };
@@ -61,6 +63,35 @@ describe("policy files", () => {
     expect(policyFile({ ...draft, where: [folder] }, [twin])).toContain("folder: f-1");
   });
 
+  it("writes labels the way people read them, and reads them back", () => {
+    const team = labelPrincipal({ key: "team", value: "payments" });
+    const production = { type: "organizational_unit" as const, id: "f-1", name: "production" };
+    const labeled: PolicyDraft = {
+      ...draft,
+      effect: "block",
+      who: [team, web],
+      except: [labelPrincipal({ key: "on=call" })],
+      where: [
+        { ...production, labels: [{ key: "class", value: "restricted" }], sameLabels: ["team"] },
+        { ...production, labels: [{ key: "class", value: "secret" }, { key: "audited" }] },
+        billing,
+      ],
+      unlabeled: "allow",
+    };
+    const text = policyFile(labeled);
+    expect(text).toContain("who:\n  - label: team=payments\n  - vm: billing/web-1\nexcept:\n");
+    expect(text).toContain(
+      "  - folder: production\n    label: class=restricted\n    same-label: team\n" +
+        "  - folder: production\n    label:\n      - class=secret\n      - audited\n" +
+        "  - project: billing\nunlabeled: allow\n"
+    );
+    const file = parsePolicyFile(text);
+    expect(file.unlabeled).toBe("allow");
+    expect(matchKnown(file.who, [web])).toEqual(labeled.who);
+    expect(matchKnown(file.except, [])).toEqual(labeled.except);
+    expect(matchKnown(file.where, labeled.where)).toEqual(labeled.where);
+  });
+
   it("counts a day in full", () => {
     expect(parsePolicyFile("until: 2027-01-31").until).toBe("2027-02-01T00:00:00Z");
     expect(parsePolicyFile("until: 2027-01-31T18:00:00+01:00").until).toBe("2027-01-31T17:00:00Z");
@@ -77,6 +108,10 @@ describe("policy files", () => {
     ["who: bob", /list of names with their type/],
     ["who:\n  - user: bob\n    group: ops", /list of names with their type/],
     ["until: soon", /must be a day/],
+    ["block: [viewer]\nwhere: [{ project: a, label: x }]", /unlabeled: block/],
+    ["block: [viewer]\nwhere: [{ project: a }]\nunlabeled: block", /only for a block with a label/],
+    ["allow: [viewer]\nwhere: [{ project: a, label: { x: y } }]", /takes a label such as/],
+    ["allow: [viewer]\nwho: [{ label: =x }]", /isn't a label/],
     ["color: red", /"color" isn't a field/],
     ["- viewer", /must have fields/],
     ["name: [a", /^Line \d+: /],
@@ -111,5 +146,23 @@ describe("changes to a policy", () => {
       permissions: ["editor"],
       until: null,
     });
+  });
+
+  it("say what a block does without the label as long as a label narrows it", () => {
+    const team = { key: "team", value: "payments" };
+    const saved = {
+      ...policy, effect: "block", who: [{ type: "label", id: "made-from-it", name: "team=payments", ...team }],
+      where: [{ ...billing, labels: [team] }], unlabeled: "allow",
+    } as unknown as AccessPolicy;
+    const initial = draftOf(saved);
+    expect(updateRequest(saved, initial, { ...initial, who: [labelPrincipal(team)] })).toBeNull();
+    expect(updateRequest(saved, initial, { ...initial, where: [billing] })).toEqual({
+      revision: 7, where: [{ type: "project", id: "p-1" }], unlabeled: null,
+    });
+    const added = { ...initial, unlabeled: null };
+    expect(createRequest(added)).toMatchObject({
+      who: [{ type: "label", ...team }], where: [{ type: "project", id: "p-1", labels: [team] }], unlabeled: "block",
+    });
+    expect(createRequest({ ...added, effect: "allow" })).not.toHaveProperty("unlabeled");
   });
 });

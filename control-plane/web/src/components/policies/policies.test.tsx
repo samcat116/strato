@@ -42,6 +42,7 @@ vi.mock("@/lib/hooks", async (original) => ({
     ],
   }),
 }));
+vi.mock("@/lib/hooks/use-label-keys", () => ({ useLabelKeys: () => [] }));
 vi.mock("@/providers/confirmation-provider", () => ({ confirmAction: vi.fn() }));
 vi.mock("@/components/layout/org-access-page", () => ({
   PageActions: ({ children }: { children: React.ReactNode }) => children,
@@ -147,6 +148,48 @@ describe("the policy editor", () => {
       })
     );
     expect(router.push).toHaveBeenCalledWith("/admin/users");
+  });
+
+  it("narrows a place by a label, and asks what a block does without it", async () => {
+    show(<PolicyEditor organizationId="org" place={billing} />);
+    type(screen.getByLabelText("Name"), "no-restarts");
+    pick("Add a permission", "restart");
+    pick("Add who it is for", "web");
+    const addLabel = (key: string, value?: string) => {
+      fireEvent.click(screen.getByRole("button", { name: "Only what has a label in billing" }));
+      if (!value) type(screen.getByLabelText("Kind of label"), "same");
+      type(screen.getByLabelText("Label key"), key);
+      if (value) type(screen.getByLabelText("Label value"), value);
+      fireEvent.click(screen.getByRole("button", { name: "Add Label" }));
+    };
+    addLabel("class", "restricted");
+    expect(screen.getByText(/gives no permission to create something new/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("What lacks the label is")).not.toBeInTheDocument();
+    addLabel("team");
+
+    fireEvent.click(screen.getByLabelText("Block"));
+    expect(file().value).toContain(
+      "- project: billing\n    label: class=restricted\n    same-label: team\nunlabeled: block"
+    );
+    type(screen.getByLabelText("What lacks the label is"), "allow");
+    fireEvent.click(screen.getByRole("button", { name: "Remove Same team" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Create Policy" }));
+    await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+    expect(api.create.mock.calls[0][0]).toMatchObject({
+      where: [{ type: "project", id: "p-1", labels: [{ key: "class", value: "restricted" }] }],
+      unlabeled: "allow",
+    });
+  });
+
+  it("takes everyone who carries a label, typed by its name", async () => {
+    api.lookUp.mockResolvedValue({
+      who: [{ type: "label", id: "made-from-it", name: "team=payments", key: "team", value: "payments" }], where: [],
+    });
+    show(<PolicyEditor organizationId="org" place={billing} />);
+    pick("Add who it is for", "label/team=payments");
+    await waitFor(() => expect(file().value).toContain("who:\n  - label: team=payments"));
+    expect(api.lookUp).toHaveBeenCalledWith("org", { who: ["label/team=payments"], where: [] });
   });
 
   it("won't turn a saved allow into a block", () => {

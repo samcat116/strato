@@ -115,7 +115,8 @@ final class AccessPolicy: Model, @unchecked Sendable {
     init(
         id: UUID = UUID(), organizationID: UUID?, name: String, description: String? = nil,
         effect: AccessPolicyEffect, permissions: [String], customRoleID: UUID? = nil, everyone: Bool = false,
-        condition: String? = nil, labels: StoredPolicyLabels? = nil, endsAt: Date? = nil, origin: AccessPolicyOrigin = .manual,
+        condition: String? = nil, labels: StoredPolicyLabels? = nil, endsAt: Date? = nil,
+        origin: AccessPolicyOrigin = .manual,
         originRef: String? = nil, createdBy: UUID? = nil
     ) {
         self.id = id

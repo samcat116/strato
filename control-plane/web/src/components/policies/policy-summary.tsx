@@ -6,7 +6,14 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { errorMessage } from "@/lib/errors";
 import { useAccessPolicyPreview } from "@/lib/hooks";
 import type { AccessPolicyPreviewRequest } from "@/types/api";
-import { createRequest, endText, permissionLabel, type PolicyDraft } from "./policy-model";
+import {
+  createRequest,
+  endText,
+  isNarrowed,
+  permissionLabel,
+  unlabeledOf,
+  type PolicyDraft,
+} from "./policy-model";
 
 const PREVIEW_DELAY = 400;
 
@@ -42,6 +49,8 @@ export function PolicySummary({
     JSON.parse(asked) as AccessPolicyPreviewRequest | null
   );
   const blocks = draft.effect === "block";
+  const narrowed = draft.where.filter(isNarrowed).length;
+  const unlabeled = unlabeledOf(draft);
 
   return (
     <Card>
@@ -85,6 +94,17 @@ export function PolicySummary({
                 ))}
               </ul>
             </details>
+            {narrowed > 0 && (
+              <p>
+                {narrowed < draft.where.length ? "In some of the places it" : "It"} counts only for
+                resources with the labels{" "}
+                {unlabeled === "block"
+                  ? "and for those that lack one."
+                  : unlabeled === "allow"
+                    ? "and not for those that lack one."
+                    : "and gives no permission to create new ones there."}
+              </p>
+            )}
             {draft.when?.trim() && <p>It counts only when the condition is true.</p>}
             {(data.affected.length > 0 || data.hiddenAffected > 0) && (
               <div>

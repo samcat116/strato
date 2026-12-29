@@ -81,7 +81,8 @@ struct AccessPolicyReport: Sendable {
             related.append(
                 Related(
                     id: policyID, name: policy.name, guardrail: false,
-                    actions: (shared[policyID] ?? []).sorted(), conditional: policy.condition != nil || !theirs.narrowing.places.isEmpty,
+                    actions: (shared[policyID] ?? []).sorted(),
+                    conditional: policy.condition != nil || !theirs.narrowing.places.isEmpty,
                     places: theirs.places))
         }
         if draft.effect == .allow {

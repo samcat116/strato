@@ -518,7 +518,8 @@ struct AccessPolicyWriter {
             policy = AccessPolicy(
                 id: id, organizationID: checked.organizationID, name: draft.name, description: draft.description,
                 effect: draft.effect, permissions: draft.permissions, everyone: draft.everyone,
-                condition: draft.condition, labels: StoredPolicyLabels(draft.names), endsAt: draft.endsAt, origin: set == nil ? .manual : .files,
+                condition: draft.condition, labels: StoredPolicyLabels(draft.names), endsAt: draft.endsAt,
+                origin: set == nil ? .manual : .files,
                 originRef: set, createdBy: author)
             try await namingConflicts(draft.name) { try await policy.create(on: db) }
             try await AccessPolicyStore.insertNames(
