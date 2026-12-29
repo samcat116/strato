@@ -28,6 +28,9 @@ struct AccessPolicyWriter {
         /// Pairs of someone from outside the organization and a place, which this
         /// change adds.
         let external: [(principal: IAMPrincipal, place: IAMNode)]
+        /// Members of the organization whom this change names for the first time.
+        /// Someone who leaves meanwhile would need another permission.
+        let newMembers: [UUID]
     }
 
     // MARK: - Checks
@@ -72,11 +75,11 @@ struct AccessPolicyWriter {
             )
         }
 
-        let external = try await requireNames(of: draft, replacing: before, organizationID: root.id)
+        let (external, newMembers) = try await requireNames(of: draft, replacing: before, organizationID: root.id)
         try await requireAdministratorOnlyActions(of: draft, replacing: before, added: added)
         if draft.effect == .block { try await requireWayBack(from: draft, chains: resolutions.mapValues(\.chain)) }
         try await requireCondition(of: draft)
-        return Checked(draft: draft, organizationID: root.id, external: external)
+        return Checked(draft: draft, organizationID: root.id, external: external, newMembers: newMembers)
     }
 
     static let noAdministratorLeft = Abort(
@@ -155,7 +158,7 @@ struct AccessPolicyWriter {
     /// outside, so a refusal doesn't tell whether it exists.
     private func requireNames(
         of draft: AccessPolicyDraft, replacing before: AccessPolicyDraft?, organizationID: UUID
-    ) async throws -> [(principal: IAMPrincipal, place: IAMNode)] {
+    ) async throws -> (external: [(principal: IAMPrincipal, place: IAMNode)], newMembers: [UUID]) {
         let known = (before?.names.who ?? []).union(before?.names.except ?? [])
         let named = draft.names.who.union(draft.names.except)
         var outside: Set<IAMPrincipal> = []
@@ -198,8 +201,11 @@ struct AccessPolicyWriter {
                 throw Abort(.badRequest, reason: "One of the workloads belongs to an agent or a service account")
             }
         }
-        guard draft.effect == .allow else { return [] }
-        return pairs.filter { !known.contains($0.principal) || before?.names.places.contains($0.place) != true }
+        guard draft.effect == .allow else { return ([], []) }
+        return (
+            pairs.filter { !known.contains($0.principal) || before?.names.places.contains($0.place) != true },
+            new.subtracting(outside).filter { $0.type == .user }.map(\.id)
+        )
     }
 
     /// Whether the new version lets those who are named already do more, or for
@@ -336,9 +342,8 @@ struct AccessPolicyWriter {
             throw Abort(.conflict, reason: "This policy doesn't come from files")
         }
         try await AccessPolicyWriter(req: req, set: set).requireControl(of: current)
-        let (id, revision) = (current.id, current.revision)
         try await req.db.transaction { db in
-            let policy = try await Self.locked(id, revision: revision, on: db)
+            let policy = try await Self.locked(current, on: db)
             policy.origin = .manual
             policy.originRef = nil
             policy.revision += 1
@@ -368,6 +373,7 @@ struct AccessPolicyWriter {
             let (before, after) = change
             new.formUnion(after.who.union(after.except).subtracting(before.who.union(before.except)))
         }
+        let newMembers = Set(changes.flatMap { $0.checked?.newMembers ?? [] })
         let newPlaces = names.reduce(into: Set<IAMNode>()) { $0.formUnion($1.1.places.subtracting($1.0.places)) }
         // What is above each place, as the checks saw it.
         let places = changes.reduce(into: Set<IAMNode>()) { places, change in
@@ -400,6 +406,7 @@ struct AccessPolicyWriter {
                 else { throw Self.movedFolder }
             }
             try await precondition(db)
+            try await Self.keepMembers(newMembers, of: organizationID, on: db)
             let hadAdmin = try await OrganizationAdmins.hasLasting(organizationID, on: db)
             for change in deletions + writes {
                 try await Self.write(change, set: set, author: author, engine: engine, on: db)
@@ -432,7 +439,7 @@ struct AccessPolicyWriter {
         let draft: AccessPolicyDraft
         switch change {
         case .delete(let current):
-            _ = try await locked(current.id, revision: current.revision, on: db)
+            _ = try await locked(current, on: db)
             try await AccessPolicy.query(on: db).filter(\.$id == current.id).delete()
             return
         case .create(let id, let checked):
@@ -447,7 +454,7 @@ struct AccessPolicyWriter {
                 of: policy, who: draft.names.who, except: draft.names.except, places: draft.names.places, on: db)
         case .update(let current, let checked):
             draft = checked.draft
-            policy = try await locked(current.id, revision: current.revision, on: db)
+            policy = try await locked(current, on: db)
             policy.name = draft.name
             policy.description = draft.description
             policy.permissions = draft.permissions
@@ -489,8 +496,29 @@ struct AccessPolicyWriter {
         }
     }
 
+    /// Whoever leaves an organization loses what its policies give them. A save that
+    /// began before that must not give it back.
+    private static func keepMembers(_ userIDs: Set<UUID>, of organizationID: UUID, on db: any Database) async throws {
+        guard !userIDs.isEmpty else { return }
+        guard let sql = db as? any SQLDatabase else {
+            throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
+        }
+        let kept = try await sql.raw(
+            """
+            SELECT id FROM user_organizations
+            WHERE organization_id = \(bind: organizationID) AND user_id = ANY(\(bind: Array(userIDs)))
+            ORDER BY id FOR KEY SHARE
+            """
+        ).all()
+        guard kept.count == userIDs.count else {
+            throw Abort(
+                .conflict, reason: "Someone whom this policy names just left the organization. Load the names again")
+        }
+    }
+
     /// The policy as it was when the caller read it, held until the write is done.
-    private static func locked(_ id: UUID, revision: Int, on db: any Database) async throws -> AccessPolicy {
+    private static func locked(_ current: Current, on db: any Database) async throws -> AccessPolicy {
+        let id = current.id
         guard let sql = db as? any SQLDatabase else {
             throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
         }
@@ -498,7 +526,10 @@ struct AccessPolicyWriter {
         guard let policy = try await AccessPolicy.find(id, on: db) else {
             throw Abort(.notFound, reason: "Policy not found")
         }
-        guard policy.revision == revision else { throw Self.outdated }
+        // Names also go without an edit, when somebody leaves or something is deleted.
+        guard policy.revision == current.revision,
+            try await AccessPolicyStore.names(of: [id], on: db)[id] == current.names
+        else { throw Self.outdated }
         return policy
     }
 
