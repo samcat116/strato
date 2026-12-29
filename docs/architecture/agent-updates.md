@@ -105,9 +105,10 @@ compile-only PR check does not establish that these probes passed.
 4. Extract (tarball) or use directly (bare binary), `chmod 0755`, and probe
    the staged binary (`--version` must exit 0).
 5. Have the staged agent [check the host](#host-check-before-the-swap).
-6. Hard-link the current binary to `<binary>.prev`, then atomically rename
-   the staged binary into place.
-7. The caller stops the agent cleanly and exits with code 75
+6. Hard-link the current binary to `<binary>.prev` and start the
+   [update guard](#return-to-the-previous-agent) from it.
+7. Atomically rename the staged binary into place.
+8. The caller stops the agent cleanly and exits with code 75
    (`EX_TEMPFAIL`). The systemd unit that `install.sh` writes uses
    `Restart=on-failure`, so the supervisor starts the new build.
 
@@ -305,19 +306,93 @@ On each sync carrying a `desiredAgentUpdate`, the agent evaluates
 
 Running VMs are not a precondition: they are re-adopted after the restart.
 
+3. **The last update is decided** — its guard still needs the previous binary,
+   which the next update would replace.
+
 A blocked agent reports the current reason on its observed-state reports
 (`agentUpdateStatus`) and re-evaluates every sync. A failed artifact is
-attempted only once per process lifetime, so the agent neither loops downloads
+attempted once for each assignment, so the agent neither loops downloads
 nor restart-loops on a binary that reports the wrong version. The failure is
 pushed immediately, so the rollout halts on the real error instead of a timeout.
 
 `DesiredStateMessage.desiredAgentUpdate` being absent means "no opinion", never
 "downgrade".
 
-### Rollback
+### Return to the previous agent
 
-A failed update stops the rollout, the previous binary stays at
-`<binary>.prev` for manual recovery, and nothing downgrades automatically.
+A new agent that doesn't start, doesn't connect or fails its health check is
+replaced by the one before it, without anybody logging in to the host. The new
+agent can't do that itself, and a control plane that it doesn't reach can't
+either, so a third program does: the **update guard**. It is the previous
+binary, `<binary>.prev update-guard`, running as a systemd service of its own
+(`strato-agent-update-guard.service`, named after the agent's unit). The agent
+that installs an update starts it before the swap, and it removes itself once
+the update is decided. It survives a reboot, and carries on where it was.
+
+The guard and the agents share two small files in `.agent-update/` under the
+agent's VM storage directory:
+
+- `trial.json`: which update is on trial and how it ended. Written by the agent
+  that installs the update, then by the guard.
+- `progress.json`: how often the new agent started, how often it was in contact
+  with the control plane, and what the control plane said about it. Written by
+  the new agent.
+
+Agents of different versions read these files, so fields can be added but not
+renamed or removed.
+
+A third file, `control-plane.json`, is only for the guard. It says how the agent
+that installs the update reaches the control plane, because part of the agent's
+config can be in the environment of its service, which the guard doesn't have.
+
+**When the guard goes back** (`AgentUpdateJudge`)
+
+| What it sees | Time |
+| --- | --- |
+| The new agent didn't get through its config and its saved state | 3 minutes |
+| The new agent isn't connected, although the control plane answers the guard | 5 minutes |
+| The new agent had to be started five times | at once |
+| The control plane says that the new version failed its health check, or refuses to register it | at once |
+
+It then puts the previous binary back, restarts the agent and removes itself.
+The previous agent reports `went back to <version> because the new version …`
+as the failure of the update, which halts a rollout, and doesn't install that
+artifact again until somebody assigns the update again.
+
+**What doesn't count against the new agent**
+
+- *A control plane that is away.* The guard asks the control plane for the
+  [bridge exchange](#stable-bridge-exchange), with the agent's own SVID. Only
+  while that works does the time to connect run.
+- *A host without an identity*, because SPIRE is down. The guard then can't get
+  an SVID either.
+- *An agent that an operator stopped.* The clocks start when it runs again.
+
+**When the new agent stays.** Each desired state carries an `AgentUpdateReview`:
+`PENDING` during verification, `KEEP` after it, and `GO_BACK` if the new version
+regressed. `GO_BACK` needs evidence from the new version itself: lost
+capabilities, a broken inventory, or missing reports while its heartbeats
+arrive. A failure that says nothing about the version, such as a missing
+baseline, is `KEEP` and left to an operator. An agent that has been connected
+for 15 minutes without an answer stays too, because a control plane from before
+the review never gives one. Assigning another version also ends the trial.
+
+**A control plane outage during an update.** An agent that didn't register in
+time, or disappeared during verification, is recorded as failed with the cause
+`lostContact`. When it registers at the target after all, that failure is
+withdrawn, the rollout continues, and verification gets its full time again.
+
+**Where nothing goes back by itself.** The previous binary stays at
+`<binary>.prev` for an operator in these cases:
+
+- The agent doesn't run as a systemd service (macOS, or started by hand).
+- The new version is from before the guard, so it wouldn't report its progress.
+- The update was installed by an agent from before the guard. The first update
+  to a version with the guard is such an update.
+
+**State on disk.** The previous agent has to read what the new one wrote in the
+meantime. Its files may gain fields, but must keep the ones that the previous
+release needs; `StateFileCompatibilityTests` checks that against recorded files.
 
 ## Stable bridge exchange
 
@@ -391,14 +466,19 @@ Use this to cross a protocol major.
    whether an assignment is available. A missing assignment, failed
    verification, or blocked restart requires operator intervention.
 
+An agent that waits in update-only mode counts as connected for the update
+guard: that the control plane isn't ready for it yet is no fault of the new
+version.
+
 ### Rollback order
 
 Keep a verified previous bridge-capable artifact or `<binary>.prev`. While the
 peers still match, assign the rollback artifact before replacing the control
 plane with the corresponding older release. Either side then waits in
 update-only mode until majors match again. A disconnected node with no
-assignment needs out-of-band installation. Nothing downgrades automatically,
-and schema rollback safety is a separate deployment requirement.
+assignment needs out-of-band installation. Only the
+[update guard](#return-to-the-previous-agent) downgrades an agent by itself, and
+schema rollback safety is a separate deployment requirement.
 
 ## Observability
 

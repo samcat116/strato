@@ -213,6 +213,7 @@ extension Agent {
                 // reconciler so freshly enqueued work items are visible to the
                 // precondition gate — the update only runs on a sync that
                 // arrives with the lanes already drained.
+                handleAgentUpdateReview(message.optionalAgentUpdateReview)
                 await handleDesiredAgentUpdate(message.optionalDesiredAgentUpdate)
             case .consoleConnect:
                 let message = try decodeInboundMessage(
@@ -694,7 +695,8 @@ extension Agent {
             autoUpdateStatus = nil
             return
         }
-        if let attempted = attemptedAutoUpdateArtifacts[update.sha256], update.assignedAtMs <= attempted {
+        let artifact = update.sha256.lowercased()
+        if let attempted = attemptedAutoUpdateArtifacts[artifact], update.assignedAtMs <= attempted {
             // Keep the failure status recorded at attempt time; the control
             // plane halts the rollout on it rather than waiting out silence.
             return
@@ -712,7 +714,7 @@ extension Agent {
             inFlightReconcileItems: inFlightReconcileItems,
             liveMigrations: await liveMigrations?.observed.count ?? 0
         )
-        if let reason = AutoUpdateGate.blockedReason(conditions) {
+        if let reason = AutoUpdateGate.blockedReason(conditions) ?? reasonToWaitForLastUpdate() {
             let status = ObservedAgentUpdateStatus(
                 targetVersion: update.targetVersion,
                 disposition: ObservedAgentUpdateStatus.dispositionBlocked,
@@ -741,14 +743,11 @@ extension Agent {
                 // Redacted: the URL's query string may be a presigned credential.
                 "artifactURL": .string(update.redactedArtifactURL),
             ])
-        attemptedAutoUpdateArtifacts[update.sha256] = update.assignedAtMs
+        attemptedAutoUpdateArtifacts[artifact] = update.assignedAtMs
 
         let outcome: AgentUpdateOutcome
         do {
-            let updater =
-                updater
-                ?? AgentUpdater(
-                    logger: logger, download: makeUpdateArtifactDownload(), hostCheck: .forThisProcess())
+            let updater = if let updater { updater } else { await makeAgentUpdater(for: update) }
             outcome = try await updater.applyUpdate(
                 artifactURL: update.artifactURL,
                 sha256: update.sha256,

@@ -1,0 +1,14 @@
+{
+  "artifactIntegrity": {
+    "memorySizeBytes": 536870912,
+    "rootfsSHA256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "rootfsSizeBytes": 1073741824,
+    "vmstateSizeBytes": 20480
+  },
+  "createdAtUnixSeconds": 1798000000,
+  "firecrackerVersion": "1.16.2",
+  "guestVersion": "0.1.7",
+  "imageDigest": "sha256:aa",
+  "templateId": "warm-template",
+  "templateNonce": "nonce"
+}

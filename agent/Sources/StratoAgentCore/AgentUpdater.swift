@@ -146,6 +146,7 @@ public struct AgentUpdater: Sendable {
     private let probe: BinaryProbe?
     private let runSubprocess: SubprocessRunner
     private let hostCheck: AgentUpdateHostCheck?
+    private let rollback: AgentUpdateRollback?
     /// Replaced by tests that check what reaches the disk before the swap.
     var durableFiles = DurableFileWriter()
     /// Replaced by tests.
@@ -158,7 +159,8 @@ public struct AgentUpdater: Sendable {
         download: Downloader? = nil,
         probe: BinaryProbe? = nil,
         runSubprocess: SubprocessRunner? = nil,
-        hostCheck: AgentUpdateHostCheck? = nil
+        hostCheck: AgentUpdateHostCheck? = nil,
+        rollback: AgentUpdateRollback? = nil
     ) {
         self.logger = logger
         self.installMode = installMode
@@ -166,6 +168,7 @@ public struct AgentUpdater: Sendable {
         self.download = download ?? AgentUpdater.defaultDownload
         self.probe = probe
         self.hostCheck = hostCheck
+        self.rollback = rollback
         // Apple Swift 6.4 can crash when async callbacks are emitted as default
         // arguments across modules. Construct them here; the default-download
         // and default-probe tests exercise these real callback paths.
@@ -263,6 +266,7 @@ public struct AgentUpdater: Sendable {
         // not that the file is a working binary for this host — a wrong-arch
         // or truncated artifact would otherwise crash-loop under the
         // supervisor. Require the staged binary to actually execute.
+        var contract = AgentUpdateContract.none
         do {
             if let probe {
                 try await probe(stagedBinary)
@@ -273,7 +277,14 @@ public struct AgentUpdater: Sendable {
                         "--version exited \(result.terminationStatus): \(result.combinedOutput)")
                 }
             }
-            if let hostCheck { try await check(hostCheck, with: stagedBinary) }
+            if hostCheck != nil || rollback != nil { contract = try await self.contract(of: stagedBinary) }
+            if let hostCheck {
+                if contract.checksHost {
+                    try await check(hostCheck, with: stagedBinary)
+                } else {
+                    logger.notice("The new version is too old to check this host before it takes over")
+                }
+            }
         } catch {
             retainWorkspace = SubprocessBudget.preserveStaging(after: error)
             throw error
@@ -305,6 +316,24 @@ public struct AgentUpdater: Sendable {
             }
         }
 
+        // From here on something else than the new build has to be able to undo
+        // this, so it watches before there is anything to undo (#2132).
+        let rollback = contract.recordsProgress ? rollback : nil
+        if let rollback {
+            do {
+                try await rollback.prepare(
+                    stagedBinary: stagedBinary, artifactSHA256: sha256, binaryPath: binaryPath,
+                    previousPath: previousPath)
+            } catch {
+                try? FileManager.default.removeItem(atPath: previousPath)
+                throw error
+            }
+        } else {
+            logger.notice(
+                "Nothing goes back to this version by itself if the new one doesn't work",
+                metadata: ["previousBinaryPath": .string(previousPath)])
+        }
+
         // Raw rename(2): atomic replacement of an existing destination on
         // both Linux and macOS.
         let renameResult = stagedBinary.withCString { staged in
@@ -316,6 +345,7 @@ public struct AgentUpdater: Sendable {
             let detail = String(cString: strerror(errno))
             // The swap never happened; drop the redundant .prev so a retry
             // starts from the pre-attempt state.
+            await rollback?.cancel()
             try? FileManager.default.removeItem(atPath: previousPath)
             throw AgentUpdateError.swapFailed("rename to \(binaryPath): \(detail)")
         }
@@ -368,10 +398,6 @@ public struct AgentUpdater: Sendable {
 
     /// Lets the staged agent compare its own list with this host (#2131).
     private func check(_ hostCheck: AgentUpdateHostCheck, with binary: String) async throws {
-        guard try await contract(of: binary).checksHost else {
-            logger.notice("The new version is too old to check this host before it takes over")
-            return
-        }
         var newProblems: [HostRequirementReport.Problem] = []
         // Twice, so that a service that is just restarting doesn't stop a rollout.
         for attempt in 1...2 {

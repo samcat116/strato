@@ -1,0 +1,68 @@
+{
+  "00000015-1111-4222-8333-444455556666": {
+    "exported": false,
+    "facts": {
+      "sizeBytes": 4096
+    },
+    "kind": "VolumeSnapshot",
+    "parentId": "00000006-1111-4222-8333-444455556666",
+    "reservedDiskBytes": 1073741824,
+    "snapshotId": "00000015-1111-4222-8333-444455556666",
+    "volumeStorage": {
+      "ceph": {
+        "clientName": "client.strato-project-a",
+        "clusterId": "00000008-1111-4222-8333-444455556666",
+        "credentialId": "00000009-1111-4222-8333-444455556666",
+        "fsid": "00000014-1111-4222-8333-444455556666",
+        "keyring": "[client.strato-project-a]\nkey = example",
+        "messengerMode": "secure",
+        "monEndpoints": [
+          "v2:mon.example:3300"
+        ],
+        "namespace": "project-a",
+        "pool": "volumes"
+      }
+    }
+  },
+  "00000016-1111-4222-8333-444455556666": {
+    "exported": true,
+    "facts": {
+      "architecture": "x86_64",
+      "cpuTemplate": "T2",
+      "currentSizeBytes": 8192,
+      "exportSizeBytes": 2048,
+      "firecrackerVersion": "1.16.2",
+      "forkLayoutVersion": 2,
+      "guestControlProtocolVersion": 5,
+      "guestCredentialNotAfter": 819692800,
+      "qemuVersion": "10.1.0",
+      "sizeBytes": 4096,
+      "storagePath": "/s/1"
+    },
+    "kind": "VMCheckpoint",
+    "parentId": "00000001-1111-4222-8333-444455556666",
+    "snapshotId": "00000016-1111-4222-8333-444455556666"
+  },
+  "00000017-1111-4222-8333-444455556666": {
+    "exported": false,
+    "facts": {
+      "architecture": "x86_64",
+      "cpuTemplate": "T2",
+      "currentSizeBytes": 8192,
+      "exportSizeBytes": 2048,
+      "firecrackerVersion": "1.16.2",
+      "forkLayoutVersion": 2,
+      "guestControlProtocolVersion": 5,
+      "guestCredentialNotAfter": 819692800,
+      "qemuVersion": "10.1.0",
+      "sizeBytes": 4096,
+      "storagePath": "/s/1"
+    },
+    "kind": "SandboxSnapshot",
+    "parentId": "6D5C4B3A-2918-4706-B5A4-938271605F4E",
+    "snapshotId": "00000017-1111-4222-8333-444455556666",
+    "volumeStorage": {
+      "local": {}
+    }
+  }
+}

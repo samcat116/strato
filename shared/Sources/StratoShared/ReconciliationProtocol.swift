@@ -526,6 +526,18 @@ extension Strato_Agent_V1_DesiredAgentUpdate {
 
 }
 
+public typealias AgentUpdateVerdict = Strato_Agent_V1_AgentUpdateVerdict
+
+/// Whether an agent that was just updated may stay.
+public typealias AgentUpdateReview = Strato_Agent_V1_AgentUpdateReview
+extension Strato_Agent_V1_AgentUpdateReview {
+    public init(verdict: AgentUpdateVerdict, reason: String? = nil) {
+        self.init()
+        self.verdict = verdict
+        self.optionalReason = reason
+    }
+}
+
 /// A permanent instruction to remove one retired Ceph runtime credential from
 /// an agent. It is append-only and intentionally has no generation or expiry:
 /// current, re-enrolled, and future clients in the cluster's site all receive
@@ -582,7 +594,8 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         cephCluster: DesiredCephCluster? = nil,
         cephObserver: DesiredCephObserver? = nil,
         objectStorage: DesiredObjectStorage? = nil,
-        privateObjectStorage: DesiredPrivateObjectStorage? = nil
+        privateObjectStorage: DesiredPrivateObjectStorage? = nil,
+        agentUpdateReview: AgentUpdateReview? = nil
     ) {
         self.init()
         self._jsonRequestId = requestId
@@ -607,6 +620,7 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         self.optionalCephObserver = cephObserver
         self.optionalObjectStorage = objectStorage
         self.optionalPrivateObjectStorage = privateObjectStorage
+        self.optionalAgentUpdateReview = agentUpdateReview
     }
 
 }
