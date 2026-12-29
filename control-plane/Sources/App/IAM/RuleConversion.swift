@@ -345,3 +345,27 @@ enum RuleConversion {
         return (2...).lazy.map { "\(base)-\($0)" }.first { !taken.contains($0) } ?? base
     }
 }
+
+extension Application {
+    private struct AcceptsOlderRulesKey: StorageKey {
+        typealias Value = Bool
+    }
+
+    /// Whether custom roles, guardrails and custom policies can still be added.
+    /// Never on a server: tests of the ones that exist turn it on to make some. It
+    /// goes when those do.
+    var acceptsOlderRules: Bool {
+        get { storage[AcceptsOlderRulesKey.self] ?? false }
+        set { storage[AcceptsOlderRulesKey.self] = newValue }
+    }
+
+    func requireAcceptsOlderRules(_ kind: RuleConversion.Rule.Kind) throws {
+        guard acceptsOlderRules else {
+            throw Abort(
+                .gone,
+                reason:
+                    "A \(kind.rawValue) can't be added any more, because policies replace them. Add a policy instead (POST /api/policies). The ones you have keep working"
+            )
+        }
+    }
+}

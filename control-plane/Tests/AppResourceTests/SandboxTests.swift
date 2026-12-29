@@ -1482,6 +1482,7 @@ final class SandboxTests {
             creator.currentOrganizationId = organizationID
             try await creator.save(on: app.db)
             // Through the API, which also compiles the role into the policy set.
+            app.acceptsOlderRules = true
             var createdRole: RoleController.RoleDTO?
             try await app.test(.POST, "/api/iam/roles") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: ownerToken)
