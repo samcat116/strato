@@ -68,6 +68,8 @@ enum CedarSchemaBuilder {
     /// is a tier-0 invariant worth encoding where the validator can see it.
     static func resourceTypes(for action: String) -> [CedarEntityType] {
         if action == "project:create" { return [.folder, .organization] }
+        // Asked on the site too, whose routing table it changes.
+        if action == "network:announce" { return [.network, .site] + projectContainers }
         let service = action.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
         switch service {
         case "vm": return [.vm, .vmSnapshot] + projectContainers
@@ -145,6 +147,23 @@ enum CedarSchemaBuilder {
         lines.append("};")
         lines.append("")
 
+        // The policies that name the caller and cover the action (#2002), found
+        // by the loader and `IAMDecisionEngine`: who they name, for the two fixed
+        // policies, and the ids of those with a condition of their own.
+        lines.append("type PolicyNames = {")
+        lines.append("    \(CedarText.stringLiteral("users")): Set<User>,")
+        lines.append("    \(CedarText.stringLiteral("groups")): Set<Group>,")
+        lines.append("    \(CedarText.stringLiteral("serviceAccounts")): Set<ServiceAccount>,")
+        lines.append("    \(CedarText.stringLiteral("workloads")): Set<Workload>,")
+        lines.append("};")
+        lines.append("type Policies = {")
+        lines.append("    \(CedarText.stringLiteral("allow")): PolicyNames,")
+        lines.append("    \(CedarText.stringLiteral("block")): PolicyNames,")
+        lines.append("    \(CedarText.stringLiteral("blockEveryone")): Bool,")
+        lines.append("    \(CedarText.stringLiteral("conditional")): Set<String>,")
+        lines.append("};")
+        lines.append("")
+
         // The fixed condition vocabulary (`mfa`, `ip_range`) rides here;
         // `expires_at` is enforced when bindings are read and
         // `tags`/`environment` match the resource, so neither needs context.
@@ -154,6 +173,7 @@ enum CedarSchemaBuilder {
         // byte-identical to what it was before restrictions existed.
         lines.append("type Context = {")
         lines.append("    \(CedarText.stringLiteral("grants")): Grants,")
+        lines.append("    \(CedarText.stringLiteral("policies"))?: Policies,")
         lines.append("    \(CedarText.stringLiteral("mfa"))?: Bool,")
         lines.append("    \(CedarText.stringLiteral("sourceIP"))?: ipaddr,")
         lines.append("    \(CedarText.stringLiteral("credentialRestricted"))?: Bool,")

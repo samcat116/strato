@@ -93,6 +93,7 @@ struct CurrentSchemaBaselineTests {
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
+            try await CreatePolicies().revert(on: app.db)
             try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
@@ -209,6 +210,7 @@ struct CurrentSchemaBaselineTests {
             try await AddAgentNetworkDatabaseSite().prepare(on: app.db)
             try await AddLabelsAndAnnotations().prepare(on: app.db)
             try await AllowMachineGuestSessions().prepare(on: app.db)
+            try await CreatePolicies().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -269,13 +271,16 @@ struct CurrentSchemaBaselineTests {
             // organizations, organizational_units and projects, each with an index.
             // #2001 adds the caller's kind, a column and its check, to exec sessions
             // and fleet runs.
-            #expect(upgradedCounts.tables == 94)
-            #expect(upgradedCounts.columns == 1265)
-            #expect(upgradedCounts.constraints == 444)
-            #expect(upgradedCounts.indexes == 310)
+            // #2002 adds the policies and their entries, and the policy of a role
+            // binding and of a guardrail. Deleting the last binding or entry of a
+            // policy deletes it, which takes two triggers and their functions.
+            #expect(upgradedCounts.tables == 96)
+            #expect(upgradedCounts.columns == 1288)
+            #expect(upgradedCounts.constraints == 456)
+            #expect(upgradedCounts.indexes == 317)
             #expect(upgradedCounts.enums == baselineCounts.enums)
-            #expect(upgradedCounts.triggers == baselineCounts.triggers + 7)
-            #expect(upgradedCounts.functions == baselineCounts.functions + 5)
+            #expect(upgradedCounts.triggers == baselineCounts.triggers + 9)
+            #expect(upgradedCounts.functions == baselineCounts.functions + 7)
             let logs = try await MigrationLog.query(on: app.db).sort(\.$batch).all()
             #expect(logs.first?.name == CurrentSchemaBaseline().name)
             #expect(logs.count > 1, "the equivalence check must exercise the forward chain")
@@ -320,6 +325,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await CreatePolicies().revert(on: app.db)
             try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
@@ -408,6 +414,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await CreatePolicies().revert(on: app.db)
             try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)

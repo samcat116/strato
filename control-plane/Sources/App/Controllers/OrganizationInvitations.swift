@@ -89,7 +89,7 @@ extension OrganizationController {
                 _ = try await MemberRoleResolver.resolve(roleID, scopeNode: node, on: db)
                 try await RoleBindingService.insertExclusiveGrant(
                     principalType: .user, principalID: userID, roleID: roleID,
-                    node: node, createdBy: invite.invitedBy, on: db)
+                    node: node, createdBy: invite.invitedBy, origin: .invitation, on: db)
             }
             try await User.query(on: db)
                 .filter(\.$id == userID)
