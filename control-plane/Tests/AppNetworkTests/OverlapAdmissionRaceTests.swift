@@ -56,45 +56,6 @@ struct OverlapAdmissionRaceTests {
         }
     }
 
-    private func waitForWaiters(_ count: Int, key: AdvisoryLockKey, on db: any Database) async throws -> Bool {
-        let sql = try #require(db as? any SQLDatabase)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
-        while ContinuousClock.now < deadline {
-            let waiting = try await sql.raw(
-                """
-                SELECT count(*)::int AS waiting FROM pg_locks
-                WHERE locktype = 'advisory' AND NOT granted AND objsubid = 2
-                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-                  AND classid::bigint = \(bind: Int64(key.namespace.rawValue))
-                  AND objid::bigint = \(bind: Int64(UInt32(bitPattern: key.objectDigest)))
-                """
-            ).first(decodingColumn: "waiting", as: Int.self)
-            if waiting == count { return true }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        return false
-    }
-
-    private func race(
-        app: Application, key: AdvisoryLockKey,
-        first: @escaping @Sendable () async throws -> HTTPStatus,
-        second: @escaping @Sendable () async throws -> HTTPStatus,
-        whileHeld: (@Sendable () async throws -> Void)? = nil
-    ) async throws -> [HTTPStatus] {
-        let (tasks, reachedAdmission) = try await app.db.transaction { held in
-            try await AdvisoryLock.acquireTransactionLock(key, on: held)
-            let tasks = [Task { try await first() }, Task { try await second() }]
-            let reached = try await waitForWaiters(2, key: key, on: app.db)
-            if let whileHeld { try await whileHeld() }
-            return (tasks, reached)
-        }
-        // Await completion even if the waiter observation failed, so no task
-        // can escape the fixture lifetime. No arbitrary release delay is used.
-        let completed = await [tasks[0].result, tasks[1].result]
-        #expect(reachedAdmission, "Both handlers must reach the shared admission lock before release")
-        return try completed.map { try $0.get() }
-    }
-
     @Test(
         "Subnet admission serializes create/create, create/update and update/update",
         arguments: Pair.allCases, [(false, false), (false, true), (true, false), (true, true)])
@@ -127,7 +88,7 @@ struct OverlapAdmissionRaceTests {
                         ipv6Enabled: ipv6, projectId: projectID, resolverEnabled: false, siteId: siteID))
                 return try await status { _ = try await NetworkController().createNetwork(req: req) }
             }
-            let results = try await race(
+            let results = try await admissionRace(
                 app: app, key: .object(.projectNetwork, id: projectID),
                 first: { try await operation(index: 0, update: pair == .updateUpdate) },
                 second: { try await operation(index: 1, update: pair != .createCreate) })
@@ -171,7 +132,7 @@ struct OverlapAdmissionRaceTests {
                         siteId: siteID, organizationId: orgID, organizationalUnitId: nil))
                 return try await status { _ = try await FloatingIPController().createPool(req: req) }
             }
-            let results = try await race(
+            let results = try await admissionRace(
                 app: app, key: .object(.floatingIPSiteAdmission, id: siteID),
                 first: { try await operation(index: 0, update: pair == .updateUpdate) },
                 second: { try await operation(index: 1, update: pair != .createCreate) })
@@ -205,22 +166,13 @@ struct OverlapAdmissionRaceTests {
                 app: app, user: user, body: UpdateNetworkRequest(),
                 parameter: ("loadBalancerId", loadBalancerID))
             let key = AdvisoryLockKey.object(.projectNetwork, id: projectID)
-            let (tasks, observed) = try await app.db.transaction { held in
-                try await AdvisoryLock.acquireTransactionLock(key, on: held)
-                let update = Task {
-                    try await status { _ = try await NetworkController().updateNetwork(req: updateRequest) }
-                }
-                // Queue the network update first. Before the fix, deletion then
-                // held the network row while waiting behind it for admission:
-                // releasing admission forced a project/row deadlock cycle.
-                let firstWaiting = try await waitForWaiters(1, key: key, on: app.db)
-                let delete = Task { try await LoadBalancerController().delete(req: deleteRequest) }
-                let bothWaiting = try await waitForWaiters(2, key: key, on: app.db)
-                return ([update, delete], firstWaiting && bothWaiting)
-            }
-            let completed = await [tasks[0].result, tasks[1].result]
-            #expect(observed, "Update must wait for admission before deletion enters the queue")
-            let results = try completed.map { try $0.get() }
+            // Queue the network update first. Before the fix, deletion then
+            // held the network row while waiting behind it for admission:
+            // releasing admission forced a project/row deadlock cycle.
+            let results = try await admissionRace(
+                app: app, key: key, inOrder: true,
+                first: { try await status { _ = try await NetworkController().updateNetwork(req: updateRequest) } },
+                second: { try await LoadBalancerController().delete(req: deleteRequest) })
             #expect(results == [.ok, .noContent])
             let current = try #require(try await LogicalNetwork.find(networkID, on: app.db))
             #expect(!current.metadataEnabled)
@@ -260,17 +212,10 @@ struct OverlapAdmissionRaceTests {
                 }
             }
             let key = AdvisoryLockKey.object(.ipam, id: networkID)
-            let (tasks, observed) = try await app.db.transaction { held in
-                try await AdvisoryLock.acquireTransactionLock(key, on: held)
-                let first = Task { try await operation(isUpdate: updateFirst) }
-                let firstWaiting = try await waitForWaiters(1, key: key, on: app.db)
-                let second = Task { try await operation(isUpdate: !updateFirst) }
-                let bothWaiting = try await waitForWaiters(2, key: key, on: app.db)
-                return ([first, second], firstWaiting && bothWaiting)
-            }
-            let completed = await [tasks[0].result, tasks[1].result]
-            #expect(observed, "Both must wait for the network's allocation lock")
-            let results = try completed.map { try $0.get() }
+            let results = try await admissionRace(
+                app: app, key: key, inOrder: true,
+                first: { try await operation(isUpdate: updateFirst) },
+                second: { try await operation(isUpdate: !updateFirst) })
             #expect(results == [.ok, updateFirst ? .ok : .conflict])
 
             let current = try #require(try await LogicalNetwork.find(networkID, on: app.db))
@@ -335,7 +280,7 @@ struct OverlapAdmissionRaceTests {
                         siteId: site.requireID()))
                 return try await status { _ = try await NetworkController().createNetwork(req: req) }
             }
-            let results = try await race(
+            let results = try await admissionRace(
                 app: app, key: key,
                 first: { try await create(index: 0, independent: false) },
                 second: { try await create(index: 1, independent: false) },
