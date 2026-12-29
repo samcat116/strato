@@ -362,5 +362,6 @@ extension Application {
         migrations.add(NormalizeStoredNetworkRanges())
         migrations.add(AddLabelsToNetworkResources())
         migrations.add(RecordLabelChanges())
+        migrations.add(CreateLabelKeyLocks())
     }
 }

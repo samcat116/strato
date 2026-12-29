@@ -2,6 +2,7 @@ import { api } from "@/lib/api/client";
 import { listAllPages } from "@/lib/api/pagination";
 import type { DNSRecord, DNSZone, FloatingIP, LoadBalancer, ServiceAccount } from "@/lib/api/platform-services";
 import type { Project } from "@/lib/api/projects";
+import type { LabelPlace } from "@/lib/hooks/use-label-keys";
 import type { Metadata } from "@/lib/metadata";
 import type {
   Agent,
@@ -28,7 +29,7 @@ export interface MetadataTarget {
   noun: string;
   node: IAMNode;
   /** Whose labels to suggest: its project, or its organization if it has none. */
-  place?: IAMNode;
+  place?: LabelPlace;
   /** What changing annotations takes. Labels take `label:manage` as well. */
   action: string;
   metadata: Metadata;
@@ -45,8 +46,11 @@ export function projectNode(id: string | null | undefined): IAMNode | undefined 
   return id ? { type: "project", id } : undefined;
 }
 
-function organization(id: string | null | undefined): IAMNode | undefined {
-  return id ? { type: "organization", id } : undefined;
+function organization(
+  id: string | null | undefined,
+  folderId?: string | null
+): LabelPlace | undefined {
+  return id ? { type: "organization", id, folderId: folderId ?? undefined } : undefined;
 }
 
 function target(
@@ -268,7 +272,7 @@ export const metadataTargets = {
     target(folder, {
       name: folder.name,
       noun: "folder",
-      place: organization(organizationId),
+      place: organization(organizationId, folder.id),
       node: { type: "organizational_unit", id: folder.id },
       action: "folder:update",
       path: `/api/organizations/${organizationId}/ous/${folder.id}`,

@@ -285,11 +285,13 @@ struct VolumeController: RouteCollection {
         }
 
         let container = IAMNode(type: .project, id: projectId)
-        let labels: [String: String]
+        let labels: AuthorizedInitialLabels
         if let sourceSnapshot {
-            labels = try await req.authorizedCopyLabels(request.labels, of: sourceSnapshot, in: container)
+            labels = try await req.authorizedCopyLabels(
+                request.labels, of: sourceSnapshot, from: sourceSnapshot.$project.id, in: container,
+                creatingWith: "volume:create")
         } else {
-            labels = try await req.authorizedInitialLabels(request.labels, in: container)
+            labels = try await req.authorizedInitialLabels(request.labels, in: container, creatingWith: "volume:create")
         }
 
         // Create volume record
@@ -315,7 +317,6 @@ struct VolumeController: RouteCollection {
         volume.bpsTotal = request.bpsTotal
         volume.createArtifactID = sourceImage?.usableDiskArtifact?.id
         volume.sourceSnapshotID = sourceSnapshot?.id
-        volume.labels = labels
         volume.annotations = request.annotations ?? sourceSnapshot?.annotations ?? [:]
 
         let app = req.application
@@ -388,7 +389,7 @@ struct VolumeController: RouteCollection {
                     by: OperationResourceKind.volume.completionBudgetSeconds(
                         for: isFromExport ? .restore : .create),
                     from: acceptedAt)
-                try await volume.save(labelsBy: actor, on: db)
+                try await volume.save(labelsBy: actor, authorized: labels, on: db)
                 let volumeID = try volume.requireID()
                 if let preselectedLocalAgentID {
                     try await Agent.requirePlacementTarget(preselectedLocalAgentID, on: db)
@@ -536,15 +537,12 @@ struct VolumeController: RouteCollection {
         if let description = request.description {
             volume.description = description
         }
-        if let labels = try await req.authorizedLabelChange(
+        let labels = try await req.authorizedLabelChange(
             request.labels, of: volume, at: IAMNode(type: .volume, id: volume.requireID()))
-        {
-            volume.labels = labels
-        }
         if let annotations = request.annotations { volume.annotations = annotations }
 
         do {
-            try await volume.save(labelsBy: req.requireMutationActor(), on: req.db)
+            try await volume.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
         } catch {
             throw volumeWriteError(error, name: volume.name)
         }
@@ -1300,7 +1298,9 @@ struct VolumeController: RouteCollection {
             in: pool, for: "a new snapshot", on: req.db, logger: req.logger)
 
         let labels = try await req.authorizedCopyLabels(
-            request.labels, of: volume, in: IAMNode(type: .project, id: volume.$project.id))
+            request.labels, of: volume, from: volume.$project.id,
+            in: IAMNode(type: .project, id: volume.$project.id), creatingWith: "volume:snapshot",
+            on: IAMNode(type: .volume, id: volume.requireID()))
 
         let snapshot = VolumeSnapshot(
             name: request.name,
@@ -1313,7 +1313,7 @@ struct VolumeController: RouteCollection {
             expiresAt: nil,
             createdByID: req.actingUserID
         )
-        snapshot.startAsCopy(of: volume, labels: labels, annotations: request.annotations)
+        snapshot.annotations = request.annotations ?? volume.annotations
 
         let project = try await volume.project(on: req.db)
 
@@ -1345,7 +1345,7 @@ struct VolumeController: RouteCollection {
                 by: OperationResourceKind.volumeSnapshot.completionBudgetSeconds(for: .create),
                 from: acceptedAt)
             do {
-                try await snapshot.save(labelsBy: actor, on: db)
+                try await snapshot.save(labelsBy: actor, authorized: labels, on: db)
             } catch
                 where DatabaseTransactionFailure.uniqueConstraint(error)
                 == "uq:volume_snapshots.volume_id+volume_snapshots.name"
@@ -1423,7 +1423,9 @@ struct VolumeController: RouteCollection {
             in: sourcePool, for: "a new clone", on: req.db, logger: req.logger)
 
         let labels = try await req.authorizedCopyLabels(
-            request.labels, of: sourceVolume, in: IAMNode(type: .project, id: sourceVolume.$project.id))
+            request.labels, of: sourceVolume, from: sourceVolume.$project.id,
+            in: IAMNode(type: .project, id: sourceVolume.$project.id), creatingWith: "volume:clone",
+            on: IAMNode(type: .volume, id: sourceVolume.requireID()))
 
         // The clone is materialized on the source's agent — a clone reads the
         // source's file, so the two must be co-located — and therefore lives in
@@ -1446,7 +1448,7 @@ struct VolumeController: RouteCollection {
             sourceVolumeID: sourceVolume.id,
             blockMode: sourceVolume.blockMode
         )
-        newVolume.startAsCopy(of: sourceVolume, labels: labels, annotations: request.annotations)
+        newVolume.annotations = request.annotations ?? sourceVolume.annotations
         newVolume.setDesiredStatus(.present)
         newVolume.generation = 1
         if sourceIsCeph {
@@ -1500,7 +1502,7 @@ struct VolumeController: RouteCollection {
                     by: OperationResourceKind.volume.completionBudgetSeconds(for: .create),
                     from: acceptedAt)
                 try await Agent.requirePlacementTarget(sourceAgentId, on: db)
-                try await newVolume.save(labelsBy: actor, on: db)
+                try await newVolume.save(labelsBy: actor, authorized: labels, on: db)
                 if let reservedLocalAgentID {
                     try await VolumeReplica(
                         volumeID: newVolumeID,

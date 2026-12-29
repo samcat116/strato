@@ -202,8 +202,8 @@ struct NetworkController: RouteCollection {
             resolverEnabled: request.resolverEnabled ?? true,
             siteID: siteId
         )
-        network.labels = try await req.authorizedInitialLabels(
-            request.labels, in: IAMNode(type: .project, id: projectId))
+        let labels = try await req.authorizedInitialLabels(
+            request.labels, in: IAMNode(type: .project, id: projectId), creatingWith: "network:create")
         network.annotations = request.annotations ?? [:]
         do {
             try await DatabaseTransactionRetry.run(on: req.db) { db in
@@ -225,7 +225,7 @@ struct NetworkController: RouteCollection {
                 }
                 let acceptedAt = try await ClusterClock.read(on: db)
                 network.convergenceDeadline = acceptedAt.date.addingTimeInterval(180)
-                try await network.save(labelsBy: req.requireMutationActor(), on: db)
+                try await network.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
                 if network.externalAccess {
                     try await SiteUplinkAddressService.refresh(siteID: siteId, on: db)
                 }
@@ -559,7 +559,6 @@ struct NetworkController: RouteCollection {
 
                 // Not part of what agents realize, so these never advance the
                 // generation.
-                if let labels { current.labels = labels }
                 if let annotations = request.annotations { current.annotations = annotations }
 
                 if request.dhcpEnabled != nil { current.dhcpEnabled = prepared.dhcpEnabled }
@@ -649,7 +648,7 @@ struct NetworkController: RouteCollection {
                             reason: "Network generation did not advance")
                     }
                 }
-                try await current.save(labelsBy: req.requireMutationActor(), on: db)
+                try await current.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
                 if current.externalAccess != oldExternalAccess {
                     try await SiteUplinkAddressService.refresh(siteID: current.$site.id, on: db)
                 }

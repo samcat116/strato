@@ -130,6 +130,39 @@ enum CedarAuthoredPolicyInspector {
         )
     }
 
+    /// The label keys a policy reads off a resource or off the labels a request
+    /// asks for: the ones to lock, so that nobody relabels their way around it
+    /// (#1842). A key that the text works out rather than names isn't found.
+    static func labelKeys(cedarText: String) throws -> Set<String> {
+        guard mayReadLabels(cedarText) else { return [] }
+        var keys: Set<String> = []
+        func collect(_ value: JSONValue) {
+            if let items = value.arrayValue { items.forEach(collect) }
+            guard let fields = value.objectValue else { return }
+            for (name, field) in fields {
+                collect(field)
+                guard name == "hasTag" || name == "getTag", let call = field.objectValue,
+                    call["left"]?.objectValue?["Var"]?.stringValue != "principal",
+                    let key = call["right"]?.objectValue?["Value"]?.stringValue
+                else { continue }
+                keys.insert(key)
+            }
+        }
+        collect(.object(try parse(cedarText, policyID: "labels")))
+        return keys
+    }
+
+    /// The same for a condition that is stored without a policy around it.
+    static func labelKeys(condition: String) throws -> Set<String> {
+        guard mayReadLabels(condition) else { return [] }
+        return try labelKeys(cedarText: "permit (principal, action, resource) when {\n\(condition)\n};")
+    }
+
+    /// Whether parsing the text is worth it: these names have no other spelling.
+    private static func mayReadLabels(_ text: String) -> Bool {
+        text.contains("hasTag") || text.contains("getTag")
+    }
+
     /// The principal a `principal == X` / `principal in X` scope names, or nil
     /// for the unconstrained `principal` or a bare `principal is T` (both of
     /// which reach principals across orgs, and are handled by the caller as

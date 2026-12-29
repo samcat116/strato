@@ -7,10 +7,15 @@ import { ResourceTable } from "@/components/ui/resource-table";
 import { ResourceListControls, useLabeledResourceList } from "@/components/ui/resource-list-controls";
 import { TableCell, TableRow } from "@/components/ui/table";
 import type { Metadata } from "@/lib/metadata";
+import type { LabelKey } from "@/lib/hooks/use-label-keys";
 import type { ActionCheckItem } from "@/types/api";
 import { LabelBadges, MetadataCard, useLabelSelection, type MetadataTarget } from ".";
 
-const mocks = vi.hoisted(() => ({ denied: new Set<string>(), toastError: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  denied: new Set<string>(),
+  toastError: vi.fn(),
+  marked: [] as LabelKey[],
+}));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: mocks.toastError } }));
 vi.mock("@/lib/hooks/use-permissions", () => ({
   usePermissions: (checks: ActionCheckItem[]) => ({
@@ -24,7 +29,7 @@ vi.mock("@/lib/hooks/use-permissions", () => ({
 }));
 vi.mock("@/lib/hooks/use-label-keys", () => ({
   useLabelKeys: (place?: { id: string }) =>
-    place ? [{ key: "team", values: ["db", "web"] }] : [],
+    place ? [...mocks.marked, { key: "team", values: ["db", "web"] }] : [],
 }));
 
 function target(id: string, metadata: Metadata) {
@@ -53,6 +58,7 @@ const type = (label: string, value: string) =>
 
 beforeEach(() => {
   mocks.denied = new Set();
+  mocks.marked = [];
   window.history.replaceState(null, "", "/volumes");
 });
 afterEach(() => {
@@ -125,6 +131,44 @@ describe("MetadataCard", () => {
     };
     expect(options("Label 1 key")).toEqual(["team"]);
     expect(options("Label 1 value")).toEqual(["db", "web"]);
+  });
+
+  it("keeps labels that others locked, and says which keys access rules read", async () => {
+    const lock = (canManage: boolean) => ({
+      id: `lock-${canManage}`,
+      key: "class",
+      place: { type: "organization" as const, id: "o-1", name: "Acme" },
+      canManage,
+    });
+    mocks.marked = [
+      { key: "class", values: [], locks: [lock(false)], usedInRules: true },
+      { key: "zone", values: [], locks: [lock(true)] },
+    ];
+    const volume = target("v-1", { labels: { class: "prod", zone: "a" } });
+    show(<MetadataCard target={volume} />);
+    click("Edit Labels");
+    expect(screen.getByLabelText("Label 1 key")).toBeDisabled();
+    expect(screen.getByLabelText("Label 1 value")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Remove label 1" })).toBeDisabled();
+    expect(screen.getByText(/Changing it takes permission there/)).toBeInTheDocument();
+    expect(screen.getByText("Used by access rules.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Label 2 value")).toBeEnabled();
+
+    // A key that rules read as a label is no use as an annotation.
+    click("Add Annotation");
+    type("Annotation 1 key", "class");
+    expect(screen.getByText(/not this annotation/)).toBeInTheDocument();
+    type("Annotation 1 key", "note");
+    expect(screen.queryByText(/not this annotation/)).toBeNull();
+
+    type("Label 2 value", "b");
+    click("Save Changes");
+    await waitFor(() =>
+      expect(volume.save).toHaveBeenCalledWith({
+        labels: { class: "prod", zone: "b" },
+        annotations: { note: "" },
+      })
+    );
   });
 });
 

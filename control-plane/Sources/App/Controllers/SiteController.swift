@@ -198,6 +198,8 @@ struct SiteController: RouteCollection {
             latitude: create.latitude, longitude: create.longitude,
             locationLabel: create.locationLabel, regionCode: create.regionCode)
 
+        let labels = try await req.authorizedInitialLabels(
+            create.labels, in: scope.checkNode, creatingWith: "agent:manage")
         let site = Site(
             name: create.name,
             description: create.description,
@@ -206,11 +208,10 @@ struct SiteController: RouteCollection {
             longitude: create.longitude,
             locationLabel: Self.normalized(create.locationLabel),
             regionCode: Self.normalized(create.regionCode),
-            labels: try await req.authorizedInitialLabels(create.labels, in: scope.checkNode),
             annotations: create.annotations ?? [:],
             organizationScope: scope)
         do {
-            try await site.save(labelsBy: req.requireMutationActor(), on: req.db)
+            try await site.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
         } catch {
             // Surface the unique-name violation as a client error, matching
             // the registration-token conflict behavior.
@@ -287,7 +288,7 @@ struct SiteController: RouteCollection {
         site.longitude = update.longitude
         site.locationLabel = Self.normalized(update.locationLabel)
         site.regionCode = Self.normalized(update.regionCode)
-        try await req.applyLabels(
+        let labels = try await req.authorizedMetadataChange(
             update.labels, annotations: update.annotations, to: site, at: IAMNode(type: .site, id: site.requireID()))
         try await req.db.transaction { db in
             let siteID = try site.requireID()
@@ -326,7 +327,7 @@ struct SiteController: RouteCollection {
                     site.burstableResourceClass = try Self.replacementPolicy(policy, for: old, siteID: siteID)
                 }
             }
-            try await site.save(labelsBy: req.requireMutationActor(), on: db)
+            try await site.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
         }
         // Ceph gets new hosts and disks only while the site is active.
         _ = try await ManagedCephCluster.replan(siteID: site.requireID(), on: req.db)

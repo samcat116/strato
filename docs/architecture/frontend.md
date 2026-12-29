@@ -161,7 +161,8 @@ Conventions that keep pages looking like one application:
   authorized: add a new kind there. Labels come first, and each group says in its info icon
   what it is for. Without `label:manage` labels are read-only. The keys and values
   that a label field suggests come from
-  `GET /api/{organizations,projects}/{id}/label-keys`.
+  `GET /api/{organizations,projects}/{id}/label-keys`, which also says which keys
+  are locked and which ones access rules read. `LabelLocksCard` locks and unlocks them.
 - **Dialog layout.** A dialog should fit a 1280×720 window without scrolling.
   Give a form with more than about six fields a wider dialog (`size="lg"` or
   `"xl"` on `FormDialog` or `DialogContent`) and lay its fields out in columns

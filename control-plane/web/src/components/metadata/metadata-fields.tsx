@@ -1,13 +1,13 @@
 "use client";
 
 import { useId, type ReactNode } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Lock, Plus, ShieldCheck, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { useLabelKeys, type LabelKey } from "@/lib/hooks/use-label-keys";
+import { useLabelKeys, type LabelKey, type LabelPlace } from "@/lib/hooks/use-label-keys";
 import { usePermissions } from "@/lib/hooks/use-permissions";
 import { MAX_METADATA_ENTRIES, sortedEntries, type MetadataKind } from "@/lib/metadata";
 import type { IAMNode } from "@/types/api";
@@ -56,23 +56,65 @@ export function MetadataHeading({
   );
 }
 
+/** The locks on a label that somebody else holds, so that keep the user from changing it. */
+export function foreignLocks(suggestion: LabelKey | undefined) {
+  return (suggestion?.locks ?? []).filter(({ canManage }) => !canManage);
+}
+
+/** What there is to know about a key before giving it a value. */
+function KeyHint({ kind, suggestion }: { kind: MetadataKind; suggestion: LabelKey }) {
+  if (kind === "annotations") {
+    return suggestion.usedInRules ? (
+      <Hint icon={ShieldCheck}>
+        Access rules read the label <code>{suggestion.key}</code>, not this annotation.
+      </Hint>
+    ) : null;
+  }
+  const [foreign] = foreignLocks(suggestion);
+  const lock = foreign ?? suggestion.locks?.[0];
+  return (
+    <>
+      {lock && (
+        <Hint icon={Lock}>
+          Locked at {lock.place.name}.{foreign && " Changing it takes permission there."}
+        </Hint>
+      )}
+      {suggestion.usedInRules && <Hint icon={ShieldCheck}>Used by access rules.</Hint>}
+    </>
+  );
+}
+
+function Hint({ icon: Icon, children }: { icon: typeof Lock; children: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      <Icon aria-hidden className="h-3 w-3 shrink-0" />
+      <span>{children}</span>
+    </span>
+  );
+}
+
 /** The rows of one kind, for typing keys and values into. */
 export function MetadataEntriesEditor({
   kind,
   entries,
   onChange,
   suggestions = [],
+  current,
   hideHeading = false,
   note,
 }: {
   kind: MetadataKind;
   entries: DraftEntry[];
   onChange: (entries: DraftEntry[]) => void;
+  /** The labels in use, also for annotations, to say when a key is a label. */
   suggestions?: LabelKey[];
+  /** The labels it has now. Those that others locked can't be edited. */
+  current?: Record<string, string>;
   hideHeading?: boolean;
   note?: string;
 }) {
   const listID = useId();
+  const suggestsKeys = kind === "labels" && suggestions.length > 0;
   const { title, noun, example } = KINDS[kind];
   const name = noun[0].toUpperCase() + noun.slice(1);
   const update = (id: number, change: Partial<DraftEntry>) =>
@@ -93,17 +135,33 @@ export function MetadataEntriesEditor({
   return (
     <div role="group" aria-label={title} className="space-y-2">
       {hideHeading ? add : <MetadataHeading kind={kind} note={note} action={add} />}
-      {suggestions.length > 0 && (
+      {suggestsKeys && (
         <datalist id={listID}>
-          {suggestions.map(({ key }) => (
-            <option key={key} value={key} />
+          {suggestions.map((suggestion) => (
+            <option
+              key={suggestion.key}
+              value={suggestion.key}
+              label={
+                foreignLocks(suggestion).length > 0
+                  ? `${suggestion.key} (locked)`
+                  : suggestion.usedInRules
+                    ? `${suggestion.key} (used by access rules)`
+                    : undefined
+              }
+            />
           ))}
         </datalist>
       )}
       {entries.map((entry, index) => {
-        const values = suggestions.find(({ key }) => key === entry.key)?.values ?? [];
+        const suggestion = suggestions.find(({ key }) => key === entry.key);
+        const values = kind === "labels" ? (suggestion?.values ?? []) : [];
+        const locked =
+          kind === "labels" &&
+          current?.[entry.key] === entry.value &&
+          foreignLocks(suggestion).length > 0;
         const valueProps = {
           value: entry.value,
+          disabled: locked,
           "aria-label": `${name} ${index + 1} value`,
           placeholder: example.value,
         };
@@ -114,10 +172,11 @@ export function MetadataEntriesEditor({
           >
             <Input
               value={entry.key}
+              disabled={locked}
               onChange={(event) => update(entry.id, { key: event.target.value })}
               aria-label={`${name} ${index + 1} key`}
               placeholder={example.key}
-              list={suggestions.length > 0 ? listID : undefined}
+              list={suggestsKeys ? listID : undefined}
               autoComplete="off"
               className="font-mono"
             />
@@ -152,10 +211,16 @@ export function MetadataEntriesEditor({
               variant="ghost"
               size="icon"
               aria-label={`Remove ${noun} ${index + 1}`}
+              disabled={locked}
               onClick={() => onChange(entries.filter(({ id }) => id !== entry.id))}
             >
               <Trash2 className="h-4 w-4" />
             </Button>
+            {suggestion && (
+              <div className="col-span-full flex flex-wrap gap-x-3 text-xs text-muted-foreground empty:hidden">
+                <KeyHint kind={kind} suggestion={suggestion} />
+              </div>
+            )}
           </div>
         );
       })}
@@ -215,8 +280,8 @@ export function MetadataFields({
   /** Where setting labels is decided: the resource, or what it is created in. */
   node: IAMNode | undefined;
   /** The project or organization whose labels to suggest. */
-  place?: IAMNode;
-  /** The labels it has now, for reading. */
+  place?: LabelPlace;
+  /** The labels it has now. */
   labels?: Record<string, string>;
   note?: string;
   /** For what nobody grants permission on yet, such as a new organization. */
@@ -240,6 +305,7 @@ export function MetadataFields({
           entries={draft.entries.labels}
           onChange={(entries) => draft.setEntries("labels", entries)}
           suggestions={suggestions}
+          current={labels}
         />
       ) : (
         <div className="space-y-1">
@@ -251,6 +317,7 @@ export function MetadataFields({
         kind="annotations"
         entries={draft.entries.annotations}
         onChange={(entries) => draft.setEntries("annotations", entries)}
+        suggestions={suggestions}
         note={note}
       />
     </div>

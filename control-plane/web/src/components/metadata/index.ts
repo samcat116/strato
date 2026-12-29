@@ -1,4 +1,5 @@
 export { LabelBadges } from "./label-badges";
+export { LabelLocksCard } from "./label-locks-card";
 export { MetadataCard } from "./metadata-card";
 export { MetadataDialog, MetadataRowAction } from "./metadata-dialog";
 export { MetadataFields } from "./metadata-fields";

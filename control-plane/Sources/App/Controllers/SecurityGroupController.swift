@@ -106,8 +106,8 @@ struct SecurityGroupController: RouteCollection {
             description: request.description,
             createdByID: req.actingUserID
         )
-        group.labels = try await req.authorizedInitialLabels(
-            request.labels, in: IAMNode(type: .project, id: projectId))
+        let labels = try await req.authorizedInitialLabels(
+            request.labels, in: IAMNode(type: .project, id: projectId), creatingWith: "securitygroup:create")
         group.annotations = request.annotations ?? [:]
         do {
             try await req.db.transaction { db in
@@ -125,7 +125,7 @@ struct SecurityGroupController: RouteCollection {
                         .forbidden,
                         reason: "Security group limit reached: \(SecurityGroup.maxGroupsPerProject) groups per project")
                 }
-                try await group.save(labelsBy: req.requireMutationActor(), on: db)
+                try await group.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A security group named '\(name)' already exists in this project")
@@ -172,12 +172,12 @@ struct SecurityGroupController: RouteCollection {
         if let description = request.description {
             group.groupDescription = description.isEmpty ? nil : description
         }
-        try await req.applyLabels(
+        let labels = try await req.authorizedMetadataChange(
             request.labels, annotations: request.annotations, to: group,
             at: IAMNode(type: .securityGroup, id: group.requireID()))
 
         do {
-            try await group.save(labelsBy: req.requireMutationActor(), on: req.db)
+            try await group.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A security group named '\(group.name)' already exists in this project")
         }

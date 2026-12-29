@@ -90,7 +90,8 @@ struct OrganizationalUnitController: RouteCollection {
 
         let container = try await Self.requireCreate(
             in: createRequest.parentOuId, organizationID: organizationID, on: req)
-        let labels = try await req.authorizedInitialLabels(createRequest.labels, in: container)
+        let labels = try await req.authorizedInitialLabels(
+            createRequest.labels, in: container, creatingWith: "folder:create")
 
         let ou = try await FolderTreeService.create(
             name: createRequest.name, description: createRequest.description,
@@ -136,10 +137,9 @@ struct OrganizationalUnitController: RouteCollection {
         if let description = updateRequest.description {
             ou.description = description
         }
-        if let labels { ou.labels = labels }
         if let annotations = updateRequest.annotations { ou.annotations = annotations }
 
-        try await ou.save(labelsBy: req.requireMutationActor(), on: req.db)
+        try await ou.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
 
         // Get counts for response
         let childOuCount = try await OrganizationalUnit.query(on: req.db)
@@ -248,9 +248,12 @@ struct OrganizationalUnitController: RouteCollection {
             try await OrganizationAccessService.requireFolderAction("folder:update", on: place, req: req)
         }
 
+        let labels = try await req.requireLabelLocksAllowMove(
+            of: IAMNode(type: .organizationalUnit, id: ouID), from: route.from, to: route.to)
+
         let moved = try await FolderTreeService.move(
             folderID: ouID, organizationID: organizationID, under: moveRequest.newParentOuId, checked: route,
-            on: req.db)
+            labels: labels, on: req.db)
 
         // Get counts for response
         let childOuCount = try await OrganizationalUnit.query(on: req.db)
@@ -301,7 +304,8 @@ struct OrganizationalUnitController: RouteCollection {
         let createRequest = try req.content.decodeValidated(CreateOrganizationalUnitRequest.self)
 
         let container = try await Self.requireCreate(in: parentOUID, organizationID: organizationID, on: req)
-        let labels = try await req.authorizedInitialLabels(createRequest.labels, in: container)
+        let labels = try await req.authorizedInitialLabels(
+            createRequest.labels, in: container, creatingWith: "folder:create")
 
         let ou = try await FolderTreeService.create(
             name: createRequest.name, description: createRequest.description,

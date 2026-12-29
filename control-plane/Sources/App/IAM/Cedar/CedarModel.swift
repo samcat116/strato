@@ -116,6 +116,15 @@ struct CedarEntityUID: Hashable, Sendable, Encodable {
         self.id = id.uuidString.lowercased()
     }
 
+    private init(type: String, id: String) {
+        self.type = type
+        self.id = id
+    }
+
+    /// Holds the labels a request asks for, as `context.newLabels`. Not a
+    /// `CedarEntityType`: it stands for no row, and nothing is granted to it.
+    static let newLabels = CedarEntityUID(type: CedarSchemaBuilder.newLabelsType, id: "requested")
+
     /// The UID as it appears in policy text.
     var cedarLiteral: String {
         "\(type)::\(CedarText.stringLiteral(id))"
@@ -184,11 +193,22 @@ indirect enum CedarValue: Equatable, Sendable, Encodable {
     }
 }
 
-/// One entity in Cedar's entities JSON format: `{ uid, attrs, parents }`.
+/// One entity in Cedar's entities JSON format: `{ uid, attrs, parents, tags }`.
 struct CedarEntity: Equatable, Sendable, Encodable {
     let uid: CedarEntityUID
     let attrs: [String: CedarValue]
     let parents: [CedarEntityUID]
+    /// The labels, where the entity has any that a policy may read.
+    var tags: [String: CedarValue]?
+
+    init(
+        uid: CedarEntityUID, attrs: [String: CedarValue], parents: [CedarEntityUID], labels: [String: String] = [:]
+    ) {
+        self.uid = uid
+        self.attrs = attrs
+        self.parents = parents
+        self.tags = labels.isEmpty ? nil : labels.mapValues { .set([.string($0)]) }
+    }
 }
 
 /// Shared text-rendering helpers for schema and policy generation.

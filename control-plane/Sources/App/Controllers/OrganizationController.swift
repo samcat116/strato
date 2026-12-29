@@ -245,10 +245,9 @@ struct OrganizationController: RouteCollection {
         if let description = updateRequest.description {
             organization.description = description
         }
-        if let labels { organization.labels = labels }
         if let annotations = updateRequest.annotations { organization.annotations = annotations }
 
-        try await organization.save(labelsBy: req.requireMutationActor(), on: req.db)
+        try await organization.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
 
         return OrganizationResponse(from: organization, userRole: IAMRole.admin.seededID)
     }
