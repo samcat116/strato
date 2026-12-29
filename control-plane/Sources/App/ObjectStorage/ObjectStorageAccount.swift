@@ -48,6 +48,11 @@ final class ObjectStorageAccount: Model, @unchecked Sendable {
     @OptionalField(key: "measured_at")
     var measuredAt: Date?
 
+    /// The same moment by the agent's own clock, which tells a new measurement from
+    /// a repeated one.
+    @OptionalField(key: "agent_measured_at")
+    var agentMeasuredAt: Date?
+
     @OptionalField(key: "used_bytes")
     var usedBytes: Int64?
 

@@ -19,15 +19,19 @@ enum ObjectStorageUsage {
         in db: any Database
     ) async throws {
         guard let usage = report.optionalUsage, let sql = db as? any SQLDatabase else { return }
-        // An agent's clock may be ahead.
-        let measuredAt = min(usage.measuredAt.date, instant.date)
+        // The agent repeats what it measured until it measures again.
+        let agentMeasuredAt = usage.measuredAt.date
+        if let last = account.agentMeasuredAt, abs(agentMeasuredAt.timeIntervalSince(last)) < 1 { return }
+        // Its clock may be ahead.
+        let measuredAt = min(agentMeasuredAt, instant.date)
         // Another agent may have taken over since, or this report be a late one.
-        if let last = account.measuredAt, measuredAt < last + 1 { return }
+        if let last = account.measuredAt, measuredAt < last { return }
         let id = try account.requireID()
         let traffic = usage.optionalTraffic
         try await sql.raw(
             """
-            UPDATE object_storage_accounts SET measured_at = \(bind: measuredAt), used_bytes = \(bind: usage.bytes),
+            UPDATE object_storage_accounts SET measured_at = \(bind: measuredAt),
+                agent_measured_at = \(bind: agentMeasuredAt), used_bytes = \(bind: usage.bytes),
                 object_count = \(bind: usage.objects), recent_requests = \(bind: traffic?.requests),
                 recent_received_bytes = \(bind: traffic?.receivedBytes),
                 recent_sent_bytes = \(bind: traffic?.sentBytes)
