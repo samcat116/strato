@@ -66,7 +66,7 @@ struct WorkloadRouteAuthorizationTests {
             "GET \(vm)/snapshots": .read("vm"),
             "POST \(vm)/snapshots": .only("vm:snapshot"),
             "DELETE \(vm)/snapshots/:snapshotID": .snapshot("vm", "snapshot"),
-            "POST \(vm)/snapshots/:snapshotID/restore": .snapshot("vm", "restore"),
+            "POST \(vm)/snapshots/:snapshotID/restore": .only("vm:restore"),
 
             "GET \(sandbox)": .read("sandbox"),
             "PUT \(sandbox)": .only("sandbox:update"),
@@ -88,7 +88,7 @@ struct WorkloadRouteAuthorizationTests {
             "GET \(sandbox)/snapshots": .read("sandbox"),
             "POST \(sandbox)/snapshots": .only("sandbox:snapshot"),
             "DELETE \(sandbox)/snapshots/:snapshotID": .snapshot("sandbox", "snapshot"),
-            "POST \(sandbox)/snapshots/:snapshotID/restore": .snapshot("sandbox", "restore"),
+            "POST \(sandbox)/snapshots/:snapshotID/restore": .only("sandbox:restore"),
             // The rest depends on the body, which names the project that gets the forks.
             "POST \(sandbox)/snapshots/:snapshotID/fork": .read("sandbox"),
             "POST \(sandbox)/snapshots/:snapshotID/export": .snapshot("sandbox", "export"),
@@ -183,6 +183,69 @@ struct WorkloadRouteAuthorizationTests {
         return try await IAMDecisionLog.query(on: app.db)
             .filter(\.$path == path).filter(\.$method == method.rawValue)
             .filter(\.$subject == subject).filter(\.$decision == "deny").first()?.action
+    }
+
+    @Test("Restoring needs the permission on the VM or sandbox and on the snapshot")
+    func restoreAsksForBoth() async throws {
+        try await withProjectApp(prefix: "restore-both") { app, builder, fixture in
+            let project = fixture.project
+            let projectID = try project.requireID()
+            let vmID = try await builder.createVM(name: "restored-vm", project: project).requireID()
+            let sandboxID = try await builder.createSandbox(name: "restored-sandbox", project: project).requireID()
+            let vmSnapshot = VMSnapshot(
+                name: "one", vmID: vmID, projectID: projectID, environment: "production", agentId: nil,
+                createdByID: nil)
+            try await vmSnapshot.save(on: app.db)
+            let sandboxSnapshot = SandboxSnapshot(
+                name: "one", sandboxID: sandboxID, projectID: projectID, environment: "production", agentId: nil,
+                createdByID: nil)
+            try await sandboxSnapshot.save(on: app.db)
+            let snapshots = [
+                (IAMNodeType.vmSnapshot, try vmSnapshot.requireID(), "/api/vms/\(vmID)"),
+                (IAMNodeType.sandboxSnapshot, try sandboxSnapshot.requireID(), "/api/sandboxes/\(sandboxID)"),
+            ]
+
+            // Sees the project, and may do everything with the snapshots alone.
+            let narrow = try await builder.createUser(username: "narrow", email: "narrow@example.com")
+            // The other way round. A snapshot belongs to the project, not to its machine.
+            let machines = try await builder.createUser(username: "machines", email: "machines@example.com")
+            let editor = try await builder.createUser(username: "restorer", email: "restorer@example.com")
+            func grant(_ user: User, _ role: IAMRole, _ type: IAMNodeType, _ id: UUID) async throws {
+                try await RoleBindingService.grant(
+                    principalType: .user, principalID: user.requireID(), role: role, nodeType: type, nodeID: id,
+                    createdBy: nil, on: app.db)
+            }
+            try await grant(narrow, .viewer, .project, projectID)
+            for (type, id, _) in snapshots { try await grant(narrow, .admin, type, id) }
+            try await grant(machines, .editor, .virtualMachine, vmID)
+            try await grant(machines, .editor, .sandbox, sandboxID)
+            try await grant(editor, .editor, .project, projectID)
+
+            func restore(as user: User) async throws -> [HTTPStatus] {
+                let token = try await user.generateAPIKey(on: app.db)
+                var statuses: [HTTPStatus] = []
+                for (_, id, path) in snapshots {
+                    try await app.test(.POST, "\(path)/snapshots/\(id)/restore") { req in
+                        req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    } afterResponse: {
+                        statuses.append($0.status)
+                    }
+                }
+                return statuses
+            }
+            #expect(try await restore(as: narrow) == [.forbidden, .forbidden])
+            #expect(try await restore(as: machines) == [.forbidden, .forbidden])
+            // Allowed, but these snapshots were never taken.
+            #expect(try await restore(as: editor) == [.conflict, .conflict])
+
+            _ = try await GuardrailStore.create(
+                name: "keep-production", description: nil, effect: nil,
+                node: IAMNode(type: .project, id: projectID), actions: ["vm:restore", "sandbox:restore"],
+                principalMatch: .any, resourceMatch: .environment("production"), createdBy: nil, on: app.db)
+            let version = try await PolicySetVersionService.current(on: app.db)
+            await app.cedarPolicySet.rebuild(version: version, on: app.db)
+            #expect(try await restore(as: editor) == [.forbidden, .forbidden])
+        }
     }
 
     @Test("A refused console, display or shell is an ordinary 403, before any upgrade")
