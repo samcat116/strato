@@ -76,7 +76,7 @@ extension OrganizationController {
         let invitationID = try req.requireUUIDParameter("invitationID", reason: "Invalid invitation ID")
         let node = IAMNode(type: .organization, id: orgID)
 
-        try await RoleBindingService.withMembershipNodeLocked(node, on: req.db) { db in
+        try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, userID), on: req.db) { db in
             guard let invite = try await OrganizationInvitation.find(invitationID, on: db),
                 invite.$organization.id == orgID, invite.$user.id == userID, invite.expiresAt > Date()
             else {

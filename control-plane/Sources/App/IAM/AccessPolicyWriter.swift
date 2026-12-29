@@ -368,16 +368,24 @@ struct AccessPolicyWriter {
         // A new policy may take the name of one that goes.
         let deletions = changes.filter { if case .delete = $0 { true } else { false } }
         let writes = changes.filter { if case .delete = $0 { false } else { true } }
+        let names = writes.map { ($0.replaced?.names ?? .init(), $0.checked?.draft.names ?? .init()) }
+        let newPrincipals = names.reduce(into: Set<IAMPrincipal>()) { new, change in
+            let (before, after) = change
+            new.formUnion(after.who.union(after.except).subtracting(before.who.union(before.except)))
+        }
+        let newPlaces = names.reduce(into: Set<IAMNode>()) { $0.formUnion($1.1.places.subtracting($1.0.places)) }
         try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
             guard let sql = db as? any SQLDatabase else {
                 throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
             }
+            try await AccessPolicyStore.keep(newPrincipals, on: db)
             // Not FOR UPDATE: a role grant elsewhere holds a folder or project and
             // then refers to the organization, which would be a deadlock.
             try await sql.raw(
                 "SELECT id FROM organizations WHERE id = \(bind: organizationID) FOR NO KEY UPDATE"
             ).run()
             for chain in chains { try await ProjectTransferIAM.lockForWrite(chain: chain, on: db) }
+            try await AccessPolicyStore.keep(newPlaces, on: db)
             try await precondition(db)
             let hadAdmin = try await OrganizationAdmins.hasLasting(organizationID, on: db)
             for change in deletions + writes {

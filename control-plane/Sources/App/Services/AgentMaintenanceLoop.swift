@@ -346,12 +346,14 @@ actor AgentMaintenanceLoop {
                     continue
                 }
 
+                // Only one replica may report the loss: subscribers get an event
+                // for it. A heartbeat that landed since the read wins, too.
+                guard try await Self.claimStale(agent, at: now, on: app.db) else { continue }
                 agent.status = .offline
                 Telemetry.recordDependenciesUnavailable(
                     agentName: agent.name,
                     observations: agent.dependencyObservations,
                     factory: dependencyMetricsFactory)
-                try await agent.save(on: app.db)
 
                 Telemetry.agentDisconnected(reason: "stale")
                 await WebhookEvents.emitAgentPresence(
@@ -364,6 +366,21 @@ actor AgentMaintenanceLoop {
         } catch {
             app.logger.error("Stale-agent sweep failed: \(error)")
         }
+    }
+
+    /// Marks the agent offline, unless another replica just did or a newer
+    /// heartbeat arrived. Returns whether this call did it.
+    private static func claimStale(_ agent: Agent, at now: Date, on db: any Database) async throws -> Bool {
+        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        return try await sql.raw(
+            """
+            UPDATE agents SET status = 'offline', updated_at = now()
+            WHERE id = \(bind: agent.requireID()) AND status = 'online'
+              AND (last_heartbeat IS NULL OR last_heartbeat > \(bind: now)
+                   OR last_heartbeat < \(bind: now.addingTimeInterval(-TimeInterval(staleHeartbeatSeconds))))
+            RETURNING id
+            """
+        ).first() != nil
     }
 
     /// Warns when a stale agent owns a site's shared network topology.

@@ -66,6 +66,8 @@ extension SandboxController {
             agentId, kind: .sandboxSnapshot, app: req.application)
 
         let accepted = try await req.db.transaction { db -> ResourceMutation.Accepted in
+            // The sandbox before the lineage, in the order a restore takes them.
+            try await snapshot.keepParent(on: db)
             try await Self.lockSnapshotLineage([snapshotID], on: db)
             guard let current = try await SandboxSnapshot.find(snapshotID, on: db), current.isReady
             else {
