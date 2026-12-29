@@ -226,6 +226,35 @@ struct SyncedGroupTests {
         }
     }
 
+    @Test("Whom both SCIM and sign-in put in a group stays until neither decides", arguments: [true, false])
+    func bothNamed(_ scimFirst: Bool) async throws {
+        try await withFixture(synced: true) { fixture in
+            let token = try await fixture.scimToken()
+            let provider = try await fixture.provider()
+            let alice = fixture.people["alice"]!
+            alice.linkToOIDCProvider(try provider.requireID(), subject: "alice")
+            try await alice.save(on: fixture.app.db)
+            for source: UserGroup.Source in scimFirst ? [.scim, .signIn, .scim] : [.signIn, .scim, .signIn] {
+                try await fixture.group.addMember(alice.requireID(), source: source, on: fixture.app.db)
+            }
+            provider.enabled = false
+            try await provider.save(on: fixture.app.db)
+            #expect(try await fixture.managed() == ["alice"])
+            #expect(try await fixture.remove("alice") == .conflict)
+
+            provider.enabled = true
+            try await provider.save(on: fixture.app.db)
+            token.isActive = false
+            try await token.save(on: fixture.app.db)
+            #expect(try await fixture.remove("alice") == .conflict)
+
+            provider.enabled = false
+            try await provider.save(on: fixture.app.db)
+            #expect(try await fixture.managed().isEmpty)
+            #expect(try await fixture.remove("alice") == .ok)
+        }
+    }
+
     @Test("When the sync of a group ends, sign-in goes on deciding about its own people")
     func syncEndedButSignIn() async throws {
         try await withFixture(synced: true) { fixture in

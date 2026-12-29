@@ -348,6 +348,12 @@ enum IAMRoleRegistry {
         named.contains(action) || splitActions[action].map(named.contains) ?? false
     }
 
+    /// Every action that a list of actions includes.
+    static func expanded(_ named: some Collection<String>) -> Set<String> {
+        let named = Set(named)
+        return named.union(splitActions.keys.filter { covers(named, $0) })
+    }
+
     /// Changes the labels of any resource that has them (STR-465).
     ///
     /// One action for every type, asked in addition to the resource's own

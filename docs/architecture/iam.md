@@ -820,8 +820,8 @@ allow or block, exceptions, guardrails and custom policies written in Cedar.
 - **Nobody edits by hand what a provider decides.** In a group synced over SCIM,
   people can't be added here, and only those the sync didn't add can be removed.
   In a group that sign-in fills, the same goes for people who sign in with that
-  provider. `user_groups.source` says who added a person: `manual`, `scim` or
-  `sign_in`, and null when nobody wrote it down. The rule ends when the provider
+  provider. `user_groups.source` says who added a person: `manual`, `scim`,
+  `sign_in` or both of these, and null when nobody wrote it down. The rule ends when the provider
   can't act any more: no working SCIM token, or a provider that is off.
 - **Everyone and everything in a group carries its labels** (`GroupMembers.labels`),
   and nobody has labels of their own. Someone in two teams has both values. A VM's
