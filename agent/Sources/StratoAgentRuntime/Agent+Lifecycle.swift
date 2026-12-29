@@ -650,6 +650,14 @@ extension Agent {
         shutdownRequested = true
         isRunning = false
 
+        // Fence and stop DNS before draining work that might block. The
+        // resolver is a separate process; KillMode=process lets it survive
+        // agent exit. Even a successful binary update does not guarantee a
+        // replacement will run or reach a fresh desired-state reconciliation.
+        // Late work holds the same closed supervisor and cannot respawn it.
+        await resolverSupervisor?.shutdown()
+        resolverSupervisor = nil
+
         // The group that runs the agent has stopped these already, incoming
         // work first. Only an agent that no group runs still has them.
         await loops.stopAll()
@@ -678,14 +686,6 @@ extension Agent {
 
         reconnectState.finishLoop()
         dependencyManager = nil
-
-        // Stop the per-network resolvers (STR-40). A draining host must not keep
-        // a CoreDNS answering for networks whose guests have moved elsewhere:
-        // the localport is instantiated on every chassis, so a stale process
-        // here would answer a query from a guest that is still local — with
-        // zone data this agent stopped converging.
-        await resolverSupervisor?.shutdown()
-        resolverSupervisor = nil
 
         // Fail any in-flight registration wait so a caller parked on it (and its
         // timeout timer) doesn't linger past shutdown.
