@@ -190,6 +190,10 @@ struct OrganizationalUnitController: RouteCollection {
         // It narrows that window without closing it — see the helper's note on
         // what a row committed after the sweep still gets away with.
         try await req.db.transaction { db in
+            // A policy that names the folder at the same time has to end first.
+            guard try await OrganizationalUnit.lockRow(ouID, on: db) else {
+                throw Abort(.notFound, reason: "Folder not found")
+            }
             try await ResourceBindingCleanup.revokeBindings(forDeletedFolder: ou, on: db)
             try await ou.delete(on: db)
         }
