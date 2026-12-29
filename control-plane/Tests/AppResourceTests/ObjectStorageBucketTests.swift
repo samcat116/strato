@@ -226,7 +226,7 @@ struct ObjectStorageBucketTests {
 
     @Test("A policy can name a bucket by its name")
     func lookupByName() async throws {
-        try await withSpace { space in
+        try await withObjectStorageSpace { space in
             let made = try await space.made()
             let organization = try #require(space.fixture.project.$organization.id)
             let response = try await space.send(
