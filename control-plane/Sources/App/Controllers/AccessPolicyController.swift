@@ -384,6 +384,9 @@ struct AccessPolicyController: RouteCollection {
     /// POST /api/policies/lookup
     func lookup(req: Request) async throws -> LookupResponse {
         let payload = try req.content.decodeValidated(LookupRequest.self)
+        // An ID is given back as it came, which decides nothing. Each name is
+        // checked where it is found.
+        req.markUndecidedRead()
         let found = try await PolicyNameLookup(req: req, organizationID: payload.organizationId)
             .find(who: payload.who ?? [], places: payload.where ?? [])
         return LookupResponse(who: found.who, where: found.places)

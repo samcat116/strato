@@ -32,14 +32,12 @@ enum IAMNodeNames {
         var projects: [IAMNode: String] = [:]
         for (type, members) in Dictionary(grouping: Set(nodes), by: \.type) {
             guard type.isInProject, let table = type.table else { continue }
-            let rows = try await sql.select()
-                .column(SQLColumn("id", table: table)).column(SQLColumn("name", table: Project.schema))
-                .from(table)
-                .join(
-                    Project.schema, on: SQLColumn("project_id", table: table), .equal,
-                    SQLColumn("id", table: Project.schema)
-                )
-                .where(SQLColumn("id", table: table), .in, members.map(\.id)).all()
+            let rows = try await sql.raw(
+                """
+                SELECT r.id, projects.name FROM \(ident: table) r JOIN projects ON projects.id = r.project_id
+                WHERE r.id = ANY(\(bind: members.map(\.id)))
+                """
+            ).all()
             for row in rows {
                 let id = try row.decode(column: "id", as: UUID.self)
                 projects[IAMNode(type: type, id: id)] = try row.decode(column: "name", as: String.self)

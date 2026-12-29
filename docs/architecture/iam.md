@@ -276,6 +276,11 @@ read is not found.
 All places of a policy are in one organization. An allow can't become a block.
 Policies from sign-in or files are changed only there.
 
+`POST /api/policies/lookup` turns names such as `vm/billing/web-1` into IDs, for
+the command line and for files. It finds only what the caller may read, and
+answers for anything else as if it didn't exist. A name that fits several things
+is refused with the ID of each.
+
 `POST /api/policies/preview` runs the same checks and saves nothing. It reports
 which blocks take from an allow, or which allows a block takes from
 (`AccessPolicyReport`). It compares names, places and permissions. It doesn't

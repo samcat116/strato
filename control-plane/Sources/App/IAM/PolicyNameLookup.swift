@@ -257,7 +257,9 @@ struct PolicyNameLookup {
     private func users(_ names: Set<String>) async throws -> [Candidate] {
         let organization = IAMNode(type: .organization, id: organizationID)
         let outsiders = try await req.can("iam:grantExternal", on: organization)
-        guard try await outsiders || req.can("org:read", on: organization) else { return [] }
+        if !outsiders {
+            guard try await req.can("org:read", on: organization) else { return [] }
+        }
         let people = try await User.query(on: req.db).group(.or) {
             $0.filter(\.$email ~~ Array(names))
             $0.filter(\.$username ~~ Array(names))
