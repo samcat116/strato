@@ -141,6 +141,26 @@ def check(binary, server, directory):
                      (200, dict(siteId=SITE, endpoint=ENDPOINT, adminEndpoint=ENDPOINT, accessKey="AK",
                                 health="unknown")))
     assert calls == [("PUT", path, {}, gateway)] and secret not in json.dumps(out)
+    certificate, private_key = directory / "cert.pem", directory / "key.pem"
+    certificate.write_text("CERTIFICATE\n")
+    private_key.write_text(secret)
+    managed = dict(hostname="s3.example.com", port=8443, virtualAddress="10.0.0.50", dataLayout="erasure-2-2",
+                   hostnames=[], isRunning=False)
+    answer = dict(siteId=SITE, endpoint=ENDPOINT, adminEndpoint=ENDPOINT, accessKey="AK", health="unknown",
+                  caCertificates="CA", managed=managed)
+    files = ["--certificate-file", str(certificate), "--key-file", str(private_key)]
+    renewal = dict(certificate="CERTIFICATE\n", privateKey=secret)
+    run_gateway = ["object-storage", "gateway", "run", SITE]
+    out, calls = run([*run_gateway, "--hostname", "s3.example.com", "--address", "10.0.0.50", "--data-layout",
+                      "erasure-2-2", *files], (404, dict(error=True, reason="none")), (202, answer))
+    assert calls == [("GET", path, {}, None),
+                     ("PUT", f"{path}/managed", {}, dict(hostname="s3.example.com", virtualAddress="10.0.0.50",
+                                                         dataLayout="erasure-2-2", **renewal))]
+    assert secret not in json.dumps(out)
+    # What isn't given stays.
+    _, calls = run([*run_gateway, *files], (200, answer), (202, answer))
+    assert calls[1][3] == dict(hostname="s3.example.com", port=8443, virtualAddress="10.0.0.50", caCertificates="CA",
+                               **renewal)
     for more, query in [([], {}), (["--abandon-accounts"], dict(abandonAccounts="true"))]:
         _, calls = run(["object-storage", "gateway", "remove", SITE, *more], (204, None))
         assert calls == [("DELETE", path, query, None)]

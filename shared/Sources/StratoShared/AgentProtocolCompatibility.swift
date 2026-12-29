@@ -17,7 +17,7 @@ public enum AgentProtocolCompatibility {
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
             bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles, cephImageBase, cephLiveClone, volumeRestore,
             volumeSnapshotExport, cephCluster, cephObserver, sandboxDiskSize, companionDependencies, requestTraces,
-            objectStorage, privateObjectStorage,
+            objectStorage, privateObjectStorage, cephObjectGateway,
         ]
         return offer
     }
@@ -124,6 +124,11 @@ public enum AgentProtocolCompatibility {
     /// `DesiredStateMessage.private_object_storage` (#1683). Without this
     /// capability its guests go on using the gateway's own address.
     public static let privateObjectStorage = "networking/private-object-storage-v1"
+
+    /// As a cluster's storage controller, the agent runs the S3 gateway in
+    /// `DesiredCephController.object_gateway` (#1679). One without this capability
+    /// ignores it.
+    public static let cephObjectGateway = "storage/ceph-object-gateway-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

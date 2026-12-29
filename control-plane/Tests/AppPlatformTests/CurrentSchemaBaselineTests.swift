@@ -96,6 +96,7 @@ struct CurrentSchemaBaselineTests {
             try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
+            try await AddManagedObjectStorageGateways().revert(on: app.db)
             try await AddPrivateObjectStorage().revert(on: app.db)
             try await AddObjectStorageUsage().revert(on: app.db)
             try await CreateObjectStorageRoles().revert(on: app.db)
@@ -237,6 +238,7 @@ struct CurrentSchemaBaselineTests {
             try await CreateObjectStorageRoles().prepare(on: app.db)
             try await AddObjectStorageUsage().prepare(on: app.db)
             try await AddPrivateObjectStorage().prepare(on: app.db)
+            try await AddManagedObjectStorageGateways().prepare(on: app.db)
             try await CreatePolicyUsage().prepare(on: app.db)
             try await CreateGroupMachines().prepare(on: app.db)
             try await RecordGroupMemberSource().prepare(on: app.db)
@@ -322,16 +324,18 @@ struct CurrentSchemaBaselineTests {
             // two (eight columns, a key, two foreign keys, a unique, another index;
             // four columns, a key, two foreign keys, a unique, a check, another index).
             // What is measured on them adds six columns to accounts and three to buckets.
-            // Private object storage adds one to networks.
+            // Private object storage adds one to networks. Gateways on a site's own
+            // cluster add seven columns, a foreign key and a unique, and replace the check
+            // on secrets once more.
             // #2039 adds one table (three columns, primary key, foreign key) and
             // one policies column.
             // #2007 adds one table (five columns, primary key, three foreign keys, a
             // check, two unique constraints and two indexes).
             // #2003 adds a user_groups column with a check.
             #expect(upgradedCounts.tables == 108)
-            #expect(upgradedCounts.columns == 1443)
-            #expect(upgradedCounts.constraints == 550)
-            #expect(upgradedCounts.indexes == 386)
+            #expect(upgradedCounts.columns == 1450)
+            #expect(upgradedCounts.constraints == 552)
+            #expect(upgradedCounts.indexes == 387)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 50)
             #expect(upgradedCounts.functions == baselineCounts.functions + 10)
@@ -382,6 +386,7 @@ struct CurrentSchemaBaselineTests {
             try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
+            try await AddManagedObjectStorageGateways().revert(on: app.db)
             try await AddPrivateObjectStorage().revert(on: app.db)
             try await AddObjectStorageUsage().revert(on: app.db)
             try await CreateObjectStorageRoles().revert(on: app.db)
@@ -485,6 +490,7 @@ struct CurrentSchemaBaselineTests {
             try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
+            try await AddManagedObjectStorageGateways().revert(on: app.db)
             try await AddPrivateObjectStorage().revert(on: app.db)
             try await AddObjectStorageUsage().revert(on: app.db)
             try await CreateObjectStorageRoles().revert(on: app.db)
