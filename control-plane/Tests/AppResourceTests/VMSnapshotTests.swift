@@ -242,6 +242,34 @@ final class VMSnapshotTests {
         }
     }
 
+    /// A checkpoint is pinned to the VM and to its host. It must not outlive
+    /// a delete that was already accepted, nor be left behind by a move.
+    @Test("Checkpointing a VM that is being deleted or moved is refused", arguments: [true, false])
+    func createRefusesVMThatIsLeaving(deleting: Bool) async throws {
+        try await withCheckpointTestApp { app, _, _, vm, token in
+            let agentID = try await placeOnCapableAgent(app: app, vm: vm)
+            if deleting {
+                vm.setDesiredStatus(.absent)
+                try await vm.save(on: app.db)
+            } else {
+                let targetID = try await TestDataBuilder(db: app.db).registerAgent(on: app, named: "move-target")
+                try await VMMigration(
+                    vmID: vm.requireID(), sourceAgentID: #require(UUID(uuidString: agentID)),
+                    targetAgentID: #require(UUID(uuidString: targetID)), requestedByID: nil,
+                    deadline: Date().addingTimeInterval(600)
+                ).create(on: app.db)
+            }
+
+            try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .conflict)
+                #expect(res.body.string.contains(deleting ? "deleted" : "moved to another host"))
+            }
+            #expect(try await VMSnapshot.query(on: app.db).count() == 0)
+        }
+    }
+
     // MARK: - Create
 
     @Test("POST snapshots returns 202 and inserts the checkpoint as desired state")

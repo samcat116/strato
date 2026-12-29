@@ -148,6 +148,54 @@ struct RuleAdministrationTests {
         }
     }
 
+    @Test(
+        "Scoped ancestor credentials recover only authorized rules and actions",
+        arguments: Kind.allCases)
+    private func scopedOrganizationAdminRecovers(kind: Kind) async throws {
+        try await withFixture { fixture in
+            let node = IAMNode(type: .project, id: try fixture.project.requireID())
+            let id = try await fixture.lockOut(
+                kind, at: node, author: fixture.author, token: fixture.authorToken)
+            let admin = try #require(
+                await User.query(on: fixture.app.db).filter(\.$username == "org-admin").first())
+            let neighbor = try #require(
+                await User.query(on: fixture.app.db).filter(\.$username == "neighbor").first())
+            let sibling = try #require(
+                await Project.query(on: fixture.app.db).filter(\.$name == "B").first())
+            func token(_ user: User, name: String, actions: [String], scope: IAMNode) async throws
+                -> String
+            {
+                try await user.generateAPIKey(
+                    on: fixture.app.db, name: name,
+                    restriction: CredentialRestriction.validated(
+                        actions: actions, nodeType: scope.type.rawValue, nodeID: scope.id))
+            }
+            let reader = try await token(admin, name: "read", actions: ["iam:readPolicy"], scope: node)
+            let writer = try await token(admin, name: "write", actions: ["iam:setPolicy"], scope: node)
+            let wrongScope = try await token(
+                admin, name: "sibling", actions: ["iam:setPolicy", "iam:readPolicy"],
+                scope: IAMNode(type: .project, id: sibling.requireID()))
+            let wrongPrincipal = try await token(
+                neighbor, name: "no-authority", actions: ["iam:setPolicy", "iam:readPolicy"], scope: node)
+            let path = "\(kind.rawValue)/\(id)"
+
+            #expect(try await fixture.list(kind, at: node, token: reader) == .ok)
+            #expect(try await fixture.send(.GET, path, token: reader).status == .ok)
+            #expect(try await fixture.send(.DELETE, path, token: reader).status == .forbidden)
+            for refused in [wrongScope, wrongPrincipal] {
+                #expect(try await fixture.list(kind, at: node, token: refused) == .forbidden)
+                #expect(try await fixture.send(.DELETE, path, token: refused).status == .forbidden)
+            }
+            #expect(try await fixture.list(kind, at: node, token: writer) == .forbidden)
+            #expect(
+                try await fixture.send(.PATCH, path, token: writer, body: ["enabled": false]).status == .ok)
+            #expect(
+                try await fixture.send(.PATCH, path, token: fixture.authorToken, body: ["enabled": true]).status
+                    == .ok)
+            #expect(try await fixture.send(.DELETE, path, token: writer).status == .noContent)
+        }
+    }
+
     @Test("A system admin removes an organization's rule that shuts them out", arguments: Kind.allCases)
     private func systemAdminRecovers(kind: Kind) async throws {
         try await withFixture { fixture in
@@ -162,9 +210,16 @@ struct RuleAdministrationTests {
                 try await fixture.send(.DELETE, "\(kind.rawValue)/\(id)", token: fixture.authorToken).status
                     == .forbidden)
             #expect(try await fixture.list(kind, at: node, token: fixture.systemAdminToken) == .ok)
+            let system = try #require(
+                await User.query(on: fixture.app.db).filter(\.$username == "system").first())
+            let platformToken = try await system.generateAPIKey(
+                on: fixture.app.db, name: "platform-recovery",
+                restriction: CredentialRestriction.validated(
+                    actions: ["platform:manageRules"], nodeType: nil, nodeID: nil))
+            #expect(try await fixture.list(kind, at: node, token: platformToken) == .ok)
             #expect(
-                try await fixture.send(.DELETE, "\(kind.rawValue)/\(id)", token: fixture.systemAdminToken).status
-                    == .noContent)
+                try await fixture.send(.DELETE, "\(kind.rawValue)/\(id)", token: platformToken)
+                    .status == .noContent)
         }
     }
 }

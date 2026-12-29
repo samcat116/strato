@@ -33,7 +33,9 @@ extension Agent {
             ]
         } else {
             let systemd = SystemdHostAdapter()
-            let spireVersionCache = NodeDependencyProbeCache<String>()
+            let spireBinaries = [
+                "/opt/spire/bin/spire-agent", "/usr/local/bin/spire-agent", "/usr/bin/spire-agent",
+            ]
             guard let svidManager else {
                 throw AgentError.spiffeConfigurationError(
                     "dependency observation started before the SVID manager")
@@ -44,14 +46,11 @@ extension Agent {
                     source: configuration.spiffeConfig?.sourceType == "files" ? .files : .workloadAPI,
                     installMode: configuration.installMode,
                     version: {
-                        await spireVersionCache.value(maxAge: 300) {
-                            await DependencyVersionProbe.version(
-                                candidates: [
-                                    "/opt/spire/bin/spire-agent",
-                                    "/usr/local/bin/spire-agent",
-                                    "/usr/bin/spire-agent",
-                                ], arguments: ["-version"])
-                        }
+                        await DependencyVersionProbe.version(candidates: spireBinaries, arguments: ["-version"])
+                    },
+                    runningVersion: {
+                        await DependencyDaemonVersionProbe.systemdVersion(
+                            unit: "spire-agent.service", candidates: spireBinaries, arguments: ["-version"])
                     },
                     svid: {
                         do {
@@ -114,30 +113,25 @@ extension Agent {
             #endif
 
             if effectiveNetworkMode == .ovn {
-                let ovsVersionCache = NodeDependencyProbeCache<String>()
-                let ovnVersionCache = NodeDependencyProbeCache<String>()
                 let service = networkService
                 registry.append(
                     OVNOVSNodeDependencyModule(
                         systemd: systemd,
                         ovsVersion: {
-                            await ovsVersionCache.value(maxAge: 300) {
-                                await DependencyVersionProbe.version(
-                                    candidates: [
-                                        "/usr/sbin/ovs-vswitchd", "/usr/bin/ovs-vswitchd",
-                                        "/usr/local/sbin/ovs-vswitchd",
-                                    ])
-                            }
+                            await DependencyVersionProbe.version(
+                                candidates: [
+                                    "/usr/sbin/ovs-vswitchd", "/usr/bin/ovs-vswitchd", "/usr/local/sbin/ovs-vswitchd",
+                                ])
                         },
                         ovnVersion: {
-                            await ovnVersionCache.value(maxAge: 300) {
-                                await DependencyVersionProbe.version(
-                                    candidates: [
-                                        "/usr/sbin/ovn-controller", "/usr/bin/ovn-controller",
-                                        "/usr/local/sbin/ovn-controller",
-                                    ])
-                            }
+                            await DependencyVersionProbe.version(
+                                candidates: [
+                                    "/usr/sbin/ovn-controller", "/usr/bin/ovn-controller",
+                                    "/usr/local/sbin/ovn-controller",
+                                ])
                         },
+                        ovsRunningVersion: { await DependencyDaemonVersionProbe.appctlVersion(.ovs) },
+                        ovnRunningVersion: { await DependencyDaemonVersionProbe.appctlVersion(.ovn) },
                         centralVersion: { try? await service?.centralOVNVersion() },
                         functional: {
                             guard let service else {
@@ -172,15 +166,13 @@ extension Agent {
 
     #if os(Linux)
     func frrDependencyModule(systemd: any SystemdControlling) -> FRRDependencyModule {
-        let versionCache = NodeDependencyProbeCache<String>()
         let host = FRRHost()
         return FRRDependencyModule(
             systemd: systemd,
             version: {
-                await versionCache.value(maxAge: 300) {
-                    await DependencyVersionProbe.version(candidates: ["/usr/lib/frr/zebra", "/usr/libexec/frr/zebra"])
-                }
+                await DependencyVersionProbe.version(candidates: ["/usr/lib/frr/zebra", "/usr/libexec/frr/zebra"])
             },
+            runningVersion: { await host.runningVersion() },
             expectation: { [weak self] in
                 await self?.frrExpectation() ?? FRRDependencyModule.Expectation(isRequired: false)
             },
@@ -204,18 +196,27 @@ extension Agent {
     }
 
     func coreDNSDependencyModule() -> CoreDNSDependencyModule {
-        let versionCache = NodeDependencyProbeCache<String>()
         let configured = configuration.resolverConfig?.corednsBinaryPath
         return CoreDNSDependencyModule(
             version: {
-                await versionCache.value(maxAge: 300) {
-                    guard let path = NetworkResolverDefaults.resolveBinaryPath(configured: configured) else {
-                        return nil
-                    }
-                    return await DependencyVersionProbe.version(candidates: [path], arguments: ["-version"])
+                guard let path = NetworkResolverDefaults.resolveBinaryPath(configured: configured) else {
+                    return nil
                 }
+                return await DependencyVersionProbe.version(candidates: [path], arguments: ["-version"])
             },
+            runningVersion: { [weak self] in await self?.resolverRunningVersion(configured: configured) },
             status: { [weak self] in await self?.resolverStatus() ?? .notNeeded })
+    }
+
+    private func resolverRunningVersion(configured: String?) async -> String? {
+        guard let supervisor = resolverSupervisor,
+            let pid = await supervisor.dependencyProcessID(),
+            let path = NetworkResolverDefaults.resolveBinaryPath(configured: configured),
+            let version = await DependencyDaemonVersionProbe.processVersion(
+                pid: pid, candidates: [path], arguments: ["-version"]),
+            await supervisor.dependencyProcessID() == pid
+        else { return nil }
+        return version
     }
 
     func resolverStatus() async -> CoreDNSDependencyModule.Status {
@@ -229,7 +230,6 @@ extension Agent {
     }
 
     func alloyDependencyModule(systemd: any SystemdControlling) -> AlloyDependencyModule {
-        let versionCache = NodeDependencyProbeCache<String>()
         return AlloyDependencyModule(
             systemd: systemd,
             isOldServiceOurs: {
@@ -238,13 +238,19 @@ extension Agent {
                 return AlloyDependencyModule.isOurs(unitFile: unitFile)
             },
             version: { service in
-                await versionCache.value(maxAge: 300) {
-                    await DependencyVersionProbe.version(
-                        candidates: [
-                            service == AlloyDependencyModule.service
-                                ? "/usr/local/lib/strato/alloy" : "/usr/local/bin/alloy"
-                        ])
-                }
+                await DependencyVersionProbe.version(
+                    candidates: [
+                        service == AlloyDependencyModule.service
+                            ? "/usr/local/lib/strato/alloy" : "/usr/local/bin/alloy"
+                    ])
+            },
+            runningVersion: { service in
+                await DependencyDaemonVersionProbe.systemdVersion(
+                    unit: service,
+                    candidates: [
+                        service == AlloyDependencyModule.service
+                            ? "/usr/local/lib/strato/alloy" : "/usr/local/bin/alloy"
+                    ], arguments: ["--version"])
             })
     }
 
