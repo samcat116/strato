@@ -197,13 +197,12 @@ final class VMAuthorizationTests {
 
     // MARK: - Direct middleware tests
     //
-    // These isolate `AuthorizationMiddleware` from the route handlers so the
-    // `/api/vms` prefix guard is pinned independently of the per-handler
-    // `authorizedVM` checks, and the default-deny behavior for unclassified
-    // paths is pinned at all.
+    // These isolate `AuthorizationMiddleware` from the route handlers. It
+    // leaves the decision on `/api/vms` to the handler (#1999), but doesn't let
+    // one answer without a decision, and it denies unclassified paths.
 
-    /// A `next` responder that unconditionally succeeds, standing in for the route
-    /// handler so any 403 must originate from the middleware itself.
+    /// A `next` responder that succeeds without deciding anything, standing in
+    /// for a route handler that forgot its check.
     private struct OKResponder: AsyncResponder {
         func respond(to request: Request) async throws -> Response {
             Response(status: .ok)
@@ -226,20 +225,16 @@ final class VMAuthorizationTests {
         return try await AuthorizationMiddleware().respond(to: req, chainingTo: OKResponder())
     }
 
-    @Test("Middleware runs its per-object check for the /api/vms prefix")
-    func middlewareGuardsApiVmsPrefix() async throws {
+    @Test("A VM handler that answers without a decision fails, also for someone who may read the VM")
+    func middlewareRefusesUndecidedAnswer() async throws {
         try await withVMTestApp { app, user, vm, project, _ in
-            // Denied: no binding grants vm:read, so the middleware rejects
-            // before reaching the handler.
-            await #expect(throws: Abort.self) {
-                _ = try await self.runMiddleware(app, user: user, path: "/api/vms/\(vm.id!)")
-            }
-
-            // Granted: with a viewer binding the middleware lets the request
-            // through to `next` (200).
             try await self.grant(.viewer, to: user, onProject: project, app: app)
-            let res = try await runMiddleware(app, user: user, path: "/api/vms/\(vm.id!)")
-            #expect(res.status == .ok)
+            for method in [HTTPMethod.GET, .PUT, .DELETE] {
+                let error = await #expect(throws: Abort.self) {
+                    _ = try await self.runMiddleware(app, user: user, path: "/api/vms/\(vm.id!)", method: method)
+                }
+                #expect(error?.status == .internalServerError)
+            }
         }
     }
 

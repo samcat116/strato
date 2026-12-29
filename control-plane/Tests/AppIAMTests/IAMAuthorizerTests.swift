@@ -129,8 +129,10 @@ final class IAMAuthorizerTests {
             #expect(entry.action == "vm:read")
             #expect(entry.nodeType == IAMNodeType.virtualMachine.rawValue)
             #expect(entry.nodeID == tree.vm.id)
-            #expect(entry.tier == "grant")
-            #expect(entry.determiningPolicies == [RoleDescriptor.policyID(IAMRole.viewer.seededID)])
+            // Granting a role makes a policy, and the row names that one.
+            let policy = try #require(try await AccessPolicy.query(on: app.db).first())
+            #expect(entry.tier == "policy")
+            #expect(entry.determiningPolicies == [PolicyDescriptor.policyID(try policy.requireID())])
             #expect(entry.policyVersion == version)
             #expect(entry.organizationID == tree.org.id)
             #expect(entry.requestID == "test-request")
@@ -684,15 +686,14 @@ final class IAMAuthorizerBackstopTests {
         #expect(M.classify(path: "/agent/desired-state-history") == nil)
         #expect(M.classify(path: "/api/agent-enrollments/bootstrap-history") == .handlerChecked)
         // Identity-plane.
-        #expect(M.classify(path: "/api/api-keys") == .loginOnly)
+        #expect(M.classify(path: "/api/api-keys") == .personOnly)
+        #expect(M.classify(path: "/api/users/me/passkeys") == .personOnly)
+        #expect(M.classify(path: "/api/oauth/sessions") == .personOnly)
+        #expect(M.classify(path: "/api/operations/\(id)") == .loginOnly)
         #expect(M.classify(path: "/api/authorization/check") == .loginOnly)
-        // Middleware-mapped resources.
-        if case .resource(let guarded)? = M.classify(path: "/api/vms/\(id)/start") {
-            #expect(guarded.nodeType == .virtualMachine)
-        } else {
-            Issue.record("expected /api/vms to be resource-mapped")
-        }
         // Handler-checked (the evaluator runs in the handler).
+        #expect(M.classify(path: "/api/vms/\(id)/start") == .handlerChecked)
+        #expect(M.classify(path: "/api/sandboxes") == .handlerChecked)
         #expect(M.classify(path: "/api/organizations/\(id)/members") == .handlerChecked)
         #expect(M.classify(path: "/api/load-balancers/\(id)/listeners") == .handlerChecked)
         #expect(M.classify(path: "/api/iam/guardrails") == .handlerChecked)
@@ -700,109 +701,5 @@ final class IAMAuthorizerBackstopTests {
         // Unknown paths classify as nothing — denied.
         #expect(M.classify(path: "/vms/\(id)") == nil)
         #expect(M.classify(path: "/this-route-does-not-exist") == nil)
-    }
-
-    @Test("In-guest execution routes derive their own verb, not the update fallback")
-    func guestExecutionRoutesDeriveTheirVerb() {
-        let id = UUID().uuidString
-        typealias M = AuthorizationMiddleware
-        guard case .resource(let vms)? = M.classify(path: "/api/vms/\(id)/exec"),
-            case .resource(let sandboxes)? = M.classify(path: "/api/sandboxes/\(id)/exec")
-        else {
-            Issue.record("expected /api/vms and /api/sandboxes to be resource-mapped")
-            return
-        }
-
-        func action(_ path: String, _ method: HTTPMethod = .POST) -> String? {
-            M.action(method: method, pathComponents: path.split(separator: "/"), resource: vms)
-        }
-        func sandboxAction(_ path: String, _ method: HTTPMethod = .POST) -> String? {
-            M.action(
-                method: method, pathComponents: path.split(separator: "/"), resource: sandboxes)
-        }
-
-        // The live interactive shape and the reserved async shape. The
-        // failure this guards is silent: an unlisted POST subpath falls back
-        // to `vm:update` — an *editor* action gating a root shell.
-        for method in [HTTPMethod.GET, .PUT, .PATCH, .POST, .DELETE] {
-            #expect(action("/api/vms/\(id)/guest-config", method) == "vm:configureGuest")
-        }
-        #expect(action("/api/vms/\(id)/exec") == "vm:exec")
-        #expect(action("/api/vms/\(id)/actions/run") == "vm:runCommand")
-
-        // An interactive session is a WebSocket upgrade — a GET — so the verb
-        // has to win over the `read` default there too, or the shell is gated
-        // on a *viewer* action. Sandbox and VM attach must derive their own
-        // exec actions rather than the read fallback.
-        #expect(action("/api/vms/\(id)/exec", .GET) == "vm:exec")
-        #expect(action("/api/vms/\(id)/exec/\(id)/attach", .GET) == "vm:exec")
-        #expect(sandboxAction("/api/sandboxes/\(id)/exec/\(id)/attach", .GET) == "sandbox:exec")
-
-        // The `/actions/` hop and the GET rule read the verb list and nothing
-        // else: an unrecognized verb still falls back, and every existing
-        // shape keeps the action it had.
-        #expect(action("/api/vms/\(id)/actions/frobnicate") == "vm:update")
-        #expect(action("/api/vms/\(id)/actions") == "vm:update")
-        #expect(action("/api/vms/\(id)/start") == "vm:start")
-        #expect(action("/api/vms/\(id)/snapshots") == "vm:snapshot")
-        #expect(action("/api/vms/\(id)", .DELETE) == "vm:delete")
-        #expect(action("/api/vms", .GET) == "vm:read")
-        // GETs whose subpath is not a verb still read — including the VM
-        // console, whose own `view_console` check is what gates it.
-        #expect(action("/api/vms/\(id)/console", .GET) == "vm:read")
-        #expect(action("/api/vms/\(id)/snapshots", .GET) == "vm:read")
-        #expect(sandboxAction("/api/sandboxes/\(id)/status", .GET) == "sandbox:read")
-        #expect(sandboxAction("/api/sandboxes/\(id)/operations", .GET) == "sandbox:read")
-
-        // The hop is generic across guarded resources, not a VM special case:
-        // pinned so a future `/actions/`-shaped sandbox route can't move its
-        // gate without this failing first.
-        #expect(sandboxAction("/api/sandboxes/\(id)/actions/exec") == "sandbox:exec")
-        #expect(sandboxAction("/api/sandboxes/\(id)/actions/frobnicate") == "sandbox:update")
-        // Sandboxes have no `run` verb — one resource gaining a verb must not
-        // hand it to the other.
-        #expect(sandboxAction("/api/sandboxes/\(id)/actions/run") == "sandbox:update")
-    }
-
-    @Test("Guarded resource metadata preserves create and snapshot actions")
-    func guardedResourceCanonicalActionDistinctions() {
-        let id = UUID().uuidString
-        typealias M = AuthorizationMiddleware
-        guard case .resource(let vms)? = M.classify(path: "/api/vms"),
-            case .resource(let sandboxes)? = M.classify(path: "/api/sandboxes")
-        else {
-            Issue.record("expected VM and sandbox collections to be resource-mapped")
-            return
-        }
-
-        for resource in [vms, sandboxes] {
-            let actions =
-                [
-                    resource.readAction, resource.createAction, resource.updateAction,
-                    resource.deleteAction, resource.snapshotAction,
-                ] + Array(resource.actionVerbs.values)
-            for action in actions {
-                #expect(IAMRoleRegistry.allActions.contains(action))
-                #expect(
-                    CedarSchemaBuilder.resourceTypes(for: action).contains(
-                        resource.nodeType.cedarEntityType))
-            }
-        }
-
-        func action(_ path: String, _ method: HTTPMethod, _ resource: M.GuardedResource) -> String? {
-            M.action(method: method, pathComponents: path.split(separator: "/"), resource: resource)
-        }
-
-        #expect(action("/api/vms", .POST, vms) == "vm:create")
-        #expect(action("/api/sandboxes", .POST, sandboxes) == "sandbox:create")
-        #expect(action("/api/vms/\(id)/snapshots/\(id)", .DELETE, vms) == "vm:snapshot")
-        #expect(
-            action("/api/sandboxes/\(id)/snapshots/\(id)", .DELETE, sandboxes)
-                == "sandbox:snapshot")
-        // A fork only reads its source; creating is checked on the project.
-        #expect(action("/api/sandboxes/\(id)/snapshots/\(id)/fork", .POST, sandboxes) == "sandbox:read")
-        #expect(action("/api/sandboxes/\(id)/snapshots/\(id)/restore", .POST, sandboxes) == "sandbox:snapshot")
-        #expect(action("/api/vms/\(id)", .DELETE, vms) == "vm:delete")
-        #expect(action("/api/sandboxes/\(id)", .DELETE, sandboxes) == "sandbox:delete")
     }
 }

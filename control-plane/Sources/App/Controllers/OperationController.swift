@@ -25,7 +25,6 @@ struct OperationController: RouteCollection {
     }
 
     func show(req: Request) async throws -> OperationResponse {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
 
         let operationID = try req.requireUUIDParameter("operationID", reason: "Invalid operation ID")

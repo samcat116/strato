@@ -2,10 +2,9 @@
 
 import { useState } from "react";
 
-import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
-import { NativeSelect } from "@/components/ui/native-select";
 import { useMoveFolder } from "@/lib/hooks";
+import { FolderLocationSelect } from "./folder-location-select";
 import type { FolderRow } from "./folder-tree";
 import { moveDestinations } from "./folder-tree";
 
@@ -46,20 +45,16 @@ export function MoveFolderDialog({
       successMessage={`Moved "${row.folder.name}"`}
       errorFallback="Failed to move folder"
     >
-      <Field id="folder-destination" label="New location">
-        <NativeSelect
-          id="folder-destination"
-          value={parentId}
-          onChange={(event) => setParentId(event.target.value)}
-        >
-          <option value="">{organizationName} (top level)</option>
-          {moveDestinations(rows, row.folder.id).map((destination) => (
-            <option key={destination.folder.id} value={destination.folder.id}>
-              {destination.path}
-            </option>
-          ))}
-        </NativeSelect>
-      </Field>
+      <FolderLocationSelect
+        id="folder-destination"
+        label="New location"
+        organizationId={organizationId}
+        organizationName={organizationName}
+        rows={moveDestinations(rows, row.folder.id)}
+        currentParentId={currentParentId}
+        value={parentId}
+        onChange={setParentId}
+      />
     </FormDialog>
   );
 }

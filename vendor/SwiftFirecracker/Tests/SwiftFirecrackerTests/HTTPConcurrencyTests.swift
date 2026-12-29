@@ -190,6 +190,35 @@ struct HTTPConcurrencyTests {
             response.body.map { String(decoding: $0, as: UTF8.self) } == "{\"path\":\"/after-timeout\"}")
     }
 
+    /// The caller hears of the timeout only once the channel is down. Told any
+    /// earlier, its next request could still be sent to the dying channel and
+    /// fail with the first one's error.
+    @Test("the request right after a timed-out one never lands on the dying connection")
+    func requestRightAfterATimeoutReconnects() async throws {
+        let dir = try makeSocketDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let socketPath = "\(dir)/api.sock"
+        let server = try EchoingAPIServer(socketPath: socketPath, silentPath: "/wedged")
+        server.start()
+        defer { server.stop() }
+
+        // Many clients, because the window is short.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<100 {
+                group.addTask {
+                    try await withClient(socketPath: socketPath) { client in
+                        await #expect(throws: FirecrackerError.self) {
+                            _ = try await client.request(method: .GET, path: "/wedged", timeout: 0.1)
+                        }
+                        let response = try await client.request(method: .GET, path: "/after-timeout")
+                        #expect(response.statusCode == 200)
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+    }
+
     /// `disconnect()` must win against a redial that is already in flight. It
     /// cannot close a channel that does not exist yet, so the redial has to be
     /// the one that notices the teardown and undoes itself — otherwise the
@@ -338,16 +367,20 @@ private final class EchoingAPIServer: Sendable {
     private let socketPath: String
     private let padBodyTo: Int?
     private let silent: Bool
+    private let silentPath: String?
     private let listenFD: Int32
-    private let queue = DispatchQueue(label: "echoing-api-server")
     private let state: NIOLockedValueBox<State>
     /// How many more requests to swallow before answering normally — a VMM that
     /// is wedged for a while and then comes back, counted across connections so
     /// a client that redials still sees the recovery.
-    init(socketPath: String, padBodyTo: Int? = nil, silent: Bool = false, silentRequests: Int = 0) throws {
+    init(
+        socketPath: String, padBodyTo: Int? = nil, silent: Bool = false, silentRequests: Int = 0,
+        silentPath: String? = nil
+    ) throws {
         self.socketPath = socketPath
         self.padBodyTo = padBodyTo
         self.silent = silent
+        self.silentPath = silentPath
         self.state = NIOLockedValueBox(State(silentRequestsRemaining: silentRequests))
 
         if FileManager.default.fileExists(atPath: socketPath) {
@@ -394,32 +427,34 @@ private final class EchoingAPIServer: Sendable {
     }
 
     func start() {
-        queue.async { [self] in
+        BlockingServer.run { [self] in
             while !isStopped() {
                 let conn = accept(listenFD, nil, nil)
                 if conn < 0 { break }
                 state.withLockedValue { $0.connections.append(conn) }
-                // Each connection gets its own queue so a pipelined client is
+                // Each connection gets its own thread so a pipelined client is
                 // never serialised behind the accept loop.
-                DispatchQueue.global().async { [self] in
+                BlockingServer.run { [self] in
                     serveConnection(conn)
-                    close(conn)
+                    // Forgotten before it closes: `stop()` must not shut down
+                    // whatever another test opened under the same number since.
+                    state.withLockedValue { state in
+                        state.connections.removeAll { $0 == conn }
+                        close(conn)
+                    }
                 }
             }
         }
     }
 
     func stop() {
-        let open = state.withLockedValue { state -> [Int32] in
+        state.withLockedValue { state in
             state.stopped = true
-            let open = state.connections
-            state.connections = []
-            return open
+            // `Int32(...)` is load-bearing: Glibc imports SHUT_RDWR as `Int`,
+            // Darwin as `Int32`, so the bare constant compiles only on Darwin.
+            state.connections.forEach { _ = shutdown($0, Int32(SHUT_RDWR)) }
         }
-        close(listenFD)
-        // `Int32(...)` is load-bearing: Glibc imports SHUT_RDWR as `Int`,
-        // Darwin as `Int32`, so the bare constant compiles only on Darwin.
-        open.forEach { _ = shutdown($0, Int32(SHUT_RDWR)) }
+        BlockingServer.closeListener(listenFD)
         try? FileManager.default.removeItem(atPath: socketPath)
     }
 
@@ -464,7 +499,7 @@ private final class EchoingAPIServer: Sendable {
                 usleep(useconds_t.random(in: 200...2000))
                 // `silent` models a VMM that accepts the connection and then
                 // wedges without ever answering.
-                if !silent && !swallowRequest() { writeResponse(fd, path: path) }
+                if !silent && path != silentPath && !swallowRequest() { writeResponse(fd, path: path) }
             }
         }
     }

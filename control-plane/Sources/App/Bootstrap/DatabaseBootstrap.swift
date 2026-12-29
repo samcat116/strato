@@ -353,5 +353,9 @@ extension Application {
         migrations.add(AddAgentNetworkDatabaseSite())
         // STR-465: labels for access decisions, annotations for everything else.
         migrations.add(AddLabelsAndAnnotations())
+        // #2001: machines run commands in VMs too.
+        migrations.add(AllowMachineGuestSessions())
+        // #2002: policies, which role bindings become part of.
+        migrations.add(CreatePolicies())
     }
 }

@@ -106,18 +106,14 @@ struct GuestExecSessionResponse: Content {
 struct GuestExecWebSocketController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         let sandboxRoutes = routes.grouped("api", "sandboxes")
-        sandboxRoutes.webSocket(
-            ":sandboxID", "exec", ":sessionID", "attach",
-            onUpgrade: { req, ws in
-                websocketHandler(req: req, ws: ws, resource: .sandbox)
-            })
+        sandboxRoutes.get(":sandboxID", "exec", ":sessionID", "attach") { req in
+            try await attach(req: req, resource: .sandbox)
+        }
 
         let vmRoutes = routes.grouped("api", "vms")
-        vmRoutes.webSocket(
-            ":vmID", "exec", ":sessionID", "attach",
-            onUpgrade: { req, ws in
-                websocketHandler(req: req, ws: ws, resource: .virtualMachine)
-            })
+        vmRoutes.get(":vmID", "exec", ":sessionID", "attach") { req in
+            try await attach(req: req, resource: .virtualMachine)
+        }
     }
 
     private enum Resource: Sendable {
@@ -145,13 +141,6 @@ struct GuestExecWebSocketController: RouteCollection {
             }
         }
 
-        var nodeType: IAMNodeType {
-            switch self {
-            case .sandbox: .sandbox
-            case .virtualMachine: .virtualMachine
-            }
-        }
-
         var displayName: String {
             switch self {
             case .sandbox: "sandbox"
@@ -167,36 +156,29 @@ struct GuestExecWebSocketController: RouteCollection {
         }
     }
 
-    // Non-async handler - runs on WebSocket's event loop
-    private func websocketHandler(req: Request, ws: WebSocket, resource: Resource) {
-        guard let resourceIdString = req.parameters.get(resource.parameterName),
-            let resourceId = UUID(uuidString: resourceIdString),
-            let sessionId = req.parameters.get("sessionID"),
-            !sessionId.isEmpty
-        else {
-            Task {
-                await req.recordAPIRequestAudit(
-                    status: .badRequest,
-                    force: true,
-                    failOpen: true,
-                    redactErrorDetails: true)
-                try? await ws.send(
-                    #"{"type":"error","message":"Invalid \#(resource.displayName) or session ID"}"#)
-                try? await ws.close(code: .unacceptableData)
-            }
-            return
+    /// Authorizes before touching the pending session, so that a session id
+    /// cannot outlive a revoked permission and become a standing grant.
+    private func attach(req: Request, resource: Resource) async throws -> Response {
+        let owner = try req.requireActingPrincipal()
+        let resourceID = try req.requireUUIDParameter(
+            resource.parameterName, reason: "Invalid \(resource.displayName) ID")
+        switch resource {
+        case .sandbox: _ = try await req.authorizedSandbox(resourceID, action: resource.iamAction)
+        case .virtualMachine: _ = try await req.authorizedVM(resourceID, action: resource.iamAction)
         }
+        let sessionID = try req.parameters.require("sessionID")
+        return try req.upgradeToWebSocket { ws in
+            serve(
+                ws, resource: resource, resourceId: resourceID, sessionId: sessionID,
+                ownerID: owner.id, req: req)
+        }
+    }
 
+    // Non-async handler - runs on WebSocket's event loop
+    private func serve(
+        _ ws: WebSocket, resource: Resource, resourceId: UUID, sessionId: String, ownerID: UUID, req: Request
+    ) {
         Task {
-            // Authenticate + authorize before touching the session, mirroring
-            // the console's validate-before-load ordering.
-            guard
-                let userId = await validateExecAccess(
-                    req: req, ws: ws, resource: resource, resourceId: resourceId)
-            else {
-                return
-            }
-
             let manager = req.guestExecSessionManager
 
             // Consume the pending session: it must exist, be unexpired, target
@@ -209,7 +191,7 @@ struct GuestExecWebSocketController: RouteCollection {
                 await manager.adoptPendingSession(sessionId: sessionId)
                 try manager.validatePendingSession(
                     sessionId: sessionId, resourceKind: resource.kind, resourceId: resourceId.uuidString,
-                    userId: userId)
+                    ownerID: ownerID)
                 // Reserve the replica slot before consuming the sandbox's
                 // one-shot activity lease, so a capacity refusal leaves both
                 // the pending session and the lease for a retry (STR-330).
@@ -232,7 +214,7 @@ struct GuestExecWebSocketController: RouteCollection {
                     sessionId: sessionId,
                     resourceKind: resource.kind,
                     resourceId: resourceId.uuidString,
-                    userId: userId,
+                    ownerID: ownerID,
                     websocket: ws,
                     request: req,
                     reservedLease: reserved
@@ -281,9 +263,8 @@ struct GuestExecWebSocketController: RouteCollection {
             }
 
             // The HTTP middleware sees only a successful WebSocket upgrade,
-            // before this asynchronous handler validates authorization and
-            // consumes the session. Record the generic success only now that
-            // both checks have completed; rejection paths above record their
+            // before this asynchronous handler consumes the session. Record the
+            // generic success only now; rejection paths above record their
             // final status instead.
             if case .virtualMachine = resource {
                 await req.recordAPIRequestAudit(
@@ -517,82 +498,6 @@ struct GuestExecWebSocketController: RouteCollection {
             return .serviceUnavailable
         case nil:
             return (error as? any AbortError)?.status ?? .internalServerError
-        }
-    }
-
-    /// Authenticates the request and re-checks the resource's exec permission.
-    /// Returns the user ID on success; on any failure it
-    /// reports the error over the socket, closes it, and returns nil.
-    /// Mirrors `ConsoleWebSocketController.validateConsoleAccess`: authorize
-    /// before loading the resource.
-    private func validateExecAccess(
-        req: Request,
-        ws: WebSocket,
-        resource: Resource,
-        resourceId: UUID
-    ) async -> String? {
-        do {
-            guard let user = req.auth.get(User.self) else {
-                req.logger.warning("Guest exec WebSocket authentication failed - no user found")
-                await req.recordAPIRequestAudit(
-                    status: .unauthorized,
-                    force: true,
-                    failOpen: true,
-                    redactErrorDetails: true)
-                try? await ws.send(#"{"type":"error","message":"Authentication required"}"#)
-                try? await ws.close(code: .policyViolation)
-                return nil
-            }
-
-            guard let userId = user.id?.uuidString, !userId.isEmpty else {
-                await req.recordAPIRequestAudit(
-                    status: .unauthorized,
-                    force: true,
-                    failOpen: true,
-                    redactErrorDetails: true)
-                try? await ws.send(#"{"type":"error","message":"Invalid user session"}"#)
-                try? await ws.close(code: .policyViolation)
-                return nil
-            }
-
-            // Authorize before touching the pending session, so a session id
-            // cannot outlive a revoked permission and become a standing grant.
-            let hasPermission = try await req.can(
-                resource.iamAction, on: IAMNode(type: resource.nodeType, id: resourceId))
-
-            guard hasPermission else {
-                req.logger.warning(
-                    "\(resource.logName) exec access denied",
-                    metadata: [
-                        "resourceKind": .string(resource.kind.protocolValue),
-                        LogMetadata.guestResourceIDKey(for: resource.kind): .string(
-                            resourceId.uuidString),
-                        "userId": .string(userId),
-                    ])
-                await req.recordAPIRequestAudit(
-                    status: .forbidden,
-                    force: true,
-                    failOpen: true,
-                    redactErrorDetails: true)
-                try? await ws.send(
-                    #"{"type":"error","message":"You do not have permission to exec into this \#(resource.displayName)"}"#
-                )
-                try? await ws.close(code: .policyViolation)
-                return nil
-            }
-
-            return userId
-        } catch {
-            req.logger.error("Guest exec WebSocket handler error: \(error)")
-            let status = (error as? any AbortError)?.status ?? .internalServerError
-            await req.recordAPIRequestAudit(
-                status: status,
-                error: error,
-                force: true,
-                failOpen: true,
-                redactErrorDetails: true)
-            try? await ws.close(code: .unexpectedServerError)
-            return nil
         }
     }
 }

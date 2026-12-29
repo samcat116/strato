@@ -149,7 +149,15 @@ public struct CloudInitProvisioner: Sendable {
             #endif
 
             try staging.generatorWillStart()
-            let result = try await runISO(executableURL, arguments, .cloudInit)
+            let result: ProcessResult
+            do {
+                result = try await runISO(executableURL, arguments, .cloudInit)
+            } catch {
+                // Left in place, the mark would refuse every later build for
+                // this VM until someone removed the staging by hand (#1876).
+                if Self.generatorIsGone(after: error) { try staging.generatorDidFinish() }
+                throw error
+            }
             try staging.generatorDidFinish()
 
             if result.terminationStatus == 0 {
@@ -165,6 +173,14 @@ public struct CloudInitProvisioner: Sendable {
             logger.warning("Failed to create cloud-init ISO: \(error.localizedDescription)")
             throw error
         }
+    }
+
+    /// Whether a failed run proves that no generator is using the staging: it
+    /// never started, or it was killed and seen to exit. The ISO tools start no
+    /// processes of their own, so the exit of the tool itself is enough.
+    private static func generatorIsGone(after error: any Error) -> Bool {
+        if let timedOut = error as? ProcessTimedOutError { return timedOut.childExited }
+        return !SubprocessBudget.preserveStaging(after: error)
     }
 
     // MARK: - Meta-data document assembly

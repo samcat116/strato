@@ -386,7 +386,7 @@ struct JWTSVIDAuthenticationTests {
 
             // Without a binding the principal authenticates but sees nothing: the
             // token is identity, never authorization.
-            _ = try await builder.createVM(name: "jwt-vm", project: project)
+            let vm = try await builder.createVM(name: "jwt-vm", project: project)
             try await app.testing().test(
                 .GET, "/api/vms",
                 beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
@@ -416,19 +416,10 @@ struct JWTSVIDAuthenticationTests {
                     #expect(names == ["jwt-vm"])
                 })
 
-            // Mutations stay user-only for now: `resource_operations.user_id`
-            // is a non-null user id naming the initiator, and operation
-            // visibility falls back to "the initiator may read it". A machine
-            // principal has no user id to put there, so creating a VM is
-            // refused with a reason rather than recording a misleading
-            // initiator. Widening that needs a principal-typed initiator
-            // column — see docs/architecture/iam.md.
+            // The binding is also the limit: a viewer reads and nothing more.
             try await app.testing().test(
-                .POST, "/api/vms",
-                beforeRequest: { request in
-                    request.headers.bearerAuthorization = BearerAuthorization(token: token)
-                    try request.content.encode(["name": "from-ci"])
-                },
+                .DELETE, "/api/vms/\(vm.requireID())",
+                beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
                 afterResponse: { response in
                     #expect(response.status == .forbidden)
                 })
@@ -505,12 +496,10 @@ struct JWTSVIDAuthenticationTests {
 
     /// A handler that needs a user record used to answer the bare `401` of
     /// `req.auth.require(User.self)`, which tells a client its accepted token
-    /// is bad (STR-410). `/api/projects` is served by the generated OpenAPI
-    /// transport and the other two by hand-written controllers, so both error
-    /// paths are covered.
+    /// is bad (STR-410). Few are left since #2001; these two are about a person.
     @Test(
         "A workload credential is told an endpoint needs a user, not that its token is bad",
-        arguments: ["/api/projects", "/api/networks", "/api/volumes"])
+        arguments: ["/api/organizations", "/api/api-keys"])
     func userOnlyHandlersAnswerForbidden(path: String) async throws {
         try await withApp { app, signer in
             let builder = TestDataBuilder(db: app.db)
@@ -528,7 +517,7 @@ struct JWTSVIDAuthenticationTests {
                 subject: "spiffe://strato.local/ci/builder", audience: [Self.audience])
 
             try await app.testing().test(
-                .GET, path,
+                .POST, path,
                 beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
                 afterResponse: { response in
                     #expect(response.status == .forbidden, "\(response.status): \(response.body.string)")
@@ -537,7 +526,7 @@ struct JWTSVIDAuthenticationTests {
 
             // No credential at all is still a 401: there, a token would help.
             try await app.testing().test(
-                .GET, path,
+                .POST, path,
                 afterResponse: { response in
                     #expect(response.status == .unauthorized)
                 })
@@ -588,7 +577,7 @@ struct JWTSVIDAuthenticationTests {
 
 /// A JWT authority source whose keys can be swapped mid-test, standing in for
 /// SPIRE rotating its JWT signing key.
-private actor MutableJWTAuthoritySource: JWTAuthoritySource {
+actor MutableJWTAuthoritySource: JWTAuthoritySource {
     nonisolated let trustDomain: String
     private var jwks: Data
 

@@ -41,32 +41,16 @@ struct OrganizationController: RouteCollection {
     }
 
     func index(req: Request) async throws -> [OrganizationResponse] {
-        let user = try req.auth.require(User.self)
         // Membership bounds the list; `org:read` decides each row, exactly as
         // `show` does. Membership grants that action, so a member loses a row
         // only to a guardrail or a restricted credential.
-        try await user.$organizations.load(on: req.db)
         let readable = try await req.canFilter(
-            "org:read", on: user.organizations.compactMap { $0.id }.map { IAMNode(type: .organization, id: $0) })
-        let organizations = user.organizations.filter { organization in
-            organization.id.map { readable.contains(IAMNode(type: .organization, id: $0)) } ?? false
-        }
-
-        // The roles come from the same pivot rows the load above walked, so
-        // read them once for the whole list rather than once per organization.
-        let organizationIDs = organizations.compactMap { $0.id }
-        var roles: [UUID: UUID] = [:]
-        if !organizationIDs.isEmpty {
-            let memberships = try await UserOrganization.query(on: req.db)
-                .filter(\.$user.$id == user.id!)
-                .filter(\.$organization.$id ~~ organizationIDs)
-                .all()
-            for membership in memberships {
-                if let roleID = membership.roleID {
-                    roles[membership.$organization.id] = roleID
-                }
-            }
-        }
+            "org:read", on: try await req.callerOrganizationIDs().map { IAMNode(type: .organization, id: $0) }
+        ).map(\.id)
+        let organizations =
+            readable.isEmpty
+            ? [] : try await Organization.query(on: req.db).filter(\.$id ~~ readable).sort(\.$name).all()
+        let roles = try await Self.memberRoles(of: req.actingUserID, in: readable, on: req.db)
 
         return organizations.map { organization in
             OrganizationResponse(
@@ -77,8 +61,6 @@ struct OrganizationController: RouteCollection {
     }
 
     func show(req: Request) async throws -> OrganizationResponse {
-        let user = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         guard let organization = try await Organization.find(organizationID, on: req.db) else {
@@ -90,16 +72,29 @@ struct OrganizationController: RouteCollection {
         // display the caller's role — nil for a system admin who isn't a member.
         try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
 
-        let userOrg = try await UserOrganization.query(on: req.db)
-            .filter(\.$user.$id == user.id!)
-            .filter(\.$organization.$id == organizationID)
-            .first()
+        let roles = try await Self.memberRoles(of: req.actingUserID, in: [organizationID], on: req.db)
+        return OrganizationResponse(from: organization, userRole: roles[organizationID])
+    }
 
-        return OrganizationResponse(from: organization, userRole: userOrg?.roleID)
+    /// The role a person's membership shows in each organization. Empty for a
+    /// machine, which is no member of any.
+    private static func memberRoles(
+        of userID: UUID?, in organizationIDs: [UUID], on db: any Database
+    ) async throws -> [UUID: UUID] {
+        guard let userID, !organizationIDs.isEmpty else { return [:] }
+        let memberships = try await UserOrganization.query(on: db)
+            .filter(\.$user.$id == userID)
+            .filter(\.$organization.$id ~~ organizationIDs)
+            .all()
+        return memberships.reduce(into: [:]) { roles, membership in
+            roles[membership.$organization.id] = membership.roleID
+        }
     }
 
     func create(req: Request) async throws -> OrganizationResponse {
-        let user = try req.auth.require(User.self)
+        // A person only: they become the organization's first member and admin,
+        // and membership is a relation between people and organizations.
+        let user = try req.requireActingUser("Creating an organization")
         // Open by design: any authenticated user may start an organization
         // (they become its admin below). Declared so the default-deny
         // middleware's handler assertion knows this is deliberate.
@@ -213,8 +208,6 @@ struct OrganizationController: RouteCollection {
     }
 
     func update(req: Request) async throws -> OrganizationResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         guard let organization = try await Organization.find(organizationID, on: req.db) else {
@@ -309,8 +302,6 @@ struct OrganizationController: RouteCollection {
     }
 
     func delete(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         guard let organization = try await Organization.find(organizationID, on: req.db) else {
@@ -425,7 +416,8 @@ struct OrganizationController: RouteCollection {
     // MARK: - Organization Switching
 
     func switchToOrganization(req: Request) async throws -> HTTPStatus {
-        let user = try req.auth.require(User.self)
+        // A person only: this is the organization their browser opens next.
+        let user = try req.requireActingUser("Switching organization")
 
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
@@ -443,8 +435,6 @@ struct OrganizationController: RouteCollection {
     // MARK: - Member Management
 
     func getMembers(req: Request) async throws -> [OrganizationMemberResponse] {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         // Membership check through the Cedar evaluator; the member list stays
@@ -472,7 +462,8 @@ struct OrganizationController: RouteCollection {
     }
 
     func addMember(req: Request) async throws -> Response {
-        let currentUser = try req.auth.require(User.self)
+        // A person only: the invitation says who sent it.
+        let currentUser = try req.requireActingUser("Inviting a member")
 
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
@@ -543,8 +534,6 @@ struct OrganizationController: RouteCollection {
     }
 
     func removeMember(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
@@ -571,9 +560,7 @@ struct OrganizationController: RouteCollection {
             else {
                 throw Abort(.notFound, reason: "User is not a member of this organization")
             }
-            if try await Self.hasAdminBinding(userID: userID, organizationID: organizationID, on: db),
-                try await Self.adminBindingCount(organizationID: organizationID, on: db) <= 1
-            {
+            if try await OrganizationAdmins.isLast(userID, of: organizationID, on: db) {
                 throw Abort(.badRequest, reason: "Cannot remove the last admin from organization")
             }
             try await membership.delete(on: db)
@@ -589,8 +576,6 @@ struct OrganizationController: RouteCollection {
     }
 
     func updateMemberRole(req: Request) async throws -> Response {
-        let currentUser = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
@@ -634,7 +619,7 @@ struct OrganizationController: RouteCollection {
             )
         }
 
-        let actorID = currentUser.id
+        let actorID = req.actingUserID
         try await RoleBindingService.withMembershipNodeLocked(node, on: req.db) { db in
             guard
                 let membership = try await UserOrganization.query(on: db)
@@ -647,9 +632,8 @@ struct OrganizationController: RouteCollection {
             // Prevent changing role if this would remove the last admin. The
             // organization-row lock makes the count and write one invariant
             // across concurrent demotions and removals.
-            if try await Self.hasAdminBinding(userID: userID, organizationID: organizationID, on: db),
-                resolved?.id != IAMRole.admin.seededID,
-                try await Self.adminBindingCount(organizationID: organizationID, on: db) <= 1
+            if resolved?.id != IAMRole.admin.seededID,
+                try await OrganizationAdmins.isLast(userID, of: organizationID, on: db)
             {
                 throw Abort(.badRequest, reason: "Cannot change role of the last admin")
             }
@@ -661,30 +645,5 @@ struct OrganizationController: RouteCollection {
         }
 
         return try await report(for: proposed, req: req).encodeResponse(status: .ok, for: req)
-    }
-
-    private static func hasAdminBinding(
-        userID: UUID, organizationID: UUID, on db: any Database
-    ) async throws -> Bool {
-        try await RoleBinding.query(on: db)
-            .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-            .filter(\.$principalID == userID)
-            .filter(\.$roleID == IAMRole.admin.seededID)
-            .filter(\.$nodeType == IAMNodeType.organization.rawValue)
-            .filter(\.$nodeID == organizationID)
-            .active()
-            .first() != nil
-    }
-
-    private static func adminBindingCount(
-        organizationID: UUID, on db: any Database
-    ) async throws -> Int {
-        try await RoleBinding.query(on: db)
-            .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-            .filter(\.$roleID == IAMRole.admin.seededID)
-            .filter(\.$nodeType == IAMNodeType.organization.rawValue)
-            .filter(\.$nodeID == organizationID)
-            .active()
-            .count()
     }
 }
