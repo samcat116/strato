@@ -43,6 +43,9 @@ struct DoubleFireJob: Sendable, CustomTestStringConvertible {
     private static let allEvents = "UPDATE webhook_subscriptions SET event_types = '[]'"
     private static let past = "now() - interval '2 days'"
 
+    /// Not here: suspending idle sandboxes and placing volumes in Ceph pools,
+    /// which need a report from a real host first. Both check again under the
+    /// row's lock before they change it.
     static let all: [DoubleFireJob] = [
         sweep(
             "job: mark silent hosts offline",
@@ -163,6 +166,14 @@ struct DoubleFireJob: Sendable, CustomTestStringConvertible {
               fetch_attempts = 99, fetch_lease_expires_at = \(past) WHERE image_id = '{spareImage}'
             """
         ) { loop, _ in _ = await ImageImportLease.recoverAbandoned(app: loop.app) },
+        sweep(
+            "job: remove Ceph copies of deleted images",
+            """
+            INSERT INTO ceph_image_bases (id, storage_pool_id, image_artifact_id, desired_status, generation, ready,
+              created_at)
+            SELECT gen_random_uuid(), id, NULL, 'Present', 1, true, now() FROM storage_pools WHERE mode = 'ceph'
+            """
+        ) { loop, _ in await CephImageBaseService(app: loop.app).sweep() },
         sweep(
             "job: the whole maintenance tick",
             """

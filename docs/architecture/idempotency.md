@@ -75,6 +75,40 @@ parameter.
 | POST | `/api/volumes/{volumeId}/snapshots/{snapshotId}/restore` | ResourceMutation.accept |
 | POST | `/api/volumes/{volumeId}/snapshots/{snapshotId}/export` | SnapshotArtifactMutation → ResourceMutation |
 
+## Requests without a key
+
+A double-click, a client retry or a replayed webhook usually carries no key. Two
+identical requests that arrive at once, on one replica or on two, must leave the
+same rows as the same two requests in a row:
+
+- The second create of something with a unique name returns 409. An unhandled
+  unique or foreign key violation becomes a 409 too, never a 500
+  (`DatabaseTransientErrorMiddleware`).
+- The second delete returns 404, or repeats the 202 of an asynchronous delete.
+- Setting something to a value it already has succeeds again.
+- Some requests are valid twice, such as creating two VMs or running a command
+  again. Only a key makes a retry of those safe.
+
+A check and the write that depends on it belong in one transaction. Lock the row
+first with `lockRow(_:on:)`, or the advisory lock that its other writers take, and
+read again after that. `keepRow(_:on:)` keeps a row that a new one refers to
+without a foreign key. When something and its parent both need a lock, take the
+parent's first.
+
+The same holds for background work: a sweep lock saves effort but is not a
+guarantee, because it is skipped while Valkey is down. A sweep has to claim each
+row that it acts on.
+
+`DoubleFireTests` sends every write route twice, runs the background jobs and
+the agents' messages on two replicas, and lets pairs such as a delete and an attach collide.
+It lists the routes itself, so a new write route fails the test until
+`DoubleFireRoutes.swift` has a request for it. If repeating the request adds
+something on purpose, `repeating` there says why. To run a few cases:
+
+```bash
+DOUBLE_FIRE_ONLY='floating-ips' swift test --package-path control-plane --filter DoubleFire
+```
+
 ## Unsupported routes
 
 Every other mutation route is unsupported, with no exemptions. That includes

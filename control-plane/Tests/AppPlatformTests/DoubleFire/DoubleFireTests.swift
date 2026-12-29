@@ -165,7 +165,8 @@ enum DoubleFireDiff {
         text = replace(privateRange, in: text) { _ in "<range>" }
         text = replace(uuid, in: text) { known.contains($0.lowercased()) ? $0.lowercased() : "<id>" }
         text = replace(clients, in: text) { list in
-            list.dropFirst(12).dropLast(2).components(separatedBy: "}, {").sorted().joined(separator: "}, {")
+            list.dropFirst(#""clients": [{"#.count).dropLast(2).components(separatedBy: "}, {").sorted().joined(
+                separator: "}, {")
         }
         return replace(secretColumns, in: text) { match in
             match.hasSuffix("null") && !match.hasPrefix("\"last_polled_at")
