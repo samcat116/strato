@@ -89,8 +89,11 @@ boot_host() {
   # and network namespaces, no host filesystem/socket mounts, no host KVM or
   # GPU devices passed explicitly; do not create any guest. Test host is not
   # a deployment target.
+  # The installer executes the verified downloaded agent in mktemp's
+  # directory before installing it; Docker tmpfs defaults to noexec.
   docker run -d --name "$name" --hostname "$name" --network "$network" \
-    --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp "$host_image" >/dev/null
+    --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock \
+    --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777 "$host_image" >/dev/null
   local _attempt
   for _attempt in $(seq 1 60); do
     if docker exec "$name" systemctl is-active --quiet multi-user.target 2>/dev/null; then break; fi
