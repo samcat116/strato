@@ -367,6 +367,36 @@ struct AccessPolicyEndpointTests {
         }
     }
 
+    @Test("Changing where a policy applies keeps the places its author can't see")
+    func hiddenPlacesStay() async throws {
+        try await withFixture { fixture in
+            // May set policies in both projects, and read them in one.
+            for (project, permissions) in [
+                (fixture.project, ["admin"]), (fixture.otherProject, ["iam:setPolicy"]),
+            ] {
+                _ = try await fixture.add([
+                    "name": "mia-\(project.name.lowercased())", "effect": "allow", "permissions": permissions,
+                    "who": [Self.ref("user", fixture.member.user.id)], "where": [Self.ref("project", project.id)],
+                ])
+            }
+            let both = try await fixture.add([
+                "name": "both", "effect": "allow", "permissions": ["viewer"],
+                "who": [Self.ref("group", fixture.group.id)],
+                "where": [Self.ref("project", fixture.project.id), Self.ref("project", fixture.otherProject.id)],
+            ])
+
+            let response = try await fixture.send(
+                .PATCH, "/\(both.id)",
+                ["revision": 1, "where": [Self.ref("virtual_machine", fixture.vm.id)]], as: fixture.member.token)
+            try #require(response.status == .ok, "\(response.body.string)")
+            let seen = try response.content.decode(Policy.self)
+            #expect(seen.where.map(\.id) == [fixture.vm.id] && seen.hiddenPlaces == 1)
+
+            let all = try await fixture.send(.GET, "/\(both.id)").content.decode(Policy.self)
+            #expect(Set(all.where.map(\.id)) == [fixture.vm.id, fixture.otherProject.id])
+        }
+    }
+
     @Test("Requests that would mean nothing, or something else, are refused")
     func refusals() async throws {
         try await withFixture { fixture in
