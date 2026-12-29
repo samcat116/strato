@@ -16,8 +16,7 @@ struct OAuthDeviceFlowTests {
         let user = User(
             username: username,
             email: "\(username)@example.com",
-            displayName: "CLI Tester",
-            isSystemAdmin: false
+            displayName: "CLI Tester"
         )
         try await user.save(on: db)
         return user

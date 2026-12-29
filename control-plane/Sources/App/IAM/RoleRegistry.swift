@@ -455,18 +455,19 @@ enum IAMRoleRegistry {
     static let platformReadActions: Set<String> = [
         "platform:readAuditEvents", "platform:readDecisions", "platform:readHierarchy",
         "platform:readOrganizations", "platform:readWorkloadIdentities",
+        // The policies that make people system admins (`SystemAdmins`).
+        "platform:readSystemAdmins",
     ]
 
     /// Every action on the deployment itself (STR-410). These surfaces used to
-    /// read `isSystemAdmin` and never reach the evaluator, so they left no
-    /// decision row and gave a credential restriction nothing to intersect
-    /// with.
+    /// skip the evaluator, so they left no decision row and gave a credential
+    /// restriction nothing to intersect with.
     ///
-    /// Unlike `systemAdminOnlyActions`, no role can carry one: a role grants on
-    /// the node it is bound to and beneath, and nothing binds to the platform
-    /// node. Roles and guardrails that name one are refused, because the
-    /// action would look granted or protected and be neither. A credential
-    /// restriction can name them.
+    /// Unlike `systemAdminOnlyActions`, no role or policy can list one: it applies
+    /// at its place and beneath, and nothing is above the organizations except the
+    /// one policy that lists `system-admin` (`SystemAdmins`). Roles and guardrails
+    /// that name one are refused, because the action would look granted or
+    /// protected and be neither. A credential restriction can name them.
     static let platformActions: Set<String> = platformReadActions.union([
         "platform:inviteUser", "platform:manageWorkloadIdentities", "platform:repairHierarchy",
         // A floating IP pool with no owning organization. Pools have no
@@ -479,6 +480,8 @@ enum IAMRoleRegistry {
         // Removing a guardrail or authored policy that keeps an organization's
         // own admins from doing it (`requireRuleAdministration`).
         "platform:manageRules",
+        // Making someone a system admin, and undoing it.
+        "platform:manageSystemAdmins",
     ])
 
     /// The service of `platformActions`, as a `service:*` pattern names it.
@@ -487,7 +490,7 @@ enum IAMRoleRegistry {
     /// Why a role, guardrail or authored policy that names a platform action is
     /// refused.
     static let platformActionReason =
-        "Platform actions ('platform:*') belong to system administrators only: no role or policy can grant one, and no guardrail or policy can forbid one."
+        "Platform actions ('platform:*') belong to system administrators only: no role or policy can grant one, and no guardrail or policy can forbid one. To make someone a system administrator, use a policy that lists 'system-admin'."
 
     /// Every action whose name says it reads — the symbolic `read` credential
     /// restriction (STR-115).

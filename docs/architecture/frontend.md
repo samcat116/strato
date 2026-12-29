@@ -256,7 +256,8 @@ response: OIDC-established sessions get a full navigation to the IdP's
 RP-initiated logout.
 
 Route guarding is client-side (the dashboard layout redirect); admin-only UI
-keys off `user.isSystemAdmin`. There is no unauthenticated mode: every
+keys off `user.isSystemAdmin`, which the server works out from the policies that
+make people system admins. There is no unauthenticated mode: every
 environment, development included, goes through the same passkey flows.
 
 ## Build and deployment

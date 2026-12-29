@@ -19,10 +19,10 @@ final class WorkloadIdentityControllerTests: BaseTestCase {
         let admin = User(
             username: "wi-admin",
             email: "wi-admin@example.com",
-            displayName: "WI Admin",
-            isSystemAdmin: true
+            displayName: "WI Admin"
         )
         try await admin.save(on: db)
+        try await admin.makeSystemAdmin(on: db)
         return try await admin.generateAPIKey(on: db)
     }
 
@@ -30,8 +30,7 @@ final class WorkloadIdentityControllerTests: BaseTestCase {
         let user = User(
             username: "wi-user",
             email: "wi-user@example.com",
-            displayName: "WI User",
-            isSystemAdmin: false
+            displayName: "WI User"
         )
         try await user.save(on: db)
         return try await user.generateAPIKey(on: db)

@@ -20,7 +20,7 @@ extension Request {
 
     func requireRuleAdministration(at node: IAMNode, write: Bool, _ deniedReason: String) async throws {
         guard try await !ruleAdministration(of: [node], write: write).isEmpty else {
-            throw try await refusal(of: write ? "iam:setPolicy" : "iam:readPolicy", on: node, deniedReason)
+            throw try await refusal(of: Self.ruleAction(at: node, write: write), on: node, deniedReason)
         }
     }
 
@@ -34,18 +34,30 @@ extension Request {
         asking: RuleQuestion? = nil
     ) async throws -> Set<IAMNode> {
         let ask = asking ?? { try await self.canFilter($0, on: $1, state: $2) }
-        let action = write ? "iam:setPolicy" : "iam:readPolicy"
-        var allowed = try await ask(action, Array(Set(nodes)), iamAuthState)
-        let rest = Set(nodes).subtracting(allowed)
+        var nodes = Set(nodes)
+        if nodes.remove(.platform) != nil {
+            // The policies that make people system admins. Nothing stands above.
+            let platform = try await ask(Self.ruleAction(at: .platform, write: write), [.platform], iamAuthState)
+            return nodes.isEmpty
+                ? platform : platform.union(try await ruleAdministration(of: nodes, write: write, asking: asking))
+        }
+        // Asked even about nothing, so that an empty list counts as decided.
+        var allowed = try await ask(write ? "iam:setPolicy" : "iam:readPolicy", Array(nodes), iamAuthState)
+        let rest = nodes.subtracting(allowed)
         guard !rest.isEmpty else { return allowed }
 
         allowed.formUnion(try await rulesRecoverable(at: rest, write: write, asking: ask))
         // This is a distinct platform operation, with its own credential check.
-        if allowed.count < Set(nodes).count,
+        if allowed.count < nodes.count,
             try await !ask("platform:manageRules", [.platform], iamAuthState).isEmpty
         {
-            return Set(nodes)
+            return nodes
         }
         return allowed
+    }
+
+    private static func ruleAction(at node: IAMNode, write: Bool) -> String {
+        if node == .platform { return write ? "platform:manageSystemAdmins" : "platform:readSystemAdmins" }
+        return write ? "iam:setPolicy" : "iam:readPolicy"
     }
 }

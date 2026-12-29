@@ -21,8 +21,7 @@ struct LastUsedTrackingTests {
         let user = User(
             username: "lastused-tester",
             email: "lastused@example.com",
-            displayName: "Last Used Tester",
-            isSystemAdmin: false
+            displayName: "Last Used Tester"
         )
         try await user.save(on: db)
         return user

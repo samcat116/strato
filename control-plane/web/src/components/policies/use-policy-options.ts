@@ -9,6 +9,7 @@ import {
   useHierarchy,
   useOrganizationMembers,
   useSandboxes,
+  useUsers,
   useVMs,
 } from "@/lib/hooks";
 import type { AccessPolicyEffect } from "@/types/api";
@@ -138,6 +139,22 @@ export function useNameOptions(organizationId: string): {
       isLoading,
     };
   }, [groups, hierarchy, identities, isLoading, members, sandboxes, vms]);
+}
+
+/** Everyone with an account, for policies of the whole installation. */
+export function useUserOptions(enabled: boolean): NamedOption<Principal>[] {
+  const { data: users } = useUsers(enabled);
+  return useMemo(
+    () =>
+      (users ?? []).map(({ id, username, displayName, email }) => ({
+        key: `user/${id}`,
+        item: { type: "user" as const, id, name: username },
+        label: displayName || username,
+        detail: email,
+        group: "People",
+      })),
+    [users]
+  );
 }
 
 /** Types people share most often come first. */

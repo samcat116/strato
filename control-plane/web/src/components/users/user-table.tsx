@@ -5,10 +5,12 @@ import { ResourceTable } from "@/components/ui/resource-table";
 import { formatDate } from "@/lib/format-time";
 
 import { useState } from "react";
-import { Pencil, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Pencil, ShieldPlus, Trash2 } from "lucide-react";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { EditUserDialog } from "./edit-user-dialog";
+import { newSystemAdminHref } from "./system-admins";
 import { useDeleteUser, userErrorMessage } from "@/lib/hooks/use-users";
 import { confirmAction } from "@/providers/confirmation-provider";
 import { toast } from "sonner";
@@ -34,6 +36,7 @@ interface UserTableProps {
 }
 
 export function UserTable({ users, isLoading, currentUserId }: UserTableProps) {
+  const router = useRouter();
   const deleteUser = useDeleteUser();
   const [editTarget, setEditTarget] = useState<User | null>(null);
 
@@ -112,6 +115,14 @@ export function UserTable({ users, isLoading, currentUserId }: UserTableProps) {
             </TableCell>
             <TableCell className="text-right">
               <div className="flex items-center justify-end gap-1">
+                {!user.isSystemAdmin && (
+                  <RowAction
+                    icon={ShieldPlus}
+                    label={`Make ${user.username} system admin`}
+                    title="Make system admin"
+                    onClick={() => router.push(newSystemAdminHref(user.id))}
+                  />
+                )}
                 <RowAction
                   icon={Pencil}
                   label={`Edit ${user.username}`}

@@ -44,10 +44,12 @@ final class AccessPolicy: Model, @unchecked Sendable {
     @ID(key: .id)
     var id: UUID?
 
-    @Field(key: "organization_id")
-    var organizationID: UUID
+    /// Nil for a policy that makes people system admins (`SystemAdmins`). The
+    /// database allows no other without an organization.
+    @OptionalField(key: "organization_id")
+    var organizationID: UUID?
 
-    /// Unique in the organization.
+    /// Unique in the organization, or among those without one.
     @Field(key: "name")
     var name: String
 
@@ -105,7 +107,7 @@ final class AccessPolicy: Model, @unchecked Sendable {
     init() {}
 
     init(
-        id: UUID = UUID(), organizationID: UUID, name: String, description: String? = nil,
+        id: UUID = UUID(), organizationID: UUID?, name: String, description: String? = nil,
         effect: AccessPolicyEffect, permissions: [String], customRoleID: UUID? = nil, everyone: Bool = false,
         condition: String? = nil, endsAt: Date? = nil, origin: AccessPolicyOrigin = .manual,
         originRef: String? = nil, createdBy: UUID? = nil

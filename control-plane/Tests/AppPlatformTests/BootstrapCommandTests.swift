@@ -31,7 +31,7 @@ struct BootstrapCommandTests {
             let user = try #require(try await User.query(on: app.db).first())
             #expect(user.username == "ci-user")
             #expect(user.email == "ci@example.com")
-            #expect(user.isSystemAdmin)
+            #expect(try await user.isSystemAdmin(on: app.db))
 
             let org = try #require(try await Organization.query(on: app.db).first())
             #expect(org.name == "CI Org")
@@ -85,7 +85,7 @@ struct BootstrapCommandTests {
             #expect(user.email == "ada.lovelace@example.com")
             // Derived from the local part rather than left as `bootstrap`.
             #expect(user.username == "ada.lovelace")
-            #expect(user.isSystemAdmin)
+            #expect(try await user.isSystemAdmin(on: app.db))
 
             // --quiet stays machine-readable: key first, claim URL second.
             #expect(console.lines.count == 2)

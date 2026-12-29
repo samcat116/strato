@@ -229,7 +229,7 @@ enum IAMAuthorizer {
             if let memoized = cache?.decision(for: key) {
                 span.attributes["iam.cache_hit"] = true
                 span.attributes["iam.decision"] = memoized.allowed ? "allow" : "deny"
-                mark(memoized, action: action, state: state, app: app)
+                mark(memoized, of: principal, action: action, state: state, cache: cache, app: app)
                 return memoized
             }
             let decisions = try await evaluate(
@@ -298,7 +298,7 @@ enum IAMAuthorizer {
                 let key = IAMRequestCache.DecisionKey(
                     principal: principal, action: action, node: node, restriction: state.restriction)
                 if let memoized = cache?.decision(for: key) {
-                    mark(memoized, action: action, state: state, app: app)
+                    mark(memoized, of: principal, action: action, state: state, cache: cache, app: app)
                     decisions[node] = memoized
                 } else {
                     pending.append(node)
@@ -336,12 +336,15 @@ enum IAMAuthorizer {
     /// default-deny middleware's "did the handler check anything?" assertion
     /// must see it. The policies behind it count as used for the same reason.
     private static func mark(
-        _ decision: CedarCheckDecision, action: String, state: IAMRequestAuthState, app: Application
+        _ decision: CedarCheckDecision, of principal: IAMPrincipal, action: String, state: IAMRequestAuthState,
+        cache: IAMRequestCache?, app: Application
     ) {
-        app.policyUsage.note(decision, action: action)
+        app.policyUsage.note(decision.determiningPolicyIDs, action: action)
         state.decisionEvaluated.withLockedValue { $0 = true }
         if decision.allowed, decision.determiningPolicyIDs.contains("platform-system-admin") {
             state.adminPolicyUsed.withLockedValue { $0 = true }
+            let own = cache?.facts(of: principal)?.systemAdminPolicyIDs ?? []
+            app.policyUsage.note(own.map { PolicyDescriptor.policyID($0) }, action: action)
         }
     }
 
@@ -415,7 +418,7 @@ enum IAMAuthorizer {
                 }
             }
 
-            mark(outcome.verdict, action: action, state: state, app: app)
+            mark(outcome.verdict, of: principal, action: action, state: state, cache: cache, app: app)
             cache?.store(
                 decision: outcome.verdict,
                 for: IAMRequestCache.DecisionKey(
@@ -591,7 +594,7 @@ extension Request {
     /// with it like any other action, and either answer writes a decision row.
     /// Returns the administrator, for handlers that record who acted.
     ///
-    /// System administrator is a property of a *user* record, so a machine
+    /// Only a person can be system administrator, so a machine
     /// principal is always refused, with a 403 rather than the 401 a missing
     /// user would produce: the credential authenticated, it simply cannot hold
     /// this privilege (issue #495).
@@ -606,7 +609,9 @@ extension Request {
         guard try await can(action, on: .platform) else {
             // Only its credential can stop a system admin here, so say that
             // instead of telling an admin they are not one.
-            if auth.get(User.self)?.isSystemAdmin == true, !iamAuthState.restriction.isUnrestricted {
+            if !iamAuthState.restriction.isUnrestricted,
+                try await IAMPrincipalFacts.load(requireActingPrincipal(), cache: iamCache, on: db).isSystemAdmin
+            {
                 throw try await refusal(of: action, on: .platform, deniedReason)
             }
             throw PermissionRefusal(

@@ -28,8 +28,13 @@ struct AccessPolicyReport: Sendable {
     let related: [Related]
 
     static func make(
-        for draft: AccessPolicyDraft, id: UUID?, organizationID: UUID, on db: any Database
+        for draft: AccessPolicyDraft, id: UUID?, organizationID: UUID?, on db: any Database
     ) async throws -> AccessPolicyReport {
+        // Every block in the installation takes from a system admin. Listing them
+        // all would say nothing.
+        guard let organizationID else {
+            return AccessPolicyReport(people: draft.names.who.count, machines: 0, related: [])
+        }
         let actions = try await Self.actions(of: draft.permissions, customRoleID: draft.customRoleID, on: db)
         var others = try await AccessPolicy.query(on: db)
             .filter(\.$organizationID == organizationID)
@@ -95,6 +100,7 @@ struct AccessPolicyReport: Sendable {
             let role = try await IAMRoleDefinition.find(customRoleID, on: db).flatMap(RoleDescriptor.init(row:))
             return IAMRoleRegistry.expanded(role?.actions ?? [])
         }
+        if permissions.contains(SystemAdmins.permission) { return IAMRoleRegistry.allActions }
         return IAMRoleRegistry.allActions.filter(permissions.map(PolicyPermission.init).covers)
     }
 

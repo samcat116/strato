@@ -6264,7 +6264,7 @@ export interface paths {
         put?: never;
         /**
          * Add a policy
-         * @description Takes `iam:setPolicy` at every place it applies to, which must all be in one organization. Naming someone from outside that organization also takes `iam:grantExternal`. Only a system administrator can allow `network:announce`, `agent:updateArtifact` or `agent:renewCredentials`. A block that would stop its author from changing it is refused with `409`. The policy counts from the next request on. A condition in `when` counts as soon as each server has compiled it. Until then an allow gives nothing and a block applies to all it names.
+         * @description Takes `iam:setPolicy` at every place it applies to, which must all be in one organization. Naming someone from outside that organization also takes `iam:grantExternal`. Only a system administrator can allow `network:announce`, `agent:updateArtifact` or `agent:renewCredentials`. They also make someone system administrator, with an allow for `system-admin` alone that names people, applies to `platform` and has no condition. A block that would stop its author from changing it is refused with `409`. The policy counts from the next request on. A condition in `when` counts as soon as each server has compiled it. Until then an allow gives nothing and a block applies to all it names.
          */
         post: operations["createAccessPolicy"];
         delete?: never;
@@ -12914,10 +12914,10 @@ export interface components {
          */
         IAMPrincipalType: "user" | "group" | "service_account" | "workload";
         /**
-         * @description Nodes callers can name in IAM requests. User records are lookup targets and do not inherit grants from the organization tree.
+         * @description Nodes callers can name in IAM requests. User records are lookup targets and do not inherit grants from the organization tree. `platform`, with the ID `00000000-0000-0000-0000-0000000000ff`, is the whole installation. Only the policies of system administrators apply there.
          * @enum {string}
          */
-        IAMNodeType: "organization" | "organizational_unit" | "project" | "virtual_machine" | "sandbox" | "image" | "network" | "floating_ip" | "load_balancer" | "bucket" | "security_group" | "dns_zone" | "dns_record" | "volume" | "volume_snapshot" | "sandbox_snapshot" | "vm_snapshot" | "site" | "agent" | "service_account" | "user";
+        IAMNodeType: "organization" | "organizational_unit" | "project" | "virtual_machine" | "sandbox" | "image" | "network" | "floating_ip" | "load_balancer" | "bucket" | "security_group" | "dns_zone" | "dns_record" | "volume" | "volume_snapshot" | "sandbox_snapshot" | "vm_snapshot" | "site" | "agent" | "service_account" | "user" | "platform";
         /** @description A node in the org/resource tree — the `(type, id)` pair policy attaches to. */
         IAMNode: {
             type: components["schemas"]["IAMNodeType"];
@@ -13247,8 +13247,11 @@ export interface components {
         AccessPolicy: {
             /** Format: uuid */
             id: string;
-            /** Format: uuid */
-            organizationId: string;
+            /**
+             * Format: uuid
+             * @description Left out for a policy that makes people system administrators.
+             */
+            organizationId?: string;
             name: string;
             description?: string;
             effect: components["schemas"]["AccessPolicyEffect"];
@@ -26144,7 +26147,7 @@ export interface operations {
             query?: {
                 /** @description The organization whose policies to list. */
                 organization?: string;
-                /** @description A place, as `type/ID`, such as `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`. */
+                /** @description A place, as `type/ID`, such as `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`. The policies that make people system administrators are at `platform/00000000-0000-0000-0000-0000000000ff`. */
                 where?: string;
                 /** @description With `where`, also list the policies set above the place. */
                 inherited?: boolean;

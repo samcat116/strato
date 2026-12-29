@@ -320,7 +320,7 @@ under **Access → API Keys**, or start over with `--fresh`.
 seeds a headless admin that has no passkey and cannot log in, and it spends the
 first-user-becomes-admin slot — so a passkey you register in the browser
 afterwards gets no privileges at all: no projects, and the admin-only nav items
-stay hidden (they are gated on `isSystemAdmin`). With it, you get a one-time
+stay hidden (they are for system admins). With it, you get a one-time
 claim link to enrol a passkey against a real admin account:
 
 ```bash

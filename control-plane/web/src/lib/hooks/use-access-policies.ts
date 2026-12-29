@@ -1,6 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type MutationFunction } from "@tanstack/react-query";
 
 import { accessPoliciesApi, type AccessPolicyScope } from "@/lib/api/access-policies";
+import { useAuth } from "@/providers";
 import type {
   AccessPolicyCreateRequest,
   AccessPolicyPreviewRequest,
@@ -8,8 +9,24 @@ import type {
 } from "@/types/api";
 import { useInvalidatingMutation } from "./use-invalidating-mutation";
 
-/** Policies decide what the viewer may do, so a change can move every check. */
-const affected = () => [["access-policies"], ["permissions"]];
+/**
+ * Policies decide what the viewer may do, so a change can move every check. The
+ * list of users says who is system admin.
+ */
+const affected = () => [["access-policies"], ["permissions"], ["users"]];
+
+/**
+ * Whether the viewer is system admin is part of the session, which isn't a query.
+ * It is read again too, or the admin pages stay for someone who just gave that up.
+ */
+function usePolicyMutation<TData, TVariables>(mutationFn: MutationFunction<TData, TVariables>) {
+  const { refresh } = useAuth();
+  return useInvalidatingMutation(async (variables: TVariables, context) => {
+    const result = await mutationFn(variables, context);
+    await refresh();
+    return result;
+  }, affected);
+}
 
 export function useAccessPolicies(scope: AccessPolicyScope | null) {
   return useQuery({
@@ -43,24 +60,19 @@ export function useAccessPolicyPreview(request: AccessPolicyPreviewRequest | nul
 }
 
 export function useCreateAccessPolicy() {
-  return useInvalidatingMutation(
-    (data: AccessPolicyCreateRequest) => accessPoliciesApi.create(data),
-    affected
-  );
+  return usePolicyMutation((data: AccessPolicyCreateRequest) => accessPoliciesApi.create(data));
 }
 
 export function useUpdateAccessPolicy() {
-  return useInvalidatingMutation(
-    ({ id, data }: { id: string; data: AccessPolicyUpdateRequest }) =>
-      accessPoliciesApi.update(id, data),
-    affected
+  return usePolicyMutation(({ id, data }: { id: string; data: AccessPolicyUpdateRequest }) =>
+    accessPoliciesApi.update(id, data)
   );
 }
 
 export function useDeleteAccessPolicy() {
-  return useInvalidatingMutation((id: string) => accessPoliciesApi.delete(id), affected);
+  return usePolicyMutation((id: string) => accessPoliciesApi.delete(id));
 }
 
 export function useDetachAccessPolicy() {
-  return useInvalidatingMutation((id: string) => accessPoliciesApi.detach(id), affected);
+  return usePolicyMutation((id: string) => accessPoliciesApi.detach(id));
 }

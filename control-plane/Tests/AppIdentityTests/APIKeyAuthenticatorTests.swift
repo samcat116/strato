@@ -14,8 +14,7 @@ struct APIKeyAuthenticatorTests {
         let user = User(
             username: "testuser",
             email: "test@example.com",
-            displayName: "Test User",
-            isSystemAdmin: false
+            displayName: "Test User"
         )
         try await user.save(on: db)
         return user

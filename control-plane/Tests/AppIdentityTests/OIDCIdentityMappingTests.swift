@@ -329,7 +329,7 @@ final class OIDCIdentityMappingTests {
                 let owner = name == "foreign" ? otherOrg.id : org.id
                 let user = User(
                     username: name, email: "\(name)@example.com", displayName: name,
-                    isSystemAdmin: name == "admin", source: name == "local" ? .local : .scim,
+                    source: name == "local" ? .local : .scim,
                     scimProvisioned: name != "local",
                     scimOrganizationID: ["local", "unknown"].contains(name) ? nil : owner,
                     scimActive: name != "inactive")
@@ -337,6 +337,7 @@ final class OIDCIdentityMappingTests {
                     user.linkToOIDCProvider(name == "linked" ? other.id! : provider.id!, subject: "original-\(name)")
                 }
                 try await user.save(on: app.db)
+                if name == "admin" { try await user.makeSystemAdmin(on: app.db) }
                 if name != "removed" {
                     try await builder.addUserToOrganization(user: user, organization: org)
                 }
@@ -441,8 +442,7 @@ final class OIDCIdentityMappingTests {
     func unverifiedEmailDoesNotLink() async throws {
         try await withIdentityTestApp { app, org, provider, service in
             let existing = User(
-                username: "victim", email: "victim@example.com", displayName: "Victim",
-                isSystemAdmin: false)
+                username: "victim", email: "victim@example.com", displayName: "Victim")
             try await existing.save(on: app.db)
             try await TestDataBuilder(db: app.db).addUserToOrganization(user: existing, organization: org)
 
@@ -465,8 +465,8 @@ final class OIDCIdentityMappingTests {
     func scimDeactivatedDenied() async throws {
         try await withIdentityTestApp { app, org, provider, service in
             let deactivated = User(
-                username: "gone", email: "gone@example.com", displayName: "Gone",
-                isSystemAdmin: false, scimProvisioned: true, scimActive: false)
+                username: "gone", email: "gone@example.com", displayName: "Gone", scimProvisioned: true,
+                scimActive: false)
             try await deactivated.save(on: app.db)
 
             #expect(throws: Abort.self) {
@@ -474,14 +474,14 @@ final class OIDCIdentityMappingTests {
             }
 
             let active = User(
-                username: "here", email: "here@example.com", displayName: "Here",
-                isSystemAdmin: false, scimProvisioned: true, scimActive: true)
+                username: "here", email: "here@example.com", displayName: "Here", scimProvisioned: true,
+                scimActive: true)
             try service.enforceSCIMActive(active)
 
             // Non-SCIM users are unaffected by the flag.
             let local = User(
-                username: "local", email: "local@example.com", displayName: "Local",
-                isSystemAdmin: false, scimProvisioned: false, scimActive: false)
+                username: "local", email: "local@example.com", displayName: "Local", scimProvisioned: false,
+                scimActive: false)
             try service.enforceSCIMActive(local)
         }
     }
@@ -598,8 +598,8 @@ final class OIDCIdentityMappingTests {
         }) { app, org, provider, service in
             // OIDC-linked user with no UserOrganization row for this org.
             let removed = User(
-                username: "removed", email: "removed@example.com", displayName: "Removed",
-                isSystemAdmin: false, oidcProviderID: provider.id!, oidcSubject: "sub-removed")
+                username: "removed", email: "removed@example.com", displayName: "Removed", oidcProviderID: provider.id!,
+                oidcSubject: "sub-removed")
             try await removed.save(on: app.db)
 
             try await service.syncGroupMemberships(
@@ -702,8 +702,8 @@ final class OIDCIdentityMappingTests {
             try await builder.addUserToOrganization(user: disabled, organization: org, role: "admin")
 
             let deactivated = User(
-                username: "scimgone", email: "scimgone@example.com", displayName: "Gone",
-                isSystemAdmin: false, scimProvisioned: true, scimActive: false)
+                username: "scimgone", email: "scimgone@example.com", displayName: "Gone", scimProvisioned: true,
+                scimActive: false)
             try await deactivated.save(on: app.db)
             try await builder.addUserToOrganization(user: deactivated, organization: org, role: "admin")
 
@@ -755,8 +755,8 @@ final class OIDCIdentityMappingTests {
             let builder = TestDataBuilder(db: app.db)
             let giver = try await builder.createUser(username: "giver", email: "giver@example.com")
             let linked = User(
-                username: "linked", email: "linked@example.com", displayName: "Linked",
-                isSystemAdmin: false, oidcProviderID: provider.id!, oidcSubject: "sub-linked")
+                username: "linked", email: "linked@example.com", displayName: "Linked", oidcProviderID: provider.id!,
+                oidcSubject: "sub-linked")
             try await linked.save(on: app.db)
             let local = try await builder.createUser(username: "local", email: "local@example.com")
             func add(_ user: User, _ role: IAMRole, by creator: User?) async throws -> RoleBinding {

@@ -39,6 +39,7 @@ import {
   permissionLabel,
   shortType,
   sourceLabel,
+  systemAdminDraft,
   typeLabel,
   updateRequest,
   type Named,
@@ -51,6 +52,7 @@ import { PolicySummary } from "./policy-summary";
 import {
   useNameOptions,
   usePermissionOptions,
+  useUserOptions,
   type NamedOption,
 } from "./use-policy-options";
 
@@ -69,10 +71,11 @@ function endOfDay(day: string): string {
   return new Date(`${day}T23:59:59`).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-function useOptions(organizationId: string, draft: PolicyDraft) {
-  const names = useNameOptions(organizationId);
+function useOptions(organizationId: string | undefined, draft: PolicyDraft) {
+  const names = useNameOptions(organizationId ?? "");
+  const users = useUserOptions(!organizationId);
   const permissions = usePermissionOptions(draft.effect);
-  return { ...names, permissions };
+  return { ...names, ...(!organizationId && { principals: users }), permissions };
 }
 
 /** New values for a draft. The function form builds on the newest draft, for edits that took a while. */
@@ -85,7 +88,8 @@ export function PolicyEditor({
   place,
   who,
 }: {
-  organizationId: string;
+  /** None for a policy that makes people system admins. */
+  organizationId?: string;
   /** The policy to change, or none to add one. */
   policy?: AccessPolicy;
   /** Where a new policy starts out applying. */
@@ -102,8 +106,15 @@ export function PolicyEditor({
   // meanwhile, saving says so.
   const [policy] = useState(opened);
   const [initial] = useState(() =>
-    policy ? draftOf(policy) : emptyDraft(place && [place], who && [who])
+    policy
+      ? draftOf(policy)
+      : organizationId
+        ? emptyDraft(place && [place], who && [who])
+        : systemAdminDraft(who)
   );
+  const back = organizationId
+    ? { href: "/access/policies", label: "Back to Policies" }
+    : { href: "/admin/users", label: "Back to Users" };
   const [draft, setDraft] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const readOnly = !!policy && !policy.canChange;
@@ -136,7 +147,7 @@ export function PolicyEditor({
         await create.mutateAsync(createRequest(draft));
         toast.success(`Created ${draft.name}`);
       }
-      router.push("/access/policies");
+      router.push(back.href);
     } catch (failure) {
       setError(errorMessage(failure, "The policy couldn't be saved"));
     }
@@ -147,7 +158,7 @@ export function PolicyEditor({
     try {
       await remove.mutateAsync(policy.id);
       toast.success(`Deleted ${policy.name}`);
-      router.push("/access/policies");
+      router.push(back.href);
     } catch (failure) {
       setError(errorMessage(failure, "The policy couldn't be deleted"));
     }
@@ -174,16 +185,18 @@ export function PolicyEditor({
         }}
       >
         <DetailPageHeader
-          backHref="/access/policies"
-          backLabel="Back to Policies"
-          title={policy ? policy.name : "New Policy"}
+          backHref={back.href}
+          backLabel={back.label}
+          title={policy ? policy.name : organizationId ? "New Policy" : "New System Admin"}
           badge={policy && <EffectBadge effect={policy.effect} />}
           description={
             readOnly
               ? source
                 ? `${source}. Change it there.`
                 : "You can look at this policy, but not change it."
-              : "The form and the file are the same policy. Edit either one."
+              : organizationId
+                ? "The form and the file are the same policy. Edit either one."
+                : "System admins can do everything on this installation, in every organization."
           }
           actions={
             policy?.canDetach ? (
@@ -236,6 +249,7 @@ export function PolicyEditor({
                   readOnly={readOnly}
                   customRole={keepsRole ? (policy.customRoleName ?? policy.customRoleId) : undefined}
                   hiddenPlaces={policy?.hiddenPlaces ?? 0}
+                  forInstallation={!organizationId}
                   options={options}
                   findName={file.find}
                   onEdit={edit}
@@ -243,7 +257,7 @@ export function PolicyEditor({
               </fieldset>
             </CardContent>
           </Card>
-          <div className="min-w-0 space-y-6">
+          {organizationId && <div className="min-w-0 space-y-6">
             <Card>
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle className="font-mono text-sm">
@@ -285,7 +299,7 @@ export function PolicyEditor({
                     : missing
               }
             />
-          </div>
+          </div>}
         </div>
       </form>
     </DetailPageShell>
@@ -316,7 +330,7 @@ type Options = ReturnType<typeof useOptions>;
  * draft follows whenever it makes sense.
  */
 function usePolicyFile(
-  organizationId: string,
+  organizationId: string | undefined,
   draft: PolicyDraft,
   setDraft: (draft: PolicyDraft) => void,
   options: Options,
@@ -333,6 +347,8 @@ function usePolicyFile(
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const lookUp = async (who: Reference[], where: Reference[]) => {
+    // Names are looked up in one organization.
+    if (!organizationId) throw new Error("Nobody has that name. Pick one from the list");
     const text = ({ type, path }: Reference) => `${shortType(type)}/${path}`;
     const found = await accessPoliciesApi.lookUp(organizationId, {
       who: who.map(text),
@@ -453,6 +469,7 @@ function PolicyFields({
   readOnly,
   customRole,
   hiddenPlaces,
+  forInstallation,
   options,
   findName,
   onEdit,
@@ -463,6 +480,8 @@ function PolicyFields({
   /** The custom role that decides the permissions, as long as none replace it. */
   customRole?: string;
   hiddenPlaces: number;
+  /** Such a policy says who and until when. The rest of it can't be different. */
+  forInstallation: boolean;
   options: Options;
   findName: (field: "who" | "where", text: string) => Promise<Named>;
   onEdit: (changes: DraftEdit) => void;
@@ -487,7 +506,7 @@ function PolicyFields({
         />
       </Field>
 
-      <FieldGroup label="Permissions">
+      {!forInstallation && <FieldGroup label="Permissions">
         {isNew ? (
           <div role="radiogroup" aria-label="Effect" className="flex gap-4 text-sm">
             {(["allow", "block"] as const).map((effect) => (
@@ -547,7 +566,7 @@ function PolicyFields({
             }
           />
         )}
-      </FieldGroup>
+      </FieldGroup>}
 
       <FieldGroup label="Who">
         {blocks && (
@@ -567,7 +586,7 @@ function PolicyFields({
           <NamedList<AccessPolicyNameType>
             id="policy-who"
             label="Add who it is for"
-            placeholder="Add a person, group or machine…"
+            placeholder={forInstallation ? "Add a person…" : "Add a person, group or machine…"}
             field="who"
             items={draft.who}
             options={options.principals}
@@ -594,7 +613,7 @@ function PolicyFields({
         </FieldGroup>
       )}
 
-      <FieldGroup
+      {!forInstallation && <FieldGroup
         label={
           <span className="flex items-center gap-1.5">
             Where
@@ -622,12 +641,12 @@ function PolicyFields({
             can&apos;t see.
           </p>
         )}
-      </FieldGroup>
+      </FieldGroup>}
 
       <UntilField until={draft.until} onChange={(until) => onEdit({ until })} />
 
       {draft.when === null ? (
-        !readOnly && (
+        !readOnly && !forInstallation && (
           <Button
             type="button"
             variant="outline"

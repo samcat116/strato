@@ -167,7 +167,6 @@ struct OIDCIdentityService {
                 username: username,
                 email: email,
                 displayName: displayName,
-                isSystemAdmin: false,
                 source: .oidc,
                 oidcProviderID: providerID,
                 oidcSubject: userInfo.subject
@@ -229,7 +228,8 @@ struct OIDCIdentityService {
                 "SELECT id FROM users WHERE id = \(bind: id) FOR UPDATE"
             ).run()
             guard let user = try await User.find(id, on: transaction),
-                user.isProvisionedBySCIM(in: organizationID), !user.isSystemAdmin,
+                user.isProvisionedBySCIM(in: organizationID),
+                try await !SystemAdmins.contains(id, on: transaction),
                 user.disabledAt == nil, user.scimActive,
                 matchingEmail == nil || user.email == matchingEmail,
                 try await UserOrganization.query(on: transaction)

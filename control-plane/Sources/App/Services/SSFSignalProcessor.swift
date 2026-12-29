@@ -80,6 +80,8 @@ struct SSFSignalProcessor: SSFEventHandler {
             let userID = try user.requireID()
             let applied = try await app.db.transaction { db -> [AppliedAction]? in
                 try await claim(type, of: token, on: db)
+                try await SystemAdmins.lock(on: db)
+                guard try await !SystemAdmins.contains(userID, on: db) else { return [] }
                 // Read again under the lock: another signal may have changed
                 // the account since the subject was looked up.
                 guard try await User.lockRow(userID, on: db), let user = try await User.find(userID, on: db)
@@ -214,7 +216,7 @@ struct SSFSignalProcessor: SSFEventHandler {
             .filter(\.$user.$id == user.requireID())
             .filter(\.$organization.$id == organizationID)
             .first()
-        guard membership != nil, !user.isSystemAdmin else { return nil }
+        guard membership != nil, try await !SystemAdmins.contains(user.requireID(), on: app.db) else { return nil }
 
         // Membership grants access to the organization, never control of a
         // global identity. Ignore legacy links on locally created accounts.

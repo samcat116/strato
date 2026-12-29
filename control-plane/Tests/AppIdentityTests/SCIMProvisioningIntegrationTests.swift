@@ -217,11 +217,12 @@ struct SCIMProvisioningIntegrationTests {
             let owner = try await builder.createOrganization(name: "Owner")
             let second = try await makeSCIMFixture(app)
             let user = User(
-                username: "owned", email: "owned@example.com", displayName: "Owned",
-                isSystemAdmin: provenance == "admin", source: .scim, scimProvisioned: true,
+                username: "owned", email: "owned@example.com", displayName: "Owned", source: .scim,
+                scimProvisioned: true,
                 scimOrganizationID: provenance == "admin"
                     ? second.organization.id : (provenance == "foreign" ? owner.id : nil))
             try await user.save(on: app.db)
+            if provenance == "admin" { try await user.makeSystemAdmin(on: app.db) }
             for org in [owner, second.organization] {
                 try await builder.addUserToOrganization(user: user, organization: org)
             }

@@ -24,7 +24,8 @@ struct AccessPolicyWriter {
     /// A draft that passed every check.
     struct Checked: Sendable {
         let draft: AccessPolicyDraft
-        let organizationID: UUID
+        /// Nil for a policy that makes people system admins.
+        let organizationID: UUID?
         /// Pairs of someone from outside the organization and a place, which this
         /// change adds.
         let external: [(principal: IAMPrincipal, place: IAMNode)]
@@ -55,6 +56,12 @@ struct AccessPolicyWriter {
             try await requireControl(of: current)
             try await Self.requireWhole(current, on: req.db)
         }
+        guard before == nil || before?.isForInstallation == draft.isForInstallation else {
+            throw Abort(
+                .badRequest,
+                reason: "Making someone system admin takes a policy of its own. Add a new one")
+        }
+        if draft.isForInstallation { return try await checkForInstallation(draft, replacing: before) }
         let allowed = try await req.canFilter("iam:setPolicy", on: Array(added))
         if let missing = added.subtracting(allowed).first {
             throw try await req.refusal(
@@ -92,6 +99,23 @@ struct AccessPolicyWriter {
             draft: draft, organizationID: root.id, external: external, newMembers: newMembers, labelLocks: labelLocks)
     }
 
+    /// A policy that makes people system admins (#2008).
+    private func checkForInstallation(
+        _ draft: AccessPolicyDraft, replacing before: AccessPolicyDraft?
+    ) async throws -> Checked {
+        guard set == nil else {
+            throw Abort(
+                .badRequest,
+                reason: "Files hold the policies of one organization, so '\(SystemAdmins.permission)' can't be in them")
+        }
+        try await req.requirePlatformAction(
+            "platform:manageSystemAdmins", "Only a system administrator can make someone system administrator")
+        try await requireExisting(draft.names.who.subtracting(before?.names.who ?? []))
+        // Refuses keys to lock: the installation isn't a place for a lock.
+        let labelLocks = try await labelLocks(for: draft, replacing: before, chains: [:])
+        return Checked(draft: draft, organizationID: nil, external: [], newMembers: [], labelLocks: labelLocks)
+    }
+
     static let noAdministratorLeft = Abort(
         .conflict,
         reason:
@@ -99,8 +123,16 @@ struct AccessPolicyWriter {
     )
 
     /// What `save` checks after its write, asked before it, for a preview.
-    func requireAdministrator(after changes: [Change], in organizationID: UUID) async throws {
+    func requireAdministrator(after changes: [Change], in organizationID: UUID?) async throws {
         let replaced = changes.compactMap { $0.replaced?.id }
+        guard let organizationID else {
+            guard !replaced.isEmpty, try await SystemAdmins.hasLasting(on: req.db),
+                try await !SystemAdmins.hasLasting(withoutPolicies: replaced, on: req.db)
+            else { return }
+            for draft in changes.compactMap({ $0.checked?.draft })
+            where try await SystemAdmins.wouldLast(draft, on: req.db) { return }
+            throw SystemAdmins.noneLeft
+        }
         guard !replaced.isEmpty, try await OrganizationAdmins.hasLasting(organizationID, on: req.db),
             try await !OrganizationAdmins.hasLasting(organizationID, withoutPolicies: replaced, on: req.db)
         else { return }
@@ -119,7 +151,7 @@ struct AccessPolicyWriter {
     }
 
     private static func nameTaken(_ name: String) -> Abort {
-        Abort(.conflict, reason: "The organization already has a policy named '\(name)'")
+        Abort(.conflict, reason: "There is already a policy named '\(name)'")
     }
 
     /// Whoever changes or deletes a policy must hold every place it applies to:
@@ -198,10 +230,7 @@ struct AccessPolicyWriter {
         }
 
         let new = named.subtracting(known)
-        let names = try await IAMPrincipalNames.names(of: Array(new), on: req.db)
-        if let missing = new.first(where: { names[$0] == nil }) {
-            throw Abort(.badRequest, reason: "There is no \(missing.type.rawValue) with the ID \(missing.id)")
-        }
+        try await requireExisting(new)
         // Agents and service accounts have registrations too. Those don't act as
         // workloads, so a policy for one would do nothing.
         let workloads = new.filter { $0.type == .workload }.map(\.id)
@@ -217,6 +246,13 @@ struct AccessPolicyWriter {
             pairs.filter { !known.contains($0.principal) || before?.names.places.contains($0.place) != true },
             new.subtracting(outside).filter { $0.type == .user }.map(\.id)
         )
+    }
+
+    private func requireExisting(_ principals: Set<IAMPrincipal>) async throws {
+        let names = try await IAMPrincipalNames.names(of: Array(principals), on: req.db)
+        if let missing = principals.first(where: { names[$0] == nil }) {
+            throw Abort(.badRequest, reason: "There is no \(missing.type.rawValue) with the ID \(missing.id)")
+        }
     }
 
     /// Whether the new version lets those who are named already do more, or for
@@ -400,9 +436,12 @@ struct AccessPolicyWriter {
     /// administrator can't be removed twice at once and no folder or project
     /// moves away in between.
     ///
-    /// - Parameter precondition: what else must still be true once they are held.
+    /// - Parameters:
+    ///   - organizationID: whose policies these are, or nil for the ones that make
+    ///     people system admins.
+    ///   - precondition: what else must still be true once they are held.
     func save(
-        _ changes: [Change], in organizationID: UUID, reason: String,
+        _ changes: [Change], in organizationID: UUID?, reason: String,
         precondition: @Sendable @escaping (any Database) async throws -> Void = { _ in }
     ) async throws {
         let isCompiled = changes.contains(where: \.isCompiled)
@@ -438,13 +477,18 @@ struct AccessPolicyWriter {
                 throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
             }
             // First, as for a move, which then changes folders and projects.
-            if !inFolders.isEmpty { try await FolderTreeService.lockFolderTree(organizationID: organizationID, on: db) }
+            if let organizationID, !inFolders.isEmpty {
+                try await FolderTreeService.lockFolderTree(organizationID: organizationID, on: db)
+            }
+            if organizationID == nil { try await SystemAdmins.lock(on: db) }
             try await AccessPolicyStore.keep(newPrincipals, on: db)
-            // Not FOR UPDATE: a role grant elsewhere holds a folder or project and
-            // then refers to the organization, which would be a deadlock.
-            try await sql.raw(
-                "SELECT id FROM organizations WHERE id = \(bind: organizationID) FOR NO KEY UPDATE"
-            ).run()
+            if let organizationID {
+                // Not FOR UPDATE: a role grant elsewhere holds a folder or project and
+                // then refers to the organization, which would be a deadlock.
+                try await sql.raw(
+                    "SELECT id FROM organizations WHERE id = \(bind: organizationID) FOR NO KEY UPDATE"
+                ).run()
+            }
             for chain in chains { try await ProjectTransferIAM.lockForWrite(chain: chain, on: db) }
             try await AccessPolicyStore.keep(newPlaces, on: db)
             for chain in inFolders {
@@ -452,17 +496,19 @@ struct AccessPolicyWriter {
                 else { throw Self.movedFolder }
             }
             try await precondition(db)
-            try await Self.keepMembers(newMembers, of: organizationID, on: db)
+            if let organizationID {
+                try await Self.keepMembers(newMembers, of: organizationID, on: db)
+            }
             // Before the policies' own rows, which a deletion of a place takes last.
             for (place, keys) in labelLocks.sorted(by: { $0.key.id.uuidString < $1.key.id.uuidString }) {
                 _ = try await LabelKeyLocks.lock(keys, at: place, createdBy: author, on: db)
             }
-            let hadAdmin = try await OrganizationAdmins.hasLasting(organizationID, on: db)
+            let hadAdmin = try await Self.hasAdministrator(organizationID, on: db)
             for change in deletions + writes {
                 try await Self.write(change, set: set, author: author, engine: engine, on: db)
             }
-            if hadAdmin, try await !OrganizationAdmins.hasLasting(organizationID, on: db) {
-                throw Self.noAdministratorLeft
+            if hadAdmin, try await !Self.hasAdministrator(organizationID, on: db) {
+                throw organizationID == nil ? SystemAdmins.noneLeft : Self.noAdministratorLeft
             }
             if isCompiled {
                 try await PolicySetVersionService.bump(reason: reason, changedBy: author, on: db)
@@ -475,9 +521,36 @@ struct AccessPolicyWriter {
                     .crossOrgGrant, principalType: pair.principal.type, principalID: pair.principal.id,
                     role: change.checked?.draft.permissions.joined(separator: ", ") ?? "", node: pair.place, req: req)
             }
-            if let replaced = change.replaced {
+            if let organizationID, let replaced = change.replaced {
                 await recordRemovedOutsiders(
                     replaced, keeping: change.checked?.draft.names ?? .init(), organizationID: organizationID)
+            }
+        }
+        if organizationID == nil { await recordSystemAdmins(changes) }
+    }
+
+    private static func hasAdministrator(_ organizationID: UUID?, on db: any Database) async throws -> Bool {
+        guard let organizationID else { return try await SystemAdmins.hasLasting(on: db) }
+        return try await OrganizationAdmins.hasLasting(organizationID, on: db)
+    }
+
+    /// Whom these changes made system admin, and whom they removed.
+    private func recordSystemAdmins(_ changes: [Change]) async {
+        let actor = await req.auditActorMetadata()
+        for change in changes {
+            let before = change.replaced?.names.who ?? []
+            let after = change.checked?.draft.names.who ?? []
+            let events =
+                after.subtracting(before).map { ($0, "iam.platform_admin_granted", "grant") }
+                + before.subtracting(after).map { ($0, "iam.platform_admin_revoked", "revoke") }
+            for (person, event, action) in events {
+                await req.audit.record(
+                    AuditRecord(
+                        eventType: event, userID: req.actingUserID, username: req.auditUsername,
+                        apiKeyID: req.apiKey?.id, method: req.method.rawValue, path: req.url.path,
+                        resourceType: "user", resourceID: person.id.uuidString, action: action,
+                        sourceIP: req.auditClientIP, adminBypass: true,
+                        metadata: ["via": "policy"].merging(actor) { $1 }))
             }
         }
     }

@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   detach: vi.fn(),
 }));
 const explain = vi.hoisted(() => vi.fn());
+const refreshSession = vi.hoisted(() => vi.fn());
 const billing = vi.hoisted(() => ({ type: "project" as const, id: "p-1", name: "billing" }));
 const web = vi.hoisted(() => ({
   type: "virtual_machine" as const, id: "vm-1", name: "web-1", project: "billing",
@@ -26,7 +27,10 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/api/access-policies", () => ({ accessPoliciesApi: api }));
 vi.mock("@/lib/api/authorization", () => ({ authorizationApi: { explain } }));
-vi.mock("@/providers", () => ({ useOrganization: () => ({ currentOrg: { id: "org" } }) }));
+vi.mock("@/providers", () => ({
+  useOrganization: () => ({ currentOrg: { id: "org" } }),
+  useAuth: () => ({ refresh: refreshSession }),
+}));
 vi.mock("@/lib/hooks", async (original) => ({
   ...(await original<object>()),
   usePermissions: () => ({ permissions: { set_policy: mayShare.value } }),
@@ -52,6 +56,9 @@ vi.mock("./use-policy-options", () => ({
     places: [{ key: "project/p-1", item: billing, label: "billing", group: "Projects" }],
     isLoading: false,
   }),
+  useUserOptions: () => [
+    { key: "user/u-1", item: { type: "user", id: "u-1", name: "ana" }, label: "Ana", group: "People" },
+  ],
   usePermissionOptions: () => [
     { key: "vm:editor", label: "Editor on VMs", group: "Sets for one type" },
     { key: "vm:restart", label: "Restart: VMs", detail: "vm:restart", group: "Single permissions for VMs" },
@@ -126,6 +133,26 @@ describe("the policy editor", () => {
     type(screen.getByLabelText("Description"), "why");
     expect(file().value).toContain("description: why\nallow:");
     expect(screen.getByRole("button", { name: "Save Policy" })).toBeEnabled();
+  });
+
+  it("asks only for the person and the end when it adds a system admin", async () => {
+    show(<PolicyEditor who={{ type: "user", id: "u-1", name: "Ana.Lima" }} />);
+    expect(screen.getByLabelText("Name")).toHaveValue("ana-lima-system-admin");
+    expect(screen.queryByRole("textbox", { name: "Policy file" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Add a permission" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Add where it applies" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create Policy" }));
+    await waitFor(() =>
+      expect(api.create).toHaveBeenCalledWith({
+        name: "ana-lima-system-admin", effect: "allow", permissions: ["system-admin"], everyone: false,
+        who: [{ type: "user", id: "u-1" }], except: [],
+        where: [{ type: "platform", id: "00000000-0000-0000-0000-0000000000ff" }],
+      })
+    );
+    expect(router.push).toHaveBeenCalledWith("/admin/users");
+    // Who is system admin is in the session, also for the viewer.
+    expect(refreshSession).toHaveBeenCalledOnce();
   });
 
   it("won't turn a saved allow into a block", () => {

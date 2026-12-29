@@ -111,7 +111,7 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
                 .filter(\.$user.$id == uuid)
                 .filter(\.$organization.$id == organizationID)
                 .with(\.$user)
-                .first(), !membership.user.isSystemAdmin
+                .first(), try await !SystemAdmins.contains(uuid, on: db)
         else {
             throw SCIMServerError.notFound(resourceType: "User", id: id)
         }
@@ -195,7 +195,13 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
             user.email = email
         }
 
-        try await user.save(on: db)
+        if wasActive && !user.scimActive {
+            guard try await SystemAdmins.saveUnlessAdmin(user, on: db) else {
+                throw SCIMServerError.notFound(resourceType: "User", id: id)
+            }
+        } else {
+            try await user.save(on: db)
+        }
 
         // Update external ID mapping if provided
         if let externalId = resource.externalId {
@@ -227,7 +233,9 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
             user.disabledAt = Date()
         }
         user.sessionEpoch += 1
-        try await user.save(on: db)
+        guard try await SystemAdmins.saveUnlessAdmin(user, on: db) else {
+            throw SCIMServerError.notFound(resourceType: "User", id: id)
+        }
 
         // Remove the organization membership and everything held inside the
         // org — group memberships and role bindings

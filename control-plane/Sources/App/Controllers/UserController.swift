@@ -76,7 +76,9 @@ struct UserController: RouteCollection {
         let users = try await query.all()
 
         let readable = try await visibility.readableUsers(among: users.compactMap(\.id), on: req)
-        return users.filter { $0.id.map(readable.contains) ?? false }.map { $0.asPublic() }
+        let admins = try await SystemAdmins.among(users.compactMap(\.id), on: req.db)
+        return users.filter { $0.id.map(readable.contains) ?? false }
+            .map { $0.asPublic(isSystemAdmin: $0.id.map(admins.contains) ?? false) }
     }
 
     func show(req: Request) async throws -> User.Public {
@@ -88,7 +90,7 @@ struct UserController: RouteCollection {
             throw Abort(.notFound)
         }
 
-        return user.asPublic()
+        return try await user.asPublic(on: req.db)
     }
 
     /// Takes a transaction-scoped advisory lock covering the "does this
@@ -165,11 +167,11 @@ struct UserController: RouteCollection {
             let user = User(
                 username: createUser.username,
                 email: createUser.email,
-                displayName: createUser.displayName,
-                isSystemAdmin: isFirstUser
+                displayName: createUser.displayName
             )
 
             try await user.save(on: db)
+            if isFirstUser { try await SystemAdmins.add(user, createdBy: user.requireID(), on: db) }
             return user
         }
 
@@ -180,7 +182,7 @@ struct UserController: RouteCollection {
         // their own authenticator first and take the account over.
         req.session.data[Self.pendingEnrollmentUserKey] = try user.requireID().uuidString
 
-        return user.asPublic()
+        return try await user.asPublic(on: req.db)
     }
 
     /// Admin-only: create a `.local` user with no credential and mint a one-time
@@ -200,6 +202,10 @@ struct UserController: RouteCollection {
         let displayName = body.displayName
 
         let isSystemAdmin = body.isSystemAdmin ?? false
+        if isSystemAdmin {
+            try await req.requirePlatformAction(
+                "platform:manageSystemAdmins", "Only a system administrator can make someone system administrator")
+        }
         let createdByID = currentUser.id
         let rawToken = AccountClaimToken.generateToken()
 
@@ -240,13 +246,13 @@ struct UserController: RouteCollection {
                 username: username,
                 email: email,
                 displayName: displayName,
-                isSystemAdmin: isSystemAdmin,
                 source: .local
             )
             // Seed the current org so the invitee lands in it on claim rather
             // than on the self-onboarding path.
             user.currentOrganizationId = assignedOrgID
             try await user.save(on: db)
+            if isSystemAdmin { try await SystemAdmins.add(user, createdBy: createdByID, on: db) }
 
             let claim = AccountClaimToken(
                 userID: try user.requireID(),
@@ -280,7 +286,7 @@ struct UserController: RouteCollection {
         }
 
         return AdminCreateUserResponse(
-            user: user.asPublic(),
+            user: try await user.asPublic(on: req.db),
             claimToken: rawToken,
             claimUrl: Self.claimURL(for: rawToken, configuration: req.controlPlaneConfiguration),
             claimExpiresAt: claim.expiresAt
@@ -333,7 +339,7 @@ struct UserController: RouteCollection {
         }
 
         try await user.save(on: req.db)
-        return user.asPublic()
+        return try await user.asPublic(on: req.db)
     }
 
     /// Rejects a username/email already taken by a different account. Both are
@@ -365,6 +371,7 @@ struct UserController: RouteCollection {
         }
 
         try await req.db.transaction { db in
+            try await SystemAdmins.requireAnother(besides: userID, on: db)
             // The refusal check runs inside the deletion transaction and locks
             // every volume the user created, because an attach commits through
             // `ResourceMutation.accept`'s `SELECT ... FOR UPDATE` on the same
@@ -580,7 +587,7 @@ struct UserController: RouteCollection {
         return RegistrationFinishResponse(
             credentialID: credential.credentialID.base64EncodedString(),
             success: true,
-            user: user.asPublic()
+            user: try await user.asPublic(on: req.db)
         )
     }
 
@@ -756,7 +763,7 @@ struct UserController: RouteCollection {
         return RegistrationFinishResponse(
             credentialID: credential.credentialID.base64EncodedString(),
             success: true,
-            user: user.asPublic()
+            user: try await user.asPublic(on: req.db)
         )
     }
 
@@ -818,7 +825,7 @@ struct UserController: RouteCollection {
         await req.recordAuthEvent(.login, user: user)
 
         return AuthenticationFinishResponse(
-            user: user.asPublic(),
+            user: try await user.asPublic(on: req.db),
             success: true
         )
     }
@@ -872,7 +879,7 @@ struct UserController: RouteCollection {
         // A person only: it answers with who signed in to this browser.
         let user = try req.auth.require(User.self)
 
-        return SessionResponse(user: user.asPublic())
+        return SessionResponse(user: try await user.asPublic(on: req.db))
     }
 }
 
@@ -1205,7 +1212,12 @@ extension User {
         let source: UserSource
     }
 
-    func asPublic() -> Public {
+    func asPublic(on db: any Database) async throws -> Public {
+        asPublic(isSystemAdmin: try await SystemAdmins.contains(requireID(), on: db))
+    }
+
+    /// - Parameter isSystemAdmin: from `SystemAdmins`.
+    func asPublic(isSystemAdmin: Bool) -> Public {
         return Public(
             id: self.id,
             username: self.username,
@@ -1213,7 +1225,7 @@ extension User {
             displayName: self.displayName,
             createdAt: self.createdAt,
             currentOrganizationId: self.currentOrganizationId,
-            isSystemAdmin: self.isSystemAdmin,
+            isSystemAdmin: isSystemAdmin,
             source: self.source
         )
     }

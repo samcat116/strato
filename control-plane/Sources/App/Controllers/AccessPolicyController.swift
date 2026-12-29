@@ -178,6 +178,9 @@ struct AccessPolicyController: RouteCollection {
         try Validate.list(who, "who", max: AccessPolicyDraft.maximumPairs)
         try Validate.list(except, "except", max: AccessPolicyDraft.maximumPairs)
         try Validate.list(places, "where", max: AccessPolicyDraft.maximumPairs)
+        if places?.contains(where: { $0.type == .platform && $0.id != IAMNode.platform.id }) == true {
+            throw Abort(.badRequest, reason: "The installation has the ID \(IAMNode.platform.id)")
+        }
         try Validate.text(when, "when")
         try Validate.labels(
             lockLabelKeys.map { Dictionary($0.map { ($0, "") }, uniquingKeysWith: { first, _ in first }) },
@@ -204,7 +207,8 @@ struct AccessPolicyController: RouteCollection {
 
     struct Policy: Content {
         let id: UUID
-        let organizationId: UUID
+        /// Nil for a policy that makes people system admins.
+        let organizationId: UUID?
         let name: String
         let description: String?
         let effect: AccessPolicyEffect
@@ -288,7 +292,9 @@ struct AccessPolicyController: RouteCollection {
         var known: Set<IAMNode> = []
         if let place {
             let (type, id) = try Self.reference(place, "where")
-            let node = try IAMNode(resourceType: type, resourceId: id)
+            // Only policies are set for the installation, so no other endpoint takes it.
+            let installation = type == IAMNodeType.platform.rawValue && UUID(uuidString: id) == IAMNode.platform.id
+            let node = installation ? .platform : try IAMNode(resourceType: type, resourceId: id)
             try await req.requireRuleAdministration(
                 at: node, write: false, "Reading policies takes the iam:readPolicy permission here")
             // Whoever may read the policies of a place may read all that reach it.
