@@ -61,6 +61,9 @@ export type InvitableAccount = OpenAPISchemas["InvitableAccount"];
 export type OrganizationMember = WithRequired<OpenAPISchemas["OrganizationMember"], "id">;
 
 export type GrantCeiling = OpenAPISchemas["IAMGrantCeiling"];
+export type AddOrganizationMemberRequest = OpenAPISchemas["AddOrganizationMemberRequest"];
+/** What an invitee may do in the organization from the start. */
+export type OrganizationAccess = NonNullable<AddOrganizationMemberRequest["access"]>;
 export type GrantWriteResponse = OpenAPISchemas["IAMGrantWriteResponse"];
 
 export type Folder = WithRequired<OpenAPISchemas["FolderDetail"], "id">;

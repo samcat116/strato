@@ -11,6 +11,14 @@ info:
     spec-first source of truth for that API (swift-openapi-generator, issue
     #557).
 
+    ## Deprecated endpoints
+
+    `/api/policies` is the one way to give access. The endpoints that give one
+    role to one member, group, workload or service account work for one more
+    release and answer with a `Deprecation` header (RFC 9745). They change a
+    policy only when it is one role for one principal in one place, and answer
+    `409` with its name otherwise.
+
     ## Authentication
 
     Every operation requires authentication unless it declares `security: []`.
@@ -616,6 +624,7 @@ paths:
       - $ref: "#/components/parameters/VMID"
     get:
       operationId: getVMProjectGrant
+      deprecated: true
       summary: Get the project role held by a VM's instance identity
       description: >-
         Returns only this VM principal's active role binding on its project.
@@ -5423,12 +5432,12 @@ paths:
       operationId: addOrganizationMember
       summary: Invite an existing account to an organization
       description: >-
-        Requires `org:update` on the organization, and `iam:setPolicy` when a
-        role is given. The invitation expires after seven days.
-        Membership and the proposed role take effect only when the invitee accepts.
+        Requires `org:update` on the organization, and `iam:setPolicy` when
+        `access` is given. The invitation expires after seven days.
+        Membership and the access take effect only when the invitee accepts.
         Existing members, pending invitations, and an address that belongs to
         another account than `accountID` or `username` return 409.
-        The response previews the guardrail ceilings on the proposed role.
+        The response previews what blocks take from the access.
       tags: [Organizations]
       requestBody:
         required: true
@@ -5468,6 +5477,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
     patch:
       operationId: updateOrganizationMemberRole
+      deprecated: true
       summary: Change a member's organization role
       description: >-
         Requires `org:update` and `iam:setPolicy` on the organization. Demoting
@@ -5732,6 +5742,7 @@ paths:
       - $ref: "#/components/parameters/FolderID"
     get:
       operationId: listFolderMembers
+      deprecated: true
       summary: List a folder's user and group role grants
       description: >-
         Requires `iam:readPolicy` on the folder. Folder grants are stored as
@@ -5751,6 +5762,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
     post:
       operationId: grantFolderMember
+      deprecated: true
       summary: Grant a user a role on a folder
       description: >-
         Requires `iam:setPolicy` on the folder. Identify the user by `userID`
@@ -5800,6 +5812,7 @@ paths:
           format: uuid
     patch:
       operationId: updateFolderMemberRole
+      deprecated: true
       summary: Change a user's role on a folder
       description: >-
         Requires `iam:setPolicy` on the folder. Replaces the user's grant on
@@ -5832,6 +5845,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
       operationId: revokeFolderMember
+      deprecated: true
       summary: Revoke a user's role on a folder
       description: >-
         Requires `iam:setPolicy` on the folder. Revoking an
@@ -5850,6 +5864,7 @@ paths:
       - $ref: "#/components/parameters/FolderID"
     post:
       operationId: grantFolderGroup
+      deprecated: true
       summary: Grant a group a role on a folder
       description: >-
         Requires `iam:setPolicy` on the folder.
@@ -5888,6 +5903,7 @@ paths:
       - $ref: "#/components/parameters/GroupID"
     delete:
       operationId: revokeFolderGroup
+      deprecated: true
       summary: Revoke a group's role on a folder
       description: >-
         Requires `iam:setPolicy` on the folder. Revoking an
@@ -6784,6 +6800,7 @@ paths:
       - $ref: "#/components/parameters/ProjectID"
     get:
       operationId: listProjectMembers
+      deprecated: true
       summary: List a project's user members and group grants
       tags: [Projects]
       responses:
@@ -6799,6 +6816,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
     post:
       operationId: grantProjectMember
+      deprecated: true
       summary: Grant a user a role on a project
       description: >-
         Requires project admin. Identify the user by `userID` or `userEmail`.
@@ -6835,6 +6853,7 @@ paths:
       - $ref: "#/components/parameters/ProjectID"
     get:
       operationId: listProjectResourceBindings
+      deprecated: true
       summary: List active grants on resources in a project
       description: >-
         Includes the grants older releases gave a resource's creator. Excludes
@@ -6869,6 +6888,7 @@ paths:
           format: uuid
     delete:
       operationId: revokeProjectResourceBinding
+      deprecated: true
       summary: Revoke one direct resource grant without deleting the resource
       description: >-
         Requires `iam:setPolicy` on the project and the resource. Only active
@@ -6919,6 +6939,7 @@ paths:
           format: uuid
     patch:
       operationId: updateProjectMemberRole
+      deprecated: true
       summary: Change a user's role on a project
       description: >-
         Requires project admin.
@@ -6950,6 +6971,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
       operationId: revokeProjectMember
+      deprecated: true
       summary: Revoke a user's role on a project
       description: >-
         Requires project admin. Revoking an organization-external user's grant
@@ -6966,6 +6988,7 @@ paths:
       - $ref: "#/components/parameters/ProjectID"
     post:
       operationId: grantProjectGroup
+      deprecated: true
       summary: Grant a group a role on a project
       description: >-
         Requires project admin.
@@ -7009,6 +7032,7 @@ paths:
           format: uuid
     delete:
       operationId: revokeProjectGroup
+      deprecated: true
       summary: Revoke a group's role on a project
       description: >-
         Requires project admin. Revoking an organization-external group's
@@ -8969,6 +8993,7 @@ paths:
       - $ref: "#/components/parameters/ServiceAccountID"
     put:
       operationId: setServiceAccountProjectRole
+      deprecated: true
       summary: Grant the service account a role on its project
       description: >-
         Requires `iam:setPolicy` on the project. Replaces any existing project
@@ -8995,6 +9020,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
       operationId: clearServiceAccountProjectRole
+      deprecated: true
       summary: Revoke the service account's role on its project
       description: Requires `iam:setPolicy` on the project.
       tags: [Service Accounts]
@@ -9183,6 +9209,7 @@ paths:
       - $ref: "#/components/parameters/WorkloadRegistrationID"
     put:
       operationId: setProjectWorkloadGrant
+      deprecated: true
       summary: Grant a registered workload a role on a project
       description: >-
         Requires `iam:setPolicy` on the project. The registration must be a
@@ -9210,6 +9237,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
       operationId: revokeProjectWorkloadGrant
+      deprecated: true
       summary: Revoke a registered workload's role on a project
       description: Requires `iam:setPolicy` on the project.
       tags: [Service Accounts]
@@ -18084,9 +18112,10 @@ components:
           type: string
           format: uuid
           nullable: true
+          deprecated: true
           description: >-
-            The caller's canonical role id in this organization, or null for
-            bare membership or when the caller is not a member.
+            The highest role that a policy gives the caller on this organization
+            by name, or null.
 
     CreateOrganizationRequest:
       type: object
@@ -18169,18 +18198,22 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: The canonical role id, or null for bare membership.
+          deprecated: true
+          description: >-
+            The highest role that a policy gives this person on the organization by
+            name, or null. `GET /api/policies?who=user/ID` says all they may do.
         roleDisplayName:
           type: string
           nullable: true
-          description: The role's display name, or null for bare membership.
+          deprecated: true
+          description: The name of `role`, or null.
         joinedAt:
           type: string
           format: date-time
 
     AddOrganizationMemberRequest:
       type: object
-      required: [userEmail, role]
+      required: [userEmail]
       properties:
         userEmail:
           type: string
@@ -18194,8 +18227,17 @@ components:
           description: >-
             The username you expect the address to belong to. Strato doesn't
             check who owns an address, so confirm the returned accountID as well.
+        access:
+          type: string
+          nullable: true
+          enum: [viewer, operator, editor, admin]
+          description: >-
+            What the invitee may do in the organization. A policy gives it to them
+            when they accept. Leave it out for a member without any access.
         role:
-          $ref: "#/components/schemas/OrganizationMemberRole"
+          deprecated: true
+          allOf:
+            - $ref: "#/components/schemas/OrganizationMemberRole"
 
     OrganizationMemberRole:
       type: string
@@ -19566,6 +19608,7 @@ components:
           format: uuid
         projectRoles:
           type: array
+          deprecated: true
           description: >-
             The seeded roles the account holds on its project (normally zero
             or one). Custom-role bindings are omitted here; the who-can API

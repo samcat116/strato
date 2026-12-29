@@ -38,7 +38,7 @@ struct BootstrapCommandTests {
             #expect(user.currentOrganizationId == org.id)
 
             let membership = try #require(try await UserOrganization.query(on: app.db).first())
-            #expect(membership.roleID == IAMRole.admin.seededID)
+            #expect(try await membership.shownRole(on: app.db) == IAMRole.admin.seededID)
 
             let project = try #require(try await Project.query(on: app.db).first())
             #expect(project.name == "E2E")

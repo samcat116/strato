@@ -145,7 +145,7 @@ final class UserCreationAndClaimTests: BaseTestCase {
                 .filter(\.$user.$id == #require(createdUserID))
                 .filter(\.$organization.$id == orgID)
                 .first()
-            #expect(membership?.roleID == IAMRole.admin.seededID)
+            #expect(try await membership?.shownRole(on: app.db) == IAMRole.admin.seededID)
         }
     }
 

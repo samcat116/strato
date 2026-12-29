@@ -33,6 +33,7 @@ public enum StratoClient {
         credentialStore: CredentialStore,
         explicitNulls: [String] = [],
         onInterruptedRefresh: @escaping @Sendable () -> Void = {},
+        onDeprecated: @escaping @Sendable () -> Void = {},
         transport: any ClientTransport = URLSessionClientTransport()
     ) -> AuthenticatedSession {
         let session = CredentialSession(
@@ -48,6 +49,7 @@ public enum StratoClient {
             // and retry before the error mapper turns it into a thrown error.
             middlewares: [
                 ErrorMappingMiddleware(),
+                DeprecationMiddleware(onDeprecated: onDeprecated),
                 IdempotencyKeyMiddleware(),
                 ExplicitNullMiddleware(fields: explicitNulls),
                 AuthenticationMiddleware(session: session),

@@ -22,7 +22,7 @@ const api = vi.hoisted(() => ({
   overview: vi.fn(),
   setCertificate: vi.fn(),
 }));
-const policies = vi.hoisted(() => ({ list: vi.fn() }));
+const policies = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn() }));
 const projects = vi.hoisted(() => [
   { id: "project-0", name: "app" },
   { id: "project-1", name: "web" },
@@ -31,7 +31,6 @@ const accounts = vi.hoisted(() => ({
   create: vi.fn(),
   createRegistration: vi.fn(),
   listRegistrations: vi.fn(),
-  setProjectRole: vi.fn(),
 }));
 
 vi.mock("@/providers", () => ({
@@ -151,6 +150,15 @@ async function connect(spiffeId = "spiffe://example.org/ci"): Promise<HTMLElemen
   return submit;
 }
 
+/** The policy that the dialog makes last. */
+const nightlyViewer = {
+  name: "nightly-viewer-web",
+  effect: "allow",
+  permissions: ["viewer"],
+  who: [{ type: "service_account", id: "account-1" }],
+  where: [{ type: "project", id: "project-1" }],
+};
+
 const details = () => within(screen.getByRole("complementary", { name: "Identity details" }));
 
 describe("the Workload Identity page", () => {
@@ -226,16 +234,16 @@ describe("the Workload Identity page", () => {
       .mockRejectedValueOnce(new ApiError(409, "already registered"))
       .mockResolvedValue({});
     accounts.listRegistrations.mockResolvedValue([]);
-    accounts.setProjectRole.mockResolvedValue({});
+    policies.create.mockResolvedValue({});
     renderPage();
     await connect();
 
     expect(await screen.findByText(/exists, but nothing can use it yet/)).toBeInTheDocument();
-    expect(accounts.setProjectRole).not.toHaveBeenCalled();
+    expect(policies.create).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
 
     await waitFor(() =>
-      expect(accounts.setProjectRole).toHaveBeenCalledWith("account-1", "viewer")
+      expect(policies.create).toHaveBeenCalledWith(nightlyViewer)
     );
     expect(accounts.create).toHaveBeenCalledTimes(1);
     expect(accounts.createRegistration).toHaveBeenCalledTimes(2);
@@ -256,7 +264,7 @@ describe("the Workload Identity page", () => {
       expect(error).toHaveBeenLastCalledWith(expect.stringContaining("maybe from your last try"))
     );
     expect(accounts.createRegistration).not.toHaveBeenCalled();
-    expect(accounts.setProjectRole).not.toHaveBeenCalled();
+    expect(policies.create).not.toHaveBeenCalled();
   });
 
   it("goes on when an unanswered request already added the SPIFFE ID", async () => {
@@ -265,17 +273,17 @@ describe("the Workload Identity page", () => {
       .mockRejectedValueOnce(new ApiError(504, "Gateway timeout"))
       .mockRejectedValueOnce(new ApiError(409, "already registered"));
     accounts.listRegistrations.mockResolvedValue([{ spiffeId: "spiffe://example.org/ci" }]);
-    accounts.setProjectRole.mockResolvedValue({});
+    policies.create.mockResolvedValue({});
     renderPage();
     await connect();
     const again = await screen.findByRole("button", { name: "Try Again" });
     await waitFor(() => expect(again).toBeEnabled());
-    // Another one now could leave two on the account, and the role is for both.
+    // Another one now could leave two on the account, and the policy is for both.
     expect(screen.getByLabelText("SPIFFE ID")).toBeDisabled();
     fireEvent.click(again);
 
     await waitFor(() =>
-      expect(accounts.setProjectRole).toHaveBeenCalledWith("account-1", "viewer")
+      expect(policies.create).toHaveBeenCalledWith(nightlyViewer)
     );
   });
 
@@ -291,7 +299,7 @@ describe("the Workload Identity page", () => {
     expect(screen.getByLabelText("SPIFFE ID")).toBeDisabled();
     fireEvent.click(again);
     await waitFor(() => expect(screen.getByLabelText("SPIFFE ID")).toBeEnabled());
-    expect(accounts.setProjectRole).not.toHaveBeenCalled();
+    expect(policies.create).not.toHaveBeenCalled();
   });
 
   it("recognizes a registered trust domain by the form the registry keeps", async () => {
@@ -300,15 +308,36 @@ describe("the Workload Identity page", () => {
       .mockRejectedValueOnce(new ApiError(504, "Gateway timeout"))
       .mockRejectedValueOnce(new ApiError(409, "already registered"));
     accounts.listRegistrations.mockResolvedValue([{ spiffeId: "spiffe://example.org/" }]);
-    accounts.setProjectRole.mockResolvedValue({});
+    policies.create.mockResolvedValue({});
     renderPage();
     await connect("spiffe://example.org");
     const again = await screen.findByRole("button", { name: "Try Again" });
     await waitFor(() => expect(again).toBeEnabled());
     fireEvent.click(again);
     await waitFor(() =>
-      expect(accounts.setProjectRole).toHaveBeenCalledWith("account-1", "viewer")
+      expect(policies.create).toHaveBeenCalledWith(nightlyViewer)
     );
+  });
+
+  it("doesn't make a second policy after an unanswered request, and takes the next free name", async () => {
+    accounts.create.mockResolvedValue({ id: "account-1", name: "nightly" });
+    accounts.createRegistration.mockResolvedValue({});
+    policies.create
+      .mockRejectedValueOnce(new ApiError(409, "already has a policy named nightly-viewer-web"))
+      .mockRejectedValueOnce(new ApiError(504, "Gateway timeout"));
+    renderPage();
+    await connect();
+    const again = await screen.findByRole("button", { name: "Try Again" });
+    await waitFor(() => expect(again).toBeEnabled());
+    expect(policies.create).toHaveBeenLastCalledWith({ ...nightlyViewer, name: "nightly-viewer-web-2" });
+    // Otherwise the first choice could stay next to the second.
+    expect(screen.getByLabelText("Access")).toBeDisabled();
+
+    policies.list.mockResolvedValue([{ id: "p", who: nightlyViewer.who }]);
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(policies.create).toHaveBeenCalledTimes(2);
+    expect(accounts.createRegistration).toHaveBeenCalledTimes(1);
   });
 
   it("asks for another project when the chosen one can't be given out any more", async () => {

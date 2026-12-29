@@ -89,6 +89,12 @@ struct CLIEnvironment {
             onInterruptedRefresh: {
                 let warning = "Token refresh was interrupted. If the session expires, run 'strato login' again.\n"
                 FileHandle.standardError.write(Data(warning.utf8))
+            },
+            onDeprecated: {
+                let warning =
+                    "Warning: Giving access this way is deprecated and stops working after the next release. "
+                    + "Use 'strato policy' instead.\n"
+                FileHandle.standardError.write(Data(warning.utf8))
             })
     }
 }

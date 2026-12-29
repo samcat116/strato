@@ -527,6 +527,7 @@ struct AccessPolicyController: RouteCollection {
                 )
             }
         }
+        let kept = try await SignInPolicies.kept(among: policies, on: db)
         return try policies.map { policy in
             let id = try policy.requireID()
             let own = names[id] ?? .init()
@@ -546,7 +547,7 @@ struct AccessPolicyController: RouteCollection {
                 hiddenPlaces: own.places.count - visible.count, until: policy.endsAt,
                 ended: policy.endsAt.map { $0 <= Date() } ?? false, when: policy.condition,
                 origin: policy.origin, originRef: policy.originRef,
-                canChange: policy.origin.isEditable && own.places.isSubset(of: changeable),
+                canChange: policy.origin != .files && !kept.contains(id) && own.places.isSubset(of: changeable),
                 canDetach: policy.origin == .files && own.places.isSubset(of: changeable),
                 lastUsed: lastUsed[id], usageSince: policy.usageSince, revision: policy.revision,
                 createdBy: policy.createdBy, createdAt: policy.createdAt, updatedAt: policy.updatedAt)

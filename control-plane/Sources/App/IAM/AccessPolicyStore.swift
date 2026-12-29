@@ -395,10 +395,14 @@ enum PolicyLinker {
         ).all()
         guard !locked.isEmpty, let binding = try await RoleBinding.find(bindingID, on: db),
             let principalType = IAMPrincipalType(rawValue: binding.principalType),
-            let nodeType = IAMNodeType(rawValue: binding.nodeType),
+            let nodeType = IAMNodeType(rawValue: binding.nodeType)
+        else { return false }
+        let provider = try await SignInPolicies.provider(of: binding, on: db)
+        guard
             let policyID = try await AccessPolicyStore.insertRolePolicy(
                 principal: IAMPrincipal(type: principalType, id: binding.principalID), roleID: binding.roleID,
-                node: IAMNode(type: nodeType, id: binding.nodeID), endsAt: binding.expiresAt, origin: .manual,
+                node: IAMNode(type: nodeType, id: binding.nodeID), endsAt: binding.expiresAt,
+                origin: provider == nil ? .manual : .signIn, originRef: provider?.uuidString,
                 createdBy: binding.createdBy, on: db)
         else { return false }
         binding.policyID = policyID

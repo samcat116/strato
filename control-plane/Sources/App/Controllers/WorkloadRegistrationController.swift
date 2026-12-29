@@ -16,7 +16,8 @@ struct WorkloadRegistrationController: RouteCollection {
         registrations.post(use: create)
         registrations.delete(":registrationID", use: delete)
 
-        let grants = routes.grouped("api", "projects", ":projectID", "workload-grants")
+        let grants = routes.grouped(DeprecatedEndpointMiddleware())
+            .grouped("api", "projects", ":projectID", "workload-grants")
         grants.put(":registrationID", use: setGrant)
         grants.delete(":registrationID", use: clearGrant)
     }

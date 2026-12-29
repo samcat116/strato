@@ -310,7 +310,7 @@ final class OrganizationMemberRoleTests {
                 #expect(res.status == .created)
             }
             try await acceptInvitation(in: org, as: target, on: app)
-            #expect(try await membership(target.id!, org.id!, on: app.db)?.roleID == nil)
+            #expect(try await membership(target.id!, org.id!, on: app.db)?.shownRole(on: app.db) == nil)
             #expect(try await orgBindings(target.id!, org.id!, on: app.db).isEmpty)
         }
     }
@@ -338,7 +338,8 @@ final class OrganizationMemberRoleTests {
                 #expect(res.status == .created)
             }
             try await acceptInvitation(in: org, as: target, on: app)
-            #expect(try await membership(target.id!, org.id!, on: app.db)?.roleID == IAMRole.admin.seededID)
+            #expect(
+                try await membership(target.id!, org.id!, on: app.db)?.shownRole(on: app.db) == IAMRole.admin.seededID)
             #expect(try await orgBindings(target.id!, org.id!, on: app.db) == [IAMRole.admin.seededID])
         }
     }
@@ -354,7 +355,7 @@ final class OrganizationMemberRoleTests {
                 #expect(res.status == .created)
             }
             try await acceptInvitation(in: org, as: target, on: app)
-            #expect(try await membership(target.id!, org.id!, on: app.db)?.roleID == role.id!)
+            #expect(try await membership(target.id!, org.id!, on: app.db)?.shownRole(on: app.db) == role.id!)
             #expect(try await orgBindings(target.id!, org.id!, on: app.db) == [role.id!])
         }
     }
@@ -422,7 +423,8 @@ final class OrganizationMemberRoleTests {
                 #expect(res.status == .ok)
             }
 
-            #expect(try await membership(target.id!, org.id!, on: app.db)?.roleID == IAMRole.editor.seededID)
+            #expect(
+                try await membership(target.id!, org.id!, on: app.db)?.shownRole(on: app.db) == IAMRole.editor.seededID)
             #expect(try await orgBindings(target.id!, org.id!, on: app.db) == [IAMRole.editor.seededID])
         }
     }
@@ -466,12 +468,51 @@ final class OrganizationMemberRoleTests {
                 .active()
                 .count()
             #expect(adminBindings == 1)
+        }
+    }
 
-            let adminMemberships = try await UserOrganization.query(on: app.db)
-                .filter(\.$organization.$id == organizationID)
-                .filter(\.$roleID == IAMRole.admin.seededID)
-                .count()
-            #expect(adminMemberships == 1)
+    @Test("An invitation says what the invitee may do, and only the older ways are marked as deprecated")
+    func invitationWithAccess() async throws {
+        try await withApp { app, org, admin, token, target in
+            let members = "/api/organizations/\(org.id!)/members"
+            func send(
+                _ method: HTTPMethod, _ path: String, _ body: [String: String]? = nil
+            ) async throws -> TestingHTTPResponse {
+                let headers = HTTPHeaders([("Authorization", "Bearer \(token)")])
+                var answer: TestingHTTPResponse?
+                try await app.test(method, path, headers: headers) { req in
+                    if let body { try req.content.encode(body) }
+                } afterResponse: { res in
+                    answer = res
+                }
+                return try #require(answer)
+            }
+            let both = try await send(
+                .POST, members,
+                ["userEmail": target.email, "access": "editor", "role": IAMRole.viewer.seededID.uuidString])
+            #expect(both.status == .badRequest)
+
+            let invited = try await send(.POST, members, ["userEmail": target.email, "access": "operator"])
+            #expect(invited.status == .created, "\(invited.body.string)")
+            #expect(!invited.headers.contains(name: "Deprecation"))
+            try await acceptInvitation(in: org, as: target, on: app)
+            #expect(try await orgBindings(target.id!, org.id!, on: app.db) == [IAMRole.operator.seededID])
+            #expect(try await AccessPolicy.query(on: app.db).filter(\.$origin == .invitation).count() == 1)
+
+            let other = try await TestDataBuilder(db: app.db).createUser(
+                username: "older", email: "older@example.com", displayName: "Older")
+            let older = try await send(
+                .POST, members, ["userEmail": other.email, "role": IAMRole.viewer.seededID.uuidString])
+            #expect(older.status == .created)
+            #expect(older.headers.first(name: "Deprecation") == "@1798502400")
+
+            // The endpoint for a role says where to go, the list of members stays.
+            let changed = try await send(
+                .PATCH, "\(members)/\(target.id!)", ["role": IAMRole.editor.seededID.uuidString])
+            #expect(changed.status == .ok)
+            #expect(changed.headers.first(name: "Deprecation") == "@1798502400")
+            #expect(changed.headers.first(name: .link) == "</api/policies>; rel=\"successor-version\"")
+            #expect(try await !send(.GET, members).headers.contains(name: "Deprecation"))
         }
     }
 }

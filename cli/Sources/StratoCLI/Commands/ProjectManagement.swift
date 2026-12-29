@@ -82,7 +82,8 @@ extension ProjectCommand {
 
     struct Members: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "members", abstract: "List a project's user members and group grants.")
+            commandName: "members", abstract: "List a project's user members and group grants (deprecated, use policy)."
+        )
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Project id.") var project: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
@@ -92,7 +93,7 @@ extension ProjectCommand {
 
     struct MemberGrant: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "member-grant", abstract: "Grant a user a role on a project.")
+            commandName: "member-grant", abstract: "Grant a user a role on a project (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Project id.") var project: String
         @Option(
@@ -109,7 +110,7 @@ extension ProjectCommand {
 
     struct MemberUpdate: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "member-update", abstract: "Change a user's role on a project.")
+            commandName: "member-update", abstract: "Change a user's role on a project (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Project id.") var project: String
         @Argument(help: "User id.") var user: String
@@ -124,7 +125,7 @@ extension ProjectCommand {
 
     struct MemberRevoke: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "member-revoke", abstract: "Revoke a user's role on a project.")
+            commandName: "member-revoke", abstract: "Revoke a user's role on a project (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Project id.") var project: String
         @Argument(help: "User id.") var user: String
@@ -136,7 +137,7 @@ extension ProjectCommand {
 
     struct GroupGrant: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "group-grant", abstract: "Grant a group a role on a project.")
+            commandName: "group-grant", abstract: "Grant a group a role on a project (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Project id.") var project: String
         @Option(name: .long, help: "GrantProjectGroupRequest JSON file. Required fields include groupID, role.")
@@ -149,7 +150,7 @@ extension ProjectCommand {
 
     struct GroupRevoke: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "group-revoke", abstract: "Revoke a group's role on a project.")
+            commandName: "group-revoke", abstract: "Revoke a group's role on a project (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Project id.") var project: String
         @Argument(help: "Group id.") var groupID: String

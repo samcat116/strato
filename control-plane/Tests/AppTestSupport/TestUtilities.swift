@@ -804,8 +804,7 @@ package struct TestDataBuilder {
         }
         let userOrg = UserOrganization(
             userID: user.id!,
-            organizationID: organization.id!,
-            roleID: roleID
+            organizationID: organization.id!
         )
         try await userOrg.save(on: db)
 
@@ -1431,4 +1430,11 @@ package func grantsOnSingleResources(on db: any Database) async throws -> [Strin
         .all()
         .map { "\($0.nodeType) \($0.principalType) \($0.principalID)" }
         .sorted()
+}
+
+extension UserOrganization {
+    /// The role that the member list shows for this person.
+    package func shownRole(on db: any Database) async throws -> UUID? {
+        try await OrganizationRoles.of($user.id, in: [$organization.id], on: db)[$organization.id]
+    }
 }

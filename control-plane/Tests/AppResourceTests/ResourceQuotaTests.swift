@@ -45,8 +45,7 @@ final class ResourceQuotaTests {
             // Add user to organization as admin
             let userOrg = UserOrganization(
                 userID: testUser.id!,
-                organizationID: testOrganization.id!,
-                roleID: IAMRole.admin.seededID
+                organizationID: testOrganization.id!
             )
             try await userOrg.save(on: app.db)
 
@@ -444,7 +443,7 @@ final class ResourceQuotaTests {
                 displayName: "Bare Member", isSystemAdmin: false)
             try await member.save(on: app.db)
             try await UserOrganization(
-                userID: member.id!, organizationID: testOrganization.id!, roleID: nil
+                userID: member.id!, organizationID: testOrganization.id!
             ).save(on: app.db)
             let memberToken = try await member.generateAPIKey(on: app.db)
 

@@ -199,6 +199,7 @@ export interface paths {
         };
         /**
          * Get the project role held by a VM's instance identity
+         * @deprecated
          * @description Returns only this VM principal's active role binding on its project. Requires `vm:read` on the VM, matching the VM detail endpoint; it does not require access to or load the project's complete member inventory.
          */
         get: operations["getVMProjectGrant"];
@@ -3549,7 +3550,7 @@ export interface paths {
         put?: never;
         /**
          * Invite an existing account to an organization
-         * @description Requires `org:update` on the organization, and `iam:setPolicy` when a role is given. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members, pending invitations, and an address that belongs to another account than `accountID` or `username` return 409. The response previews the guardrail ceilings on the proposed role.
+         * @description Requires `org:update` on the organization, and `iam:setPolicy` when `access` is given. The invitation expires after seven days. Membership and the access take effect only when the invitee accepts. Existing members, pending invitations, and an address that belongs to another account than `accountID` or `username` return 409. The response previews what blocks take from the access.
          */
         post: operations["addOrganizationMember"];
         delete?: never;
@@ -3582,6 +3583,7 @@ export interface paths {
         head?: never;
         /**
          * Change a member's organization role
+         * @deprecated
          * @description Requires `org:update` and `iam:setPolicy` on the organization. Demoting the last remaining admin is rejected with 400. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
          */
         patch: operations["updateOrganizationMemberRole"];
@@ -3737,12 +3739,14 @@ export interface paths {
         };
         /**
          * List a folder's user and group role grants
+         * @deprecated
          * @description Requires `iam:readPolicy` on the folder. Folder grants are stored as role bindings and nothing else — there is no membership mirror table — so `role` is always a role id.
          */
         get: operations["listFolderMembers"];
         put?: never;
         /**
          * Grant a user a role on a folder
+         * @deprecated
          * @description Requires `iam:setPolicy` on the folder. Identify the user by `userID` or `userEmail`. The grant inherits down every folder, project, and resource beneath the folder, and keeps applying to projects added later. A principal may hold at most one role per folder; use `PATCH` to change it. A user outside the folder's organization can be granted a role, but only by a caller who also holds `iam:grantExternal` on the folder; such cross-org grants are recorded with a distinct `iam.cross_org_grant` audit event. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
          */
         post: operations["grantFolderMember"];
@@ -3771,6 +3775,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke a user's role on a folder
+         * @deprecated
          * @description Requires `iam:setPolicy` on the folder. Revoking an organization-external user's grant is recorded with a distinct `iam.cross_org_revoke` audit event.
          */
         delete: operations["revokeFolderMember"];
@@ -3778,6 +3783,7 @@ export interface paths {
         head?: never;
         /**
          * Change a user's role on a folder
+         * @deprecated
          * @description Requires `iam:setPolicy` on the folder. Replaces the user's grant on this folder; returns an empty body. Changing an organization-external user's role is a new cross-org grant: it requires `iam:grantExternal` on the folder and is recorded with a distinct `iam.cross_org_grant` audit event. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
          */
         patch: operations["updateFolderMemberRole"];
@@ -3799,6 +3805,7 @@ export interface paths {
         put?: never;
         /**
          * Grant a group a role on a folder
+         * @deprecated
          * @description Requires `iam:setPolicy` on the folder. A group from another organization can be granted a role, but only by a caller who also holds `iam:grantExternal` on the folder; such cross-org grants are recorded with a distinct `iam.cross_org_grant` audit event. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
          */
         post: operations["grantFolderGroup"];
@@ -3827,6 +3834,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke a group's role on a folder
+         * @deprecated
          * @description Requires `iam:setPolicy` on the folder. Revoking an organization-external group's grant is recorded with a distinct `iam.cross_org_revoke` audit event.
          */
         delete: operations["revokeFolderGroup"];
@@ -4512,11 +4520,15 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** List a project's user members and group grants */
+        /**
+         * List a project's user members and group grants
+         * @deprecated
+         */
         get: operations["listProjectMembers"];
         put?: never;
         /**
          * Grant a user a role on a project
+         * @deprecated
          * @description Requires project admin. Identify the user by `userID` or `userEmail`. A user outside the project's organization can be granted a role, but only by a caller who also holds `iam:grantExternal` on the project; such cross-org grants are recorded with a distinct `iam.cross_org_grant` audit event. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
          */
         post: operations["grantProjectMember"];
@@ -4538,6 +4550,7 @@ export interface paths {
         };
         /**
          * List active grants on resources in a project
+         * @deprecated
          * @description Includes the grants older releases gave a resource's creator. Excludes project membership and inherited grants. Requires `iam:readPolicy` on the project and returns only grants on resources where the caller also has `iam:readPolicy`. Results are ordered by binding ID and paged after authorization.
          */
         get: operations["listProjectResourceBindings"];
@@ -4566,6 +4579,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke one direct resource grant without deleting the resource
+         * @deprecated
          * @description Requires `iam:setPolicy` on the project and the resource. Only active grants on resources in this project can be revoked here. Revoking an external grant records an `iam.cross_org_revoke` event.
          */
         delete: operations["revokeProjectResourceBinding"];
@@ -4614,6 +4628,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke a user's role on a project
+         * @deprecated
          * @description Requires project admin. Revoking an organization-external user's grant is recorded with a distinct `iam.cross_org_revoke` audit event.
          */
         delete: operations["revokeProjectMember"];
@@ -4621,6 +4636,7 @@ export interface paths {
         head?: never;
         /**
          * Change a user's role on a project
+         * @deprecated
          * @description Requires project admin. Changing an organization-external user's role is a new cross-org grant: it requires `iam:grantExternal` on the project and is recorded with a distinct `iam.cross_org_grant` audit event. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
          */
         patch: operations["updateProjectMemberRole"];
@@ -4640,6 +4656,7 @@ export interface paths {
         put?: never;
         /**
          * Grant a group a role on a project
+         * @deprecated
          * @description Requires project admin. A group from another organization can be granted a role, but only by a caller who also holds `iam:grantExternal` on the project; such cross-org grants are recorded with a distinct `iam.cross_org_grant` audit event. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
          */
         post: operations["grantProjectGroup"];
@@ -4666,6 +4683,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke a group's role on a project
+         * @deprecated
          * @description Requires project admin. Revoking an organization-external group's grant is recorded with a distinct `iam.cross_org_revoke` audit event.
          */
         delete: operations["revokeProjectGroup"];
@@ -5738,12 +5756,14 @@ export interface paths {
         get?: never;
         /**
          * Grant the service account a role on its project
+         * @deprecated
          * @description Requires `iam:setPolicy` on the project. Replaces any existing project role. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one, but every ceiling that narrows it comes back in `ceilings`.
          */
         put: operations["setServiceAccountProjectRole"];
         post?: never;
         /**
          * Revoke the service account's role on its project
+         * @deprecated
          * @description Requires `iam:setPolicy` on the project.
          */
         delete: operations["clearServiceAccountProjectRole"];
@@ -5870,12 +5890,14 @@ export interface paths {
         get?: never;
         /**
          * Grant a registered workload a role on a project
+         * @deprecated
          * @description Requires `iam:setPolicy` on the project. The registration must be a directly registered workload in the project's organization. Replaces any existing role. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one, but every ceiling that narrows it comes back in `ceilings`.
          */
         put: operations["setProjectWorkloadGrant"];
         post?: never;
         /**
          * Revoke a registered workload's role on a project
+         * @deprecated
          * @description Requires `iam:setPolicy` on the project.
          */
         delete: operations["revokeProjectWorkloadGrant"];
@@ -10115,7 +10137,8 @@ export interface components {
             createdAt?: string;
             /**
              * Format: uuid
-             * @description The caller's canonical role id in this organization, or null for bare membership or when the caller is not a member.
+             * @deprecated
+             * @description The highest role that a policy gives the caller on this organization by name, or null.
              */
             userRole?: string | null;
         };
@@ -10164,10 +10187,14 @@ export interface components {
             email: string;
             /**
              * Format: uuid
-             * @description The canonical role id, or null for bare membership.
+             * @deprecated
+             * @description The highest role that a policy gives this person on the organization by name, or null. `GET /api/policies?who=user/ID` says all they may do.
              */
             role?: string | null;
-            /** @description The role's display name, or null for bare membership. */
+            /**
+             * @deprecated
+             * @description The name of `role`, or null.
+             */
             roleDisplayName?: string | null;
             /** Format: date-time */
             joinedAt?: string;
@@ -10182,7 +10209,13 @@ export interface components {
             accountID?: string;
             /** @description The username you expect the address to belong to. Strato doesn't check who owns an address, so confirm the returned accountID as well. */
             username?: string;
-            role: components["schemas"]["OrganizationMemberRole"];
+            /**
+             * @description What the invitee may do in the organization. A policy gives it to them when they accept. Leave it out for a member without any access.
+             * @enum {string|null}
+             */
+            access?: "viewer" | "operator" | "editor" | "admin" | null;
+            /** @deprecated */
+            role?: components["schemas"]["OrganizationMemberRole"];
         };
         /**
          * Format: uuid
@@ -10891,7 +10924,10 @@ export interface components {
             description: string;
             /** Format: uuid */
             projectId: string;
-            /** @description The seeded roles the account holds on its project (normally zero or one). Custom-role bindings are omitted here; the who-can API reports them. */
+            /**
+             * @deprecated
+             * @description The seeded roles the account holds on its project (normally zero or one). Custom-role bindings are omitted here; the who-can API reports them.
+             */
             projectRoles: components["schemas"]["SeededRoleName"][];
             labels?: components["schemas"]["ResourceLabels"];
             annotations?: components["schemas"]["ResourceAnnotations"];

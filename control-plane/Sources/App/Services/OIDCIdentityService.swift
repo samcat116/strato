@@ -184,8 +184,7 @@ struct OIDCIdentityService {
 
             let membership = UserOrganization(
                 userID: userID,
-                organizationID: organizationID,
-                roleID: resolvedRole?.id
+                organizationID: organizationID
             )
             try await membership.save(on: transaction)
 
@@ -210,6 +209,7 @@ struct OIDCIdentityService {
                     nodeID: organizationID,
                     createdBy: nil,
                     origin: .signIn,
+                    originRef: providerID.uuidString,
                     on: transaction
                 )
             }
@@ -340,9 +340,9 @@ struct OIDCIdentityService {
 
     /// Reconcile the user's org role with the token's claims. Opt-in: does
     /// nothing unless the provider configures admin claim values or role
-    /// mappings. When configured, the IdP is authoritative — a matching claim
-    /// value grants the mapped role (admin, or a scoped custom role, issue
-    /// #611), otherwise the user is set to the provider's default role.
+    /// mappings. A matching claim value gives the mapped role (admin, or a scoped
+    /// custom role, issue #611), otherwise the provider's default role applies.
+    /// Only the policy that sign-in made changes (`SignInPolicies`).
     /// Demoting the organization's last admin is skipped so a misconfigured
     /// IdP cannot lock everyone out.
     func reconcileOrganizationRole(
@@ -351,10 +351,7 @@ struct OIDCIdentityService {
         organizationID: UUID,
         groupValues: [String]
     ) async throws {
-        // As with group sync, an unset groups claim disables role mapping —
-        // empty claim values must not demote anyone.
-        guard provider.groupsClaim != nil else { return }
-        guard mapsOrganizationRole(provider), let userID = user.id else { return }
+        guard provider.mapsOrganizationRole, let userID = user.id else { return }
 
         guard
             try await UserOrganization.query(on: db)
@@ -368,52 +365,29 @@ struct OIDCIdentityService {
         let resolved = await resolveDesiredOrgRole(
             provider: provider, organizationID: organizationID, groupValues: groupValues)
         let node = IAMNode(type: .organization, id: organizationID)
-        try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, userID), on: db) { transaction in
+        try await RoleBindingService.withMembershipNodeLocked(
+            node, granting: resolved?.id, to: (.user, userID), on: db
+        ) { transaction in
             guard
-                let membership = try await UserOrganization.query(on: transaction)
+                try await UserOrganization.query(on: transaction)
                     .filter(\.$user.$id == userID)
                     .filter(\.$organization.$id == organizationID)
-                    .first()
+                    .first() != nil
             else {
                 return
             }
 
-            // Policies that say more than a role are someone's own work, and no
-            // business of the provider's mapping.
-            let allBindings = try await RoleBindingService.activeBindings(
-                principalType: .user, principalID: userID,
-                nodeType: .organization, nodeID: organizationID, on: transaction)
-            let shared = try await AccessPolicyStore.shared(among: allBindings, on: transaction)
-            let currentBindings = allBindings.filter { $0.policyID.map { shared[$0] == nil } ?? true }
-            let desiredBindingMatches =
-                if let roleID = resolved?.id {
-                    currentBindings.count == 1 && currentBindings[0].roleID == roleID
-                } else {
-                    currentBindings.isEmpty
-                }
-            guard membership.roleID != resolved?.id || !desiredBindingMatches else { return }
-
-            // An admin disabled by SSF or deactivated via SCIM is blocked at
-            // login, so `isLast` doesn't count them: demoting the last *usable*
-            // admin would still lock the org out. The org-row lock serializes
-            // this with every other membership demotion and removal.
-            if resolved?.id != IAMRole.admin.seededID,
-                try await OrganizationAdmins.isLast(userID, of: organizationID, on: transaction)
-            {
+            let changed = try await SignInPolicies.set(
+                roleID: resolved?.id, for: userID, organizationID: organizationID,
+                provider: try provider.requireID(), on: transaction)
+            if !changed {
                 logger.warning(
                     "OIDC role mapping would demote the organization's last admin; skipping",
                     metadata: [
                         "user_id": .string(userID.uuidString),
                         "organization_id": .string(organizationID.uuidString),
                     ])
-                return
             }
-
-            membership.roleID = resolved?.id
-            try await membership.save(on: transaction)
-            try await RoleBindingService.setExclusiveGrant(
-                principalType: .user, principalID: userID, roleID: resolved?.id,
-                node: node, createdBy: nil, origin: .signIn, keepingSharedPolicies: true, on: transaction)
         }
     }
 
@@ -432,14 +406,6 @@ struct OIDCIdentityService {
             return mapping.roleID
         }
         return provider.defaultRoleID
-    }
-
-    /// True when the provider drives the org role from claims at all — either
-    /// admin claim values or role mappings are configured. Role reconciliation
-    /// is opt-in on this being true, so a provider that maps only group
-    /// memberships never touches anyone's role.
-    func mapsOrganizationRole(_ provider: OIDCProvider) -> Bool {
-        !(provider.adminClaimValuesArray.isEmpty && provider.roleMappingsArray.isEmpty)
     }
 
     /// Resolve the claim-driven role id, scoped to the organization.

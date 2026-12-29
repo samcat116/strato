@@ -217,10 +217,9 @@ Limits:
 ### Policies
 
 A policy (`policies`) says what is allowed or blocked, for whom, where, and
-until when. It replaces roles, bindings and guardrails step by step. So far it
-is how every binding is stored: giving someone a role makes a policy with that
-one role, person and place. `/api/policies` (`AccessPolicyController`) adds and
-changes policies that say more. The [authored policies](#authored-policies) under
+until when. It is the one way to give access: `/api/policies`
+(`AccessPolicyController`), the Policies page, `strato policy` and policy files
+all write the same objects. The [authored policies](#authored-policies) under
 `/api/iam/policies` are a different thing.
 
 - **Permissions** (`PolicyPermission`) are actions, or the sets `viewer`,
@@ -243,10 +242,25 @@ changes policies that say more. The [authored policies](#authored-policies) unde
   name of a block goes. A block for named people never turns into one for
   everyone.
 
-**Endpoints that know only roles** (members, workload grants, service account
-roles) change a policy only when it is exactly one role for one principal in one
-place. For any other they answer `409` and name it. A provider's role mapping
-leaves those alone.
+**What else writes policies.** Each makes ordinary ones, with its own `origin`:
+
+- **Sign-in** (`SignInPolicies`) gives the role that a provider's mapping finds in
+  the token. `origin_ref` is the provider. It changes and removes only policies
+  that sign-in made, so access that a person gave stays. While the provider is on
+  and maps roles, people can't change those policies, because the next sign-in
+  would undo it. After that they can, and the policy becomes theirs (`manual`).
+- **Accepting an invitation** gives the `access` that the invitation names.
+- **Creating a project or an organization** makes its creator an administrator.
+- **Bootstrap** makes the first user an administrator of the first organization
+  and project.
+
+**Deprecated endpoints** give or list roles: members and groups of a project,
+members and groups of a folder, `resource-bindings`, `workload-grants`, a service
+account's `project-role`, a VM's `project-grant`, `PATCH` on an organization's
+members, and `role` in an invitation. They work for one more release, and answer
+with a `Deprecation` header and a `Link` to `/api/policies`
+(`DeprecatedEndpointMiddleware`). They change a policy only when it is exactly one
+role for one principal in one place. For any other they answer `409` and name it.
 
 **Servers from before policies** can run next to newer ones. They read the
 bindings. A policy that is one whole role is that role to them. Any other row
@@ -348,18 +362,13 @@ to no organization.
 - **Role identity is always a UUID.** `role_id` names an `iam_roles` row and
   request DTOs accept UUIDs only. Role names are display data.
 - `user_organizations` records bare organization membership, which is an
-  identity fact. Its nullable `role_id` is display metadata and never an
-  authorization input.
-- **Write surfaces.** Org grants go through the org members API, project
-  grants through the project members and groups APIs, and folder grants
-  through `/api/organizations/{orgID}/ous/{ouID}/members` and `…/groups`.
-  Each asks `iam:setPolicy` on the node. The org members API also asks
-  `org:update`, which is enough to invite someone without a role. Removing a
-  member takes both, because every role they hold in the organization goes with
-  the membership. An OIDC provider that hands out roles or groups takes both as
-  well, for every change to it.
-  Nothing writes a binding on a single resource today: there is no endpoint to
-  author or revoke one, though the evaluator honors one.
+  identity fact and never an authorization input. The deprecated `role` in the
+  member list comes from the policies (`OrganizationRoles`). The `role_id` column
+  is unused, and stays for one release because older servers read it.
+- **Membership.** Inviting someone takes `org:update`, and `iam:setPolicy` too when
+  the invitation gives access. Removing a member takes both, because their name
+  goes from every policy in the organization. An OIDC provider that hands out
+  roles or groups takes both as well, for every change to it.
 - **`expires_at` is enforced at read time** by
   `QueryBuilder<RoleBinding>.active()`, on every path that decides from
   bindings. Write and sweep paths do not filter: `grant` must find an expired
@@ -899,12 +908,10 @@ parsed for claims — to what it names:
   principal is rejected even with a valid agent path.
 - **`service_account`** — a workload authenticating as a `ServiceAccount`, a
   project-scoped resource (`serviceaccount:*` actions) that is also a Cedar
-  principal. Its project role is an ordinary binding
-  (`PUT /api/service-accounts/{id}/project-role`).
+  principal. Policies name it like a person.
 - **`workload`** — a directly registered workload; the registration row is the
   principal (`principal_type = workload`). System administrators register
-  them (`/api/workload-registrations`) and grant them per project via
-  `/api/projects/{id}/workload-grants/{registrationID}`.
+  them (`/api/workload-registrations`), and policies name them.
 
 A VM's or sandbox's **instance identity** is a `workload` row written by its
 own create transaction; see [Guest identities](#guest-identities).

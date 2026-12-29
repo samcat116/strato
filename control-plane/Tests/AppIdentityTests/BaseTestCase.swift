@@ -40,8 +40,7 @@ class BaseTestCase {
         // Add user to organization as admin
         let userOrg = UserOrganization(
             userID: testUser.id!,
-            organizationID: testOrganization.id!,
-            roleID: IAMRole.admin.seededID
+            organizationID: testOrganization.id!
         )
         try await userOrg.save(on: db)
 

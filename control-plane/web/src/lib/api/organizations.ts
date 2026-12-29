@@ -2,6 +2,7 @@
 
 import { api } from "./client";
 import type {
+  AddOrganizationMemberRequest,
   Organization,
   OrganizationMember,
   InvitableAccount,
@@ -65,13 +66,12 @@ export const organizationsApi = {
     return api.delete(`/api/organizations/${organizationID}/invitations/${id}`);
   },
 
-  /** Creates a pending invitation. The role applies only after acceptance. */
+  /** Creates a pending invitation. Accepting it makes the policy that gives the access. */
   addMember(
     orgId: string,
-    invitee: { userEmail: string; username: string; accountID: string },
-    role: string | null
+    invitee: AddOrganizationMemberRequest
   ): Promise<GrantWriteResponse> {
-    return api.post(`/api/organizations/${orgId}/members`, { ...invitee, role });
+    return api.post(`/api/organizations/${orgId}/members`, invitee);
   },
 
   removeMember(orgId: string, userId: string): Promise<void> {

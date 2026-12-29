@@ -12,7 +12,6 @@ import {
 } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
@@ -26,20 +25,11 @@ import {
   useCreateServiceAccountRegistration,
   useDeleteServiceAccountRegistration,
   useServiceAccountRegistrations,
-  useSetServiceAccountRole,
-  type ServiceAccountRole,
 } from "@/lib/hooks/use-project-integrations";
 import { confirmAction } from "@/providers/confirmation-provider";
 
-const ROLES: { value: ServiceAccountRole; label: string }[] = [
-  { value: "viewer", label: "Viewer" },
-  { value: "operator", label: "Operator" },
-  { value: "editor", label: "Editor" },
-  { value: "admin", label: "Admin" },
-];
-
-/** What a service account may do, and which SPIFFE IDs may act as it. */
-export function ServiceAccountAccessDialog({
+/** Which SPIFFE IDs may act as a service account. */
+export function ServiceAccountIdentitiesDialog({
   account,
   onOpenChange,
 }: {
@@ -50,69 +40,13 @@ export function ServiceAccountAccessDialog({
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle info="The account's role on this project, and the SPIFFE IDs of the workloads that can use it.">
-            Access for {account.name}
+          <DialogTitle info="Workloads that present one of these SPIFFE IDs act as this account. What it may do is in its policies.">
+            SPIFFE IDs of {account.name}
           </DialogTitle>
         </DialogHeader>
-        <RoleForm key={account.projectRoles.join()} account={account} />
         <Registrations accountId={account.id} />
       </DialogContent>
     </Dialog>
-  );
-}
-
-function RoleForm({ account }: { account: ServiceAccount }) {
-  const current = account.projectRoles[0] ?? "";
-  const [role, setRole] = useState<ServiceAccountRole | "">(current);
-  const save = useSetServiceAccountRole(account.id);
-
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    try {
-      await save.mutateAsync(role || null);
-      toast.success(role ? "Project role set" : "Project role cleared");
-    } catch (error) {
-      toast.error(errorMessage(error, "Failed to change the project role"));
-    }
-  };
-
-  return (
-    <form onSubmit={handleSubmit}>
-      <fieldset
-        disabled={save.isPending}
-        className="flex min-w-0 items-end gap-2"
-      >
-        <Field
-          id="service-account-role"
-          label="Project role"
-          className="min-w-0 flex-1"
-        >
-          <NativeSelect
-            id="service-account-role"
-            value={role}
-            onChange={(event) =>
-              setRole(event.target.value as ServiceAccountRole | "")
-            }
-          >
-            <option value="">No role</option>
-            {ROLES.map(({ value, label }) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-        <Button
-          type="submit"
-          variant="outline"
-          // An account with several roles can always be reduced to one.
-          disabled={role === current && account.projectRoles.length < 2}
-        >
-          {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-          Save Role
-        </Button>
-      </fieldset>
-    </form>
   );
 }
 
@@ -150,7 +84,7 @@ function Registrations({ accountId }: { accountId: string }) {
   };
 
   return (
-    <div className="space-y-4 border-t border-border pt-4">
+    <div className="space-y-4">
       <form onSubmit={handleAdd}>
         <fieldset
           disabled={create.isPending}

@@ -2,7 +2,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@/lib/api/client";
-import { iamApi } from "@/lib/api/iam";
 import { organizationsApi } from "@/lib/api/organizations";
 import { confirmAction } from "@/providers/confirmation-provider";
 import { OrganizationInvitations } from "./organization-invitations";
@@ -54,12 +53,6 @@ describe("OrganizationMembersSection", () => {
       { id: "me", username: "me", displayName: "Me", email: "me@example.com", role: "admin", roleDisplayName: "admin" },
       { id: "ana", username: "ana", displayName: "Ana", email: "ana@example.com", role: "retired", roleDisplayName: "auditor" },
     ]);
-    vi.spyOn(iamApi, "listBindableRoles").mockResolvedValue({
-      roles: [
-        { id: "admin", name: "admin" },
-        { id: "viewer", name: "viewer" },
-      ],
-    } as Awaited<ReturnType<typeof iamApi.listBindableRoles>>);
   });
   afterEach(() => {
     cleanup();
@@ -79,8 +72,7 @@ describe("OrganizationMembersSection", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Invite Member" }));
     const dialog = within(screen.getByRole("dialog"));
     fireEvent.change(dialog.getByLabelText("Email"), { target: { value: invite.userEmail } });
-    await dialog.findByRole("option", { name: "viewer" });
-    fireEvent.change(dialog.getByLabelText("Role"), { target: { value: "viewer" } });
+    fireEvent.change(dialog.getByLabelText("Access"), { target: { value: "viewer" } });
     const submit = dialog.getByRole("button", { name: "Invite Member" });
     expect(submit).toBeDisabled();
     expect(await dialog.findByText("(Alice Adams)", { exact: false })).toHaveTextContent(
@@ -90,8 +82,7 @@ describe("OrganizationMembersSection", () => {
     expect(await screen.findByText("alice (alice@example.com)")).toBeInTheDocument();
     expect(send).toHaveBeenCalledWith(
       "org",
-      { userEmail: invite.userEmail, username: "alice", accountID: "alice-id" },
-      "viewer"
+      { userEmail: invite.userEmail, username: "alice", accountID: "alice-id", access: "viewer" }
     );
     expect(organizationsApi.listMembers).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Withdraw" }));
@@ -168,16 +159,15 @@ describe("OrganizationMembersSection", () => {
     expect(organization.switchOrg).not.toHaveBeenCalled();
   });
 
-  it("offers only invitations without a role to someone who can't set roles", async () => {
+  it("offers only invitations without access to someone who can't give any", async () => {
     permissions.set_policy = false;
     renderSection();
 
     expect(await screen.findByText("ana@example.com")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Role of Ana" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove Ana" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Invite Member" }));
-    expect(screen.getAllByRole("option").map((option) => option.textContent)).toContain("No organization role");
-    expect(iamApi.listBindableRoles).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Email")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Access")).not.toBeInTheDocument();
   });
 
   it("is read-only for a viewer who can't manage the organization", async () => {
@@ -186,7 +176,6 @@ describe("OrganizationMembersSection", () => {
     expect(await screen.findByText("ana@example.com")).toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Invite Member" })).not.toBeInTheDocument();
-    expect(iamApi.listBindableRoles).not.toHaveBeenCalled();
     expect(organizationsApi.listInvitations).not.toHaveBeenCalled();
   });
 });

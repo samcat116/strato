@@ -72,10 +72,6 @@ enum RoleBindingService {
     /// Set a membership node to exactly one role, or to bare membership when
     /// `roleID` is nil. Unlike `replaceExclusiveGrant`, this accepts either a
     /// bound or bare current state and is used by organization membership.
-    ///
-    /// - Parameter keepingSharedPolicies: whether to leave policies that say more
-    ///   than one role alone instead of refusing. For sign-in, which decides the
-    ///   role a provider gives and nothing else, and which mustn't fail.
     static func setExclusiveGrant(
         principalType: IAMPrincipalType,
         principalID: UUID,
@@ -83,7 +79,6 @@ enum RoleBindingService {
         node: IAMNode,
         createdBy: UUID?,
         origin: AccessPolicyOrigin = .manual,
-        keepingSharedPolicies: Bool = false,
         authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
@@ -93,8 +88,7 @@ enum RoleBindingService {
         ) { transaction in
             try await revoke(
                 principalType: principalType, principalID: principalID, roleID: nil,
-                nodeType: node.type, nodeID: node.id, keepingSharedPolicies: keepingSharedPolicies,
-                on: transaction)
+                nodeType: node.type, nodeID: node.id, on: transaction)
             if let roleID {
                 try await grant(
                     principalType: principalType, principalID: principalID, roleID: roleID,
@@ -233,6 +227,7 @@ enum RoleBindingService {
         nodeID: UUID,
         createdBy: UUID?,
         origin: AccessPolicyOrigin = .manual,
+        originRef: String? = nil,
         expiresAt: Date? = nil,
         on db: Database
     ) async throws {
@@ -261,10 +256,31 @@ enum RoleBindingService {
                 try await binding.save(on: db)
                 return
             }
-            let principal = IAMPrincipal(type: principalType, id: principalID)
-            let node = IAMNode(type: nodeType, id: nodeID)
+            try await insert(
+                principalType: principalType, principalID: principalID, roleID: roleID,
+                nodeType: nodeType, nodeID: nodeID, createdBy: createdBy, origin: origin, originRef: originRef,
+                expiresAt: expiresAt, on: db)
+        }
+    }
+
+    /// Adds a policy that gives one role to one principal on one node, whatever
+    /// else gives it.
+    static func insert(
+        principalType: IAMPrincipalType,
+        principalID: UUID,
+        roleID: UUID,
+        nodeType: IAMNodeType,
+        nodeID: UUID,
+        createdBy: UUID?,
+        origin: AccessPolicyOrigin,
+        originRef: String? = nil,
+        expiresAt: Date? = nil,
+        on db: Database
+    ) async throws {
+        try await db.transaction { db in
             let policyID = try await AccessPolicyStore.insertRolePolicy(
-                principal: principal, roleID: roleID, node: node, endsAt: expiresAt, origin: origin,
+                principal: IAMPrincipal(type: principalType, id: principalID), roleID: roleID,
+                node: IAMNode(type: nodeType, id: nodeID), endsAt: expiresAt, origin: origin, originRef: originRef,
                 createdBy: createdBy, on: db)
             try await RoleBinding(
                 principalType: principalType,
@@ -312,7 +328,6 @@ enum RoleBindingService {
         roleID: UUID?,
         nodeType: IAMNodeType,
         nodeID: UUID,
-        keepingSharedPolicies: Bool = false,
         on db: Database
     ) async throws {
         let query = RoleBinding.query(on: db)
@@ -325,9 +340,7 @@ enum RoleBindingService {
         }
         let rows = try await query.all()
         let shared = try await AccessPolicyStore.shared(among: rows, on: db)
-        if !keepingSharedPolicies {
-            try refuseShared(rows, shared: shared)
-        }
+        try refuseShared(rows, shared: shared)
         let ids = try rows.filter { $0.policyID.map { shared[$0] == nil } ?? true }.map { try $0.requireID() }
         guard !ids.isEmpty else { return }
         try await RoleBinding.query(on: db).filter(\.$id ~~ ids).delete()

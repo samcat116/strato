@@ -7,17 +7,18 @@ import Vapor
 /// relational grant mirror.
 struct ProjectMemberController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
-        let members = routes.grouped("api", "projects", ":projectID", "members")
+        let deprecated = routes.grouped(DeprecatedEndpointMiddleware())
+        let members = deprecated.grouped("api", "projects", ":projectID", "members")
         members.get(use: list)
         members.post(use: grant)
         members.patch(":userID", use: updateRole)
         members.delete(":userID", use: revoke)
 
-        let bindings = routes.grouped("api", "projects", ":projectID", "resource-bindings")
+        let bindings = deprecated.grouped("api", "projects", ":projectID", "resource-bindings")
         bindings.get(use: listResourceBindings)
         bindings.delete(":bindingID", use: revokeResourceBinding)
 
-        let groups = routes.grouped("api", "projects", ":projectID", "groups")
+        let groups = deprecated.grouped("api", "projects", ":projectID", "groups")
         groups.post(use: grantGroup)
         groups.delete(":groupID", use: revokeGroup)
 

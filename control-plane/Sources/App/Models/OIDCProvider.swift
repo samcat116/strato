@@ -246,6 +246,14 @@ extension OIDCProvider {
         return array
     }
 
+    /// Whether the provider decides roles by claims: it has admin claim values or
+    /// role mappings. A provider that maps only group memberships never touches
+    /// anyone's role. Without a groups claim no values ever arrive, and that must
+    /// not demote anyone.
+    var mapsOrganizationRole: Bool {
+        groupsClaim != nil && !(adminClaimValuesArray.isEmpty && roleMappingsArray.isEmpty)
+    }
+
     /// Set role mappings from a typed array
     func setRoleMappingsArray(_ mappings: [OIDCRoleMapping]) {
         self.roleMappings = Self.encodeJSON(mappings, fallback: "[]")

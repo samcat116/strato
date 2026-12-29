@@ -272,8 +272,7 @@ final class OIDCControllerTests: BaseTestCase {
             try await memberUser.save(on: app.db)
             let memberOrg = UserOrganization(
                 userID: memberUser.id!,
-                organizationID: testOrganization.id!,
-                roleID: nil
+                organizationID: testOrganization.id!
             )
             try await memberOrg.save(on: app.db)
             let memberToken = try await memberUser.generateAPIKey(on: app.db)
@@ -321,8 +320,7 @@ final class OIDCControllerTests: BaseTestCase {
             try await memberUser.save(on: app.db)
             let memberOrg = UserOrganization(
                 userID: memberUser.id!,
-                organizationID: testOrganization.id!,
-                roleID: nil
+                organizationID: testOrganization.id!
             )
             try await memberOrg.save(on: app.db)
             let memberToken = try await memberUser.generateAPIKey(on: app.db)
@@ -918,7 +916,7 @@ final class OIDCControllerTests: BaseTestCase {
                 .filter(\.$user.$id == user.id!)
                 .filter(\.$organization.$id == testOrganization.id!)
                 .first()
-            #expect(membership?.roleID == nil)
+            #expect(try await membership?.shownRole(on: app.db) == nil)
 
             // A bare "member" membership carries its own access (org:read +
             // project:create); only org admins get a role binding, so none may

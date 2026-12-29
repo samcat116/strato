@@ -242,8 +242,7 @@ final class ImageControllerTests {
             // Add user to organization
             let userOrg = UserOrganization(
                 userID: testUser.id!,
-                organizationID: testOrganization.id!,
-                roleID: IAMRole.admin.seededID
+                organizationID: testOrganization.id!
             )
             try await userOrg.save(on: app.db)
 

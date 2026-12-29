@@ -3,7 +3,6 @@ import {
   registryCredentialsApi,
   serviceAccountsApi,
   type CreateRegistryPullSecretRequest,
-  type ServiceAccount,
   type UpdateRegistryPullSecretRequest,
 } from "@/lib/api/platform-services";
 import { useInvalidatingMutation } from "./use-invalidating-mutation";
@@ -70,19 +69,6 @@ export function useDeleteServiceAccount() {
       ["service-account-registrations"],
       ["workload-identities"],
     ]
-  );
-}
-
-export type ServiceAccountRole = ServiceAccount["projectRoles"][number];
-
-/** Sets the account's project role, or takes it away when given null. */
-export function useSetServiceAccountRole(accountId: string) {
-  return useInvalidatingMutation(
-    (role: ServiceAccountRole | null): Promise<unknown> =>
-      role
-        ? serviceAccountsApi.setProjectRole(accountId, role)
-        : serviceAccountsApi.clearProjectRole(accountId),
-    () => [["service-accounts"], ["workload-identities"], ["access-policies"]]
   );
 }
 
