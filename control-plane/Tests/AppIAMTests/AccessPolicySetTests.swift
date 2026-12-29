@@ -256,12 +256,31 @@ struct AccessPolicySetTests {
             #expect(try await shown(fixture.apply(second)) == [["tier"]])
             #expect(try await locks() == ["class", "tier"])
 
+            // So is one that would lock the same key in one more place.
+            let organization = try fixture.organization.requireID()
+            var places: [IAMNode] = []
+            for name in ["East", "West"] {
+                let folder = try await fixture.builder.createOU(
+                    name: name, description: "", organization: fixture.organization)
+                places.append(IAMNode(type: .organizationalUnit, id: try folder.requireID()))
+            }
+            try await LabelKeyLock.query(on: fixture.app.db).delete()
+            _ = try await LabelKeyLocks.lock(["class"], at: places[0], createdBy: nil, on: fixture.app.db)
+            var both = first[0]
+            (both["name"], both["where"]) = ("folders", ["folder/East", "folder/West"])
+            let inWest = try await fixture.plan([both], set: "folders")
+            try await LabelKeyLock.query(on: fixture.app.db).delete()
+            #expect(try await fixture.apply([both], set: "folders", fingerprint: inWest.fingerprint) == .conflict)
+            #expect(try await shown(fixture.apply([both], set: "folders")) == [["class"]])
+            #expect(
+                try await Set(LabelKeyLock.query(on: fixture.app.db).all().map(\.place)) == Set(places))
+
             // Someone who may set policies there but not change labels can't apply it.
             _ = try await fixture.add(
                 "authors",
                 [
                     "permissions": ["iam:setPolicy", "iam:readPolicy"],
-                    "where": [["type": "organization", "id": try fixture.organization.requireID().uuidString]],
+                    "where": [["type": "organization", "id": organization.uuidString]],
                 ])
             try await LabelKeyLock.query(on: fixture.app.db).delete()
             let mia = try #require(try await User.query(on: fixture.app.db).filter(\.$username == "mia").first())
