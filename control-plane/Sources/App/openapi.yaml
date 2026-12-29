@@ -7979,6 +7979,69 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /api/sites/{siteId}/object-storage:
+    parameters:
+      - $ref: "#/components/parameters/SiteID"
+    get:
+      operationId: getSiteObjectStorage
+      summary: Get a site's S3 gateway
+      description: >-
+        Returns the Ceph Object Gateway that an operator registered for the
+        site, and how the agent that manages it found it. The administrator's
+        secret key is never returned. Requires `read` on the site.
+      tags: [Sites]
+      responses:
+        "200":
+          description: The site's gateway.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectStorageGateway"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      operationId: updateSiteObjectStorage
+      summary: Register or change a site's S3 gateway
+      description: >-
+        Registers a Ceph Object Gateway of Ceph 19.2 (Squid) or later that
+        somebody else runs, or replaces its settings. One agent of the site
+        then manages it and reports whether it can be used, under `health` and
+        `lastError`. Requires `manage` on the site.
+      tags: [Sites]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertObjectStorageGatewayRequest"
+      responses:
+        "200":
+          description: The registered gateway.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectStorageGateway"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    delete:
+      operationId: deleteSiteObjectStorage
+      summary: Remove a site's S3 gateway from Strato
+      description: >-
+        Deletes the registration and the stored key. The gateway itself and
+        everything in it stay as they are. Requires `manage` on the site.
+      tags: [Sites]
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/sites/{siteId}/ceph-cluster/managed:
     parameters:
       - $ref: "#/components/parameters/SiteID"
@@ -20727,6 +20790,112 @@ components:
           type: string
           maxLength: 128
           description: Named after the project and the site when this is absent.
+
+    UpsertObjectStorageGatewayRequest:
+      type: object
+      description: The complete settings of a site's S3 gateway.
+      required: [endpoint, accessKey]
+      properties:
+        endpoint:
+          type: string
+          maxLength: 255
+          description: >-
+            The URL that S3 clients use: http or https, a host and optionally a
+            port. The gateway must know the host as its own name
+            (`rgw_dns_name`).
+          example: https://s3.example.com
+        adminEndpoint:
+          type: string
+          maxLength: 255
+          description: >-
+            Where the site's agents reach the Admin Ops API, if that isn't
+            `endpoint`.
+          example: https://rgw.internal:7443
+        caCertificates:
+          type: string
+          maxLength: 65536
+          description: >-
+            PEM certificates that agents trust for both URLs, besides the
+            host's own.
+        accessKey:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: >-
+            Access key of a gateway user with the capabilities `accounts=*`,
+            `buckets=*` and `users=*`.
+        secretKey:
+          type: string
+          minLength: 1
+          maxLength: 256
+          writeOnly: true
+          description: >-
+            Its secret key, which is encrypted at rest and never returned.
+            Required to register a gateway and to change `accessKey`; without
+            it, the stored one stays.
+
+    ObjectStorageGateway:
+      type: object
+      description: >-
+        The S3 gateway of a site. The administrator's secret key is
+        deliberately absent.
+      required: [siteId, endpoint, adminEndpoint, accessKey, health]
+      properties:
+        id:
+          type: string
+          format: uuid
+        siteId:
+          type: string
+          format: uuid
+        endpoint:
+          type: string
+          description: The URL that S3 clients use.
+        adminEndpoint:
+          type: string
+          description: Where the site's agents reach the Admin Ops API.
+        caCertificates:
+          type: string
+          nullable: true
+        accessKey:
+          type: string
+          description: Access key of the gateway's administrator.
+        health:
+          type: string
+          enum: [unknown, ok, error]
+          description: >-
+            Whether an agent could use the gateway at its last look. `unknown`
+            when none looked at the current settings, or not in the last 15
+            minutes.
+        release:
+          type: string
+          nullable: true
+          description: The name of the Ceph release that the gateway reports.
+          example: tentacle
+        lastError:
+          type: string
+          nullable: true
+          description: Why the gateway can't be used.
+        observedAt:
+          type: string
+          format: date-time
+          nullable: true
+        managingAgentId:
+          type: string
+          format: uuid
+          nullable: true
+          description: The one agent of the site that manages the gateway.
+        managingAgentIssue:
+          type: string
+          nullable: true
+          description: Why no agent manages the gateway right now.
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          nullable: true
 
     CephClusterResponse:
       type: object

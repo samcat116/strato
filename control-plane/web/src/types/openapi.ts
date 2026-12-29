@@ -5147,6 +5147,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sites/{siteId}/object-storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a site's S3 gateway
+         * @description Returns the Ceph Object Gateway that an operator registered for the site, and how the agent that manages it found it. The administrator's secret key is never returned. Requires `read` on the site.
+         */
+        get: operations["getSiteObjectStorage"];
+        /**
+         * Register or change a site's S3 gateway
+         * @description Registers a Ceph Object Gateway of Ceph 19.2 (Squid) or later that somebody else runs, or replaces its settings. One agent of the site then manages it and reports whether it can be used, under `health` and `lastError`. Requires `manage` on the site.
+         */
+        put: operations["updateSiteObjectStorage"];
+        post?: never;
+        /**
+         * Remove a site's S3 gateway from Strato
+         * @description Deletes the registration and the stored key. The gateway itself and everything in it stay as they are. Requires `manage` on the site.
+         */
+        delete: operations["deleteSiteObjectStorage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sites/{siteId}/ceph-cluster/managed": {
         parameters: {
             query?: never;
@@ -11415,6 +11446,64 @@ export interface components {
         GrantManagedCephAccessRequest: {
             /** @description Named after the project and the site when this is absent. */
             storagePoolName?: string;
+        };
+        /** @description The complete settings of a site's S3 gateway. */
+        UpsertObjectStorageGatewayRequest: {
+            /**
+             * @description The URL that S3 clients use: http or https, a host and optionally a port. The gateway must know the host as its own name (`rgw_dns_name`).
+             * @example https://s3.example.com
+             */
+            endpoint: string;
+            /**
+             * @description Where the site's agents reach the Admin Ops API, if that isn't `endpoint`.
+             * @example https://rgw.internal:7443
+             */
+            adminEndpoint?: string;
+            /** @description PEM certificates that agents trust for both URLs, besides the host's own. */
+            caCertificates?: string;
+            /** @description Access key of a gateway user with the capabilities `accounts=*`, `buckets=*` and `users=*`. */
+            accessKey: string;
+            /** @description Its secret key, which is encrypted at rest and never returned. Required to register a gateway and to change `accessKey`; without it, the stored one stays. */
+            secretKey?: string;
+        };
+        /** @description The S3 gateway of a site. The administrator's secret key is deliberately absent. */
+        ObjectStorageGateway: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            siteId: string;
+            /** @description The URL that S3 clients use. */
+            endpoint: string;
+            /** @description Where the site's agents reach the Admin Ops API. */
+            adminEndpoint: string;
+            caCertificates?: string | null;
+            /** @description Access key of the gateway's administrator. */
+            accessKey: string;
+            /**
+             * @description Whether an agent could use the gateway at its last look. `unknown` when none looked at the current settings, or not in the last 15 minutes.
+             * @enum {string}
+             */
+            health: "unknown" | "ok" | "error";
+            /**
+             * @description The name of the Ceph release that the gateway reports.
+             * @example tentacle
+             */
+            release?: string | null;
+            /** @description Why the gateway can't be used. */
+            lastError?: string | null;
+            /** Format: date-time */
+            observedAt?: string | null;
+            /**
+             * Format: uuid
+             * @description The one agent of the site that manages the gateway.
+             */
+            managingAgentId?: string | null;
+            /** @description Why no agent manages the gateway right now. */
+            managingAgentIssue?: string | null;
+            /** Format: date-time */
+            createdAt?: string | null;
+            /** Format: date-time */
+            updatedAt?: string | null;
         };
         /** @description What Strato knows about a Ceph cluster. Secret material and internal secret references are deliberately absent. Health, capacity and `status` come from the storage controller of a managed cluster. Nothing looks at an external cluster yet, so they stay unknown or absent there. */
         CephClusterResponse: {
@@ -23286,6 +23375,84 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getSiteObjectStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The site's gateway. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectStorageGateway"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateSiteObjectStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertObjectStorageGatewayRequest"];
+            };
+        };
+        responses: {
+            /** @description The registered gateway. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectStorageGateway"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    deleteSiteObjectStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     createSiteManagedCephCluster: {
