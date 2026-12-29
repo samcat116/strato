@@ -95,6 +95,19 @@ struct AccessPolicyWriter {
         throw Self.noAdministratorLeft
     }
 
+    /// The name must be free. The database decides that when a policy is saved;
+    /// this is for a preview.
+    func requireFreeName(_ checked: Checked, replacing current: Current?) async throws {
+        let taken = AccessPolicy.query(on: req.db).filter(\.$organizationID == checked.organizationID)
+            .filter(\.$name == checked.draft.name)
+        if let current { taken.filter(\.$id != current.id) }
+        if try await taken.first() != nil { throw Self.nameTaken(checked.draft.name) }
+    }
+
+    private static func nameTaken(_ name: String) -> Abort {
+        Abort(.conflict, reason: "The organization already has a policy named '\(name)'")
+    }
+
     /// Whoever changes or deletes a policy must hold every place it applies to:
     /// they would change access there too.
     func requireControl(of current: Current) async throws {
@@ -403,7 +416,7 @@ struct AccessPolicyWriter {
         do {
             try await write()
         } catch let error as any DatabaseError where error.isConstraintFailure {
-            throw Abort(.conflict, reason: "The organization already has a policy named '\(name)'")
+            throw nameTaken(name)
         }
     }
 
