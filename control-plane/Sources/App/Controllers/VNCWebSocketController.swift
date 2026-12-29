@@ -242,9 +242,9 @@ struct VNCWebSocketController: RouteCollection {
                 ws.onText { _, _ in }
             }
 
-            // Without a word, because the stream is RFB by now.
             let stopWatchingAccess = req.watchAccess("vm:viewConsole", on: IAMNode(type: .virtualMachine, id: vmId)) {
-                try? await ws.close(code: .policyViolation)
+                eventContinuation.finish()
+                manager.revokeSession(sessionId: sessionId, reason: "You no longer have access to this VM console")
             }
 
             ws.onClose.whenComplete { result in

@@ -2,6 +2,7 @@ import AppTestSupport
 import Fluent
 import Foundation
 import NIOCore
+import NIOPosix
 import SQLKit
 import StratoShared
 import Testing
@@ -182,6 +183,37 @@ struct OpenSessionAccessTests {
             }
             try await client.waitForClose()
             #expect(try await fixture.nextForAgent().type == .consoleDisconnect)
+        }
+    }
+
+    @Test("A client that never answers the close loses the console all the same", arguments: [false, true])
+    func consoleWithoutCloseHandshake(graphics: Bool) async throws {
+        try await withFixture { app, port, fixture, user in
+            var path = "\(fixture.path(.virtualMachine))/console"
+            if graphics {
+                let vm = try #require(try await VM.find(fixture.vmID, on: app.db))
+                vm.graphicsConsole = true
+                try await vm.save(on: app.db)
+                let minted = try await app.client.post(
+                    URI(string: "http://127.0.0.1:\(port)\(path)/vnc"),
+                    headers: ["Authorization": "Bearer \(fixture.apiKey)"])
+                path = try minted.content.decode(VNCWebSocketController.VNCSessionResponse.self).websocketPath
+            }
+            // Upgrades, and then ignores every frame it gets.
+            let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+                .connect(host: "127.0.0.1", port: port).get()
+            try await channel.writeAndFlush(
+                ByteBuffer(
+                    string: "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(fixture.apiKey)\r\n"
+                        + "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+                        + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"))
+            let connect = try await fixture.nextForAgent().decode(as: ConsoleConnectMessage.self)
+
+            try await Loss.role.happen(to: user, on: app.db)
+            #expect(try await fixture.nextForAgent().type == .consoleDisconnect)
+            #expect(app.consoleSessionManager.getSession(sessionId: connect.sessionId) == nil)
+            #expect(channel.isActive)
+            try await channel.close()
         }
     }
 }

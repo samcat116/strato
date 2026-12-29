@@ -282,6 +282,7 @@ tags:
 security:
   - bearerAuth: []
   - cookieAuth: []
+  - secureCookieAuth: []
 
 paths:
   /health:
@@ -4337,6 +4338,7 @@ paths:
       tags: [Authentication]
       security:
         - cookieAuth: []
+        - secureCookieAuth: []
       parameters:
         - in: header
           name: Secure-Session-Response
@@ -4381,6 +4383,7 @@ paths:
       tags: [Authentication]
       security:
         - cookieAuth: []
+        - secureCookieAuth: []
       parameters:
         - in: header
           name: Sec-Secure-Session-Id
@@ -10758,8 +10761,15 @@ components:
       in: cookie
       name: vapor-session
       description: >-
-        The session cookie set after a WebAuthn/passkey login. Over HTTPS its
-        name is `__Host-vapor-session`.
+        The session cookie set after a WebAuthn/passkey login on a deployment
+        served over plain HTTP.
+    secureCookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-vapor-session
+      description: >-
+        The session cookie set after a WebAuthn/passkey login on a deployment
+        served over HTTPS.
     scimBearerAuth:
       type: http
       scheme: bearer

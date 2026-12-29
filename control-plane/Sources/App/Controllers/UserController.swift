@@ -125,6 +125,11 @@ struct UserController: RouteCollection {
     func register(req: Request) async throws -> User.Public {
         let createUser = try req.content.decodeValidated(CreateUserRequest.self)
 
+        // The grant set below is worth an account, so nobody else may know its
+        // session. Before the account exists, because a failure after that
+        // would leave its name taken and nobody able to enroll.
+        if req.auth.get(User.self) == nil { try await req.renewSession() }
+
         // The bootstrap decision and the insert that invalidates it have to be
         // one atomic step. "No users exist" is a predicate over rows that do
         // not exist yet, so no row lock can hold it: two concurrent requests
@@ -177,8 +182,6 @@ struct UserController: RouteCollection {
         // this user to this session (or to a session authenticated as the
         // user). Without this, anyone who knows the username could enroll
         // their own authenticator first and take the account over.
-        // The grant is worth an account, so nobody else may know its session.
-        if req.auth.get(User.self) == nil { try await req.renewSession() }
         req.session.data[Self.pendingEnrollmentUserKey] = try user.requireID().uuidString
 
         return user.asPublic()
@@ -579,6 +582,8 @@ struct UserController: RouteCollection {
         // only way to add more.
         if req.session.authenticated(User.self) != id {
             try await req.beginSession(for: user)
+        } else {
+            req.session.data[Self.pendingEnrollmentUserKey] = nil
         }
         await req.recordAuthEvent(.register, user: user)
 

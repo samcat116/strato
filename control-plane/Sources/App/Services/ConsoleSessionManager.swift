@@ -398,15 +398,31 @@ final class ConsoleSessionManager: @unchecked Sendable {
             reason: failure.userMessage,
             code: failure == .sessionBudgetExceeded || failure == .replicaBudgetExceeded
                 ? .messageTooLarge : .unexpectedServerError)
+        disconnectAgent(from: removed.session)
+    }
 
-        let message = ConsoleDisconnectMessage(vmId: removed.session.vmId, sessionId: sessionId)
-        let agentKey = removed.session.agentKey
+    /// End a session whose browser may no longer have it (#1949).
+    ///
+    /// Leaves the registry first, like `abortSession`: waiting for the browser
+    /// to answer the close would let one that never does keep the console.
+    func revokeSession(sessionId: String, reason: String) {
+        guard let removed = lock.withLock({ removeSessionLocked(sessionId: sessionId) }) else { return }
+        removed.close(reason: reason, code: .policyViolation)
+        disconnectAgent(from: removed.session)
+    }
+
+    /// Tell the agent to tear down the bridge of a session that has already
+    /// left the registry.
+    private func disconnectAgent(from session: ConsoleSessionInfo) {
+        let sessionId = session.sessionId
+        let message = ConsoleDisconnectMessage(vmId: session.vmId, sessionId: sessionId)
+        let agentKey = session.agentKey
         Task { [weak self] in
             do {
                 try await self?.sendMessageToAgent(message, agentKey: agentKey)
             } catch {
                 self?.app.logger.warning(
-                    "Could not tell the agent to close an aborted console session: \(error)",
+                    "Could not tell the agent to close a console session: \(error)",
                     metadata: [
                         "strato.session.kind": .string("console"), "strato.session.id": .string(sessionId),
                     ])

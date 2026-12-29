@@ -97,7 +97,7 @@ struct BackgroundTaskRegistryTests {
         #expect(ranToCompletion.withLockedValue { $0 })
     }
 
-    @Test("drain cancels a watch at once, and one that starts later never runs")
+    @Test("drain cancels a watch at once, and one that starts later too")
     func drainCancelsWatches() async {
         let registry = BackgroundTaskRegistry()
         let ends = NIOLockedValueBox(0)

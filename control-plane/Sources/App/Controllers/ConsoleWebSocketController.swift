@@ -102,8 +102,8 @@ struct ConsoleWebSocketController: RouteCollection {
 
             let stopWatchingAccess = req.watchAccess("vm:viewConsole", on: IAMNode(type: .virtualMachine, id: vmId)) {
                 inputContinuation.finish()
-                try? await ws.send("error: You no longer have access to this VM console")
-                try? await ws.close(code: .policyViolation)
+                req.consoleSessionManager.revokeSession(
+                    sessionId: sessionId, reason: "You no longer have access to this VM console")
             }
 
             ws.onClose.whenComplete { result in
