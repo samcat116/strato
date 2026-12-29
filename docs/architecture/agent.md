@@ -1775,6 +1775,8 @@ filesystem → atomic rename), verifies streaming SHA-256, probes the staged
 binary (`--version` must exit 0, so a wrong-arch artifact can't
 crash-loop), keeps the previous binary as `<binary>.prev`, and exits with
 code 75 (EX_TEMPFAIL) so the supervisor restarts into the new binary.
+`AgentUpdateGuard` runs from the previous binary and puts it back if the new
+agent doesn't start, connect or pass its health check.
 `AutoUpdateGate` is the pure policy check (running VMs are deliberately not
 a blocker — they survive restart via re-adoption); `AgentInstallMode`
 refuses to self-update inside a container. The rollout design is in

@@ -1630,6 +1630,7 @@ struct AgentController: RouteCollection {
                 agent.updateFailureReason = nil
                 if agent.updateDesiredVersion != nil {
                     agent.updateAttemptedAt = instant.date
+                    agent.updateHealthBaseline?.requestedAgainAt = instant.date
                 }
             } else if agent.updateAssignmentSource != .manual {
                 // Withdrawing clears the rollout's assignment: the next sync

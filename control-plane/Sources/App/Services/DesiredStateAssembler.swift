@@ -585,7 +585,8 @@ struct DesiredStateAssembler {
             cephObserver: await cephObserver(for: agent, on: db),
             objectStorage: await objectStorage(for: agent, on: db),
             privateObjectStorage: try await PrivateObjectStorage.desired(
-                for: networksByID.values, siteID: siteID, siteResolverCapable: siteResolverCapable, on: db))
+                for: networksByID.values, siteID: siteID, siteResolverCapable: siteResolverCapable, on: db),
+            agentUpdateReview: agent.updateReview)
         message.migrations.values = liveMigrations
         let traces = await requestTraces(for: message, to: agent, on: db)
         if !traces.isEmpty { message.requestTraces.values = traces }

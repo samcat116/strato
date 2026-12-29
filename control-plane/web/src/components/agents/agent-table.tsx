@@ -58,6 +58,20 @@ function AgentProblem({ agent }: { agent: Agent }) {
   );
 }
 
+/** Why the last update of the agent didn't take. */
+function AgentUpdateFailure({ agent }: { agent: Agent }) {
+  if (!agent.updateFailureReason) return null;
+  const text = `Update failed: ${agent.updateFailureReason}`;
+  return (
+    <p
+      className="mt-1 line-clamp-3 max-w-sm text-xs whitespace-normal text-destructive"
+      title={text}
+    >
+      {text}
+    </p>
+  );
+}
+
 interface AgentTableProps {
   agents: Agent[];
   /** The whole filtered list, when `agents` is one page of it. */
@@ -135,6 +149,7 @@ export function AgentTable({ agents, allItems, isLoading }: AgentTableProps) {
           <TableCell>
             <AgentStatusBadge status={agent.status} />
             <AgentProblem agent={agent} />
+            <AgentUpdateFailure agent={agent} />
           </TableCell>
           <TableCell className="text-foreground/80">{ownerLabel(agent)}</TableCell>
           <TableCell className="text-foreground/80">

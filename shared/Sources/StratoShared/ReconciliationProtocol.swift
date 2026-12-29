@@ -492,7 +492,8 @@ extension Strato_Agent_V1_DesiredAgentUpdate {
         artifactURL: String,
         sha256: String,
         artifactKind: AgentUpdateArtifactKind,
-        tarballMember: String? = nil
+        tarballMember: String? = nil,
+        assignedAtMs: Int64? = nil
     ) {
         self.init()
         self._jsonTargetVersion = targetVersion
@@ -500,6 +501,7 @@ extension Strato_Agent_V1_DesiredAgentUpdate {
         self._jsonSha256 = sha256
         self._jsonArtifactKind = artifactKind
         self._jsonTarballMember = tarballMember
+        self._jsonAssignedAtMs = assignedAtMs
     }
 
     /// `artifactURL` with query and userinfo stripped, safe for logs.
@@ -522,6 +524,18 @@ extension Strato_Agent_V1_DesiredAgentUpdate {
         return hadQuery ? base + "?[redacted]" : base
     }
 
+}
+
+public typealias AgentUpdateVerdict = Strato_Agent_V1_AgentUpdateVerdict
+
+/// Whether an agent that was just updated may stay.
+public typealias AgentUpdateReview = Strato_Agent_V1_AgentUpdateReview
+extension Strato_Agent_V1_AgentUpdateReview {
+    public init(verdict: AgentUpdateVerdict, reason: String? = nil) {
+        self.init()
+        self.verdict = verdict
+        self.optionalReason = reason
+    }
 }
 
 /// A permanent instruction to remove one retired Ceph runtime credential from
@@ -580,7 +594,8 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         cephCluster: DesiredCephCluster? = nil,
         cephObserver: DesiredCephObserver? = nil,
         objectStorage: DesiredObjectStorage? = nil,
-        privateObjectStorage: DesiredPrivateObjectStorage? = nil
+        privateObjectStorage: DesiredPrivateObjectStorage? = nil,
+        agentUpdateReview: AgentUpdateReview? = nil
     ) {
         self.init()
         self._jsonRequestId = requestId
@@ -605,6 +620,7 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         self.optionalCephObserver = cephObserver
         self.optionalObjectStorage = objectStorage
         self.optionalPrivateObjectStorage = privateObjectStorage
+        self.optionalAgentUpdateReview = agentUpdateReview
     }
 
 }
@@ -1166,15 +1182,16 @@ extension Strato_Agent_V1_ObservedAgentUpdateStatus {
     public static let dispositionBlocked = "blocked"
     /// The update was attempted and did not take (download, checksum, probe,
     /// or swap failure — or the installed artifact did not change the
-    /// version). The agent will not retry this artifact within the current
-    /// process lifetime, so the rollout should halt rather than wait.
+    /// version). The agent will not retry this artifact until somebody assigns
+    /// the update again, so the rollout should halt rather than wait.
     public static let dispositionFailed = "failed"
 
-    public init(targetVersion: String, disposition: String, reason: String) {
+    public init(targetVersion: String, disposition: String, reason: String, assignedAtMs: Int64? = nil) {
         self.init()
         self._jsonTargetVersion = targetVersion
         self._jsonDisposition = disposition
         self._jsonReason = reason
+        self._jsonAssignedAtMs = assignedAtMs
     }
 
 }

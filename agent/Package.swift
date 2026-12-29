@@ -295,6 +295,7 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "MetricsTestKit", package: "swift-metrics"),
             ],
+            exclude: ["Goldens"],
             swiftSettings: swiftSettings
         ),
         .testTarget(

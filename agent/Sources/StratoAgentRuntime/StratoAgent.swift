@@ -19,6 +19,7 @@ public struct StratoAgent: AsyncParsableCommand {
         version: BuildInfo.displayVersion,
         subcommands: [
             Run.self, HostSoftware.self, HostUplink.self, SetupFRR.self, SpiffeDelegatedProbe.self, MetadataServer.self,
+            CheckHost.self, UpdateContract.self, UpdateGuard.self,
         ],
         defaultSubcommand: Run.self
     )

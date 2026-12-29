@@ -1,0 +1,370 @@
+{
+  "00000001-1111-4222-8333-444455556666": {
+    "appliedEdges": {
+      "reboot": 3,
+      "restore": 1
+    },
+    "firecrackerMMDSInterfaces": [
+      "net0"
+    ],
+    "firecrackerMMDSPolicyApplied": true,
+    "hypervisorType": "qemu",
+    "kind": "vm",
+    "pendingEdges": {
+      "reboot": 4
+    },
+    "realizedMemoryReservationBytes": 1073741824,
+    "spec": {
+      "admittedReservation": {
+        "backendOverheadBytes": 134217728,
+        "cpuMicroUnits": 500000,
+        "discountedGuestBytes": 1073741824,
+        "grantedCPUs": 2,
+        "guestCommitmentBytes": 1073741824
+      },
+      "balloonTargetBytes": 536870912,
+      "boot": {
+        "disk": {
+          "firmware": "/usr/share/OVMF.fd"
+        }
+      },
+      "console": {
+        "graphics": "Vnc"
+      },
+      "cpuType": "x86-64-v3",
+      "cpus": 2,
+      "diskBytes": 10737418240,
+      "guestAgentEnabled": true,
+      "guestIdentityEnabled": true,
+      "hugepages": true,
+      "machine": {
+        "secureBoot": true,
+        "tpm": true
+      },
+      "maxCpus": 4,
+      "maxMemoryBytes": 2147483648,
+      "memoryBytes": 1073741824,
+      "metadataSource": "imds",
+      "networks": [
+        {
+          "deviceName": "net0",
+          "dhcpEnabled": true,
+          "dnsServers": [
+            "10.0.0.1"
+          ],
+          "domainName": "web.internal",
+          "gateway": "10.0.0.1",
+          "gateway6": "fd00::1",
+          "interfaceId": "00000003-1111-4222-8333-444455556666",
+          "ipAddress": "10.0.0.5",
+          "ipv6Address": "fd00::5",
+          "ipv6PrefixLength": 64,
+          "leaseTime": 3600,
+          "macAddress": "02:00:00:00:00:01",
+          "metadataEnabled": true,
+          "mtu": 1442,
+          "netmask": "255.255.255.0",
+          "network": "default",
+          "networkId": "00000004-1111-4222-8333-444455556666",
+          "orderIndex": 0,
+          "resolverAddresses": [
+            "10.0.0.2"
+          ],
+          "resolverEnabled": true,
+          "securityGroupIds": [
+            "00000005-1111-4222-8333-444455556666"
+          ]
+        }
+      ],
+      "resourceClass": {
+        "classID": "00000000-0000-0000-0000-000000000002",
+        "cpuAllocationRatio": 4,
+        "cpuWeight": 100,
+        "hardLimitPolicy": "guestAndBackend",
+        "kind": "burstable",
+        "maxCPUPressure10": 10,
+        "maxMemoryPressure10": 5,
+        "maxTelemetryAgeSeconds": 60,
+        "memoryAllocationRatio": 1,
+        "memoryHighPercent": 99,
+        "revision": 3,
+        "siteID": "00000002-1111-4222-8333-444455556666"
+      },
+      "sharedMemory": true,
+      "sshAuthorizedKeys": [
+        "ssh-ed25519 AAAA"
+      ],
+      "userData": "#cloud-config\n",
+      "volumes": [
+        {
+          "appliedBlockPolicy": {
+            "active": true,
+            "cacheMode": "none",
+            "discard": true,
+            "ioMode": "io_uring",
+            "nonRotational": true,
+            "queueCount": 4,
+            "requestedMode": "direct"
+          },
+          "attachment": {
+            "file": {
+              "format": "qcow2",
+              "path": "/v/root.qcow2"
+            }
+          },
+          "blockMode": "direct",
+          "bootOrder": 0,
+          "deviceName": "disk0",
+          "ioLimits": {
+            "bpsTotal": 1048576,
+            "iopsTotal": 500
+          },
+          "readonly": false,
+          "volumeId": "00000006-1111-4222-8333-444455556666"
+        },
+        {
+          "attachment": {
+            "rbd": {
+              "clusterId": "00000008-1111-4222-8333-444455556666",
+              "configPath": "/etc/ceph/a.conf",
+              "credentialId": "00000009-1111-4222-8333-444455556666",
+              "image": "data",
+              "monEndpoints": [
+                "v2:mon.example:3300"
+              ],
+              "namespace": "project-a",
+              "pool": "volumes",
+              "user": "strato"
+            }
+          },
+          "blockMode": "conservative",
+          "deviceName": "disk1",
+          "readonly": true,
+          "volumeId": "00000007-1111-4222-8333-444455556666"
+        }
+      ]
+    },
+    "vsockCID": 7
+  },
+  "00000013-1111-4222-8333-444455556666": {
+    "hypervisorType": "firecracker",
+    "kind": "vm",
+    "spec": {
+      "boot": {
+        "directKernel": {
+          "cmdline": "console=ttyS0",
+          "initramfs": "/i",
+          "kernel": "/k"
+        }
+      },
+      "cpus": 1,
+      "guestAgentEnabled": false,
+      "hugepages": false,
+      "maxCpus": 1,
+      "maxMemoryBytes": 268435456,
+      "memoryBytes": 268435456,
+      "metadataSource": "iso",
+      "networks": [],
+      "sharedMemory": false,
+      "sshAuthorizedKeys": [],
+      "volumes": [
+        {
+          "attachment": {
+            "blockDevice": {
+              "path": "/dev/rbd0"
+            }
+          },
+          "blockMode": "conservative",
+          "deviceName": "disk0",
+          "readonly": false,
+          "volumeId": "00000012-1111-4222-8333-444455556666"
+        }
+      ]
+    }
+  },
+  "6D5C4B3A-2918-4706-B5A4-938271605F4E": {
+    "appliedEdges": {
+      "restore": 2
+    },
+    "hypervisorType": "firecracker",
+    "jailUID": 200002,
+    "jailerUsed": true,
+    "kind": "sandbox",
+    "sandboxSpec": {
+      "admittedReservation": {
+        "backendOverheadBytes": 134217728,
+        "cpuMicroUnits": 500000,
+        "discountedGuestBytes": 1073741824,
+        "grantedCPUs": 2,
+        "guestCommitmentBytes": 1073741824
+      },
+      "cmd": [
+        "-c",
+        "sleep 1"
+      ],
+      "cpuTemplate": "T2",
+      "cpus": 1,
+      "diskBytes": 5368709120,
+      "entrypoint": [
+        "/bin/sh"
+      ],
+      "env": {
+        "A": "b"
+      },
+      "image": "docker.io/library/python:3",
+      "imageDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "memoryBytes": 536870912,
+      "memorySharingScope": "0000000C-1111-4222-8333-444455556666",
+      "network": {
+        "deviceName": "net0",
+        "dhcpEnabled": true,
+        "dnsServers": [
+          "10.0.0.1"
+        ],
+        "domainName": "web.internal",
+        "gateway": "10.0.0.1",
+        "gateway6": "fd00::1",
+        "interfaceId": "00000003-1111-4222-8333-444455556666",
+        "ipAddress": "10.0.0.5",
+        "ipv6Address": "fd00::5",
+        "ipv6PrefixLength": 64,
+        "leaseTime": 3600,
+        "macAddress": "02:00:00:00:00:01",
+        "metadataEnabled": true,
+        "mtu": 1442,
+        "netmask": "255.255.255.0",
+        "network": "default",
+        "networkId": "00000004-1111-4222-8333-444455556666",
+        "orderIndex": 0,
+        "resolverAddresses": [
+          "10.0.0.2"
+        ],
+        "resolverEnabled": true,
+        "securityGroupIds": [
+          "00000005-1111-4222-8333-444455556666"
+        ]
+      },
+      "resourceClass": {
+        "classID": "00000000-0000-0000-0000-000000000002",
+        "cpuAllocationRatio": 4,
+        "cpuWeight": 100,
+        "hardLimitPolicy": "guestAndBackend",
+        "kind": "burstable",
+        "maxCPUPressure10": 10,
+        "maxMemoryPressure10": 5,
+        "maxTelemetryAgeSeconds": 60,
+        "memoryAllocationRatio": 1,
+        "memoryHighPercent": 99,
+        "revision": 3,
+        "siteID": "00000002-1111-4222-8333-444455556666"
+      },
+      "restoreFrom": {
+        "snapshotId": "0000000A-1111-4222-8333-444455556666",
+        "sourceSandboxId": "0000000B-1111-4222-8333-444455556666"
+      },
+      "workingDir": "/w"
+    },
+    "sandboxSuspension": {
+      "activityEpoch": 9,
+      "checkpoint": {
+        "artifacts": [
+          {
+            "kind": "memory",
+            "occupiedBytes": 1024,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "sizeBytes": 4096
+          },
+          {
+            "kind": "vmstate",
+            "occupiedBytes": 1024,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "sizeBytes": 4096
+          },
+          {
+            "kind": "rootfs",
+            "occupiedBytes": 1024,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "sizeBytes": 4096
+          },
+          {
+            "kind": "config",
+            "occupiedBytes": 1024,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "sizeBytes": 4096
+          }
+        ],
+        "firecrackerVersion": "1.16.2",
+        "guestControlProtocolVersion": 5,
+        "identityNonce": "nonce",
+        "sandboxId": "6D5C4B3A-2918-4706-B5A4-938271605F4E",
+        "snapshotId": "0000000D-1111-4222-8333-444455556666",
+        "version": 2
+      },
+      "generation": 4,
+      "guestFence": {
+        "guestToken": "00000011-1111-4222-8333-444455556666",
+        "identityNonce": "nonce",
+        "request": {
+          "activityRevision": 2,
+          "admissionToken": "00000010-1111-4222-8333-444455556666",
+          "generation": 4,
+          "guestProtocolVersion": 5,
+          "operationId": "0000000F-1111-4222-8333-444455556666"
+        },
+        "state": "prepared"
+      },
+      "jailUID": 200001,
+      "lastRestoreFailure": "busy",
+      "lastRestoreMillis": 120,
+      "phase": "suspended",
+      "previousSnapshotId": "0000000E-1111-4222-8333-444455556666",
+      "sandboxId": "6D5C4B3A-2918-4706-B5A4-938271605F4E",
+      "snapshotId": "0000000D-1111-4222-8333-444455556666",
+      "spec": {
+        "cpus": 1,
+        "env": {},
+        "image": "python:3",
+        "memoryBytes": 536870912
+      },
+      "storageReservationBytes": 8192,
+      "version": 1
+    },
+    "spec": {
+      "admittedReservation": {
+        "backendOverheadBytes": 134217728,
+        "cpuMicroUnits": 500000,
+        "discountedGuestBytes": 1073741824,
+        "grantedCPUs": 2,
+        "guestCommitmentBytes": 1073741824
+      },
+      "boot": {
+        "disk": {}
+      },
+      "cpus": 1,
+      "guestAgentEnabled": false,
+      "hugepages": false,
+      "maxCpus": 1,
+      "maxMemoryBytes": 536870912,
+      "memoryBytes": 536870912,
+      "metadataSource": "iso",
+      "networks": [],
+      "resourceClass": {
+        "classID": "00000000-0000-0000-0000-000000000002",
+        "cpuAllocationRatio": 4,
+        "cpuWeight": 100,
+        "hardLimitPolicy": "guestAndBackend",
+        "kind": "burstable",
+        "maxCPUPressure10": 10,
+        "maxMemoryPressure10": 5,
+        "maxTelemetryAgeSeconds": 60,
+        "memoryAllocationRatio": 1,
+        "memoryHighPercent": 99,
+        "revision": 3,
+        "siteID": "00000002-1111-4222-8333-444455556666"
+      },
+      "sharedMemory": false,
+      "sshAuthorizedKeys": [],
+      "volumes": []
+    }
+  }
+}
