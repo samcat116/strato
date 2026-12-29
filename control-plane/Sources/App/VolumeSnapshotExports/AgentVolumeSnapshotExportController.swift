@@ -53,7 +53,7 @@ struct AgentVolumeSnapshotExportController: RouteCollection {
         let replaced: [ImageObjectCleanup.Intent]?
         do {
             let stored = try await req.application.imageObjectStore.receive(
-                req.body, key: admitted.cleanup.key,
+                req.bodyChunks, key: admitted.cleanup.key,
                 maximumBytes: min(Self.maximumPartBytes, admitted.maximumBytes))
             replaced = try await VolumeSnapshotExportService.record(
                 .init(

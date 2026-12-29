@@ -1,4 +1,6 @@
 import Fluent
+import SQLKit
+import StratoShared
 import Testing
 import Vapor
 import VaporTesting
@@ -140,6 +142,65 @@ struct VolumeSnapshotGuardTests {
             #expect(try await VolumeSnapshot.query(on: app.db).count() == 0)
             let reloaded = try #require(try await Volume.find(volume.id, on: app.db))
             #expect(reloaded.status == .available)
+        }
+    }
+
+    /// The volume is read before the transaction that inserts the snapshot. An
+    /// attach or a delete accepted in between must win.
+    @Test("A volume that changes while its snapshot is admitted is refused", arguments: [true, false])
+    func changeDuringAdmissionIsRefused(attaching: Bool) async throws {
+        try await withVolume(status: .available) { app, volume, token in
+            let volumeID = try volume.requireID()
+            let builder = TestDataBuilder(db: app.db)
+            let agentID = try await builder.registerAgent(
+                on: app, named: "snapshot-race-host",
+                hypervisors: [
+                    HypervisorSupport(type: .qemu, available: true, accelerated: true, supportsSnapshots: true)
+                ])
+            try await VolumeReplica.query(on: app.db).filter(\.$volume.$id == volumeID).delete()
+            _ = try await placeVolume(volume, on: agentID, using: app.db)
+            let project = try #require(try await Project.find(volume.$project.id, on: app.db))
+            let vmID = try await builder.createVM(name: "race-vm", project: project).requireID()
+
+            let response = try await app.db.transaction { tx in
+                let sql = try #require(tx as? any SQLDatabase)
+                try await sql.raw("SELECT id FROM volumes WHERE id = \(bind: volumeID) FOR UPDATE").run()
+                let request = Task {
+                    var answer: (HTTPStatus, String)?
+                    try await app.test(.POST, "/api/volumes/\(volumeID)/snapshot") { req in
+                        req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                        try req.content.encode(self.snapshotBody())
+                    } afterResponse: { res in
+                        answer = (res.status, res.body.string)
+                    }
+                    return answer
+                }
+                // An admission that doesn't take the row lock never waits here.
+                for _ in 0..<500 {
+                    let waiting = try await sql.raw(
+                        """
+                        SELECT COUNT(*)::int AS count FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock'
+                          AND query ILIKE '%FROM "volumes"%FOR UPDATE%'
+                        """
+                    ).first(decodingColumn: "count", as: Int.self)
+                    if waiting == 1 { break }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                if attaching {
+                    try await sql.raw(
+                        "UPDATE volumes SET vm_id = \(bind: vmID), device_name = 'disk1' WHERE id = \(bind: volumeID)"
+                    ).run()
+                } else {
+                    try await sql.raw("UPDATE volumes SET desired_status = 'Absent' WHERE id = \(bind: volumeID)").run()
+                }
+                return request
+            }.value
+
+            let (status, body) = try #require(response)
+            #expect(status == .conflict)
+            #expect(body.contains(attaching ? "detach the volume first" : "is being deleted"))
+            #expect(try await VolumeSnapshot.query(on: app.db).count() == 0)
         }
     }
 }
