@@ -49,9 +49,13 @@ enum SandboxCreationWorkflow {
             /// Start the sandbox as part of the create, so its agent boots it
             /// in the pass that creates it instead of waiting for a `start`.
             let start: Bool?
+            /// Omitted for a fork takes the snapshot's.
+            let labels: [String: String]?
+            let annotations: [String: String]?
 
             mutating func validate() throws {
                 name = try Validate.name(name)
+                try Validate.labels(labels, annotations: annotations)
                 try Validate.text(image, "image", max: Self.maxImageReferenceLength)
                 try Validate.text(cpuTemplate, "cpuTemplate", max: Validate.nameLength)
                 try Validate.text(workingDir, "workingDir")
@@ -143,11 +147,17 @@ enum SandboxCreationWorkflow {
             throw Abort(.badRequest, reason: "'ttlSeconds' must be positive")
         }
 
+        let container = IAMNode(type: .project, id: projectId)
         let sandbox: Sandbox
         if let forkSource {
             sandbox = try forkSource.makeSandbox(
                 name: createRequest.name, projectID: projectId, environment: environment,
                 env: createRequest.env, ttlSeconds: createRequest.ttlSeconds)
+            sandbox.startAsCopy(
+                of: forkSource.snapshot,
+                labels: try await req.authorizedCopyLabels(
+                    createRequest.labels, of: forkSource.snapshot, in: container),
+                annotations: createRequest.annotations)
         } else {
             let cpus = createRequest.cpus ?? 1
             let memory = createRequest.memory ?? Int64(1024 * 1024 * 1024)
@@ -188,6 +198,8 @@ enum SandboxCreationWorkflow {
                 ttlSeconds: createRequest.ttlSeconds,
                 cpuTemplate: cpuTemplate
             )
+            sandbox.labels = try await req.authorizedInitialLabels(createRequest.labels, in: container)
+            sandbox.annotations = createRequest.annotations ?? [:]
         }
         sandbox.resourceClass = resourceClass
 
