@@ -4198,6 +4198,60 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RegistrationPolicy"
+  /api/public/identity/.well-known/openid-configuration:
+    get:
+      operationId: getIdentityTokenIssuer
+      summary: Where to find the keys of workloads' identity tokens
+      description: >-
+        The OpenID Connect discovery document of the issuer that VMs' identity
+        tokens (JWT-SVIDs) name in `iss`. `404` when `SPIFFE_JWT_ISSUER` isn't
+        set.
+      tags: [Workload Identity]
+      security: []
+      responses:
+        "200":
+          description: The discovery document.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - issuer
+                  - jwks_uri
+                  - subject_types_supported
+                  - response_types_supported
+                  - id_token_signing_alg_values_supported
+                properties:
+                  issuer: { type: string, format: uri }
+                  jwks_uri: { type: string, format: uri }
+                  subject_types_supported: { type: array, items: { type: string } }
+                  response_types_supported: { type: array, items: { type: string } }
+                  id_token_signing_alg_values_supported: { type: array, items: { type: string } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/public/identity/keys:
+    get:
+      operationId: getIdentityTokenKeys
+      summary: The public keys of workloads' identity tokens
+      description: >-
+        The keys that SPIRE signs VMs' identity tokens with, as a JSON Web Key
+        Set. Keys that are about to be used, or no longer are, are in it too.
+      tags: [Workload Identity]
+      security: []
+      responses:
+        "200":
+          description: The keys.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys:
+                    type: array
+                    items: { type: object, additionalProperties: true }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503":
+          description: SPIRE can't be reached, and no keys are known from before.
   /api/users/{userID}:
     parameters:
       - $ref: "#/components/parameters/UserIDPath"
