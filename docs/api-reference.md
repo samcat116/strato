@@ -63,7 +63,9 @@ take the `filter` query parameter:
 
 The same forms work with `annotation:`. Repeat the parameter to combine up to 20
 filters; all of them have to match. The first `=` ends the key, and the rest is
-the value, exactly as stored. For example, production VMs without an owner:
+the value, exactly as stored; nothing after the `=` means an empty value. In a
+key, write `=` as `\=` and a backslash as `\\`. For example, production VMs
+without an owner:
 
 ```bash
 curl -G https://strato.example.com/api/vms \

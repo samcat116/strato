@@ -9,8 +9,10 @@ import Vapor
 /// - `label:<key>`: the label is there, whatever its value.
 /// - `!label:<key>`: the label is missing.
 ///
-/// and the same with `annotation:`. The first `=` ends the key. Nothing is
-/// inherited, so a project's labels don't match the VMs in it.
+/// and the same with `annotation:`. The first `=` ends the key; one that belongs
+/// to the key is written `\=`, and a backslash `\\`. An empty value is a value, so
+/// `label:<key>=` finds the label set to nothing. Nothing is inherited, so a
+/// project's labels don't match the VMs in it.
 ///
 /// Which rows match is not an access decision: the caller still has to be
 /// allowed to read each one.
@@ -47,19 +49,33 @@ struct MetadataFilter: Sendable, Equatable {
         let isMissing = body.hasPrefix("!")
         if isMissing { body.removeFirst() }
         guard let kind = Kind.allCases.first(where: { body.hasPrefix("\($0.rawValue):") }) else { return nil }
-        let parts = body.dropFirst(kind.rawValue.count + 1)
-            .split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-        guard let key = parts.first, !key.isEmpty, !term.unicodeScalars.contains("\0") else {
+        let (key, value) = Self.split(body.dropFirst(kind.rawValue.count + 1))
+        guard !key.isEmpty, !term.unicodeScalars.contains("\0") else {
             throw Abort(.badRequest, reason: "'\(term)' names no key")
         }
-        switch (isMissing, parts.count == 2) {
-        case (false, true): self.init(kind: kind, key: key, condition: .equals(parts[1]))
-        case (false, false): self.init(kind: kind, key: key, condition: .present)
-        case (true, false): self.init(kind: kind, key: key, condition: .missing)
-        case (true, true):
+        switch (isMissing, value) {
+        case (false, let value?): self.init(kind: kind, key: key, condition: .equals(value))
+        case (false, nil): self.init(kind: kind, key: key, condition: .present)
+        case (true, nil): self.init(kind: kind, key: key, condition: .missing)
+        case (true, _?):
             throw Abort(
                 .badRequest, reason: "'!\(kind.rawValue):<key>' finds what lacks a key, so it takes no value")
         }
+    }
+
+    /// The key, and what follows the first `=` that no backslash is in front of.
+    private static func split(_ text: Substring) -> (key: String, value: String?) {
+        var key = ""
+        var rest = text
+        while let character = rest.popFirst() {
+            if character == "=" { return (key, String(rest)) }
+            if character == "\\", let next = rest.first, next == "=" || next == "\\" {
+                key.append(rest.removeFirst())
+            } else {
+                key.append(character)
+            }
+        }
+        return (key, nil)
     }
 
     /// The condition in SQL, on the rows of `table`. `@>` can use the column's
@@ -96,7 +112,7 @@ extension Request {
     func metadataFilters() throws -> [MetadataFilter] {
         let filters = try (url.query ?? "").split(separator: "&").compactMap { pair -> MetadataFilter? in
             let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts[0] == "filter" else { return nil }
+            guard parts[0].removingPercentEncoding == "filter" else { return nil }
             let raw = parts.count == 2 ? parts[1].replacing("+", with: " ") : ""
             guard let term = raw.removingPercentEncoding, let filter = try MetadataFilter(parsing: term) else {
                 throw Abort(

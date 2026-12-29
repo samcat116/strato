@@ -11618,7 +11618,8 @@ components:
         Keeps only what matches, by the resource's own labels or annotations:
         `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>`
         for what lacks the key, and the same with `annotation:`. The first `=`
-        ends the key. Repeat the parameter to combine up to 20 of them; all of
+        ends the key; write one that belongs to the key as `\=`, and a backslash
+        as `\\`. Repeat the parameter to combine up to 20 of them; all of
         them have to match. Nothing is inherited, so a project's labels don't
         match what is in it.
       style: form
