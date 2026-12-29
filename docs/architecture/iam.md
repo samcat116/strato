@@ -43,6 +43,14 @@ Org
   `App reparent-folder --folder <id> (--parent <id> | --root)`, which runs the
   same validated move without an authorization decision. Nothing picks a new
   parent automatically.
+- **A folder is changed by whoever has the role on it.** Renaming, deleting and
+  adding folders inside each take the `folder:*` action on that folder (the
+  organization, for the top level) and nothing above it. A move takes
+  `folder:update` on the folder and on every place it leaves, and
+  `folder:create` where it goes. The places it leaves are its parent and each
+  one further up that isn't above the new place too. The folder stops inheriting
+  from them, so nobody can move it out from under a guardrail set where they
+  have no say.
 - **Org, folder, and project are themselves resources.** Permissions to
   manipulate them (`project:create`, `iam:setPolicy`, `project:transfer`) flow
   through the same evaluator as `vm:start`.
@@ -310,7 +318,6 @@ needs `volume:clone` on the source volume.
 
 | Action | How it is reached |
 |---|---|
-| `project:create` | Bare org membership |
 | `user:read`, `user:update`, `user:delete` | Tier-1 policies ([identity plane](#the-identity-plane-is-a-resource-type)) |
 | `platform:*` | `platform-system-admin` only ([the deployment](#the-deployment-is-a-resource-type)) |
 | `agent:updateArtifact`, `agent:renewCredentials`, `network:announce` | `platform-system-admin`, or a custom role ([agent restrictions](#agent-and-network-restrictions-as-policy)) |
@@ -355,14 +362,10 @@ a port inside the sandbox, and seeing the values of its environment variables,
 which often hold secrets. With `sandbox:read` alone a response has the names,
 empty values, and `envValuesHidden: true`.
 
-**Route verbs.** `AuthorizationMiddleware` maps method and path to an action
-for the resource-mapped prefixes. An unlisted POST subpath falls back to
-`update`, an unlisted GET to `read`. The interactive attach is a WebSocket
-upgrade (a GET on `…/exec/:sessionID/attach`) and the recorded run is a POST
-under `…/actions/run`, so the verb list is consulted for GET as well as POST
-and an `/actions/<verb>` subpath is read one segment deeper. A GET whose
-subpath is not a registered verb (`/status`, `/operations`, `/console`,
-snapshot listing) is a read.
+**Interactive routes are GETs.** The console, the display and the exec attach
+are WebSocket upgrades, so their method says nothing about what they allow. Each
+handler asks for `vm:viewConsole`, `vm:exec` or `sandbox:exec` before it
+upgrades (`Request.upgradeToWebSocket`), and a refusal is an ordinary `403`.
 
 ### Guest configuration
 
@@ -447,12 +450,15 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
   else.** Org members do not implicitly see any project; all project access is
   via explicit bindings. The create routes decide `project:create` on the
   organization or the target folder, so a guardrail or a credential
-  restriction can stop a member. Membership does not carry `group:read`:
+  restriction can stop a member. Both are also in roles (`viewer` and `admin`),
+  for service accounts and workloads, which can't be members. Membership does not carry `group:read`:
   listing groups and their members needs `viewer` or above.
 - **Creating a resource inside a project grants nothing.** The creator reaches
   what they made through their role on the project, like everyone else, and
   loses it with that role. `created_by` columns are attribution, never an
-  authorization input.
+  authorization input. They name people only and stay empty when a service
+  account or a workload acted: the resource event (`actor_type`, `actor_id`)
+  and the audit log name the machine.
 - **Creating a project or an organization makes the creator its admin**, with an
   ordinary binding written in the same transaction: visible, listable,
   revocable. Without it nobody could manage the new container.
@@ -591,7 +597,7 @@ action. A read-restricted credential therefore gets an **empty page, not a
 403**. Enrollment tooling needs a credential that covers `agent:manage`.
 :::
 
-**The backstop outside the evaluator.** `loginOnly` and public routes
+**The backstop outside the evaluator.** `personOnly`, `loginOnly` and public routes
 authorize by row scoping, so they name no action for a restriction to
 intersect with. `CredentialRestrictionMiddleware` refuses a *restricted*
 credential any **mutation** there — which is what stops a `vm:read` key from
@@ -709,31 +715,44 @@ accepted.
 `req.canFilter`, and the default-deny middleware ask for it rather than for a
 `User`.
 
-**User-only surfaces.** A handler that needs a user record refuses a workload
-credential with a `403` naming the reason, never a `401`: a client that answers
-`401` by minting a fresh token would retry forever. `AuthorizationMiddleware`
-translates a handler's `401` for a request carrying a verified JWT-SVID.
+**A machine's roles count on the whole API.** What a service account, VM, or
+sandbox may do is up to its bindings, as for a person: it creates, changes, and
+deletes resources, follows its operations, and runs commands in guests. Its
+name is in the history, audit, and decision logs. Only what is about a person
+is closed to it:
 
-- The **self-scoped identity plane** (`/api/api-keys`, `/api/users/me`,
-  `/api/oauth`) is user-only.
-- **The platform's own surfaces** (`requirePlatformAction`) are user-only,
-  since system administrator is a property of a user record.
-- **VM and sandbox mutations are user-only.** Listing and reading (and every
-  handler that authorizes purely through the evaluator) works for a machine
-  principal. Mutation endpoints call `requireActingUser` and refuse with a
-  `403` naming the reason.
+- The **person's own surfaces** (`personOnly`: `/api/api-keys`,
+  `/api/users/me`, `/api/oauth`).
+- **Creating an organization, switching to one, and inviting somebody to one.**
+  The first makes the caller its member, the second is a browser's setting, and
+  an invitation says who sent it.
+- **Creating a SCIM token**, a credential that a person answers for.
+- **The platform's own surfaces** (`requirePlatformAction`), since system
+  administrator is a property of a user record.
+
+Such a handler calls `requireActingUser` and refuses with a `403` naming the
+reason, never a `401`: a client that answers `401` by minting a fresh token
+would retry forever. `AuthorizationMiddleware` translates a handler's `401` for
+a request carrying a verified JWT-SVID. `MachineAPIAccessTests` walks every
+route as a machine with the admin role, so a new route that asks for a person
+needs a line there.
 
 A machine principal's organization scope for membership probes comes from
 where it is — the organization of a service account's or guest's project, or
 the one a directly registered workload was registered for — never from
 membership.
 
-**Agent tools that run commands in sandboxes use a person's API key.** A
-service account can list and read sandboxes but not run commands in them, and
-a sandbox's own identity does not act on the Strato API. Running commands
-therefore always traces back to a person and stops when that person loses
-access. Give each tool its own key, limited to the one action and project it
-works in:
+**Agent tools that run commands in sandboxes** use a person's API key or a
+service account. With a key, a command traces back to a person and stops when
+that person loses access. With a service account, it traces back to the
+account and stops when its role on the project ends. `sandbox:exec` is in the
+operator role, so a machine with that role or a higher one can run anything in
+the sandboxes it covers. Give it viewer, or a custom role, when it doesn't need
+that. Commands in VMs take a custom role, as they do for people
+([in-guest execution](#in-guest-execution-is-never-in-a-default-role)).
+
+Give each tool its own credential. A key can be limited to the one action and
+project the tool works in:
 
 ```json
 POST /api/api-keys
@@ -937,8 +956,7 @@ decision lands in `iam_decision_logs`, separate from the mutation
   conditioned bindings the slice skipped.
 - **Cedar-side failures are verdicts** (`skipped`, `error`). A replica that
   never compiled its set shows up as `skipped` rows.
-- **Coverage.** Every check `IAMAuthorizer` evaluates — the middleware's
-  route-mapped checks and `req.can` calls — is recorded.
+- **Coverage.** Every check `IAMAuthorizer` evaluates is recorded.
 - **Reading.** `GET /api/iam/decision-logs` (`platform:readDecisions`), and
   `/summary`, which buckets by action, verdict, and tier over a bounded window
   (`?sinceHours`, default 24).
@@ -969,26 +987,27 @@ Every registered route falls into exactly one class:
 | Class | Routes | How it is authorized |
 |---|---|---|
 | public | Login, health, the agent mTLS surfaces, the SCIM data plane | Explicit allowlist |
-| loginOnly | API keys, users, operations, OAuth sessions, the can-i/who-can endpoints | Row scoping in the handler |
-| resource-mapped | `/api/vms`, `/api/sandboxes` | The middleware evaluates the method/path-derived check on the named resource; the handler decides lists and creates |
+| personOnly | API keys, the own user record, OAuth sessions | Row scoping in the handler; machines are refused |
+| loginOnly | Operations, fleet runs, the can-i/who-can endpoints | Row scoping in the handler |
 | handlerChecked | Everything else | The handler decides through the evaluator |
 
 - A path matching no class is denied. `assertAllRoutesClassified` fails *boot*
   if a route is registered without one, in every environment.
 - **Unmatched paths return 403, not 404**, because the middleware denies
   before the router can 404.
-- **Handler-checked routes are asserted**, and so are the resource-mapped ones,
-  whose lists and creates only the handler decides. After the handler runs, a
-  successful request must have evaluated a decision (`req.can`, the evaluator,
+- **The handler holds the only check.** It alone knows the exact permission and
+  resource. `WorkloadRouteAuthorizationTests` walks every route on a VM or
+  sandbox and pins the permission it asks for, so a new one needs a line there.
+- **Handler-checked routes are asserted.** After the handler runs, a
+  successful request, a WebSocket upgrade included, must have evaluated a
+  decision (`req.can`, the evaluator,
   or an explicit `req.markRowScopedAuthorization()` /
   `req.markUndecidedRead()`). A miss is a `500` under `.testing` and an error
   log in production. An empty `canFilter` batch counts as decided.
   `markUndecidedRead()` is only for reference data that describes the
   software.
-- **The question is canonical at the edge.** Route metadata, middleware,
-  handlers, list filters, and the check API all pass a registry action and a
-  typed IAM node. The middleware validates that the action is registered and
-  applies to the node type.
+- **The question is canonical at the edge.** Handlers, list filters, and the
+  check API all pass a registry action and a typed IAM node.
 - **System admins go through the evaluator.** The `platform-system-admin`
   tier-1 policy allows them, so guardrail forbids bind them and every admin
   allow leaves a decision row.
@@ -1063,9 +1082,7 @@ Every registered route falls into exactly one class:
 - the principal's bindings at each chain node (`IAMBindingFact` snapshots);
 - the verdict per `(principal, action, node)`.
 
-Resource-mapped routes deliberately ask the same question twice: the
-middleware evaluates the path-derived check and the handler re-checks through
-`Request.authorizedVM`. The verdict memo makes the second free. A memoized
+A request that asks the same question twice pays for it once. A memoized
 verdict still sets the audit flags but is not logged again; its span carries
 `iam.cache_hit`.
 

@@ -889,6 +889,48 @@ final class FloatingIPControllerTests {
         }
     }
 
+    @Test("A load balancer keeps its network's external access and addressing in place")
+    func loadBalancerNetworkGuards() async throws {
+        try await withFloatingIPTestApp { app, _, org, project, token in
+            let pool = try await self.createPool(app: app, org: org, token: token)
+            let projectID = try project.requireID()
+            let network = LogicalNetwork(
+                name: "lb-guard-net", subnet: "10.61.0.0/24", gateway: "10.61.0.1",
+                projectID: projectID, externalAccess: true)
+            try await network.save(on: app.db)
+            let networkID = try network.requireID()
+            let loadBalancer = LoadBalancer(
+                name: "guarding", projectID: projectID, logicalNetworkID: networkID,
+                vip: "10.61.0.2", protocolName: .tcp)
+            try await loadBalancer.save(on: app.db)
+            let address = FloatingIP(
+                poolID: pool.id, address: "203.0.113.5", projectID: projectID,
+                loadBalancerID: try loadBalancer.requireID())
+            try await address.save(on: app.db)
+
+            func update(_ body: UpdateNetworkRequest, expecting status: HTTPStatus) async throws {
+                try await app.test(.PUT, "/api/networks/\(networkID)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(body)
+                } afterResponse: { res in
+                    #expect(res.status == status)
+                }
+            }
+            try await update(UpdateNetworkRequest(externalAccess: false), expecting: .conflict)
+            try await update(
+                UpdateNetworkRequest(subnet: "10.62.0.0/24", gateway: "10.62.0.1"), expecting: .conflict)
+            try await update(UpdateNetworkRequest(gateway: "10.61.0.254"), expecting: .conflict)
+
+            // Detached and deleted, neither stands in the way any more.
+            address.$loadBalancer.id = nil
+            try await address.save(on: app.db)
+            try await update(UpdateNetworkRequest(externalAccess: false), expecting: .ok)
+            try await loadBalancer.delete(on: app.db)
+            try await update(
+                UpdateNetworkRequest(subnet: "10.62.0.0/24", gateway: "10.62.0.1"), expecting: .ok)
+        }
+    }
+
     @Test("Moving a pool between sites is refused while addresses are attached")
     func poolSiteMoveGuard() async throws {
         try await withFloatingIPTestApp { app, _, org, project, token in

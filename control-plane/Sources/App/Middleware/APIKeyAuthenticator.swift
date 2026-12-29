@@ -112,14 +112,14 @@ struct BearerAuthorizationHeaderAuthenticator: AsyncMiddleware {
 /// A restriction is `bindings ∩ restriction`, evaluated inside Cedar
 /// (STR-115) — so on every route the evaluator gates, this middleware has
 /// nothing to do. The exceptions are the route classes that authorize by
-/// construction rather than by decision: `loginOnly` (the caller's own API
+/// construction rather than by decision: `personOnly` and `loginOnly` (the caller's own API
 /// keys, passkeys and OAuth sessions — row-scoped to their user record) and
 /// `isPublic` (registration, the device-grant surface). Those handlers never
 /// name an action, so there is no question to ask Cedar and no restriction to
 /// intersect; a restricted credential mutating through them would slip both
 /// systems.
 ///
-/// The concrete escalation this stops: `POST /api/api-keys` is `loginOnly`, so
+/// The concrete escalation this stops: `POST /api/api-keys` is `personOnly`, so
 /// without this a credential restricted to `vm:read` could mint an
 /// unrestricted one.
 ///
@@ -140,11 +140,11 @@ struct CredentialRestrictionMiddleware: AsyncMiddleware {
 
         let reason: CredentialDenialReason
         switch AuthorizationMiddleware.classify(request: request) {
-        case .loginOnly:
+        case .personOnly, .loginOnly:
             reason = .loginOnlyMutation
         case .isPublic:
             reason = .publicMutation
-        case .resource, .handlerChecked:
+        case .handlerChecked:
             // The evaluator sees this mutation and intersects the restriction
             // itself, with a real decision row behind whatever it answers.
             return try await next.respond(to: request)

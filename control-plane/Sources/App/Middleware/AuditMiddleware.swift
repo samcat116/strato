@@ -46,23 +46,22 @@ extension Request {
             return
         }
 
-        let user = auth.get(User.self)
         let resource = parseResource(path: url.path, method: method)
 
-        var metadata: [String: String]? = nil
+        var metadata = await auditActorMetadata()
         if let error, !redactErrorDetails {
-            metadata = ["error": "\(error)"]
+            metadata["error"] = "\(error)"
         }
 
         let record = AuditRecord(
             eventType: AuditEventType.apiRequest.rawValue,
-            userID: user?.id,
+            userID: actingUserID,
             // A JWT-SVID request has no user record, so `user_id` stays
             // nil — but the row must still name who acted. The verified
             // SPIFFE ID goes in `username`, which is free text, rather
             // than inventing a user id for a machine principal (#495).
             // Without this, workload requests would audit as nobody.
-            username: user?.username ?? authenticatedWorkload?.spiffeID.uri,
+            username: auditUsername,
             apiKeyID: apiKey?.id,
             // The actor's selected organization may have no connection to
             // the requested resource. Leave unknown ownership unscoped.
@@ -75,7 +74,7 @@ extension Request {
             action: resource.action,
             sourceIP: auditClientIP,
             adminBypass: adminBypassUsed,
-            metadata: metadata)
+            metadata: metadata.isEmpty ? nil : metadata)
         if failOpen {
             await audit.recordFailOpen(record)
         } else {
@@ -151,7 +150,8 @@ func isVMGuestExecutionAuditPath(_ path: String) -> Bool {
 }
 
 /// WebSocket upgrade completion precedes the asynchronous attach handler's
-/// authorization and session checks. That handler records the final outcome.
+/// session checks. That handler records the final outcome. A refusal before the
+/// upgrade, such as a missing permission, is an ordinary error response.
 func isVMGuestExecAttachAuditPath(_ path: String) -> Bool {
     let components = path.split(separator: "/").map(String.init)
     guard components.count == 6,

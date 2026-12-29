@@ -9,8 +9,6 @@ import StratoShared
 /// transactional persistence, placement, and asynchronous mutation dispatch.
 enum VMCreationWorkflow {
     static func create(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Creating a VM")
-
         struct CreateVMRequest: Content, ValidatedRequestBody {
             let resourceClass: WorkloadResourceClassReference?
             var name: String
@@ -431,7 +429,8 @@ enum VMCreationWorkflow {
                 reason: "'graphicsConsole' is supported only for qemu VMs")
         }
 
-        let userID = try user.requireID()
+        let actor = try req.requireMutationActor()
+        let creatorID = req.actingUserID
 
         // A VM with the identity daemon starts with certificates switched on, or
         // the daemon would have nothing to serve. This can wait for the key
@@ -470,7 +469,7 @@ enum VMCreationWorkflow {
                 DatabaseTransactionRetry.resetNewResource(vm, generation: initialGeneration)
                 return try await req.db.transaction { db in
                     try await IdempotencyService.reserve(
-                        req.idempotencyContext, actor: .user(userID), on: db)
+                        req.idempotencyContext, actor: actor, on: db)
                     // Enforce and reserve applicable project/OU/org quotas before the VM row
                     // exists. Throws Abort(.forbidden) naming the quota if it would be exceeded.
                     try await QuotaEnforcementService.reserve(
@@ -615,7 +614,7 @@ enum VMCreationWorkflow {
                             ? .raw : .qcow2,
                         volumeType: .boot,
                         status: .creating,
-                        createdByID: userID,
+                        createdByID: creatorID,
                         poolID: bootPoolID,
                         sourceImageID: imageId,
                         blockMode: createRequest.blockMode ?? .conservative)
@@ -632,7 +631,7 @@ enum VMCreationWorkflow {
                         .create,
                         resourceKind: .volume,
                         resourceID: bootVolumeID,
-                        actor: .user(userID),
+                        actor: actor,
                         on: db)
 
                     let defaultGroupID: UUID?
@@ -671,7 +670,8 @@ enum VMCreationWorkflow {
                         // the site; it supplies no managed addresses or OVN policy.
                         guard usesManagedNetworking else { continue }
                         let allocation = try await IPAMService.allocateIP(for: resolved.network, on: db)
-                        let allocation6 = try await IPAMService.allocateIPv6(for: resolved.network, on: db)
+                        let allocation6 = try await IPAMService.allocateIPv6(
+                            for: resolved.network, mtu: resolved.request.mtu, on: db)
 
                         let groupIDs: [UUID]
                         if resolved.securityGroupIDs.isEmpty {
@@ -694,7 +694,7 @@ enum VMCreationWorkflow {
                             family: .ipv4,
                             address: allocation.ipAddress,
                             prefixLength: allocation.prefixLength,
-                            gateway: resolved.network.gateway
+                            gateway: allocation.gateway
                         ).save(on: db)
                         if let allocation6 {
                             try await VMInterfaceAddress(
@@ -703,7 +703,7 @@ enum VMCreationWorkflow {
                                 family: .ipv6,
                                 address: allocation6.ipAddress,
                                 prefixLength: allocation6.prefixLength,
-                                gateway: resolved.network.gateway6
+                                gateway: allocation6.gateway
                             ).save(on: db)
                         }
                     }
@@ -739,7 +739,7 @@ enum VMCreationWorkflow {
 
                     let event = try await ResourceEvent.record(
                         .create, resourceKind: .virtualMachine, resourceID: vmID,
-                        actor: .user(userID),
+                        actor: actor,
                         scope: ResourceEvent.Scope(
                             organizationID: rootOrganizationID,
                             projectID: projectId,
@@ -774,7 +774,7 @@ enum VMCreationWorkflow {
                     let registration = try await GuestIdentity.register(
                         vmID: vmID,
                         organizationID: rootOrganizationID,
-                        createdBy: userID,
+                        createdBy: creatorID,
                         configuration: req.controlPlaneConfiguration,
                         on: db
                     )
@@ -790,7 +790,7 @@ enum VMCreationWorkflow {
                         mutationID: try event.requireID(), targetGeneration: vm.generation)
                     try await IdempotencyService.complete(
                         req.idempotencyContext,
-                        actor: .user(userID),
+                        actor: actor,
                         resourceKind: .virtualMachine,
                         resourceID: vmID,
                         accepted: accepted,

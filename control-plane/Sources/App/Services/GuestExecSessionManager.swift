@@ -57,7 +57,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
         var resourceKind: GuestResourceKind { GuestResourceKind(rawValue: resourceKindValue) ?? .unspecified }
         let resourceId: String
         let agentKey: String
-        let userId: String
+        /// The person or machine that asked for the session. Only they may attach.
+        let ownerID: UUID
         let command: [String]
         let env: [String: String]?
         let workingDir: String?
@@ -75,8 +76,16 @@ final class GuestExecSessionManager: @unchecked Sendable {
         /// `GuestExecWebSocketController`.
         var isShared = false
 
+        /// `ownerID` keeps the name it is stored under, so that replicas of two
+        /// releases can hand a session over during an upgrade.
+        private enum CodingKeys: String, CodingKey {
+            case sessionId, resourceKindValue, resourceId, agentKey, command, env, workingDir, tty, rows, cols
+            case outputMode, auditContext, createdAt, expiresAt, isShared
+            case ownerID = "userId"
+        }
+
         init(
-            sessionId: String, resourceKind: GuestResourceKind, resourceId: String, agentKey: String, userId: String,
+            sessionId: String, resourceKind: GuestResourceKind, resourceId: String, agentKey: String, ownerID: UUID,
             command: [String], env: [String: String]?, workingDir: String?, tty: Bool, rows: Int?, cols: Int?,
             outputMode: GuestExecOutputMode, auditContext: GuestExecutionAuditContext?, createdAt: Date,
             expiresAt: Date
@@ -85,7 +94,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
             self.resourceKindValue = resourceKind.rawValue
             self.resourceId = resourceId
             self.agentKey = agentKey
-            self.userId = userId
+            self.ownerID = ownerID
             self.command = command
             self.env = env
             self.workingDir = workingDir
@@ -104,7 +113,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         let resourceKind: GuestResourceKind
         let resourceId: String
         let agentKey: String
-        let userId: String
+        let ownerID: UUID
         let outputMode: GuestExecOutputMode
         let auditContext: GuestExecutionAuditContext?
         var agentConfirmedStarted: Bool
@@ -136,7 +145,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         resourceKind: GuestResourceKind,
         resourceId: String,
         agentKey: String,
-        userId: String,
+        ownerID: UUID,
         command: [String],
         env: [String: String]?,
         workingDir: String?,
@@ -152,7 +161,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
             resourceKind: resourceKind,
             resourceId: resourceId,
             agentKey: agentKey,
-            userId: userId,
+            ownerID: ownerID,
             command: command,
             env: env,
             workingDir: workingDir,
@@ -226,17 +235,17 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// Check that a session can be attached, without consuming it.
     /// `attachSession` repeats this after the caller's own admission steps.
     func validatePendingSession(
-        sessionId: String, resourceKind: GuestResourceKind, resourceId: String, userId: String, now: Date = Date()
+        sessionId: String, resourceKind: GuestResourceKind, resourceId: String, ownerID: UUID, now: Date = Date()
     ) throws {
         _ = try lock.withLock {
             try attachablePendingLocked(
-                sessionId: sessionId, resourceKind: resourceKind, resourceId: resourceId, userId: userId, now: now)
+                sessionId: sessionId, resourceKind: resourceKind, resourceId: resourceId, ownerID: ownerID, now: now)
         }
     }
 
     /// Must be called while holding `lock`.
     private func attachablePendingLocked(
-        sessionId: String, resourceKind: GuestResourceKind, resourceId: String, userId: String, now: Date
+        sessionId: String, resourceKind: GuestResourceKind, resourceId: String, ownerID: UUID, now: Date
     ) throws -> PendingExecSession {
         if sessions[sessionId] != nil {
             throw GuestExecSessionError.alreadyAttached(sessionId)
@@ -254,8 +263,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
         let resourceMatches =
             pending.resourceKind == resourceKind
             && UUID(uuidString: pending.resourceId) == UUID(uuidString: resourceId)
-        let userMatches = UUID(uuidString: pending.userId) == UUID(uuidString: userId)
-        guard resourceMatches, userMatches else {
+        let ownerMatches = pending.ownerID == ownerID
+        guard resourceMatches, ownerMatches else {
             throw GuestExecSessionError.sessionMismatch(sessionId)
         }
         return pending
@@ -266,7 +275,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// Consume a pending session and bind the browser WebSocket to it.
     ///
     /// Validates that the session exists, has not expired, targets the supplied
-    /// resource, and was minted for `userId`. On success the session moves from
+    /// resource, and was minted for `ownerID`. On success the session moves from
     /// pending to attached and the returned value carries the exec request for
     /// `sendExecStart(for:)`.
     ///
@@ -277,7 +286,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         sessionId: String,
         resourceKind: GuestResourceKind,
         resourceId: String,
-        userId: String,
+        ownerID: UUID,
         websocket: WebSocket?,
         capture: GuestExecCapture? = nil,
         outputSink: (any BrowserFrameSink)? = nil,
@@ -299,7 +308,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         let session: PendingExecSession
         do {
             session = try attachSessionLocked(
-                sessionId: sessionId, resourceKind: resourceKind, resourceId: resourceId, userId: userId,
+                sessionId: sessionId, resourceKind: resourceKind, resourceId: resourceId, ownerID: ownerID,
                 frontend: capture.map(Frontend.capture) ?? websocket.map(Frontend.browser), output: output,
                 request: request, lease: lease, now: now)
         } catch {
@@ -339,7 +348,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         sessionId: String,
         resourceKind: GuestResourceKind,
         resourceId: String,
-        userId: String,
+        ownerID: UUID,
         frontend: Frontend?,
         output: BoundedBrowserOutput?,
         request: Request?,
@@ -348,14 +357,14 @@ final class GuestExecSessionManager: @unchecked Sendable {
     ) throws -> PendingExecSession {
         try lock.withLock { () -> PendingExecSession in
             let pending = try attachablePendingLocked(
-                sessionId: sessionId, resourceKind: resourceKind, resourceId: resourceId, userId: userId, now: now)
+                sessionId: sessionId, resourceKind: resourceKind, resourceId: resourceId, ownerID: ownerID, now: now)
             pendingSessions.removeValue(forKey: sessionId)
             sessions[sessionId] = AttachedExecSession(
                 sessionId: sessionId,
                 resourceKind: pending.resourceKind,
                 resourceId: pending.resourceId,
                 agentKey: pending.agentKey,
-                userId: pending.userId,
+                ownerID: pending.ownerID,
                 outputMode: pending.outputMode,
                 auditContext: request.flatMap { pending.auditContext?.attached(by: $0) } ?? pending.auditContext,
                 agentConfirmedStarted: false,
@@ -460,15 +469,17 @@ final class GuestExecSessionManager: @unchecked Sendable {
         var leases: [(renewal: VMExecSessionLimits.Renewal, sessionID: String)] = []
         for session in attached where session.resourceKind == .virtualMachine {
             guard let id = UUID(uuidString: session.sessionId),
-                let vmID = UUID(uuidString: session.resourceId),
-                let userID = UUID(uuidString: session.userId)
+                let vmID = UUID(uuidString: session.resourceId)
             else { continue }
             if now.timeIntervalSince(session.lastActivityAt) >= Double(GuestExecLimits.idleTimeoutSeconds) {
                 requestTermination(sessionId: session.sessionId, reason: "Exec session idle timeout", idleAt: now)
                 continue
             }
             leases.append(
-                (.init(id: id, vmID: vmID, userID: userID, lastActivity: session.lastActivityAt), session.sessionId))
+                (
+                    .init(id: id, vmID: vmID, ownerID: session.ownerID, lastActivity: session.lastActivityAt),
+                    session.sessionId
+                ))
         }
         guard !leases.isEmpty else { return }
         do {
@@ -651,7 +662,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 try await SandboxActivityService.activate(id: sandboxID, sessionID: leaseID, on: app.db)
                 _ = try attachSession(
                     sessionId: sessionId, resourceKind: pending.resourceKind, resourceId: pending.resourceId,
-                    userId: pending.userId, websocket: nil, capture: capture, reservedLease: slot)
+                    ownerID: pending.ownerID, websocket: nil, capture: capture, reservedLease: slot)
             } catch {
                 slot.release()
                 throw error

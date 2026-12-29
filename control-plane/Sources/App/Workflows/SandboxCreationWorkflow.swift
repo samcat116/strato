@@ -8,8 +8,6 @@ import StratoShared
 /// validation, quota reservation, transactional persistence, and placement.
 enum SandboxCreationWorkflow {
     static func create(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Creating a sandbox")
-
         struct CreateSandboxRequest: Content, ValidatedRequestBody {
             let resourceClass: WorkloadResourceClassReference?
             var name: String
@@ -195,7 +193,7 @@ enum SandboxCreationWorkflow {
 
         let accepted = try await admit(
             [sandbox], project: project, environment: environment, network: network,
-            restoreSnapshotID: forkSource?.snapshot.id, start: createRequest.start ?? false, user: user, req: req
+            restoreSnapshotID: forkSource?.snapshot.id, start: createRequest.start ?? false, req: req
         ).accepted[0]
         return try await SandboxController.acceptedResponse(for: sandbox, accepted, on: req)
     }
@@ -354,10 +352,10 @@ enum SandboxCreationWorkflow {
     /// row but has to be handed the whole of a batch's.
     static func admit(
         _ sandboxes: [Sandbox], project: Project, environment: String, network: ResolvedNetwork,
-        restoreSnapshotID: UUID?, start: Bool = false, user: User, req: Request,
+        restoreSnapshotID: UUID?, start: Bool = false, req: Request,
         responseBody: (@Sendable ([ResourceMutation.Accepted], any Database) async throws -> Data)? = nil
     ) async throws -> (accepted: [ResourceMutation.Accepted], responseBody: Data?) {
-        let userID = try user.requireID()
+        let actor = try req.requireMutationActor()
         let projectId = try project.requireID()
         let initialDesiredStatus: DesiredSandboxStatus =
             restoreSnapshotID == nil && !start ? .stopped : .running
@@ -390,7 +388,7 @@ enum SandboxCreationWorkflow {
                 }
                 return try await req.db.transaction { db -> ([ResourceMutation.Accepted], Data?) in
                     try await IdempotencyService.reserve(
-                        req.idempotencyContext, actor: .user(userID), on: db)
+                        req.idempotencyContext, actor: actor, on: db)
                     if let restoreSnapshotID {
                         try await SandboxController.requireSnapshotAvailableForFork(
                             restoreSnapshotID, on: db)
@@ -401,7 +399,7 @@ enum SandboxCreationWorkflow {
                             accepted.append(
                                 try await insert(
                                     sandbox, project: project, environment: environment, network: network,
-                                    desiredStatus: initialDesiredStatus, userID: userID, req: req, on: db))
+                                    desiredStatus: initialDesiredStatus, actor: actor, req: req, on: db))
                         } catch let error as Abort where sandboxes.count > 1 {
                             // A quota names what one sandbox needed, which reads
                             // as if the others had been created.
@@ -414,7 +412,7 @@ enum SandboxCreationWorkflow {
                     let body = try await responseBody?(accepted, db)
                     try await IdempotencyService.complete(
                         req.idempotencyContext,
-                        actor: .user(userID),
+                        actor: actor,
                         resourceKind: .sandbox,
                         resourceID: sandboxes[0].requireID(),
                         accepted: accepted[0],
@@ -474,7 +472,7 @@ enum SandboxCreationWorkflow {
     /// Everything one new sandbox writes, inside the caller's transaction.
     private static func insert(
         _ sandbox: Sandbox, project: Project, environment: String, network: ResolvedNetwork,
-        desiredStatus: DesiredSandboxStatus, userID: UUID, req: Request, on db: any Database
+        desiredStatus: DesiredSandboxStatus, actor: MutationActor, req: Request, on db: any Database
     ) async throws -> ResourceMutation.Accepted {
         let projectID = try project.requireID()
         try await QuotaEnforcementService.reserveSandbox(
@@ -536,7 +534,7 @@ enum SandboxCreationWorkflow {
         let rootOrganizationID = try await project.getRootOrganizationId(on: db)
         let event = try await ResourceEvent.record(
             .create, resourceKind: .sandbox, resourceID: sandboxID,
-            actor: .user(userID),
+            actor: actor,
             scope: ResourceEvent.Scope(
                 organizationID: rootOrganizationID,
                 projectID: projectID,
@@ -558,7 +556,7 @@ enum SandboxCreationWorkflow {
         try await GuestIdentity.register(
             sandboxID: sandboxID,
             organizationID: rootOrganizationID,
-            createdBy: userID,
+            createdBy: req.actingUserID,
             configuration: req.controlPlaneConfiguration,
             on: db
         )

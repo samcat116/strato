@@ -93,7 +93,7 @@ final class Image: Model, @unchecked Sendable {
         projectID: UUID,
         architecture: CPUArchitecture = .x86_64,
         status: ImageStatus = .pending,
-        uploadedByID: UUID,
+        uploadedByID: UUID?,
         defaultCpu: Int? = nil,
         defaultMemory: Int64? = nil,
         defaultDisk: Int64? = nil,

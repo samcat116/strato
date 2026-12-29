@@ -42,10 +42,7 @@ struct VNCWebSocketController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         let vmRoutes = routes.grouped("api", "vms")
         vmRoutes.post(":vmID", "console", "vnc", use: createSession)
-        vmRoutes.webSocket(
-            ":vmID", "console", "vnc", ":sessionID", "attach",
-            maxFrameSize: .init(integerLiteral: Self.maxFrameSize),
-            onUpgrade: websocketHandler)
+        vmRoutes.get(":vmID", "console", "vnc", ":sessionID", "attach", use: attach)
     }
 
     /// What `POST .../console/vnc` returns: where to attach, and by when.
@@ -62,32 +59,13 @@ struct VNCWebSocketController: RouteCollection {
     /// Every check that can be made before an upgrade is made here, so the
     /// client gets a status code and a reason instead of a dead socket.
     func createSession(req: Request) async throws -> Response {
-        guard let vmIdString = req.parameters.get("vmID"),
-            let vmId = UUID(uuidString: vmIdString)
-        else {
-            throw Abort(.badRequest, reason: "Invalid VM ID")
-        }
+        let owner = try req.requireActingPrincipal()
+        let vmId = try req.requireUUIDParameter("vmID", reason: "Invalid VM ID")
 
-        guard let user = req.auth.get(User.self), let userId = user.id?.uuidString else {
-            throw Abort(.unauthorized, reason: "Authentication required")
-        }
-
-        // Authorize before loading the VM, so unauthorized users cannot probe
-        // arbitrary VM UUIDs by telling the failure modes apart. A graphics
-        // console is a keyboard and a mouse, and `vm:viewConsole` says so — a
-        // restricted credential is intersected against that action rather than
-        // against the request's HTTP method (STR-115), which is what the
-        // scope-era carve-out here had to approximate.
-        guard try await req.can("vm:viewConsole", on: IAMNode(type: .virtualMachine, id: vmId)) else {
-            req.logger.warning(
-                "Graphics console access denied",
-                metadata: ["strato.vm.id": .string(vmId.uuidString), "userId": .string(userId)])
-            throw Abort(.forbidden, reason: "You do not have permission to access this VM console")
-        }
-
-        guard let vm = try await VM.find(vmId, on: req.db) else {
-            throw Abort(.notFound, reason: "VM not found")
-        }
+        // A graphics console is a keyboard and a mouse, and `vm:viewConsole`
+        // says so: a restricted credential is intersected against that action
+        // rather than against the request's HTTP method (STR-115).
+        let vm = try await req.authorizedVM(vmId, action: "vm:viewConsole")
 
         // The display device is fixed in the hypervisor process's arguments, so
         // this is not a transient state a restart clears — say what actually
@@ -125,7 +103,7 @@ struct VNCWebSocketController: RouteCollection {
         let session = req.consoleSessionManager.createPendingVNCSession(
             vmId: vmId.uuidString,
             agentKey: agent.identity.key,
-            userId: userId
+            ownerID: owner.id
         )
 
         let body = VNCSessionResponse(
@@ -140,37 +118,22 @@ struct VNCWebSocketController: RouteCollection {
 
     // MARK: - Attach
 
-    // Non-async handler - runs on WebSocket's event loop
-    private func websocketHandler(req: Request, ws: WebSocket) {
-        guard let vmIdString = req.parameters.get("vmID"),
-            let vmId = UUID(uuidString: vmIdString),
-            let sessionId = req.parameters.get("sessionID"),
-            !sessionId.isEmpty
-        else {
-            ws.send(ConsoleSessionManager.errorControlFrame("Invalid VM or session ID"))
-            _ = ws.close(code: .unacceptableData)
-            return
+    /// Re-authorizes on the upgrade: the session id is a capability, not a
+    /// substitute for the caller's permissions, and a grant can be revoked
+    /// between mint and attach.
+    private func attach(req: Request) async throws -> Response {
+        let owner = try req.requireActingPrincipal()
+        let vmID = try req.requireUUIDParameter("vmID", reason: "Invalid VM ID")
+        _ = try await req.authorizedVM(vmID, action: "vm:viewConsole")
+        let sessionID = try req.parameters.require("sessionID")
+        return try req.upgradeToWebSocket(maxFrameSize: .init(integerLiteral: Self.maxFrameSize)) { ws in
+            serve(ws, vmId: vmID, sessionId: sessionID, ownerID: owner.id, req: req)
         }
+    }
 
+    // Non-async handler - runs on WebSocket's event loop
+    private func serve(_ ws: WebSocket, vmId: UUID, sessionId: String, ownerID: UUID, req: Request) {
         Task {
-            // Re-authenticate and re-authorize on the upgrade: the session id
-            // is a capability, not a substitute for the caller's permissions,
-            // and a grant can be revoked between mint and attach.
-            guard let user = req.auth.get(User.self), let userId = user.id?.uuidString else {
-                try? await ws.send(ConsoleSessionManager.errorControlFrame("Authentication required"))
-                try? await ws.close(code: .policyViolation)
-                return
-            }
-            guard
-                (try? await req.can("vm:viewConsole", on: IAMNode(type: .virtualMachine, id: vmId))) == true
-            else {
-                try? await ws.send(
-                    ConsoleSessionManager.errorControlFrame(
-                        "You do not have permission to access this VM console"))
-                try? await ws.close(code: .policyViolation)
-                return
-            }
-
             let manager = req.consoleSessionManager
 
             // Consume the pending session: it must exist, be unexpired, target
@@ -180,7 +143,7 @@ struct VNCWebSocketController: RouteCollection {
                 session = try manager.attachVNCSession(
                     sessionId: sessionId,
                     vmId: vmId.uuidString,
-                    userId: userId,
+                    ownerID: ownerID,
                     websocket: ws
                 )
             } catch {

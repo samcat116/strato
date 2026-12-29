@@ -41,6 +41,23 @@ describe("AuditEventTable guest execution events", () => {
     expect(screen.getByText("timed_out")).toBeInTheDocument();
   });
 
+  it("names a machine and keeps its SPIFFE ID as the tooltip", () => {
+    const spiffeID = "spiffe://strato.local/ci/deployer";
+    render(
+      <AuditEventTable
+        events={[
+          event({
+            username: spiffeID,
+            metadata: { actorType: "service_account", actorName: "deployer" },
+          }),
+        ]}
+      />
+    );
+
+    expect(screen.getByText("deployer")).toHaveAttribute("title", spiffeID);
+    expect(screen.queryByText(spiffeID)).not.toBeInTheDocument();
+  });
+
   it("renders malformed argv safely", () => {
     render(
       <AuditEventTable

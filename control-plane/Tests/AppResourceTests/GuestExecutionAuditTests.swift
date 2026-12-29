@@ -201,7 +201,7 @@ struct GuestExecutionAuditTests {
                 cache: request.iamCache,
                 on: app.db)
             let correlationID = UUID().uuidString
-            let context = GuestExecutionAudit.makeContext(
+            let context = await GuestExecutionAudit.makeContext(
                 resourceID: vmID,
                 projectID: try project.requireID(),
                 correlationID: correlationID,
@@ -237,7 +237,7 @@ struct GuestExecutionAuditTests {
         try await withTestApp { app in
             let execution = VMCommandExecution(
                 vmID: UUID(),
-                actorID: UUID(),
+                actor: .user(UUID()),
                 agentKey: "spiffe://example.test/agent/audit",
                 deadline: Date().addingTimeInterval(60),
                 actorUsername: "durable-user",

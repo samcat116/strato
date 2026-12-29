@@ -13,7 +13,10 @@ Authorization decisions have their own log; see
 
 Each audit event captures:
 
-- the actor (user, username snapshot, API key) and the organization;
+- the actor (user, username snapshot, API key) and the organization. A service
+  account or a workload has no user: `username` holds the SPIFFE ID it
+  authenticated with, and the metadata adds `actorType` (`service_account` or
+  `workload`), `actorId` and `actorName`;
 - the HTTP method, path, and status;
 - a parsed resource reference (type, id, action — for example `vms` /
   `<uuid>` / `start`);
@@ -56,10 +59,11 @@ Event types:
 ### Guest execution metadata
 
 Guest execution events use `resourceType=vms` or `sandboxes` and the guest's
-canonical UUID as `resourceID`. They name the user and, when one was used, the
-API key, so a coding agent with its own key can be told from the person who owns
-it. `*.exec.requested` names the key that asked for the session, and the later
-two events the key that attached to it. The metadata is small and fixed:
+canonical UUID as `resourceID`. They name the user, or the service account or
+workload, that asked and, when one was used, the API key, so a coding agent with
+its own key can be told from the person who owns it. `*.exec.requested` names
+the key that asked for the session, and the later two events the key that
+attached to it. The metadata is small and fixed:
 
 - `argv` is the command encoded as a JSON array, preserving argument
   boundaries;

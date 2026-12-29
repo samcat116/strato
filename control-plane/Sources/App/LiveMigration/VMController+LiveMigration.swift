@@ -56,7 +56,6 @@ struct VMMigrationResponse: Content {
 extension VMController {
     /// POST /api/vms/:vmID/migrate
     func migrate(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Moving a VM")
         let vmID = try req.requireUUIDParameter("vmID", reason: "Invalid VM ID")
         _ = try await req.authorizedVM(vmID, action: "vm:migrate")
         let targetAgentID =
@@ -67,7 +66,7 @@ extension VMController {
             }
         }
         let migration = try await VMMigrationService(app: req.application).start(
-            vmID: vmID, targetAgentID: targetAgentID, requestedByID: user.requireID(), on: req.db)
+            vmID: vmID, targetAgentID: targetAgentID, requestedByID: req.actingUserID, on: req.db)
         return try VMMigrationResponse(migration).accepted()
     }
 
@@ -88,7 +87,6 @@ extension VMController {
 
     /// POST /api/vms/:vmID/migrations/:migrationID/cancel
     func cancelMigration(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Cancelling a VM's move")
         let migration = try await fetchMigration(req: req, action: "vm:migrate")
         let targetIsGone =
             req.body.data == nil

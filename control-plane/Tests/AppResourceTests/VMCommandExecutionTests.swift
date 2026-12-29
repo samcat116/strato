@@ -48,7 +48,7 @@ struct VMCommandExecutionTests {
         deadline: Date = Date().addingTimeInterval(60)
     ) -> VMCommandExecution {
         VMCommandExecution(
-            vmID: UUID(), actorID: UUID(), agentKey: agentKey, deadline: deadline)
+            vmID: UUID(), actor: .user(UUID()), agentKey: agentKey, deadline: deadline)
     }
 
     private func snapshot(

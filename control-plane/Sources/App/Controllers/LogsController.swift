@@ -38,7 +38,6 @@ struct LogsController: RouteCollection {
     /// a sandbox never saw this output before it was recorded.
     @Sendable
     func getSandboxLogs(req: Request) async throws -> [LogEntry] {
-        _ = try req.auth.require(User.self)
         guard let id = req.parameters.get("sandboxID").flatMap(UUID.init(uuidString:)) else {
             throw Abort(.badRequest, reason: "Invalid sandbox ID")
         }
@@ -88,8 +87,6 @@ struct LogsController: RouteCollection {
         authorize: @Sendable (UUID) async throws -> Void,
         query: @Sendable (String, Date?, Date?, Int, QueryDirection) async throws -> [LogEntry]
     ) async throws -> [LogEntry] {
-        _ = try req.auth.require(User.self)
-
         guard let idString = req.parameters.get(parameter),
             let id = UUID(uuidString: idString)
         else {

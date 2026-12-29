@@ -31,8 +31,8 @@ export function DecisionsSection() {
   const decisions = rows.slice(0, PAGE_SIZE);
   const cursor = rows.length > PAGE_SIZE ? decisions.at(-1)?.id : undefined;
   const { data: users = [] } = useUsers();
-  // Users are logged by bare ID; anything else carries its type as a prefix.
-  const subjectName = (subject: string) => {
+  // Users are logged by bare ID. The server names service accounts and workloads.
+  const userName = (subject: string) => {
     const user = users.find(
       ({ id }) => id.toLowerCase() === subject.toLowerCase()
     );
@@ -66,7 +66,7 @@ export function DecisionsSection() {
           >
             {decisions.map((entry) => {
               const decision = DECISIONS[entry.decision];
-              const name = subjectName(entry.subject);
+              const name = userName(entry.subject) ?? entry.subjectName;
               return (
                 <TableRow key={entry.id}>
                   <TableCell className="text-muted-foreground">

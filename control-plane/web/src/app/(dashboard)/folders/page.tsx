@@ -41,26 +41,43 @@ export default function FoldersPage() {
   const list = useResourceList(rows, searchText);
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
 
-  // The API decides every folder change twice: on the organization, and on the
-  // folder itself.
+  // A role on a folder is enough to change it. Taking it out of the place it
+  // is in changes that place too, so a move also needs the parent.
+  const parentIds = new Set(
+    list.pageItems.flatMap(({ ancestors }) => ancestors.at(-1)?.id ?? [])
+  );
+  for (const { folder } of list.pageItems) parentIds.delete(folder.id);
   const { permissions } = usePermissions(
     orgId
-      ? FOLDER_ACTIONS.flatMap((action) => [
-          {
+      ? [
+          ...(["create", "update"] as const).map((action) => ({
             key: action,
             action: `folder:${action}`,
             node: { type: "organization" as const, id: orgId },
-          },
-          ...list.pageItems.map(({ folder }) => ({
-            key: `${action}:${folder.id}`,
-            action: `folder:${action}`,
-            node: { type: "organizational_unit" as const, id: folder.id },
           })),
-        ])
+          ...FOLDER_ACTIONS.flatMap((action) =>
+            list.pageItems.map(({ folder }) => ({
+              key: `${action}:${folder.id}`,
+              action: `folder:${action}`,
+              node: { type: "organizational_unit" as const, id: folder.id },
+            }))
+          ),
+          ...[...parentIds].map((id) => ({
+            key: `update:${id}`,
+            action: "folder:update",
+            node: { type: "organizational_unit" as const, id },
+          })),
+        ]
       : []
   );
   const can = (action: (typeof FOLDER_ACTIONS)[number], folderId: string) =>
-    !!permissions[action] && !!permissions[`${action}:${folderId}`];
+    !!permissions[`${action}:${folderId}`];
+  const canTakeOut = ({ folder, ancestors }: FolderRow) => {
+    // A parent the viewer can't read is missing from the tree.
+    if (ancestors.length < folder.depth) return false;
+    const parent = ancestors.at(-1);
+    return parent ? can("update", parent.id) : !!permissions.update;
+  };
 
   if (!currentOrg) return <NoOrganizationSelected />;
 
@@ -94,10 +111,11 @@ export default function FoldersPage() {
             rows={list.pageItems}
             isLoading={query.isLoading}
             isSearching={list.controls.query.trim().length > 0}
-            permissionsFor={(folder) => ({
-              canCreate: can("create", folder.id),
-              canUpdate: can("update", folder.id),
-              canDelete: can("delete", folder.id),
+            permissionsFor={(row) => ({
+              canCreate: can("create", row.folder.id),
+              canUpdate: can("update", row.folder.id),
+              canMove: can("update", row.folder.id) && canTakeOut(row),
+              canDelete: can("delete", row.folder.id),
             })}
             onCreateIn={(folder) =>
               setDialog({ kind: "create", parentId: folder.id })

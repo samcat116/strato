@@ -1031,11 +1031,12 @@ actor VMCommandExecutionService {
         return GuestExecutionAuditContext(
             resourceID: execution.vmID,
             organizationID: execution.organizationID,
-            userID: execution.actorID,
+            userID: execution.actorType == .user ? execution.actorID : nil,
             username: execution.actorUsername,
             apiKeyID: execution.apiKeyID,
             sourceIP: execution.sourceIP,
             adminBypass: execution.adminBypass,
+            actorMetadata: await execution.auditActorMetadata(on: db),
             correlationID: id.uuidString,
             argv: payload.command)
     }
