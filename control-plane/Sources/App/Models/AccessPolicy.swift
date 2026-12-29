@@ -110,6 +110,12 @@ final class AccessPolicy: Model, @unchecked Sendable {
     @Timestamp(key: "updated_at", on: .update)
     var updatedAt: Date?
 
+    /// From when on not being used says something. A permission that was added
+    /// yesterday isn't one that nobody needs.
+    var countsUsageFrom: Date? {
+        [usageSince, updatedAt].compactMap(\.self).max()
+    }
+
     init() {}
 
     init(

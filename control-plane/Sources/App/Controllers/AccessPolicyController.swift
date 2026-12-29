@@ -419,8 +419,7 @@ struct AccessPolicyController: RouteCollection {
             } else {
                 policy.permissions.map(PolicyPermission.init).reduce(into: Set<String>()) { $0.formUnion($1.actions) }
             }
-        // A permission that was added yesterday isn't one that nobody needs.
-        let start = [policy.usageSince, policy.updatedAt].compactMap { $0 }.max()
+        let start = policy.countsUsageFrom
         let hasHistory = start.map { $0 <= Date().addingTimeInterval(-86400 * Double(PolicyUsage.daysUntilUnused)) }
         let first = PolicyUsage.day(PolicyUsage.daysUntilUnused)
         let used = Set(days.filter { $0.value >= first }.keys)
@@ -675,7 +674,7 @@ struct AccessPolicyController: RouteCollection {
                 origin: policy.origin, originRef: policy.originRef,
                 canChange: policy.origin != .files && !kept.contains(id) && own.places.isSubset(of: changeable),
                 canDetach: policy.origin == .files && own.places.isSubset(of: changeable),
-                lastUsed: lastUsed[id], usageSince: policy.usageSince, revision: policy.revision,
+                lastUsed: lastUsed[id], usageSince: policy.countsUsageFrom, revision: policy.revision,
                 createdBy: policy.createdBy, createdAt: policy.createdAt, updatedAt: policy.updatedAt)
         }
     }

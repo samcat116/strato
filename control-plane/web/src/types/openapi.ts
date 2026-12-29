@@ -12663,7 +12663,7 @@ export interface components {
             lastUsed?: string;
             /**
              * Format: date-time
-             * @description From when on its uses are recorded.
+             * @description From when on its uses count: when recording began, or its last change if that was later.
              */
             usageSince?: string;
             /** @description Goes up with every change. */

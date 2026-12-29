@@ -238,6 +238,11 @@ struct PolicyUsageTests {
             #expect(later.enoughHistory && later.withoutUnused == ["vm:read", "vm:restart"])
             #expect(later.unused.contains("vm:start") && !later.unused.contains("vm:restart"))
             #expect(later.unused.count + 2 == later.actions.count)
+            // The list counts from the last change too, or a policy that somebody has
+            // just extended would be shown as unused.
+            let shown = try await fixture.send(.GET, "/api/policies/\(id)").content.decode(
+                AccessPolicyController.Policy.self)
+            #expect(shown.usageSince == later.since)
 
             // Nobody tried, which doesn't make a block useless.
             let blocked = try await usage(block)
