@@ -18,17 +18,18 @@ struct CedarPolicyMatches: Equatable, Sendable {
     /// Policies whose own Cedar text decides the rest.
     let conditional: Set<UUID>
 
-    /// - Parameter compiled: the policies with a condition that the compiled set
-    ///   knows. One that it doesn't, because it was added a moment ago or its
-    ///   text no longer validates, can't be evaluated. An allow then gives
-    ///   nothing, and a block blocks as if its condition held.
-    init(slice: CedarEntitySlice, action: String, compiled: Set<UUID>) {
+    /// - Parameter compiled: the policies with a condition, as the compiled set
+    ///   knows them. One that it doesn't know, or knows from before an edit that
+    ///   matters here, can't be evaluated: it was saved a moment ago, or its text
+    ///   no longer validates. An allow then gives nothing, and a block blocks as
+    ///   if its condition held.
+    init(slice: CedarEntitySlice, action: String, compiled: [UUID: ConditionalPolicyDescriptor]) {
         let allows = slice.allows.filter { $0.policy.permissions.covers(action) }
         let blocks = slice.blocks.filter { $0.policy.permissions.covers(action) }
         func decidesItself(_ match: IAMPolicyMatch) -> Bool {
-            match.policy.conditional && compiled.contains(match.policy.id)
+            compiled[match.policy.id]?.decides(match.policy, action: action, for: slice.principal.type) == true
         }
-        self.allows = allows.filter { !$0.policy.conditional }
+        self.allows = allows.filter { $0.policy.condition == nil }
         self.blocks = blocks.filter { !decidesItself($0) }
         self.conditional = Set((allows + blocks).filter(decidesItself).map(\.policy.id))
     }
@@ -161,6 +162,14 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
                 \(condition)
                 };
                 """)
+    }
+
+    /// Whether this text says what the policy says now, as far as this action and
+    /// caller go. An edit counts at once, and the text is only compiled again
+    /// afterwards, on every server.
+    func decides(_ policy: IAMPolicyFact, action: String, for caller: String) -> Bool {
+        condition == policy.condition && permissions.covers(action)
+            && callers.contains { $0.cedarEntityType.rawValue == caller }
     }
 
     /// The callers a policy that names these principals can match. A group's
