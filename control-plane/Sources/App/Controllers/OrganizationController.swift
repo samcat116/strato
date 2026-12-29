@@ -51,7 +51,8 @@ struct OrganizationController: RouteCollection {
         ).map(\.id)
         let organizations =
             readable.isEmpty
-            ? [] : try await Organization.query(on: req.db).filter(\.$id ~~ readable)
+            ? []
+            : try await Organization.query(on: req.db).filter(\.$id ~~ readable)
                 .filter(filters).sort(\.$name).all()
         let roles = try await Self.memberRoles(of: req.actingUserID, in: readable, on: req.db)
 
