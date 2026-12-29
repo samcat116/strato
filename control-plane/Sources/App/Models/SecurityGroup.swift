@@ -79,6 +79,14 @@ final class SecurityGroup: Model, @unchecked Sendable {
     @Children(for: \.$securityGroup)
     var rules: [SecurityGroupRule]
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -114,6 +122,8 @@ final class SecurityGroup: Model, @unchecked Sendable {
         // closure, so legitimate agent silence cannot age into degradation.
         self.convergenceDeadline = nil
         self.$createdBy.id = createdByID
+        self.labels = [:]
+        self.annotations = [:]
     }
 }
 
@@ -127,6 +137,8 @@ struct CreateSecurityGroupRequest: Content, ValidatedRequestBody {
     /// Required by project resolution; optional at decode time so the API can
     /// return a useful error.
     let projectId: UUID?
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     init(name: String, description: String? = nil, projectId: UUID? = nil) {
         self.name = name
@@ -135,6 +147,7 @@ struct CreateSecurityGroupRequest: Content, ValidatedRequestBody {
     }
 
     mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
         name = try Validate.name(name)
         try Validate.text(description)
     }
@@ -142,9 +155,12 @@ struct CreateSecurityGroupRequest: Content, ValidatedRequestBody {
 
 struct UpdateSecurityGroupRequest: Content, ValidatedRequestBody {
     var name: String?
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
     let description: String?
 
     mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
         name = try Validate.name(name)
         try Validate.text(description)
     }
@@ -273,6 +289,8 @@ struct SecurityGroupResponse: Content {
     /// delete affordances).
     let attachmentCount: Int
     let conditions: ResourceConditions
+    let labels: [String: String]
+    let annotations: [String: String]
     let createdAt: Date?
     let updatedAt: Date?
 
@@ -285,6 +303,8 @@ struct SecurityGroupResponse: Content {
         self.rules = try group.rules.map(SecurityGroupRuleResponse.init(from:))
         self.attachmentCount = attachmentCount
         self.conditions = group.conditions
+        self.labels = group.labels
+        self.annotations = group.annotations
         self.createdAt = group.createdAt
         self.updatedAt = group.updatedAt
     }

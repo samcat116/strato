@@ -1006,7 +1006,22 @@ fails over by itself.
     only lost its tunnels, and the gateway stays there.
   - At a BGP site, it asks FRR whether this host still has a session. Without one,
     this host is the one that is cut off, so the other host gets the gateways.
-    Peered sites have no such check.
+  - At a peered site the BGP session is with the other host, not an independent
+    router. For the optional takeover protection, configure an independent
+    IPv4 router as `[host_uplink] peered_gateway_witness` on each possible
+    network controller. It must be directly attached to the actual peering
+    LAN, independent of both Strato hosts and their shared address; a default
+    route is neither required nor inferred. The agent requires a fresh ARP
+    reply addressed to its own peering IPv4 address and MAC before taking
+    another host's unreachable gateway. If the configured witness is invalid,
+    cannot be observed, or does not answer, the binding stays where it is and
+    the agent retries, even if the remote host has genuinely failed.
+    Without this setting, historical tunnel-only failover remains enabled
+    (the agent warns), including the ambiguity of a locally cut-off host.
+    A router's ARP reply proves local L2 reachability, not end-to-end routing
+    or the other host's death; peer-only partitions are still ambiguous.
+    See [peered gateway witness](../deployment/agents.md#peered-gateway-witness)
+    for prerequisites and testing before enabling this protection.
   - On two KVM hosts at a LAN site, a power cut of the gateway host interrupted
     traffic for 5 seconds and a normal shutdown for 8. See
     [measured outages](#measured-outages-at-a-bgp-site) for a BGP site.
@@ -1023,8 +1038,9 @@ fails over by itself.
   has no working uplink, even if its links and tunnels are up. Its agent looks
   every 3 seconds and tells the control plane at once, which matters when the
   tunnels use another network (`ovn_encap_ip`). When every host loses its
-  sessions, the gateways stay where they are. At a peered site the agent does not
-  check this.
+  sessions, the gateways stay where they are. At a peered site the agent only
+  probes the upstream router before a local gateway takeover; this is not a
+  periodic uplink-health report.
 - **Which order.** Each router ranks the hosts by a hash of its own key and the
   host's OVN name. A host that joins or leaves moves only the projects it takes
   or had.
@@ -1105,7 +1121,8 @@ balancer.
   advisory lock. Deleting a NIC detaches its floating IP; it does not release it.
 - **API.** `/api/floating-ip-pools` and `/api/floating-ips`, with
   `POST :id/attach` and `:id/detach`. The actions are `floatingip:create`,
-  `read`, `list`, `release`, `attach`, and `detach`.
+  `read`, `list`, `update`, `release`, `attach`, and `detach`. `PUT :id` changes
+  only labels and annotations.
 - **Attach** requires the NIC's network to have `externalAccess`, the pool and
   network to be at the same site, and at most one floating IP per NIC. It
   advances the network's `generation`.

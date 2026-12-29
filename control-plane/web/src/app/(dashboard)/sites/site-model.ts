@@ -28,7 +28,7 @@ export interface SiteFormState {
   locationLabel: string;
   latitude: string;
   longitude: string;
-  labels: Array<{ key: string; value: string }>;
+  annotations: Array<{ key: string; value: string }>;
   networkControllerAgentId: string;
 }
 
@@ -42,6 +42,6 @@ export const EMPTY_FORM: SiteFormState = {
   locationLabel: "",
   latitude: "",
   longitude: "",
-  labels: [],
+  annotations: [],
   networkControllerAgentId: "",
 };
