@@ -127,6 +127,16 @@ describe("the policy editor", () => {
     expect(screen.getByRole("button", { name: "Save Policy" })).toBeEnabled();
   });
 
+  it("won't turn a saved allow into a block", () => {
+    show(<PolicyEditor organizationId="org" policy={policy()} />);
+    const saved = file().value;
+    type(file(), saved.replace("allow:", "block:"));
+    expect(screen.getByText(/An allow can't become a block/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save Policy" })).toBeDisabled();
+    type(file(), saved);
+    expect(screen.getByRole("button", { name: "Save Policy" })).toBeEnabled();
+  });
+
   it("asks the server for a name that the form doesn't know", async () => {
     api.lookUp.mockResolvedValueOnce({
       who: [{ type: "user", id: "u-1", name: "bob" }], where: [],

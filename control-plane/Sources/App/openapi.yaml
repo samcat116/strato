@@ -9088,8 +9088,10 @@ paths:
       operationId: updateAccessPolicy
       summary: Change a policy
       description: >-
-        Fields left out stay as they are. Takes `iam:setPolicy` at every place the
-        policy applies to, before and after the change, or at a place above. An
+        Fields left out stay as they are. `where` replaces the places that the
+        caller sees, and keeps the ones that `hiddenPlaces` counts. Takes
+        `iam:setPolicy` at every place the policy applies to, before and after the
+        change, or at a place above. An
         allow can't become a block. A policy that sign-in or a set of files made
         can't be changed here. Answers `409` if the policy changed after the
         revision the caller sends.

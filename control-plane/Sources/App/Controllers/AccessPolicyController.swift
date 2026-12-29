@@ -332,7 +332,9 @@ struct AccessPolicyController: RouteCollection {
             draft.everyone = false
         }
         if let except = payload.except { draft.names.except = try await Self.set(of: except, on: req.db) }
-        if let places = payload.where { draft.names.places = Set(places) }
+        if let places = payload.where {
+            draft.names.places = try await Set(places).union(Self.hiddenPlaces(of: current, req: req))
+        }
         draft.endsAt = payload.until.applied(to: draft.endsAt)
         draft.condition = payload.when.applied(to: draft.condition)
 
@@ -355,9 +357,10 @@ struct AccessPolicyController: RouteCollection {
     /// Refuses whatever saving would refuse.
     func preview(req: Request) async throws -> Preview {
         let payload = try req.content.decodeValidated(PreviewRequest.self)
-        let draft = try await Self.draft(payload.policy, on: req.db)
+        var draft = try await Self.draft(payload.policy, on: req.db)
         var current: AccessPolicyWriter.Current?
         if let replaces = payload.replaces { current = try await find(replaces, req: req) }
+        if let current { try await draft.names.places.formUnion(Self.hiddenPlaces(of: current, req: req)) }
         if let current, current.policy.effect != draft.effect {
             throw Abort(.badRequest, reason: "An allow can't become a block or the other way round. Add a new policy")
         }
@@ -420,6 +423,13 @@ struct AccessPolicyController: RouteCollection {
         let names = try await AccessPolicyStore.names(of: [id], on: req.db)
         let readable = try await Self.readable(names.values, known: [], req: req)
         return try await Self.render([policy], names: names, readable: readable, req: req)[0]
+    }
+
+    /// The places that the caller was only told the number of. A list of places
+    /// can't name them, so leaving them out doesn't remove them.
+    private static func hiddenPlaces(of current: AccessPolicyWriter.Current, req: Request) async throws -> Set<IAMNode>
+    {
+        current.names.places.subtracting(try await readable([current.names], known: [], req: req))
     }
 
     private static func readable(
