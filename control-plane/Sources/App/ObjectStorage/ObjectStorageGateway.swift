@@ -4,7 +4,8 @@ import StratoShared
 import Vapor
 
 /// The S3 gateway of a site: a Ceph Object Gateway that somebody else runs and
-/// an operator registered (ADR 0014, #1676).
+/// an operator registered (ADR 0014, #1676), or a `managed` one that the site's
+/// own Ceph cluster runs (`ManagedObjectStorageGateway`).
 final class ObjectStorageGateway: Model, @unchecked Sendable {
     static let schema = "object_storage_gateways"
 
@@ -67,6 +68,34 @@ final class ObjectStorageGateway: Model, @unchecked Sendable {
     @OptionalField(key: "observed_at")
     var observedAt: Date?
 
+    // MARK: Managed gateways
+
+    @Field(key: "managed")
+    var managed: Bool
+
+    /// The address that the cluster's hosts take turns to have, with the length of
+    /// its network's prefix.
+    @OptionalField(key: "virtual_address")
+    var virtualAddress: String?
+
+    /// The certificate and those between it and its authority, as PEM.
+    @OptionalField(key: "certificate")
+    var certificate: String?
+
+    @OptionalParent(key: "certificate_key_ref")
+    var certificateKey: StoredSecret?
+
+    @OptionalField(key: "data_layout")
+    var dataLayout: ObjectStorageDataLayout?
+
+    /// When the cluster first ran it. Until then there is nothing to manage.
+    @OptionalField(key: "deployed_at")
+    var deployedAt: Date?
+
+    /// Where clients found it when the cluster last ran it as it was wanted.
+    @OptionalField(key: "deployed_settings")
+    var deployedSettings: ObjectStorageGatewayAddress?
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -79,6 +108,23 @@ final class ObjectStorageGateway: Model, @unchecked Sendable {
         self.$site.id = siteID
         self.$secretKey.id = secretKeyRef
         self.generation = 0
+        self.managed = false
+    }
+
+    /// The host in `endpoint`.
+    var hostname: String? { URLComponents(string: endpoint)?.host }
+
+    var port: Int { URLComponents(string: endpoint)?.port ?? 443 }
+
+    /// Has an agent look again, after the settings changed. The caller saves it.
+    func forgetObservation(on db: any Database) async throws {
+        generation += 1
+        observedAt = nil
+        // The projects' data stays where it is, so with any the address may
+        // change but not the cluster.
+        if try await isUnused(on: db) { clusterID = nil }
+        release = nil
+        lastError = nil
     }
 
     /// Whether no project has space on it.
@@ -91,6 +137,11 @@ final class ObjectStorageGateway: Model, @unchecked Sendable {
         guard let observedAt, now.timeIntervalSince(observedAt) <= Self.observationStaleAfter else { return .unknown }
         return lastError == nil ? .ok : .error
     }
+}
+
+struct ObjectStorageGatewayAddress: Codable, Equatable, Sendable {
+    let endpoint: String
+    let caCertificates: String?
 }
 
 enum ObjectStorageGatewayHealth: String, Codable, Sendable {
@@ -114,10 +165,7 @@ struct UpsertObjectStorageGatewayRequest: Content, ValidatedRequestBody {
         adminEndpoint = try adminEndpoint.map { try Self.url($0, "adminEndpoint") }
         try Self.key(accessKey, "accessKey")
         if let secretKey { try Self.key(secretKey, "secretKey") }
-        if let pem = caCertificates?.trimmingCharacters(in: .whitespacesAndNewlines) {
-            caCertificates = pem.isEmpty ? nil : pem
-            if !pem.isEmpty { try Self.certificates(pem) }
-        }
+        caCertificates = try Self.caCertificates(caCertificates)
     }
 
     private static func url(_ raw: String, _ field: String) throws -> String {
@@ -157,11 +205,16 @@ struct ObjectStorageGatewayResponse: Content {
     let managingAgentId: UUID?
     /// Why changes don't get to the gateway right now.
     let managingAgentIssue: String?
+    /// Only for one that Strato runs on the site's own Ceph cluster.
+    let managed: ManagedObjectStorageGatewayResponse?
     let createdAt: Date?
     let updatedAt: Date?
 
     /// `now` must come from ``ClusterClock``.
-    init(from gateway: ObjectStorageGateway, managingAgentIssue: String?, at now: Date) {
+    init(
+        from gateway: ObjectStorageGateway, managed: ManagedObjectStorageGatewayResponse?, managingAgentIssue: String?,
+        at now: Date
+    ) {
         id = gateway.id
         siteId = gateway.$site.id
         endpoint = gateway.endpoint
@@ -174,6 +227,7 @@ struct ObjectStorageGatewayResponse: Content {
         observedAt = gateway.observedAt
         managingAgentId = gateway.$managingAgent.id
         self.managingAgentIssue = managingAgentIssue
+        self.managed = managed
         createdAt = gateway.createdAt
         updatedAt = gateway.updatedAt
     }

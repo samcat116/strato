@@ -291,6 +291,7 @@ final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
     var cephError: CephClusterError?
     var cephCalls = 0
     let ceph = FakeCeph()
+    var gatewayProblem: String?
     var whileAsking: () async -> Void = {}
     var log: [String] = []
     var onBootstrapCheck: () -> Bool = { false }
@@ -336,4 +337,6 @@ final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
         if let cephError { throw cephError }
         try ceph.apply(command, input: input)
     }
+
+    func problem(serving gateway: DesiredCephObjectGateway) async -> String? { gatewayProblem }
 }

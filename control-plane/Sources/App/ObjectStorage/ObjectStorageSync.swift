@@ -19,6 +19,8 @@ enum ObjectStorageSync {
                 siteID: agent.$site.id, supporting: AgentProtocolCompatibility.objectStorage, on: db
             ).contains(agentID)
         else { return nil }
+        // The cluster is still about to start it.
+        guard !gateway.managed || gateway.deployedAt != nil else { return nil }
         let gatewayID = try gateway.requireID()
         let accounts = try await ObjectStorageAccount.query(on: db).filter(\.$gateway.$id == gatewayID)
             .sort(\.$accountID).all()
