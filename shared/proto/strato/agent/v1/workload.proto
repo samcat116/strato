@@ -1584,7 +1584,7 @@ message DesiredStateMessage {
   // Format: uuid.
   optional string vacated_network_site_id = 22;
   // The S3 gateway of the agent's site, for the one agent that manages it (ADR
-  // 0014). Sent only to an agent that agreed to `storage/object-storage-v2`.
+  // 0014). Sent only to an agent that agreed to `storage/object-storage-v3`.
   // Absence means this agent has no gateway to manage. It never means that
   // something at a gateway should be removed.
   // Optional:
@@ -2205,6 +2205,48 @@ message DesiredObjectAccount {
   // The gateway must not have the account.
   // Required:
   optional bool is_deleted = 6;
+  // One that isn't listed stays as it is.
+  // Optional:
+  DesiredObjectAccountBucketsSection buckets = 7;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message DesiredObjectAccountBucketsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated DesiredObjectBucket values = 1;
+}
+
+message DesiredObjectBucket {
+  // Strato's own ID. A later bucket with the same name has another one.
+  // Required:
+  optional string bucket_id = 1;
+  // Unique within the account's tenant.
+  // Required:
+  optional string name = 2;
+  // Required:
+  optional int64 generation = 3;
+  // The gateway must not have the bucket. It refuses while there are objects in
+  // it.
+  // Required:
+  optional bool is_deleted = 4;
+  // Objects can be protected from deletion. Never changes.
+  // Required:
+  optional bool object_lock = 5;
+  // Required:
+  optional bool versioning = 6;
+  // Anyone may read an object whose name they know.
+  // Required:
+  optional bool public_read = 7;
+  // Days after which objects are deleted.
+  // Optional:
+  optional int32 expiration_days = 8;
+  // Days after which replaced and deleted versions are gone for good.
+  // Optional:
+  optional int32 noncurrent_expiration_days = 9;
+  // Goes up with each request to delete everything in the bucket.
+  // Optional:
+  optional int64 emptying = 10;
 }
 
 // What `DesiredObjectStorage` led to. Without `last_error`, the gateway works.
@@ -2244,6 +2286,36 @@ message ObservedObjectAccount {
   optional int64 generation = 2;
   // Optional:
   optional string last_error = 3;
+  // The buckets that the agent got to since it was told of them.
+  // Optional:
+  ObservedObjectAccountBucketsSection buckets = 4;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message ObservedObjectAccountBucketsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated ObservedObjectBucket values = 1;
+}
+
+// One bucket. Without `last_error` and `holds_objects`, the gateway has it as
+// `generation` wants it.
+message ObservedObjectBucket {
+  // Required:
+  optional string bucket_id = 1;
+  // Required:
+  optional int64 generation = 2;
+  // Optional:
+  optional string last_error = 3;
+  // The bucket could not be deleted because there are objects in it.
+  // Optional:
+  optional bool holds_objects = 4;
+  // The last `emptying` that is over.
+  // Optional:
+  optional int64 emptied = 5;
+  // Why there are still objects after it.
+  // Optional:
+  optional string emptying_error = 6;
 }
 
 // Ceph's own account of a cluster, from `ceph status`.

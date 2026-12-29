@@ -7621,7 +7621,7 @@ public nonisolated struct Strato_Agent_V1_DesiredStateMessage: @unchecked Sendab
   public mutating func clearVacatedNetworkSiteID() {_uniqueStorage()._vacatedNetworkSiteID = nil}
 
   /// The S3 gateway of the agent's site, for the one agent that manages it (ADR
-  /// 0014). Sent only to an agent that agreed to `storage/object-storage-v2`.
+  /// 0014). Sent only to an agent that agreed to `storage/object-storage-v3`.
   /// Absence means this agent has no gateway to manage. It never means that
   /// something at a gateway should be removed.
   /// Optional:
@@ -9645,6 +9645,17 @@ public nonisolated struct Strato_Agent_V1_DesiredObjectAccount: Sendable {
   /// Clears the value of `isDeleted`. Subsequent reads from it will return its default value.
   public mutating func clearIsDeleted() {self._isDeleted = nil}
 
+  /// One that isn't listed stays as it is.
+  /// Optional:
+  public var buckets: Strato_Agent_V1_DesiredObjectAccountBucketsSection {
+    get {_buckets ?? Strato_Agent_V1_DesiredObjectAccountBucketsSection()}
+    set {_buckets = newValue}
+  }
+  /// Returns true if `buckets` has been explicitly set.
+  public var hasBuckets: Bool {self._buckets != nil}
+  /// Clears the value of `buckets`. Subsequent reads from it will return its default value.
+  public mutating func clearBuckets() {self._buckets = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -9655,6 +9666,152 @@ public nonisolated struct Strato_Agent_V1_DesiredObjectAccount: Sendable {
   fileprivate var _generation: Int64? = nil
   fileprivate var _maxBytes: Int64? = nil
   fileprivate var _isDeleted: Bool? = nil
+  fileprivate var _buckets: Strato_Agent_V1_DesiredObjectAccountBucketsSection? = nil
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_DesiredObjectAccountBucketsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_DesiredObjectBucket] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Strato_Agent_V1_DesiredObjectBucket: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Strato's own ID. A later bucket with the same name has another one.
+  /// Required:
+  public var bucketID: String {
+    get {_bucketID ?? String()}
+    set {_bucketID = newValue}
+  }
+  /// Returns true if `bucketID` has been explicitly set.
+  public var hasBucketID: Bool {self._bucketID != nil}
+  /// Clears the value of `bucketID`. Subsequent reads from it will return its default value.
+  public mutating func clearBucketID() {self._bucketID = nil}
+
+  /// Unique within the account's tenant.
+  /// Required:
+  public var name: String {
+    get {_name ?? String()}
+    set {_name = newValue}
+  }
+  /// Returns true if `name` has been explicitly set.
+  public var hasName: Bool {self._name != nil}
+  /// Clears the value of `name`. Subsequent reads from it will return its default value.
+  public mutating func clearName() {self._name = nil}
+
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  /// The gateway must not have the bucket. It refuses while there are objects in
+  /// it.
+  /// Required:
+  public var isDeleted: Bool {
+    get {_isDeleted ?? false}
+    set {_isDeleted = newValue}
+  }
+  /// Returns true if `isDeleted` has been explicitly set.
+  public var hasIsDeleted: Bool {self._isDeleted != nil}
+  /// Clears the value of `isDeleted`. Subsequent reads from it will return its default value.
+  public mutating func clearIsDeleted() {self._isDeleted = nil}
+
+  /// Objects can be protected from deletion. Never changes.
+  /// Required:
+  public var objectLock: Bool {
+    get {_objectLock ?? false}
+    set {_objectLock = newValue}
+  }
+  /// Returns true if `objectLock` has been explicitly set.
+  public var hasObjectLock: Bool {self._objectLock != nil}
+  /// Clears the value of `objectLock`. Subsequent reads from it will return its default value.
+  public mutating func clearObjectLock() {self._objectLock = nil}
+
+  /// Required:
+  public var versioning: Bool {
+    get {_versioning ?? false}
+    set {_versioning = newValue}
+  }
+  /// Returns true if `versioning` has been explicitly set.
+  public var hasVersioning: Bool {self._versioning != nil}
+  /// Clears the value of `versioning`. Subsequent reads from it will return its default value.
+  public mutating func clearVersioning() {self._versioning = nil}
+
+  /// Anyone may read an object whose name they know.
+  /// Required:
+  public var publicRead: Bool {
+    get {_publicRead ?? false}
+    set {_publicRead = newValue}
+  }
+  /// Returns true if `publicRead` has been explicitly set.
+  public var hasPublicRead: Bool {self._publicRead != nil}
+  /// Clears the value of `publicRead`. Subsequent reads from it will return its default value.
+  public mutating func clearPublicRead() {self._publicRead = nil}
+
+  /// Days after which objects are deleted.
+  /// Optional:
+  public var expirationDays: Int32 {
+    get {_expirationDays ?? 0}
+    set {_expirationDays = newValue}
+  }
+  /// Returns true if `expirationDays` has been explicitly set.
+  public var hasExpirationDays: Bool {self._expirationDays != nil}
+  /// Clears the value of `expirationDays`. Subsequent reads from it will return its default value.
+  public mutating func clearExpirationDays() {self._expirationDays = nil}
+
+  /// Days after which replaced and deleted versions are gone for good.
+  /// Optional:
+  public var noncurrentExpirationDays: Int32 {
+    get {_noncurrentExpirationDays ?? 0}
+    set {_noncurrentExpirationDays = newValue}
+  }
+  /// Returns true if `noncurrentExpirationDays` has been explicitly set.
+  public var hasNoncurrentExpirationDays: Bool {self._noncurrentExpirationDays != nil}
+  /// Clears the value of `noncurrentExpirationDays`. Subsequent reads from it will return its default value.
+  public mutating func clearNoncurrentExpirationDays() {self._noncurrentExpirationDays = nil}
+
+  /// Goes up with each request to delete everything in the bucket.
+  /// Optional:
+  public var emptying: Int64 {
+    get {_emptying ?? 0}
+    set {_emptying = newValue}
+  }
+  /// Returns true if `emptying` has been explicitly set.
+  public var hasEmptying: Bool {self._emptying != nil}
+  /// Clears the value of `emptying`. Subsequent reads from it will return its default value.
+  public mutating func clearEmptying() {self._emptying = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _bucketID: String? = nil
+  fileprivate var _name: String? = nil
+  fileprivate var _generation: Int64? = nil
+  fileprivate var _isDeleted: Bool? = nil
+  fileprivate var _objectLock: Bool? = nil
+  fileprivate var _versioning: Bool? = nil
+  fileprivate var _publicRead: Bool? = nil
+  fileprivate var _expirationDays: Int32? = nil
+  fileprivate var _noncurrentExpirationDays: Int32? = nil
+  fileprivate var _emptying: Int64? = nil
 }
 
 /// What `DesiredObjectStorage` led to. Without `last_error`, the gateway works.
@@ -9792,6 +9949,17 @@ public nonisolated struct Strato_Agent_V1_ObservedObjectAccount: Sendable {
   /// Clears the value of `lastError`. Subsequent reads from it will return its default value.
   public mutating func clearLastError() {self._lastError = nil}
 
+  /// The buckets that the agent got to since it was told of them.
+  /// Optional:
+  public var buckets: Strato_Agent_V1_ObservedObjectAccountBucketsSection {
+    get {_buckets ?? Strato_Agent_V1_ObservedObjectAccountBucketsSection()}
+    set {_buckets = newValue}
+  }
+  /// Returns true if `buckets` has been explicitly set.
+  public var hasBuckets: Bool {self._buckets != nil}
+  /// Clears the value of `buckets`. Subsequent reads from it will return its default value.
+  public mutating func clearBuckets() {self._buckets = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -9799,6 +9967,104 @@ public nonisolated struct Strato_Agent_V1_ObservedObjectAccount: Sendable {
   fileprivate var _accountID: String? = nil
   fileprivate var _generation: Int64? = nil
   fileprivate var _lastError: String? = nil
+  fileprivate var _buckets: Strato_Agent_V1_ObservedObjectAccountBucketsSection? = nil
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_ObservedObjectAccountBucketsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_ObservedObjectBucket] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// One bucket. Without `last_error` and `holds_objects`, the gateway has it as
+/// `generation` wants it.
+public nonisolated struct Strato_Agent_V1_ObservedObjectBucket: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  public var bucketID: String {
+    get {_bucketID ?? String()}
+    set {_bucketID = newValue}
+  }
+  /// Returns true if `bucketID` has been explicitly set.
+  public var hasBucketID: Bool {self._bucketID != nil}
+  /// Clears the value of `bucketID`. Subsequent reads from it will return its default value.
+  public mutating func clearBucketID() {self._bucketID = nil}
+
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  /// Optional:
+  public var lastError: String {
+    get {_lastError ?? String()}
+    set {_lastError = newValue}
+  }
+  /// Returns true if `lastError` has been explicitly set.
+  public var hasLastError: Bool {self._lastError != nil}
+  /// Clears the value of `lastError`. Subsequent reads from it will return its default value.
+  public mutating func clearLastError() {self._lastError = nil}
+
+  /// The bucket could not be deleted because there are objects in it.
+  /// Optional:
+  public var holdsObjects: Bool {
+    get {_holdsObjects ?? false}
+    set {_holdsObjects = newValue}
+  }
+  /// Returns true if `holdsObjects` has been explicitly set.
+  public var hasHoldsObjects: Bool {self._holdsObjects != nil}
+  /// Clears the value of `holdsObjects`. Subsequent reads from it will return its default value.
+  public mutating func clearHoldsObjects() {self._holdsObjects = nil}
+
+  /// The last `emptying` that is over.
+  /// Optional:
+  public var emptied: Int64 {
+    get {_emptied ?? 0}
+    set {_emptied = newValue}
+  }
+  /// Returns true if `emptied` has been explicitly set.
+  public var hasEmptied: Bool {self._emptied != nil}
+  /// Clears the value of `emptied`. Subsequent reads from it will return its default value.
+  public mutating func clearEmptied() {self._emptied = nil}
+
+  /// Why there are still objects after it.
+  /// Optional:
+  public var emptyingError: String {
+    get {_emptyingError ?? String()}
+    set {_emptyingError = newValue}
+  }
+  /// Returns true if `emptyingError` has been explicitly set.
+  public var hasEmptyingError: Bool {self._emptyingError != nil}
+  /// Clears the value of `emptyingError`. Subsequent reads from it will return its default value.
+  public mutating func clearEmptyingError() {self._emptyingError = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _bucketID: String? = nil
+  fileprivate var _generation: Int64? = nil
+  fileprivate var _lastError: String? = nil
+  fileprivate var _holdsObjects: Bool? = nil
+  fileprivate var _emptied: Int64? = nil
+  fileprivate var _emptyingError: String? = nil
 }
 
 /// Ceph's own account of a cluster, from `ceph status`.
@@ -27450,7 +27716,7 @@ nonisolated extension Strato_Agent_V1_DesiredObjectStorageAccountsSection: Swift
 
 nonisolated extension Strato_Agent_V1_DesiredObjectAccount: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredObjectAccount"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}account_id\0\u{1}tenant\0\u{1}name\0\u{1}generation\0\u{3}max_bytes\0\u{3}is_deleted\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}account_id\0\u{1}tenant\0\u{1}name\0\u{1}generation\0\u{3}max_bytes\0\u{3}is_deleted\0\u{1}buckets\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -27464,6 +27730,7 @@ nonisolated extension Strato_Agent_V1_DesiredObjectAccount: SwiftProtobuf.Messag
       case 4: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
       case 5: try { try decoder.decodeSingularInt64Field(value: &self._maxBytes) }()
       case 6: try { try decoder.decodeSingularBoolField(value: &self._isDeleted) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._buckets) }()
       default: break
       }
     }
@@ -27492,6 +27759,9 @@ nonisolated extension Strato_Agent_V1_DesiredObjectAccount: SwiftProtobuf.Messag
     try { if let v = self._isDeleted {
       try visitor.visitSingularBoolField(value: v, fieldNumber: 6)
     } }()
+    try { if let v = self._buckets {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -27502,6 +27772,116 @@ nonisolated extension Strato_Agent_V1_DesiredObjectAccount: SwiftProtobuf.Messag
     if lhs._generation != rhs._generation {return false}
     if lhs._maxBytes != rhs._maxBytes {return false}
     if lhs._isDeleted != rhs._isDeleted {return false}
+    if lhs._buckets != rhs._buckets {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectAccountBucketsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectAccountBucketsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectAccountBucketsSection, rhs: Strato_Agent_V1_DesiredObjectAccountBucketsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectBucket: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectBucket"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}bucket_id\0\u{1}name\0\u{1}generation\0\u{3}is_deleted\0\u{3}object_lock\0\u{1}versioning\0\u{3}public_read\0\u{3}expiration_days\0\u{3}noncurrent_expiration_days\0\u{1}emptying\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._bucketID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._name) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self._isDeleted) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self._objectLock) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self._versioning) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self._publicRead) }()
+      case 8: try { try decoder.decodeSingularInt32Field(value: &self._expirationDays) }()
+      case 9: try { try decoder.decodeSingularInt32Field(value: &self._noncurrentExpirationDays) }()
+      case 10: try { try decoder.decodeSingularInt64Field(value: &self._emptying) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._bucketID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._name {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._isDeleted {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._objectLock {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._versioning {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 6)
+    } }()
+    try { if let v = self._publicRead {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 7)
+    } }()
+    try { if let v = self._expirationDays {
+      try visitor.visitSingularInt32Field(value: v, fieldNumber: 8)
+    } }()
+    try { if let v = self._noncurrentExpirationDays {
+      try visitor.visitSingularInt32Field(value: v, fieldNumber: 9)
+    } }()
+    try { if let v = self._emptying {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 10)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectBucket, rhs: Strato_Agent_V1_DesiredObjectBucket) -> Bool {
+    if lhs._bucketID != rhs._bucketID {return false}
+    if lhs._name != rhs._name {return false}
+    if lhs._generation != rhs._generation {return false}
+    if lhs._isDeleted != rhs._isDeleted {return false}
+    if lhs._objectLock != rhs._objectLock {return false}
+    if lhs._versioning != rhs._versioning {return false}
+    if lhs._publicRead != rhs._publicRead {return false}
+    if lhs._expirationDays != rhs._expirationDays {return false}
+    if lhs._noncurrentExpirationDays != rhs._noncurrentExpirationDays {return false}
+    if lhs._emptying != rhs._emptying {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -27598,7 +27978,7 @@ nonisolated extension Strato_Agent_V1_ObservedObjectStorageAccountsSection: Swif
 
 nonisolated extension Strato_Agent_V1_ObservedObjectAccount: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedObjectAccount"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}account_id\0\u{1}generation\0\u{3}last_error\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}account_id\0\u{1}generation\0\u{3}last_error\0\u{1}buckets\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -27609,6 +27989,7 @@ nonisolated extension Strato_Agent_V1_ObservedObjectAccount: SwiftProtobuf.Messa
       case 1: try { try decoder.decodeSingularStringField(value: &self._accountID) }()
       case 2: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self._lastError) }()
+      case 4: try { try decoder.decodeSingularMessageField(value: &self._buckets) }()
       default: break
       }
     }
@@ -27628,6 +28009,9 @@ nonisolated extension Strato_Agent_V1_ObservedObjectAccount: SwiftProtobuf.Messa
     try { if let v = self._lastError {
       try visitor.visitSingularStringField(value: v, fieldNumber: 3)
     } }()
+    try { if let v = self._buckets {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -27635,6 +28019,96 @@ nonisolated extension Strato_Agent_V1_ObservedObjectAccount: SwiftProtobuf.Messa
     if lhs._accountID != rhs._accountID {return false}
     if lhs._generation != rhs._generation {return false}
     if lhs._lastError != rhs._lastError {return false}
+    if lhs._buckets != rhs._buckets {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectAccountBucketsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectAccountBucketsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectAccountBucketsSection, rhs: Strato_Agent_V1_ObservedObjectAccountBucketsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectBucket: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectBucket"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}bucket_id\0\u{1}generation\0\u{3}last_error\0\u{3}holds_objects\0\u{1}emptied\0\u{3}emptying_error\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._bucketID) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._lastError) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self._holdsObjects) }()
+      case 5: try { try decoder.decodeSingularInt64Field(value: &self._emptied) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self._emptyingError) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._bucketID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._lastError {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._holdsObjects {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._emptied {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._emptyingError {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 6)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectBucket, rhs: Strato_Agent_V1_ObservedObjectBucket) -> Bool {
+    if lhs._bucketID != rhs._bucketID {return false}
+    if lhs._generation != rhs._generation {return false}
+    if lhs._lastError != rhs._lastError {return false}
+    if lhs._holdsObjects != rhs._holdsObjects {return false}
+    if lhs._emptied != rhs._emptied {return false}
+    if lhs._emptyingError != rhs._emptyingError {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

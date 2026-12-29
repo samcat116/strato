@@ -93,6 +93,7 @@ struct CurrentSchemaBaselineTests {
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
+            try await CreateObjectStorageBuckets().revert(on: app.db)
             try await CreateObjectStorageAccounts().revert(on: app.db)
             try await CreateObjectStorageGateways().revert(on: app.db)
             try await CreateLabelKeyLocks().revert(on: app.db)
@@ -224,6 +225,7 @@ struct CurrentSchemaBaselineTests {
             try await LockPoliciesLosingNames().prepare(on: app.db)
             try await CreateObjectStorageGateways().prepare(on: app.db)
             try await CreateObjectStorageAccounts().prepare(on: app.db)
+            try await CreateObjectStorageBuckets().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -297,13 +299,15 @@ struct CurrentSchemaBaselineTests {
             // uniques) and replaces a check. Its accounts add two tables (four columns,
             // a key, a foreign key, two uniques; 13 columns, a key, two foreign
             // keys, two uniques, a check, another index), two columns to the first and
-            // two resource_quotas columns.
-            #expect(upgradedCounts.tables == 101)
-            #expect(upgradedCounts.columns == 1370)
-            #expect(upgradedCounts.constraints == 515)
-            #expect(upgradedCounts.indexes == 363)
+            // two resource_quotas columns. Buckets add a table (23 columns, a key,
+            // three foreign keys, a unique, two more indexes, the two deferred triggers
+            // for the history of its labels).
+            #expect(upgradedCounts.tables == 102)
+            #expect(upgradedCounts.columns == 1393)
+            #expect(upgradedCounts.constraints == 522)
+            #expect(upgradedCounts.indexes == 367)
             #expect(upgradedCounts.enums == baselineCounts.enums)
-            #expect(upgradedCounts.triggers == baselineCounts.triggers + 48)
+            #expect(upgradedCounts.triggers == baselineCounts.triggers + 50)
             #expect(upgradedCounts.functions == baselineCounts.functions + 10)
             let logs = try await MigrationLog.query(on: app.db).sort(\.$batch).all()
             #expect(logs.first?.name == CurrentSchemaBaseline().name)
@@ -349,6 +353,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await CreateObjectStorageBuckets().revert(on: app.db)
             try await CreateObjectStorageAccounts().revert(on: app.db)
             try await CreateObjectStorageGateways().revert(on: app.db)
             try await CreateLabelKeyLocks().revert(on: app.db)
@@ -444,6 +449,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await CreateObjectStorageBuckets().revert(on: app.db)
             try await CreateObjectStorageAccounts().revert(on: app.db)
             try await CreateObjectStorageGateways().revert(on: app.db)
             try await CreateLabelKeyLocks().revert(on: app.db)

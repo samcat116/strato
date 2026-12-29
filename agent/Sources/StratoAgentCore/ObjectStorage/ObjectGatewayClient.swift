@@ -11,6 +11,11 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
     case notAGateway(String)
     case otherCluster(String)
     case foreignAccount(String)
+    case foreignUser(String)
+    case foreignBucket(String)
+    case otherObjectLock(String)
+    case holdsObjects
+    case lockedObjects(Int)
     case unexpectedAnswer(String)
     case superseded
     case refused(operation: String, status: Int, code: String?)
@@ -34,6 +39,13 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
         case .otherCluster(let id):
             "The gateway belongs to another Ceph cluster, \(id), than the one with the projects' data"
         case .foreignAccount(let id): "The gateway already has an account \(id) that Strato didn't make"
+        case .foreignUser(let id): "The gateway already has a user \(id) that belongs to another account"
+        case .foreignBucket(let name):
+            "The gateway already has a bucket '\(name)' in this organization that Strato didn't make"
+        case .otherObjectLock(let name): "The gateway already has a bucket '\(name)' with another object lock setting"
+        case .holdsObjects: "The bucket still holds objects"
+        case .lockedObjects(let count):
+            "Object lock still protects \(count) version\(count == 1 ? "" : "s") of objects in the bucket"
         case .unexpectedAnswer(let operation):
             "The gateway gave an answer that Strato doesn't understand when asked to \(operation)"
         case .superseded: "The control plane has other orders, or hasn't been heard from for a while"
@@ -131,13 +143,13 @@ struct ObjectGatewayClient: Sendable {
         }
     }
 
-    private func signed(
-        _ method: String, at base: String, path: String, query: [String: String], body: Data = Data(),
-        credentials: S3Credentials
+    func signed(
+        _ method: String, at base: String, path: String, query: [String: String], headers: [String: String] = [:],
+        body: Data = Data(), credentials: S3Credentials
     ) async throws -> ObjectGatewayHTTPResponse {
         guard let host = Self.hostHeader(base) else { throw ObjectGatewayError.notAGateway(base) }
         let headers = AWSRequestSignature(credentials: credentials).headers(
-            method: method, host: host, path: path, query: query, body: body, at: now())
+            method: method, host: host, path: path, query: query, headers: headers, body: body, at: now())
         let url =
             base + AWSRequestSignature.encode(path, keepingSlashes: true) + "?"
             + AWSRequestSignature.queryString(query)

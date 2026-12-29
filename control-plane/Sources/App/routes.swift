@@ -64,6 +64,7 @@ func routes(_ app: Application) throws {
     try app.register(collection: CephStorageController())
     try app.register(collection: ObjectStorageGatewayController())
     try app.register(collection: ObjectStorageAccountController())
+    try app.register(collection: ObjectStorageBucketController())
 
     // SCIM controllers
     try app.register(collection: SCIMController())

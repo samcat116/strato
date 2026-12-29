@@ -1954,6 +1954,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/buckets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List S3 buckets */
+        get: operations["listBuckets"];
+        put?: never;
+        /**
+         * Create an S3 bucket
+         * @description Makes a bucket on the S3 gateway of a site. The project needs reserved space there first (`PUT /api/projects/{projectID}/object-storage/{siteId}`). `status` is `ready` once the gateway has the bucket. Requires `bucket:create` on the project, and `bucket:publish` for `publicRead`.
+         */
+        post: operations["createBucket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/buckets/{bucketId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The bucket's id. */
+                bucketId: components["parameters"]["BucketID"];
+            };
+            cookie?: never;
+        };
+        /** Get an S3 bucket */
+        get: operations["getBucket"];
+        /**
+         * Update an S3 bucket
+         * @description Changes the settings that the request has. Requires `bucket:update`, and `bucket:publish` to turn `publicRead` on.
+         */
+        put: operations["updateBucket"];
+        post?: never;
+        /**
+         * Delete an S3 bucket
+         * @description Asks the gateway to delete the bucket, which disappears once that is done. If there are objects in it, the bucket stays, and `deletionError` says so.
+         */
+        delete: operations["deleteBucket"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/buckets/{bucketId}/empty": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The bucket's id. */
+                bucketId: components["parameters"]["BucketID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete everything in an S3 bucket
+         * @description Deletes all objects in the bucket, all their versions and all unfinished uploads. This can't be undone. `isEmptying` is true until it is over, and what is uploaded before that may be deleted as well. Objects that object lock protects stay, and `emptyingError` says so. Requires `bucket:empty`.
+         */
+        post: operations["emptyBucket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/load-balancers": {
         parameters: {
             query?: never;
@@ -9031,6 +9103,79 @@ export interface components {
             successThreshold: number;
             failureThreshold: number;
         };
+        CreateBucketRequest: {
+            /** @description Unique within the organization on the site. Never changes. */
+            name: string;
+            /** Format: uuid */
+            projectId?: string;
+            /** Format: uuid */
+            siteId: string;
+            /** @description Lets clients protect objects from deletion. Turns versioning on. Can only be chosen here. */
+            objectLock?: boolean;
+            /** @description Keeps replaced and deleted versions of objects. */
+            versioning?: boolean;
+            /** @description Lets anyone read an object whose name they know. Nobody can list them. */
+            publicRead?: boolean;
+            /** @description Days after which objects are deleted. With versioning, their last version stays until `noncurrentExpirationDays` is over too. */
+            expirationDays?: number;
+            /** @description Days after which replaced and deleted versions are gone for good. */
+            noncurrentExpirationDays?: number;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
+        };
+        UpdateBucketRequest: {
+            /** @description Can't be turned off with object lock. */
+            versioning?: boolean;
+            publicRead?: boolean;
+            /** @description Days after which objects are deleted. 0 keeps them forever. With versioning, their last version stays until `noncurrentExpirationDays` is over too. */
+            expirationDays?: number;
+            /** @description Days after which replaced and deleted versions are gone for good. 0 keeps them forever. */
+            noncurrentExpirationDays?: number;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
+        };
+        /** @description An S3 bucket on the gateway of a site. */
+        Bucket: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            projectId: string;
+            /** Format: uuid */
+            siteId: string;
+            /** @description The URL that S3 clients use, together with the bucket's name. */
+            endpoint: string;
+            objectLock: boolean;
+            versioning: boolean;
+            publicRead: boolean;
+            /** @description Where anyone finds the objects, if `publicRead` is on. Add an object's name to it. */
+            publicUrl?: string | null;
+            expirationDays?: number | null;
+            noncurrentExpirationDays?: number | null;
+            /**
+             * @description `ready` when the gateway has the bucket as shown here. After an `error`, the site's agent tries again every minute.
+             * @enum {string}
+             */
+            status: "pending" | "ready" | "error" | "deleting";
+            lastError?: string | null;
+            /** @description Why the last deletion was called off. */
+            deletionError?: string | null;
+            isEmptying: boolean;
+            /** @description Why there are still objects after the bucket was emptied. */
+            emptyingError?: string | null;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
+            /** Format: date-time */
+            createdAt?: string | null;
+            /** Format: date-time */
+            updatedAt?: string | null;
+        };
+        BucketListPage: {
+            items: components["schemas"]["Bucket"][];
+            total: number;
+            limit: number;
+            offset: number;
+        };
         CreateLoadBalancerRequest: {
             name: string;
             /** Format: uuid */
@@ -12270,7 +12415,7 @@ export interface components {
          * @description Nodes callers can name in IAM requests. User records are lookup targets and do not inherit grants from the organization tree.
          * @enum {string}
          */
-        IAMNodeType: "organization" | "organizational_unit" | "project" | "virtual_machine" | "sandbox" | "image" | "network" | "floating_ip" | "load_balancer" | "security_group" | "dns_zone" | "dns_record" | "volume" | "volume_snapshot" | "sandbox_snapshot" | "vm_snapshot" | "site" | "agent" | "service_account" | "user";
+        IAMNodeType: "organization" | "organizational_unit" | "project" | "virtual_machine" | "sandbox" | "image" | "network" | "floating_ip" | "load_balancer" | "bucket" | "security_group" | "dns_zone" | "dns_record" | "volume" | "volume_snapshot" | "sandbox_snapshot" | "vm_snapshot" | "site" | "agent" | "service_account" | "user";
         /** @description A node in the org/resource tree — the `(type, id)` pair policy attaches to. */
         IAMNode: {
             type: components["schemas"]["IAMNodeType"];
@@ -14118,6 +14263,8 @@ export interface components {
         NetworkID: string;
         /** @description The network ACL rule's id. */
         NetworkACLRuleID: string;
+        /** @description The bucket's id. */
+        BucketID: string;
         /** @description The load balancer's id. */
         LoadBalancerID: string;
         /** @description The load balancer listener's id. */
@@ -17619,6 +17766,182 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listBuckets: {
+        parameters: {
+            query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
+                /** @description Scope results to one project. */
+                project_id?: components["parameters"]["ProjectIdQuery"];
+                /** @description Maximum number of items to return per page (1–500). */
+                limit?: components["parameters"]["ListLimitQuery"];
+                /** @description Number of items to skip before the page starts. */
+                offset?: components["parameters"]["ListOffsetQuery"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of visible buckets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BucketListPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createBucket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateBucketRequest"];
+            };
+        };
+        responses: {
+            /** @description The created bucket. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bucket"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getBucket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The bucket's id. */
+                bucketId: components["parameters"]["BucketID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bucket. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bucket"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateBucket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The bucket's id. */
+                bucketId: components["parameters"]["BucketID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBucketRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated bucket. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bucket"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    deleteBucket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The bucket's id. */
+                bucketId: components["parameters"]["BucketID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Being deleted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bucket"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    emptyBucket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The bucket's id. */
+                bucketId: components["parameters"]["BucketID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Being emptied. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bucket"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listLoadBalancers: {
