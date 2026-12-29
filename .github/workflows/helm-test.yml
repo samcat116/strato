@@ -106,6 +106,15 @@ jobs:
           grep -A 1 'name: STRATO_GIT_SHA' /tmp/git-sha-template.yaml \
             | grep -q "value: \"$git_sha\""
 
+      - name: Assert SPIRE and the control plane agree on the token issuer
+        run: |
+          helm template strato-issuer deploy/helm/strato-control-plane/ \
+            --set strato.baseUrl=https://strato.example.com/ > /tmp/issuer-template.yaml
+          issuer=https://strato.example.com/api/public/identity
+          grep -q "jwt_issuer = \"$issuer\"" /tmp/issuer-template.yaml
+          grep -A 1 'name: SPIFFE_JWT_ISSUER' /tmp/issuer-template.yaml \
+            | grep -q "value: \"$issuer\""
+
       - name: Assert non-overlapping control-plane replacement
         run: |
           python3 - <<'EOF'

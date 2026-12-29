@@ -67,6 +67,34 @@ describe("QuotaDialog", () => {
     );
   });
 
+  it("sets and removes the object storage limit", async () => {
+    update.mockResolvedValue(undefined);
+    edit();
+    const field = screen.getByLabelText("Max Object Storage (GiB, optional)");
+    fireEvent.change(field, { target: { value: "500" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({ quotaId: "q-1", data: { maxObjectStorageGB: 500 } })
+    );
+    cleanup();
+
+    render(
+      <QuotaDialog
+        open
+        onOpenChange={vi.fn()}
+        quota={{ ...quota, limits: { ...quota.limits, maxObjectStorageGB: 500 } }}
+        scopeLabel="platform"
+      />
+    );
+    fireEvent.change(screen.getByLabelText("Max Object Storage (GiB, optional)"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenLastCalledWith({ quotaId: "q-1", data: { maxObjectStorageGB: 0 } })
+    );
+  });
+
   it("raises only the sandbox limit", async () => {
     update.mockResolvedValue(undefined);
     edit();
