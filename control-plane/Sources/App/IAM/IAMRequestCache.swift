@@ -13,8 +13,9 @@ import Vapor
 //
 // Everything cached here is immutable for the life of a request by
 // construction: the caller's group and organization memberships, the resource
-// tree above a node, the bindings a principal holds at a node (#735), the blocks
-// set at a node (#2002), and the verdict for one `(principal, action, node)` triple. A mutation landing
+// tree above a node, the bindings a principal holds at a node (#735), the blocks set
+// there that can concern the principal (#2002), and the verdict for one
+// `(principal, action, node)` triple. A mutation landing
 // mid-request cannot make a decision already made wrong — the request was
 // authorized against the state it read.
 
@@ -161,7 +162,7 @@ final class IAMRequestCache: Sendable {
         var facts: [IAMPrincipal: IAMPrincipalFacts] = [:]
         var chains: [IAMNode: IAMResourceTree.Resolution] = [:]
         var bindings: [BindingKey: [IAMBindingFact]] = [:]
-        var blocks: [IAMNode: [IAMBlockFact]] = [:]
+        var blocks: [BindingKey: [IAMBlockFact]] = [:]
         var containerLabels: [IAMNode: [String: String]] = [:]
         var decisions: [DecisionKey: CedarCheckDecision] = [:]
     }
@@ -194,12 +195,12 @@ final class IAMRequestCache: Sendable {
         state.withLockedValue { $0.bindings[key] = bindings }
     }
 
-    func blocks(at node: IAMNode) -> [IAMBlockFact]? {
-        state.withLockedValue { $0.blocks[node] }
+    func blocks(at key: BindingKey) -> [IAMBlockFact]? {
+        state.withLockedValue { $0.blocks[key] }
     }
 
-    func store(blocks: [IAMBlockFact], at node: IAMNode) {
-        state.withLockedValue { $0.blocks[node] = blocks }
+    func store(blocks: [IAMBlockFact], at key: BindingKey) {
+        state.withLockedValue { $0.blocks[key] = blocks }
     }
 
     /// The labels of an organization, folder or project that a check was about.
