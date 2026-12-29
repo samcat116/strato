@@ -618,8 +618,11 @@ struct LabelPolicyTests {
             try await fixture.add(
                 "not-us", "block", ["label:manage"],
                 [
-                    "who": [Self.payments], "unlabeled": "allow",
-                    "where": [fixture.shop(["labels": [["key": "area", "value": "us"]]])],
+                    "who": [Self.payments],
+                    "when": """
+                    context has newLabels && context.newLabels.hasTag("area")
+                    && context.newLabels.getTag("area").contains("us")
+                    """,
                 ])
             #expect(try await own("payments").map(\.values) == [["payments"], ["eu"], ["3"]])
             try await fixture.add("frozen", "block", ["label:manage"], ["who": [Self.payments]])
