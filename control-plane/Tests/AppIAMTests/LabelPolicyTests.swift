@@ -599,10 +599,11 @@ struct LabelPolicyTests {
                         fixture.shop(["labels": [["key": "area", "value": "us"], ["key": "floor", "value": "4"]]]),
                     ],
                 ])
-            func own(_ name: String) async throws -> [OwnLabelListResponse.Item] {
+            func own(_ name: String, zone: DNSZone? = nil) async throws -> [OwnLabelListResponse.Item] {
                 let token = try await fixture.people[name]!.generateAPIKey(on: db)
+                let query = try zone.map { "?dns_zone_id=\(try $0.requireID())" } ?? ""
                 let response = try await fixture.send(
-                    .GET, "/api/projects/\(fixture.project.id!)/own-labels", as: token)
+                    .GET, "/api/projects/\(fixture.project.id!)/own-labels\(query)", as: token)
                 try #require(response.status == .ok, "\(response.body.string)")
                 return try response.content.decode(OwnLabelListResponse.self).items
             }
@@ -625,6 +626,17 @@ struct LabelPolicyTests {
                     """,
                 ])
             #expect(try await own("payments").map(\.values) == [["payments"], ["eu"], ["3"]])
+
+            // A record is created in its zone, which can have a block of its own.
+            let zone = DNSZone(name: "shop.internal", projectID: try fixture.project.requireID())
+            try await zone.save(on: db)
+            #expect(try await own("payments", zone: zone).count == 3)
+            try await fixture.add(
+                "zone", "block", ["label:manage"],
+                ["who": [Self.payments], "where": [["type": "dns_zone", "id": zone.requireID().uuidString]]])
+            #expect(try await own("payments", zone: zone).isEmpty)
+            #expect(try await own("payments").count == 3)
+
             try await fixture.add("frozen", "block", ["label:manage"], ["who": [Self.payments]])
             #expect(try await own("payments").isEmpty)
 

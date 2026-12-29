@@ -6422,7 +6422,7 @@ export interface paths {
         };
         /**
          * List the labels you may set on something new
-         * @description The labels that the caller carries through groups of the project's organization. Whoever creates a resource in the project may give it these without `label:manage`, also when their key is locked. Changing or removing one later takes that permission. A label that a policy blocks the caller from setting isn't listed. Takes `project:read`.
+         * @description The labels that the caller carries through groups of the project's organization. Whoever creates a resource in the project may give it these without `label:manage`, also when their key is locked. Changing or removing one later takes that permission. A label that a policy blocks the caller from setting isn't listed. Takes `project:read`, and `dns:read` on the zone if one is given.
          */
         get: operations["listOwnLabels"];
         put?: never;
@@ -25696,7 +25696,10 @@ export interface operations {
     };
     listOwnLabels: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description A DNS zone of the project, to list the labels for a new record in it. Policies on the zone count too. */
+                dns_zone_id?: string;
+            };
             header?: never;
             path: {
                 /** @description The project's id. */

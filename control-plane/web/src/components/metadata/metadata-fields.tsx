@@ -368,7 +368,7 @@ export function MetadataFields({
 
   // Something new, which has no labels yet, and not a copy, which has its source's.
   const isNew = labels === undefined && place?.type === "project";
-  const own = useOwnLabels(isNew ? place.id : undefined);
+  const own = useOwnLabels(isNew ? place.id : undefined, node);
   const { fillLabels, resets } = draft;
   useEffect(() => {
     if (!own) return;

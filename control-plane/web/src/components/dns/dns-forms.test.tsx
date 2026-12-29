@@ -12,11 +12,12 @@ const mocks = vi.hoisted(() => ({
   mutate: vi.fn((work: () => unknown) => work()),
   networks: { data: [] as unknown[] | undefined, error: null as Error | null, refetch: vi.fn() },
   user: { isSystemAdmin: true },
+  ownLabels: vi.fn(),
 }));
 vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: {} }) }));
 vi.mock("@/lib/hooks/use-label-keys", () => ({
   useLabelKeys: () => [],
-  useOwnLabels: () => undefined,
+  useOwnLabels: mocks.ownLabels,
 }));
 vi.mock("@/providers", () => ({ useAuth: () => ({ user: mocks.user }) }));
 vi.mock("@/lib/hooks", () => ({
@@ -174,6 +175,11 @@ describe("DNSRecordFormDialog", () => {
         ttl: 300,
       })
     );
+  });
+
+  it("asks for the user's own labels in the zone, whose policies decide about records", () => {
+    render(<DNSRecordFormDialog zone={zone} {...callbacks()} />);
+    expect(mocks.ownLabels).toHaveBeenCalledWith("project-1", { type: "dns_zone", id: "zone-1" });
   });
 
   it("sends only what was edited, because a TTL is shared with other records", async () => {
