@@ -103,7 +103,8 @@ it.each([
 ])("in a synced group, offers to remove only whom the sync didn't add (active: %s)", async (active, removable) => {
   const people = (["scim", "manual", undefined] as const).map((source, index) => {
     const id = ["Kai", "Mel", "Rio"][index];
-    return { id, username: id, email: id + "@example.org", source };
+    const managed = active && source === "scim";
+    return { id, username: id, email: id + "@example.org", source, managed };
   });
   const lee = { id: "Lee", username: "Lee", email: "Lee@example.org" };
   vi.mocked(api.get).mockImplementation(async (path) =>
