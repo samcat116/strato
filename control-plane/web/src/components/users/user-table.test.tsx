@@ -10,6 +10,8 @@ const deleteUser = vi.hoisted(() => ({
   variables: undefined,
   mutateAsync: vi.fn(),
 }));
+const router = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("@/lib/hooks/use-users", () => ({
   useDeleteUser: () => deleteUser,
   userErrorMessage: (_: unknown, fallback: string) => fallback,
@@ -47,6 +49,16 @@ describe("UserTable", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(deleteUser.mutateAsync).toHaveBeenCalledWith("user-1"));
+  });
+
+  it("offers to make someone system admin who isn't yet", () => {
+    const other = { ...user, id: "user-2", username: "ana", isSystemAdmin: false };
+    render(<UserTable users={[user, other]} />);
+    expect(screen.queryByRole("button", { name: "Make sam system admin" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Make ana system admin" }));
+    expect(router.push).toHaveBeenCalledWith(
+      "/access/policies/new?where=platform/00000000-0000-0000-0000-000000000000&who=user/user-2"
+    );
   });
 
   it("keeps the user when the confirmation is canceled", async () => {

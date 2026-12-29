@@ -1,5 +1,6 @@
 import Fluent
 import NIOConcurrencyHelpers
+import SQLKit
 import Vapor
 
 // Issue #686: the request-scoped authorization cache.
@@ -23,13 +24,16 @@ import Vapor
 /// Loaded once per principal per request. A machine can be in groups (#2007), but
 /// it is never a system admin or a member of an organization.
 struct IAMPrincipalFacts: Sendable, Equatable {
-    let isSystemAdmin: Bool
+    /// The policies that make a person system admin now (`SystemAdmins`).
+    let systemAdminPolicyIDs: [UUID]
     let groupIDs: [UUID]
     let organizationIDs: [UUID]
 
     /// What there is to know about a principal in no group, and about an id with
     /// no row behind it.
-    static let none = IAMPrincipalFacts(isSystemAdmin: false, groupIDs: [], organizationIDs: [])
+    static let none = IAMPrincipalFacts(systemAdminPolicyIDs: [], groupIDs: [], organizationIDs: [])
+
+    var isSystemAdmin: Bool { !systemAdminPolicyIDs.isEmpty }
 
     /// Load the facts for `principal`, answering from `cache` when it holds them.
     ///
@@ -41,8 +45,8 @@ struct IAMPrincipalFacts: Sendable, Equatable {
         try await load([principal], cache: cache, on: db)[principal] ?? .none
     }
 
-    /// Load the facts for many principals at once (#687): three queries for all
-    /// the users among them and one for all the machines, however many.
+    /// Load the facts for many principals at once (#687): two queries, however many
+    /// there are.
     ///
     /// The single form above is a batch of one, so there is one code path
     /// reading these tables.
@@ -56,57 +60,55 @@ struct IAMPrincipalFacts: Sendable, Equatable {
         }
         guard !pending.isEmpty else { return facts }
 
-        // The three loads are independent, so they go out together.
-        let userIDs = Set(pending.filter { $0.type == .user }.map(\.id))
+        // The two loads are independent, so they go out together.
         async let groups = GroupMembers.groups(of: pending, on: db)
-        async let organizations = organizationIDs(of: userIDs, on: db)
-        // `seededUser` is the authenticated `User` the request already has in
-        // `req.auth`: having it saves re-reading the row the session
-        // authenticated with. Anyone else needs their row read for the
-        // system-admin flag; a user with no row is memberships-less and not an
-        // admin, which is `.none`.
-        async let admins = systemAdminFlags(
-            for: userIDs.filter { cache?.seededUser($0) == nil }, on: db)
-
-        let groupIDs = try await groups
-        let organizationIDs = try await organizations
-        let isSystemAdmin = try await admins
+        async let standing = standing(of: pending.filter { $0.type == .user }.map(\.id), on: db)
+        let (groupIDs, people) = try await (groups, standing)
 
         for principal in pending {
-            var loaded = IAMPrincipalFacts(
-                isSystemAdmin: false, groupIDs: groupIDs[principal] ?? [], organizationIDs: [])
-            if principal.type == .user {
-                loaded = IAMPrincipalFacts(
-                    isSystemAdmin: cache?.seededUser(principal.id)?.isSystemAdmin ?? isSystemAdmin[principal.id]
-                        ?? false,
-                    groupIDs: loaded.groupIDs, organizationIDs: organizationIDs[principal.id] ?? [])
-            }
+            let own = principal.type == .user ? people[principal.id] : nil
+            let loaded = IAMPrincipalFacts(
+                systemAdminPolicyIDs: own?.systemAdminPolicyIDs ?? [], groupIDs: groupIDs[principal] ?? [],
+                organizationIDs: own?.organizationIDs ?? [])
             cache?.store(facts: loaded, of: principal)
             facts[principal] = loaded
         }
         return facts
     }
 
-    /// The organizations each of these users is a member of.
-    private static func organizationIDs(
-        of userIDs: Set<UUID>, on db: any Database
-    ) async throws -> [UUID: [UUID]] {
-        guard !userIDs.isEmpty else { return [:] }
-        return try await UserOrganization.query(on: db).filter(\.$user.$id ~~ Array(userIDs)).all()
-            .reduce(into: [:]) { $0[$1.$user.id, default: []].append($1.$organization.id) }
+    private struct Standing {
+        var organizationIDs: [UUID] = []
+        var systemAdminPolicyIDs: [UUID] = []
     }
 
-    /// The `is_system_admin` flag for each user that has a row. An id with no
-    /// row is absent, which callers read as the closed answer.
-    private static func systemAdminFlags(
-        for userIDs: Set<UUID>, on db: any Database
-    ) async throws -> [UUID: Bool] {
+    /// The organizations each of these people is a member of, and the policies that
+    /// make them system admins, in one query because every request asks both.
+    private static func standing(of userIDs: [UUID], on db: any Database) async throws -> [UUID: Standing] {
         guard !userIDs.isEmpty else { return [:] }
-        var flags: [UUID: Bool] = [:]
-        for row in try await User.query(on: db).filter(\.$id ~~ Array(userIDs)).all() {
-            if let id = row.id { flags[id] = row.isSystemAdmin }
+        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        struct Row: Decodable {
+            let user: UUID
+            let organization: UUID?
+            let policy: UUID?
         }
-        return flags
+        let rows = try await sql.raw(
+            """
+            SELECT user_id AS "user", organization_id AS organization, NULL::uuid AS policy
+            FROM user_organizations WHERE user_id = ANY(\(bind: userIDs))
+            UNION ALL
+            SELECT b.principal_id, NULL, p.id
+            FROM role_bindings b JOIN policies p ON p.id = b.policy_id AND p.organization_id IS NULL
+            WHERE b.principal_type = 'user' AND b.principal_id = ANY(\(bind: userIDs)) AND b.node_type = 'platform'
+                AND (b.expires_at IS NULL OR b.expires_at > \(bind: Date()))
+            """
+        ).all(decoding: Row.self)
+        return rows.reduce(into: [:]) { people, row in
+            if let organization = row.organization {
+                people[row.user, default: Standing()].organizationIDs.append(organization)
+            } else if let policy = row.policy {
+                people[row.user, default: Standing()].systemAdminPolicyIDs.append(policy)
+            }
+        }
     }
 }
 
@@ -148,7 +150,6 @@ final class IAMRequestCache: Sendable {
     }
 
     private struct State {
-        var seededUsers: [UUID: User] = [:]
         var facts: [IAMPrincipal: IAMPrincipalFacts] = [:]
         var chains: [IAMNode: IAMResourceTree.Resolution] = [:]
         var bindings: [BindingKey: [IAMBindingFact]] = [:]
@@ -159,17 +160,6 @@ final class IAMRequestCache: Sendable {
     private let state = NIOLockedValueBox(State())
 
     init() {}
-
-    /// Offer an already-loaded `User` row (the authenticated one) so the facts
-    /// load need not re-read it.
-    func seed(user: User) {
-        guard let id = user.id else { return }
-        state.withLockedValue { $0.seededUsers[id] = user }
-    }
-
-    func seededUser(_ userID: UUID) -> User? {
-        state.withLockedValue { $0.seededUsers[userID] }
-    }
 
     func facts(of principal: IAMPrincipal) -> IAMPrincipalFacts? {
         state.withLockedValue { $0.facts[principal] }
@@ -217,12 +207,10 @@ extension Request {
         typealias Value = IAMRequestCache
     }
 
-    /// This request's authorization cache, created on first use and seeded
-    /// with the authenticated user when there is one.
+    /// This request's authorization cache, created on first use.
     var iamCache: IAMRequestCache {
         if let existing = storage[IAMRequestCacheKey.self] { return existing }
         let created = IAMRequestCache()
-        if let user = auth.get(User.self) { created.seed(user: user) }
         storage[IAMRequestCacheKey.self] = created
         return created
     }

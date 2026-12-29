@@ -20,8 +20,7 @@ final class ResourceQuotaTests {
             let testUser = User(
                 username: "testuser",
                 email: "test@example.com",
-                displayName: "Test User",
-                isSystemAdmin: false
+                displayName: "Test User"
             )
             try await testUser.save(on: app.db)
 
@@ -440,7 +439,7 @@ final class ResourceQuotaTests {
             // anyway, on org membership alone.
             let member = User(
                 username: "quota-bare-member", email: "quota-member@example.com",
-                displayName: "Bare Member", isSystemAdmin: false)
+                displayName: "Bare Member")
             try await member.save(on: app.db)
             try await UserOrganization(
                 userID: member.id!, organizationID: testOrganization.id!
@@ -1029,10 +1028,10 @@ final class ResourceQuotaTests {
             let admin = User(
                 username: "quotasysadmin",
                 email: "quotasysadmin@example.com",
-                displayName: "Quota Sysadmin",
-                isSystemAdmin: true
+                displayName: "Quota Sysadmin"
             )
             try await admin.save(on: app.db)
+            try await admin.makeSystemAdmin(on: app.db)
             let adminToken = try await admin.generateAPIKey(on: app.db)
 
             try await app.test(.GET, "/api/quotas/\(quota.id!)") { req in

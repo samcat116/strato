@@ -55,9 +55,10 @@ final class PolicyUsage: Sendable {
 
     // MARK: - Noting
 
-    /// - Parameter decision: as enforcement got it, also when it came from the
-    ///   request's memo: an earlier question about the same may not have counted.
-    func note(_ decision: CedarCheckDecision, action: String, at now: Date = Date()) {
+    /// - Parameter policies: the IDs behind a decision, as enforcement got it, also
+    ///   when it came from the request's memo: an earlier question about the same
+    ///   may not have counted.
+    func note(_ policies: [String], action: String, at now: Date = Date()) {
         guard isOn, Self.isUse else { return }
         let day = Int(now.timeIntervalSince1970 / 86400)
         let mustStart = state.withLockedValue { state -> Bool in
@@ -65,7 +66,7 @@ final class PolicyUsage: Sendable {
                 state.day = day
                 state.seen.removeAll(keepingCapacity: true)
             }
-            for id in decision.determiningPolicyIDs where id.hasPrefix(PolicyDescriptor.policyIDPrefix) {
+            for id in policies where id.hasPrefix(PolicyDescriptor.policyIDPrefix) {
                 let use = Use(policy: id, action: action)
                 if state.seen.insert(use).inserted { state.waiting[use] = day }
             }

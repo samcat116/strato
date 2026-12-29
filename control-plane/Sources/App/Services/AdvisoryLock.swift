@@ -48,6 +48,8 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
     case securityGroupAdmission = 18
     // One resource's external ID changes. Nothing else is locked while holding it.
     case scimExternalID = 19
+    // Who is system admin, so that the last one can't be removed.
+    case systemAdmins = 20
 
     /// Stable, bounded label used in logs, metrics, and operator tooling.
     var name: String {
@@ -72,6 +74,7 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
         case .agentPlacement: "agent_placement"
         case .securityGroupAdmission: "security_group_admission"
         case .scimExternalID: "scim_external_id"
+        case .systemAdmins: "system_admins"
         }
     }
 }

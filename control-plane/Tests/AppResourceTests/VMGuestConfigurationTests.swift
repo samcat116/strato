@@ -138,8 +138,7 @@ struct VMGuestConfigurationTests {
     @Test("Invalid requests are rejected without leaking payloads or changing desired state")
     func invalidRequests() async throws {
         try await withFixture { app, user, vm, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let originalGeneration = vm.generation
             for body in [
                 "{}", "null", "{\"unknown\":\"STR92_SECRET_SENTINEL\"}",
@@ -166,8 +165,7 @@ struct VMGuestConfigurationTests {
     @Test("Accepted updates replay once and revoking the deliberate grant blocks replay")
     func idempotentReplay() async throws {
         try await withFixture { app, user, vm, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let originalGeneration = vm.generation
             let body =
                 "{\"guestConfig\":{\"packages\":[{\"name\":\"curl\",\"state\":\"present\"}],\"files\":[],\"services\":[],\"sysctls\":[]}}"
@@ -188,8 +186,7 @@ struct VMGuestConfigurationTests {
             // This fixture is unplaced: its single accepted request also has
             // exactly one durable offline-dispatch failure, even after replay.
             #expect(events.filter { $0.phase == .failed }.count == 1)
-            user.isSystemAdmin = false
-            try await user.save(on: app.db)
+            try await user.removeSystemAdmin(on: app.db)
             try await app.test(.PUT, "/api/vms/\(vm.id!)/guest-config") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 req.headers.add(name: "Idempotency-Key", value: "str92-replay")
@@ -471,8 +468,7 @@ struct VMGuestConfigurationTests {
                 .filter(\.$phase == .failed).all()
             #expect(outcomes.isEmpty)
             #expect(VMGuestConfigPresentation.status(vm, agentOnline: true) != "failed")
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             try await app.test(.GET, "/api/vms/\(vm.id!)/guest-config") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
             } afterResponse: { res async throws in
@@ -757,8 +753,7 @@ struct VMGuestConfigurationTests {
     @Test("Privileged status distinguishes disconnect and reconnect, redacts failures, and retries through the API")
     func observedStatusAPIAndRetry() async throws {
         try await withFixture { app, user, vm, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let instant = try await ClusterClock.read(on: app.db)
             let agent = try await TestDataBuilder(db: app.db).createAgent(
                 named: "config-node", lastHeartbeat: instant.date)

@@ -22,9 +22,6 @@ final class User: Model, @unchecked Sendable {
     @OptionalField(key: "current_organization_id")
     var currentOrganizationId: UUID?
 
-    @Field(key: "is_system_admin")
-    var isSystemAdmin: Bool
-
     // Account provenance: how this user came into existence (see UserSource).
     // Stored as the raw enum value; use `source` for typed access.
     @Field(key: "source")
@@ -82,7 +79,6 @@ final class User: Model, @unchecked Sendable {
         username: String,
         email: String,
         displayName: String,
-        isSystemAdmin: Bool = false,
         source: UserSource = .local,
         oidcProviderID: UUID? = nil,
         oidcSubject: String? = nil,
@@ -94,7 +90,6 @@ final class User: Model, @unchecked Sendable {
         self.username = username
         self.email = email
         self.displayName = displayName
-        self.isSystemAdmin = isSystemAdmin
         self.sourceRaw = source.rawValue
         if let oidcProviderID = oidcProviderID {
             self.$oidcProvider.id = oidcProviderID

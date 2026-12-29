@@ -194,7 +194,8 @@ struct AccessPolicyController: RouteCollection {
 
     struct Policy: Content {
         let id: UUID
-        let organizationId: UUID
+        /// Nil for a policy that makes people system admins.
+        let organizationId: UUID?
         let name: String
         let description: String?
         let effect: AccessPolicyEffect

@@ -18,10 +18,10 @@ final class UserControllerTests: BaseTestCase {
         let user = User(
             username: username,
             email: email,
-            displayName: username,
-            isSystemAdmin: isSystemAdmin
+            displayName: username
         )
         try await user.save(on: db)
+        if isSystemAdmin { try await user.makeSystemAdmin(on: db) }
         let token = try await user.generateAPIKey(on: db)
         return (user, token)
     }

@@ -169,7 +169,7 @@ final class RegistrationPolicyTests: BaseTestCase {
             try await register(app, username: "first", expect: .ok)
 
             let created = try await User.query(on: app.db).filter(\.$username == "first").first()
-            #expect(created?.isSystemAdmin == true)
+            #expect(try await created?.isSystemAdmin(on: app.db) == true)
 
             // ...and the door closes again behind it.
             try await register(app, username: "second", expect: .forbidden)
@@ -189,7 +189,7 @@ final class RegistrationPolicyTests: BaseTestCase {
             let created = try await User.query(on: app.db).filter(\.$username == "neo").first()
             #expect(created != nil)
             // Not the first account, so no free system-admin bit.
-            #expect(created?.isSystemAdmin == false)
+            #expect(try await created?.isSystemAdmin(on: app.db) == false)
         }
     }
 
@@ -217,7 +217,7 @@ final class RegistrationPolicyTests: BaseTestCase {
 
             let users = try await User.query(on: app.db).all()
             #expect(users.count == 1)
-            #expect(users.first?.isSystemAdmin == true)
+            #expect(try await users.first?.isSystemAdmin(on: app.db) == true)
         }
     }
 

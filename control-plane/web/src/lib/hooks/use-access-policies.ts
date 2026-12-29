@@ -8,8 +8,11 @@ import type {
 } from "@/types/api";
 import { useInvalidatingMutation } from "./use-invalidating-mutation";
 
-/** Policies decide what the viewer may do, so a change can move every check. */
-const affected = () => [["access-policies"], ["permissions"]];
+/**
+ * Policies decide what the viewer may do, so a change can move every check. The
+ * list of users says who is system admin.
+ */
+const affected = () => [["access-policies"], ["permissions"], ["users"]];
 
 export function useAccessPolicies(scope: AccessPolicyScope | null) {
   return useQuery({

@@ -240,8 +240,7 @@ final class GuestExecTests {
     @Test("VM exec rejects an empty command array")
     func vmExecRejectsEmptyCommand() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(name: "exec-vm", project: project)
 
             try await app.test(.POST, "/api/vms/\(vm.id!)/exec") { req in
@@ -256,8 +255,7 @@ final class GuestExecTests {
     @Test("VM exec rejects an oversized command argument before acceptance")
     func vmExecRejectsOversizedCommandArgument() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(
                 name: "oversized-exec-vm", project: project)
             let path = "/api/vms/\(vm.id!.uuidString.lowercased())/exec"
@@ -285,8 +283,7 @@ final class GuestExecTests {
         route: AuditedVMGuestExecutionRoute
     ) async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(
                 name: "redacted-exec-vm", project: project)
             vm.guestAgentEnabled = true
@@ -331,8 +328,7 @@ final class GuestExecTests {
     @Test("VM exec is rejected (400) while the VM is not running")
     func vmExecRejectedWhenNotRunning() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(name: "exec-vm", project: project)
 
             try await app.test(.POST, "/api/vms/\(vm.id!)/exec") { req in
@@ -347,8 +343,7 @@ final class GuestExecTests {
     @Test("VM exec is rejected (409) for a running VM with no placement")
     func vmExecRejectedWhenUnplaced() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(name: "exec-vm", project: project)
             vm.guestAgentEnabled = true
             vm.setStatus(.running)
@@ -366,8 +361,7 @@ final class GuestExecTests {
     @Test("VM exec is rejected (400) when the VM guest agent was not enabled")
     func vmExecRejectedWithoutGuestAgent() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(name: "exec-vm", project: project)
             vm.setStatus(.running)
             try await vm.save(on: app.db)
@@ -385,8 +379,7 @@ final class GuestExecTests {
     @Test("VM exec is rejected (503) when the assigned agent does not advertise its bridge")
     func vmExecUnavailableWithoutAdvertisedBridge() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(name: "exec-vm", project: project)
             vm.guestAgentEnabled = true
             _ = try await self.registerAgent(app: app, vm: vm)
@@ -406,8 +399,7 @@ final class GuestExecTests {
     @Test("VM exec is rejected (503) when no replica holds the agent socket")
     func vmExecUnavailableWithoutLocalSocket() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(name: "exec-vm", project: project)
             vm.guestAgentEnabled = true
             _ = try await self.registerAgent(app: app, vm: vm, supportsVMGuestExec: true)
@@ -438,8 +430,7 @@ final class GuestExecTests {
     @Test("VM and sandbox exec refuse terminal sizes the guest cannot decode before admission")
     func execGeometryIsCheckedBeforeAdmission() async throws {
         try await withSandboxTestApp { app, user, project, sandbox, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(name: "geometry-vm", project: project)
             vm.guestAgentEnabled = true
             // Registered but with no socket in this replica: a request that
@@ -479,8 +470,7 @@ final class GuestExecTests {
         arguments: AuditedVMGuestExecutionRoute.allCases)
     func escapedExecFrameIsRefused(route: AuditedVMGuestExecutionRoute) async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(name: "frame-vm", project: project)
             vm.guestAgentEnabled = true
             _ = try await self.registerAgent(app: app, vm: vm, supportsVMGuestExec: true)
@@ -559,8 +549,7 @@ final class GuestExecTests {
     @Test("Fleet rechecks authorization after preview and never widens a saved list")
     func fleetRevocationAndFrozenList() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(name: "fleet-original", project: project)
             var id: UUID?
             try await app.test(.POST, "/api/vm-fleet-runs") { req in
@@ -574,8 +563,7 @@ final class GuestExecTests {
                 id = preview.id
             }
             _ = try await TestDataBuilder(db: app.db).createVM(name: "fleet-added-later", project: project)
-            user.isSystemAdmin = false
-            try await user.save(on: app.db)
+            try await user.removeSystemAdmin(on: app.db)
             try await app.test(.POST, "/api/vm-fleet-runs/\(id!)/confirm") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 try req.content.encode(VMFleetConfirmRequest(vmIDs: [vm.id!]))
@@ -593,8 +581,7 @@ final class GuestExecTests {
     @Test("Fleet tag resolution, eligibility failures and repeated confirmation collect one child")
     func fleetEligiblePartialRun() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let builder = TestDataBuilder(db: app.db)
             let vm = try await builder.createVM(name: "fleet-running", project: project)
             vm.annotations = ["role": "worker"]
@@ -712,8 +699,7 @@ final class GuestExecTests {
     @Test("Fleet acceptance shares VM and project limits without charging refused or repeated children")
     func fleetSharesAdmissionLimits() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let builder = TestDataBuilder(db: app.db)
             let busy = try await builder.createVM(name: "fleet-full", project: project)
             let available = try await builder.createVM(name: "fleet-one-slot", project: project)
@@ -884,8 +870,7 @@ final class GuestExecTests {
     @Test("VM command run returns a pollable failed operation when socket delivery fails")
     func vmRunReturnsPollableOperation() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(name: "run-vm", project: project)
             vm.guestAgentEnabled = true
             _ = try await self.registerAgent(app: app, vm: vm, supportsVMGuestExec: true)
@@ -948,8 +933,7 @@ final class GuestExecTests {
     @Test("A repeated Idempotency-Key runs a VM command once and never stores its output with the key")
     func vmRunReplay() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(name: "run-vm", project: project)
             vm.guestAgentEnabled = true
             _ = try await self.registerAgent(app: app, vm: vm, supportsVMGuestExec: true)
@@ -1931,8 +1915,7 @@ final class GuestExecTests {
             } afterResponse: { res in
                 #expect(res.status == .forbidden)
             }
-            user.isSystemAdmin = true
-            try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
             try await app.test(.POST, "/api/vms/\(other.id!)/exec-sessions/\(id)/terminate") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
             } afterResponse: { res in

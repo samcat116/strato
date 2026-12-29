@@ -33,12 +33,12 @@ struct GrantPlatformAdminCommandTests {
     func promotesByEmail() async throws {
         try await withTestApp { app in
             let user = try await makeUser(app)
-            #expect(!user.isSystemAdmin)
+            #expect(try await user.isSystemAdmin(on: app.db) == false)
 
             try await run(app, arguments: ["--email", "morpheus@example.com"])
 
             let promoted = try #require(try await User.find(user.id, on: app.db))
-            #expect(promoted.isSystemAdmin)
+            #expect(try await promoted.isSystemAdmin(on: app.db))
             // No invite unless asked for: a promotion is not an enrollment.
             let claimCount = try await AccountClaimToken.query(on: app.db).count()
             #expect(claimCount == 0)
@@ -51,7 +51,7 @@ struct GrantPlatformAdminCommandTests {
             let user = try await makeUser(app)
             try await run(app, arguments: ["--username", "morpheus"])
             let promoted = try #require(try await User.find(user.id, on: app.db))
-            #expect(promoted.isSystemAdmin)
+            #expect(try await promoted.isSystemAdmin(on: app.db))
         }
     }
 
@@ -74,7 +74,7 @@ struct GrantPlatformAdminCommandTests {
             #expect(claim.$user.id == user.id)
             #expect(claim.isValid)
             let promoted = try #require(try await User.find(user.id, on: app.db))
-            #expect(promoted.isSystemAdmin)
+            #expect(try await promoted.isSystemAdmin(on: app.db))
         }
     }
 
@@ -120,7 +120,7 @@ struct GrantPlatformAdminCommandTests {
             // Refusal is total: no promotion either, so the operator retries
             // deliberately rather than discovering a half-applied change.
             let untouched = try #require(try await User.find(user.id, on: app.db))
-            #expect(!untouched.isSystemAdmin)
+            #expect(try await untouched.isSystemAdmin(on: app.db) == false)
             let claimCount = try await AccountClaimToken.query(on: app.db).count()
             #expect(claimCount == 0)
         }
@@ -137,7 +137,7 @@ struct GrantPlatformAdminCommandTests {
 
             #expect(console.lines.isEmpty)
             let promoted = try #require(try await User.find(user.id, on: app.db))
-            #expect(promoted.isSystemAdmin)
+            #expect(try await promoted.isSystemAdmin(on: app.db))
             let claimCount = try await AccountClaimToken.query(on: app.db).count()
             #expect(claimCount == 0)
         }
@@ -159,7 +159,7 @@ struct GrantPlatformAdminCommandTests {
             try await run(app, arguments: ["--quiet", "--email", "morpheus@example.com"])
 
             let promoted = try #require(try await User.find(user.id, on: app.db))
-            #expect(promoted.isSystemAdmin)
+            #expect(try await promoted.isSystemAdmin(on: app.db))
         }
     }
 
@@ -194,7 +194,7 @@ struct GrantPlatformAdminCommandTests {
             // Promotion itself stays available for federated identities.
             try await run(app, arguments: ["--email", "morpheus@example.com"])
             let promoted = try #require(try await User.find(user.id, on: app.db))
-            #expect(promoted.isSystemAdmin)
+            #expect(try await promoted.isSystemAdmin(on: app.db))
         }
     }
 
@@ -241,13 +241,14 @@ struct GrantPlatformAdminCommandTests {
     func promotingAdminIsIdempotent() async throws {
         try await withTestApp { app in
             let user = User(
-                username: "oracle", email: "oracle@example.com", displayName: "Oracle", isSystemAdmin: true)
+                username: "oracle", email: "oracle@example.com", displayName: "Oracle")
             try await user.save(on: app.db)
+            try await user.makeSystemAdmin(on: app.db)
 
             let console = try await run(app, arguments: ["--email", "oracle@example.com"])
 
             let promoted = try #require(try await User.find(user.id, on: app.db))
-            #expect(promoted.isSystemAdmin)
+            #expect(try await promoted.isSystemAdmin(on: app.db))
             #expect(console.lines.contains { $0.contains("was already a system administrator") })
         }
     }

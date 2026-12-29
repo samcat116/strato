@@ -38,6 +38,7 @@ export const NODE_TYPE_LABELS: Record<IAMNodeType, string> = {
   agent: "Agent",
   service_account: "Service account",
   user: "User",
+  platform: "Installation",
 };
 
 export function nodeTypeLabel(type: string): string {

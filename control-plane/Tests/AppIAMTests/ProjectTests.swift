@@ -28,8 +28,7 @@ final class ProjectTests {
             let testUser = User(
                 username: "testuser",
                 email: "test@example.com",
-                displayName: "Test User",
-                isSystemAdmin: false
+                displayName: "Test User"
             )
             try await testUser.save(on: app.db)
 
@@ -403,7 +402,7 @@ final class ProjectTests {
             // project visibility (docs/architecture/iam.md).
             let member = User(
                 username: "bare-member", email: "member@example.com",
-                displayName: "Bare Member", isSystemAdmin: false)
+                displayName: "Bare Member")
             try await member.save(on: app.db)
             try await UserOrganization(
                 userID: member.id!, organizationID: testOrganization.id!

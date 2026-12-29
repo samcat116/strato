@@ -35,10 +35,11 @@ struct RegistrationPolicy: Sendable {
     /// Only called inside the first self-enrollment transaction. A missing
     /// organization never causes a fallback to a user-controlled display name.
     func joinDefaultOrganization(for user: User, on db: Database) async throws {
-        guard !user.isSystemAdmin, user.source == .local, let id = defaultOrganizationID,
-            try await Organization.find(id, on: db) != nil
-        else { return }
         let userID = try user.requireID()
+        guard user.source == .local, let id = defaultOrganizationID,
+            try await Organization.find(id, on: db) != nil,
+            try await !SystemAdmins.contains(userID, on: db)
+        else { return }
         if try await UserOrganization.query(on: db)
             .filter(\.$user.$id == userID)
             .filter(\.$organization.$id == id)

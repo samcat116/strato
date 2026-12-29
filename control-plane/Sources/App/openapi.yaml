@@ -9208,7 +9208,9 @@ paths:
           in: query
           description: >-
             A place, as `type/ID`, such as
-            `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`.
+            `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`. The policies that make
+            people system administrators are at
+            `platform/00000000-0000-0000-0000-000000000000`.
           schema: { type: string }
         - name: inherited
           in: query
@@ -9244,8 +9246,10 @@ paths:
         Takes `iam:setPolicy` at every place it applies to, which must all be in
         one organization. Naming someone from outside that organization also
         takes `iam:grantExternal`. Only a system administrator can allow
-        `network:announce`, `agent:updateArtifact` or `agent:renewCredentials`. A
-        block that would stop its author from changing it is refused with `409`.
+        `network:announce`, `agent:updateArtifact` or `agent:renewCredentials`.
+        They also make someone system administrator, with an allow for
+        `system-admin` alone that names people, applies to `platform` and has no
+        condition. A block that would stop its author from changing it is refused with `409`.
         The policy counts from the next request on. A condition in `when` counts
         as soon as each server has compiled it. Until then an allow gives nothing
         and a block applies to all it names.
@@ -21756,6 +21760,9 @@ components:
       description: >-
         Nodes callers can name in IAM requests. User records are lookup
         targets and do not inherit grants from the organization tree.
+        `platform`, with the ID `00000000-0000-0000-0000-000000000000`, is the
+        whole installation. Only the policies of system administrators apply
+        there.
       enum:
         - organization
         - organizational_unit
@@ -21777,6 +21784,7 @@ components:
         - agent
         - service_account
         - user
+        - platform
 
     IAMNode:
       type: object
@@ -22426,7 +22434,6 @@ components:
       description: What is allowed or blocked, for whom, where and until when.
       required:
         - id
-        - organizationId
         - name
         - effect
         - permissions
@@ -22442,7 +22449,10 @@ components:
         - revision
       properties:
         id: { type: string, format: uuid }
-        organizationId: { type: string, format: uuid }
+        organizationId:
+          type: string
+          format: uuid
+          description: Left out for a policy that makes people system administrators.
         name: { type: string }
         description: { type: string }
         effect: { $ref: "#/components/schemas/AccessPolicyEffect" }

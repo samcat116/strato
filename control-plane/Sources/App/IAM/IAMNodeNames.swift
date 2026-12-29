@@ -8,6 +8,7 @@ enum IAMNodeNames {
     static func names(of nodes: [IAMNode], on db: any Database) async throws -> [IAMNode: String] {
         guard let sql = db as? any SQLDatabase else { return [:] }
         var names: [IAMNode: String] = [:]
+        if nodes.contains(.platform) { names[.platform] = "Whole installation" }
         for (type, members) in Dictionary(grouping: Set(nodes), by: \.type) {
             guard let table = type.table else { continue }
             let column =

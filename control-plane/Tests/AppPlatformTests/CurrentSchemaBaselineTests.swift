@@ -93,6 +93,7 @@ struct CurrentSchemaBaselineTests {
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
+            try await MoveSystemAdminsToPolicies().revert(on: app.db)
             try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
@@ -222,6 +223,7 @@ struct CurrentSchemaBaselineTests {
             try await CreatePolicyUsage().prepare(on: app.db)
             try await CreateGroupMachines().prepare(on: app.db)
             try await RecordGroupMemberSource().prepare(on: app.db)
+            try await MoveSystemAdminsToPolicies().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -290,13 +292,15 @@ struct CurrentSchemaBaselineTests {
             // #2007 adds one table (five columns, primary key, three foreign keys, a
             // check, two unique constraints and two indexes).
             // #2003 adds a user_groups column with a check.
+            // #2008 adds a check and an index to policies, and four triggers with two
+            // functions that keep the old flag of system admins in step.
             #expect(upgradedCounts.tables == 98)
             #expect(upgradedCounts.columns == 1327)
-            #expect(upgradedCounts.constraints == 466)
-            #expect(upgradedCounts.indexes == 353)
+            #expect(upgradedCounts.constraints == 467)
+            #expect(upgradedCounts.indexes == 354)
             #expect(upgradedCounts.enums == baselineCounts.enums)
-            #expect(upgradedCounts.triggers == baselineCounts.triggers + 9)
-            #expect(upgradedCounts.functions == baselineCounts.functions + 7)
+            #expect(upgradedCounts.triggers == baselineCounts.triggers + 13)
+            #expect(upgradedCounts.functions == baselineCounts.functions + 9)
             let logs = try await MigrationLog.query(on: app.db).sort(\.$batch).all()
             #expect(logs.first?.name == CurrentSchemaBaseline().name)
             #expect(logs.count > 1, "the equivalence check must exercise the forward chain")
@@ -341,6 +345,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await MoveSystemAdminsToPolicies().revert(on: app.db)
             try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
@@ -435,6 +440,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await MoveSystemAdminsToPolicies().revert(on: app.db)
             try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)

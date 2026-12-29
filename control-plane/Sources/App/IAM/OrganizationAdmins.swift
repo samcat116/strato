@@ -45,11 +45,7 @@ enum OrganizationAdmins {
         let query = people(of: organizationID, on: db)
             .filter(\.$expiresAt == nil)
             .join(User.self, on: \RoleBinding.$principalID == \User.$id)
-            .filter(User.self, \.$disabledAt == nil)
-            .group(.or) { active in
-                active.filter(User.self, \.$scimProvisioned == false)
-                active.filter(User.self, \.$scimActive == true)
-            }
+            .canSignIn()
         if let excluded { query.filter(\.$principalID != excluded) }
         if !replaced.isEmpty {
             query.group(.or) { other in
@@ -70,14 +66,7 @@ enum OrganizationAdmins {
         else { return false }
         let people = draft.names.who.filter { $0.type == .user }.map(\.id)
         guard !people.isEmpty else { return false }
-        return try await User.query(on: db)
-            .filter(\.$id ~~ people)
-            .filter(\.$disabledAt == nil)
-            .group(.or) { active in
-                active.filter(\.$scimProvisioned == false)
-                active.filter(\.$scimActive == true)
-            }
-            .first() != nil
+        return try await User.query(on: db).filter(\.$id ~~ people).canSignIn().first() != nil
     }
 
     private static func people(of organizationID: UUID, on db: any Database) -> QueryBuilder<RoleBinding> {

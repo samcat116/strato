@@ -484,6 +484,21 @@ package func withProjectApp(
     }
 }
 
+extension User {
+    /// Gives this person the policy that makes them system admin.
+    package func makeSystemAdmin(on db: any Database) async throws {
+        try await SystemAdmins.add(self, createdBy: nil, on: db)
+    }
+
+    package func removeSystemAdmin(on db: any Database) async throws {
+        try await SystemAdmins.bindings(on: db).filter(\.$principalID == requireID()).all().delete(on: db)
+    }
+
+    package func isSystemAdmin(on db: any Database) async throws -> Bool {
+        try await SystemAdmins.contains(requireID(), on: db)
+    }
+}
+
 package struct TestDataBuilder {
     package let db: Database
 
@@ -738,10 +753,10 @@ package struct TestDataBuilder {
         let user = User(
             username: username,
             email: email,
-            displayName: displayName,
-            isSystemAdmin: isSystemAdmin
+            displayName: displayName
         )
         try await user.save(on: db)
+        if isSystemAdmin { try await user.makeSystemAdmin(on: db) }
         return user
     }
 

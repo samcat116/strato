@@ -227,8 +227,7 @@ final class ImageControllerTests {
             let testUser = User(
                 username: "imageuser",
                 email: "imagetest@example.com",
-                displayName: "Image Test User",
-                isSystemAdmin: false
+                displayName: "Image Test User"
             )
             try await testUser.save(on: app.db)
 

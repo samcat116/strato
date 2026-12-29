@@ -214,7 +214,7 @@ struct SSFSignalProcessor: SSFEventHandler {
             .filter(\.$user.$id == user.requireID())
             .filter(\.$organization.$id == organizationID)
             .first()
-        guard membership != nil, !user.isSystemAdmin else { return nil }
+        guard membership != nil, try await !SystemAdmins.contains(user.requireID(), on: app.db) else { return nil }
 
         // Membership grants access to the organization, never control of a
         // global identity. Ignore legacy links on locally created accounts.

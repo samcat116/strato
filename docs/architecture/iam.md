@@ -629,6 +629,34 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
 - Decision logs attribute an authored policy to the `policy` tier. A guardrail
   forbid outranks it in attribution.
 
+### System admins
+
+A policy makes someone system admin (`IAM/SystemAdmins.swift`). It allows
+`system-admin` and nothing else, belongs to no organization
+(`policies.organization_id` is null), and applies to `platform` with the zero
+UUID. It names people, says until when, and has no condition. Groups and machines
+are refused, and it can't come from files. So no organization's groups, labels or
+files can make anyone system admin.
+
+- **The tier-1 policy decides.** `platform-system-admin` permits what
+  `principal.isSystemAdmin` says. `IAMPrincipalFacts` loads that attribute from
+  the active `role_bindings` rows of these policies, once per request, so an end
+  date counts from the moment it passes.
+- **The actions** are `platform:readSystemAdmins` and
+  `platform:manageSystemAdmins`. Creating a user who is system admin takes the
+  second one too. API key restrictions apply to both.
+- **One stays.** Changing or deleting the policy, and deleting the person, is
+  refused with `409` when nobody would be left who can sign in and has no end
+  date. A transaction lock keeps two admins from removing each other. SCIM and
+  shared signals can still disable the last one, since the identity provider's
+  word counts. `grant-platform-admin` is the way back in.
+- **`users.is_system_admin`** remains for one release, for servers that aren't
+  updated yet. Database triggers keep it and the policies in step both ways. No
+  code reads it. Those servers don't know end dates, so the flag is false for
+  someone who is system admin until a date.
+- **The audit log** gets `iam.platform_admin_granted` and
+  `iam.platform_admin_revoked` for each person, whichever way it changed.
+
 ### Membership and visibility
 
 - **Bare org membership grants `org:read` and `project:create` — nothing
@@ -1302,8 +1330,8 @@ Every registered route falls into exactly one class:
   `/api/floating-ips`, `/api/dns-zones`, and project-scoped `/api/quotas`
   rows) derive a *superset* of the caller's reachable projects from their own
   grants, narrow the row query to it, then decide each project through
-  `req.can`. A system admin holds no bindings, so the narrowing is skipped for
-  them — the one `isSystemAdmin` read. It widens only what reaches the
+  `req.can`. A system admin holds no bindings in the resource tree, so the
+  narrowing is skipped for them. It widens only what reaches the
   evaluator, never what the evaluator allows. A bound must come from the
   caller's grants, never from membership rows, or it would hide rows the
   caller holds a real grant on.
@@ -1440,6 +1468,7 @@ behind it. Handlers ask through `req.requirePlatformAction(_:)`.
 | `platform:readWorkloadIdentities`, `platform:manageWorkloadIdentities` | `/api/workload-registrations`, `GET /api/workload-identity`, `GET /api/workload-identity/hosts` |
 | `platform:manageFloatingIPPools` | Changing a floating IP pool that has no organization |
 | `platform:manageInboundDNS` | `PUT /api/dns-zones/{id}/inbound` |
+| `platform:readSystemAdmins`, `platform:manageSystemAdmins` | The [policies that make people system admins](#system-admins) |
 | `platform:manageRules` | Reading, changing or deleting a guardrail or authored policy that denies it at every node above |
 
 **A row with no organization is decided here too, on its own action**:
@@ -1450,8 +1479,9 @@ resource is gone. The list and the item route therefore give one answer.
 
 Only `platform-system-admin` permits anything on this node:
 
-- Nothing can be bound, attached, or scoped to it. A request naming `platform`
-  as a node type is refused, and an authored policy that pins it is outside
+- Only the policies that make people [system admins](#system-admins) apply to it.
+  A role, guardrail or other policy that names `platform` is refused, and an
+  authored policy that pins it is outside
   every owner's subtree.
 - A role, guardrail, or authored policy that lists a `platform:*` action is
   refused, and the action catalog leaves them out.

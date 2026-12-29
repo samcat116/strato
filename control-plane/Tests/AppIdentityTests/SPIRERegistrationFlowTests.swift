@@ -25,10 +25,10 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         let admin = User(
             username: "spire-admin",
             email: "spire-admin@example.com",
-            displayName: "SPIRE Admin",
-            isSystemAdmin: true
+            displayName: "SPIRE Admin"
         )
         try await admin.save(on: db)
+        try await admin.makeSystemAdmin(on: db)
         return try await admin.generateAPIKey(on: db)
     }
 

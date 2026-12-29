@@ -562,7 +562,7 @@ final class EntitySliceLoaderTests {
         guard CedarSchemaBuilder.resourceTypes(for: action).map(\.rawValue).contains(slice.resource.type)
         else { return false }
         // @id("platform-system-admin")
-        if user.isSystemAdmin { return true }
+        if entity(slice, slice.principal)?.attrs["systemAdmin"] == .bool(true) { return true }
         // @id("org-membership"): resource in principal.memberOfOrgs, via the
         // chain's parent edges.
         if IAMRoleRegistry.membershipDerivedActions.contains(action), let chainOrgID {

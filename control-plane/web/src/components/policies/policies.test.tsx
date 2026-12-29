@@ -52,6 +52,9 @@ vi.mock("./use-policy-options", () => ({
     places: [{ key: "project/p-1", item: billing, label: "billing", group: "Projects" }],
     isLoading: false,
   }),
+  useUserOptions: () => [
+    { key: "user/u-1", item: { type: "user", id: "u-1", name: "ana" }, label: "Ana", group: "People" },
+  ],
   usePermissionOptions: () => [
     { key: "vm:editor", label: "Editor on VMs", group: "Sets for one type" },
     { key: "vm:restart", label: "Restart: VMs", detail: "vm:restart", group: "Single permissions for VMs" },
@@ -126,6 +129,24 @@ describe("the policy editor", () => {
     type(screen.getByLabelText("Description"), "why");
     expect(file().value).toContain("description: why\nallow:");
     expect(screen.getByRole("button", { name: "Save Policy" })).toBeEnabled();
+  });
+
+  it("asks only for the person and the end when it adds a system admin", async () => {
+    show(<PolicyEditor who={{ type: "user", id: "u-1", name: "Ana.Lima" }} />);
+    expect(screen.getByLabelText("Name")).toHaveValue("ana-lima-system-admin");
+    expect(screen.queryByRole("textbox", { name: "Policy file" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Add a permission" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Add where it applies" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create Policy" }));
+    await waitFor(() =>
+      expect(api.create).toHaveBeenCalledWith({
+        name: "ana-lima-system-admin", effect: "allow", permissions: ["system-admin"], everyone: false,
+        who: [{ type: "user", id: "u-1" }], except: [],
+        where: [{ type: "platform", id: "00000000-0000-0000-0000-000000000000" }],
+      })
+    );
+    expect(router.push).toHaveBeenCalledWith("/admin/users");
   });
 
   it("won't turn a saved allow into a block", () => {

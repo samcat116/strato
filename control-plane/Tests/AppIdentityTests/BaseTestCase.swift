@@ -25,8 +25,7 @@ class BaseTestCase {
         testUser = User(
             username: "testuser",
             email: "test@example.com",
-            displayName: "Test User",
-            isSystemAdmin: false
+            displayName: "Test User"
         )
         try await testUser.save(on: db)
 

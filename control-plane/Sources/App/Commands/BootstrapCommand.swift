@@ -145,7 +145,7 @@ struct BootstrapCommand: AsyncCommand {
         // covering every relational row including the API key. A failure at any
         // point rolls everything back, keeping `isFirstUser` true so the
         // command can simply be re-run.
-        let user = User(username: username, email: email, displayName: username, isSystemAdmin: true)
+        let user = User(username: username, email: email, displayName: username)
         let organization = Organization(name: orgName, description: "Created by `App bootstrap`")
         // A permanent admin-scoped credential in terminal scrollback is exactly
         // what the headless path needs and what the human path usually does not
@@ -168,6 +168,7 @@ struct BootstrapCommand: AsyncCommand {
 
             try await user.save(on: db)
             let userID = try user.requireID()
+            try await SystemAdmins.add(user, createdBy: userID, on: db)
 
             // The invite rides the same transaction as the user row, so the
             // token is visible the instant the account is — the same ordering

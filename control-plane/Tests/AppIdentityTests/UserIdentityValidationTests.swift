@@ -14,8 +14,9 @@ final class UserIdentityValidationTests: BaseTestCase {
             let token: String?
             if admin {
                 let user = User(
-                    username: "admin", email: "admin@example.com", displayName: "Admin", isSystemAdmin: true)
+                    username: "admin", email: "admin@example.com", displayName: "Admin")
                 try await user.save(on: app.db)
+                try await user.makeSystemAdmin(on: app.db)
                 token = try await user.generateAPIKey(on: app.db)
             } else {
                 token = nil
@@ -55,8 +56,9 @@ final class UserIdentityValidationTests: BaseTestCase {
             var token: String?
             if admin {
                 let user = User(
-                    username: "admin", email: "admin@example.com", displayName: "Admin", isSystemAdmin: true)
+                    username: "admin", email: "admin@example.com", displayName: "Admin")
                 try await user.save(on: app.db)
+                try await user.makeSystemAdmin(on: app.db)
                 token = try await user.generateAPIKey(on: app.db)
             }
             let username = String(repeating: "a", count: 64)

@@ -27,8 +27,7 @@ struct OpenSessionAccessTests {
                 let id = try user.requireID()
                 try await APIKey.query(on: db).filter(\.$user.$id == id).set(\.$isActive, to: false).update()
             case .role:
-                user.isSystemAdmin = false
-                try await user.save(on: db)
+                try await user.removeSystemAdmin(on: db)
             }
         }
     }

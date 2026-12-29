@@ -91,7 +91,9 @@ docker compose run --rm bootstrap grant-platform-admin \
 `--claim` is refused for an account that already has a passkey, a disabled
 account, and one provisioned by OIDC or SCIM. The command works on a populated
 deployment, writes an `iam.platform_admin_granted` audit event, and is guarded
-only by shell access to the control plane.
+only by shell access to the control plane. If nobody can sign in as system admin,
+it is the way back in. Otherwise, add system admins on the
+[Users page](./iam.md#system-admins).
 
 To list organizations that have no administrator binding, run the read-only
 `find-ownerless-organizations` command the same way. It grants nothing: assign

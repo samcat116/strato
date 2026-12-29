@@ -121,6 +121,31 @@ invitee lists their invitations with `GET /api/organizations/invitations` and
 accepts one with
 `POST /api/organizations/{organizationID}/invitations/{invitationID}/accept`.
 
+## System admins
+
+A system admin can do everything on the installation, in every organization. The
+first account is one. Under **Users**, system admins can add others and remove
+them. Each has a policy, which can end on a day you choose, for example when
+someone only helps with an upgrade.
+
+One system admin must stay without an end date and with an account that can sign
+in. Strato refuses to remove the last one. If nobody can sign in as system admin
+any more, use
+[`grant-platform-admin`](./docker-compose.md) on the server.
+
+From the API, it is a policy like any other:
+
+```json
+{
+  "name": "ana-system-admin",
+  "effect": "allow",
+  "permissions": ["system-admin"],
+  "who": [{ "type": "user", "id": "1f2dacf3-9353-4bee-aca3-d21412636eb4" }],
+  "where": [{ "type": "platform", "id": "00000000-0000-0000-0000-000000000000" }],
+  "until": "2027-02-01T00:00:00Z"
+}
+```
+
 ## Access left over from creating a resource
 
 Creating a VM, a sandbox, a volume, a network or anything else inside a project
@@ -263,6 +288,19 @@ them can: read the audit log of an organization and list agent enrollments.
 Update all control plane servers before you use the new permissions. A server that
 wasn't updated doesn't know them: a policy that allows one gives nothing there, and
 a policy that blocks one blocks the whole wider permission.
+
+## After updating: system admins are policies too
+
+Each system admin gets a [policy](#system-admins) that says so, and stays system
+admin. There is nothing to do.
+
+While some control plane servers aren't updated yet, make system admins without
+an end date only. A server that wasn't updated doesn't know end dates, so someone
+who is system admin until a date isn't one there.
+
+`users.is_system_admin` in the database remains for one more release. Reports that
+read it should use `GET /api/users`, which also knows system admins with an end
+date.
 
 ## Programmatic credentials
 

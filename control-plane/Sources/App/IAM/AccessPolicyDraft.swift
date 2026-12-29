@@ -24,6 +24,10 @@ struct AccessPolicyDraft: Sendable {
     func validated(nameChanged: Bool, permissionsChanged: Bool) throws -> AccessPolicyDraft {
         var draft = self
         if nameChanged { try Self.requireName(name) }
+        if isForInstallation || names.places.contains(.platform) {
+            try requireSystemAdminShape()
+            return draft
+        }
         if permissionsChanged || customRoleID == nil {
             draft.permissions = try Self.permissions(permissions, effect: effect)
         }
@@ -54,10 +58,34 @@ struct AccessPolicyDraft: Sendable {
                 .badRequest,
                 reason: "One policy can hold \(Self.maximumPairs) pairs of who and where. Name a group or a folder")
         }
-        if let place = names.places.first(where: { $0.type == .user || $0.type == .platform }) {
+        if let place = names.places.first(where: { $0.type == .user }) {
             throw Abort(.badRequest, reason: "A policy can't apply to a \(place.type.rawValue)")
         }
         return draft
+    }
+
+    /// Whether it makes people system admins, which no other policy can.
+    var isForInstallation: Bool { permissions.contains(SystemAdmins.permission) }
+
+    /// Such a policy names people and says until when, and nothing else.
+    private func requireSystemAdminShape() throws {
+        let permission = SystemAdmins.permission
+        guard effect == .allow, permissions == [permission], names.places == [.platform] else {
+            throw Abort(
+                .badRequest,
+                reason:
+                    "'\(permission)' is for the whole installation. It must be the only permission of an allow that applies to the installation and nowhere else"
+            )
+        }
+        guard !everyone, names.except.isEmpty, condition == nil else {
+            throw Abort(.badRequest, reason: "A policy with '\(permission)' can't have exceptions or a condition")
+        }
+        guard !names.who.isEmpty else { throw Abort(.badRequest, reason: "Say who the policy is for in 'who'") }
+        guard names.who.count <= Self.maximumPairs, names.who.allSatisfy({ $0.type == .user }) else {
+            throw Abort(
+                .badRequest,
+                reason: "Only people can be system admin, each by name. A group or a machine can't")
+        }
     }
 
     /// A name that also works as the name of a file.

@@ -8,6 +8,7 @@ import { ResourceListControls, useResourceList } from "@/components/ui/resource-
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { PageLoading, SystemAdminRequired } from "@/components/ui/page-states";
 import { UserPlus } from "lucide-react";
+import { SystemAdmins } from "@/components/users/system-admins";
 import { UserTable } from "@/components/users/user-table";
 import { CreateUserDialog } from "@/components/users/create-user-dialog";
 import { useUsers } from "@/lib/hooks/use-users";
@@ -56,6 +57,8 @@ export default function AdminUsersPage() {
           />
         </CardContent>
       </Card>
+
+      <SystemAdmins />
     </PageShell>
   );
 }

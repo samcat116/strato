@@ -157,26 +157,26 @@ struct PolicyUsageTests {
                 evaluationErrors: [])
             func day(_ day: String) throws -> Date { try Date("\(day)T23:59:00Z", strategy: .iso8601) }
 
-            usage.note(decision, action: "vm:stop", at: try day("2026-01-01"))
+            usage.note(decision.determiningPolicyIDs, action: "vm:stop", at: try day("2026-01-01"))
             #expect(try await fixture.recorded() == [Row(name: "test-first", action: "vm:stop", day: "2026-01-01")])
 
             let sql = try #require(fixture.app.db as? any SQLDatabase)
             try await sql.raw("DELETE FROM policy_usage").run()
-            usage.note(decision, action: "vm:stop", at: try day("2026-01-01"))
+            usage.note(decision.determiningPolicyIDs, action: "vm:stop", at: try day("2026-01-01"))
             #expect(try await fixture.recorded().isEmpty, "Known already")
 
-            usage.note(decision, action: "vm:stop", at: try day("2026-01-02"))
+            usage.note(decision.determiningPolicyIDs, action: "vm:stop", at: try day("2026-01-02"))
             #expect(try await fixture.recorded().map(\.day) == ["2026-01-02"])
             // Another server that is behind doesn't turn it back.
-            usage.note(decision, action: "vm:stop", at: try day("2026-01-01"))
+            usage.note(decision.determiningPolicyIDs, action: "vm:stop", at: try day("2026-01-01"))
             #expect(try await fixture.recorded().map(\.day) == ["2026-01-02"])
 
             try await sql.raw("ALTER TABLE policy_usage RENAME TO policy_usage_gone").run()
-            usage.note(decision, action: "vm:stop", at: try day("2026-01-03"))
+            usage.note(decision.determiningPolicyIDs, action: "vm:stop", at: try day("2026-01-03"))
             await usage.flush()
             try await sql.raw("ALTER TABLE policy_usage_gone RENAME TO policy_usage").run()
             #expect(try await fixture.recorded().map(\.day) == ["2026-01-02"])
-            usage.note(decision, action: "vm:stop", at: try day("2026-01-03"))
+            usage.note(decision.determiningPolicyIDs, action: "vm:stop", at: try day("2026-01-03"))
             #expect(try await fixture.recorded().map(\.day) == ["2026-01-03"])
         }
     }

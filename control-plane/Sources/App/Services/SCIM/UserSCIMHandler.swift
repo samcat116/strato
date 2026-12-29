@@ -111,7 +111,7 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
                 .filter(\.$user.$id == uuid)
                 .filter(\.$organization.$id == organizationID)
                 .with(\.$user)
-                .first(), !membership.user.isSystemAdmin
+                .first(), try await !SystemAdmins.contains(uuid, on: db)
         else {
             throw SCIMServerError.notFound(resourceType: "User", id: id)
         }

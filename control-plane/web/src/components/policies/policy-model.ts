@@ -22,6 +22,13 @@ export interface Named<Type extends string = string> {
 export type Principal = Named<AccessPolicyNameType>;
 export type Place = Named<IAMNodeType>;
 
+/** Where the policies apply that make people system admins. They belong to no organization. */
+export const INSTALLATION: Place = {
+  type: "platform",
+  id: "00000000-0000-0000-0000-000000000000",
+  name: "Whole installation",
+};
+
 /** A policy as the form and the file edit it. */
 export interface PolicyDraft {
   name: string;
@@ -52,6 +59,19 @@ export function emptyDraft(where: Place[] = [], who: Principal[] = []): PolicyDr
     when: null,
   };
 }
+
+/** A policy that makes people system admins, which is all it can do. */
+export function systemAdminDraft(who?: Principal): PolicyDraft {
+  return {
+    ...emptyDraft([INSTALLATION], who && [who]),
+    name: who?.name ? policyName(`${who.name}-system-admin`) : "",
+    permissions: ["system-admin"],
+  };
+}
+
+/** The nearest name that a policy can have. */
+const policyName = (text: string) =>
+  text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(-63).replace(/^-/, "");
 
 export function draftOf(policy: AccessPolicy): PolicyDraft {
   return {
@@ -203,6 +223,7 @@ const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(
 /** `vm:runCommand` as "Run command: VMs", and `vm:editor` as "Editor on VMs". */
 export function permissionLabel(permission: string): string {
   if (permission === "*") return "Everything";
+  if (permission === "system-admin") return "System admin";
   const [service, verb] = permission.split(":");
   if (!verb) return capitalized(service);
   if (verb === "*") return `Everything on ${serviceLabel(service)}`;

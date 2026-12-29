@@ -285,7 +285,7 @@ enum AccessPolicyStore {
 
     /// Inserts a policy whose name nobody chose, with a number after it if it is
     /// taken. `ON CONFLICT` keeps a taken name from aborting the transaction.
-    private static func insertWithFreeName(_ policy: AccessPolicy, on db: any Database) async throws {
+    static func insertWithFreeName(_ policy: AccessPolicy, on db: any Database) async throws {
         guard let sql = db as? any SQLDatabase else {
             throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
         }
@@ -309,7 +309,7 @@ enum AccessPolicyStore {
                     \(bind: policy.effect.rawValue), \(bind: policy.permissions), \(bind: policy.customRoleID),
                     \(bind: policy.endsAt), \(bind: policy.origin.rawValue), \(bind: policy.originRef),
                     \(bind: policy.createdBy), \(bind: now), \(bind: now))
-                ON CONFLICT (organization_id, name) DO NOTHING RETURNING id
+                ON CONFLICT DO NOTHING RETURNING id
                 """
             ).all()
             if !inserted.isEmpty { return }

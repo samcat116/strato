@@ -348,7 +348,7 @@ final class IAMWhoCanTests {
             try await RoleBindingService.grant(
                 principalType: .group, principalID: group.id!, role: .admin,
                 nodeType: .organization, nodeID: tree.org.id!, createdBy: nil, on: app.db)
-            disabled.isSystemAdmin = true
+            try await disabled.makeSystemAdmin(on: app.db)
             disabled.disabledAt = Date()
             try await disabled.save(on: app.db)
 

@@ -9,8 +9,8 @@ import Vapor
 /// there is no principal to authorize and nothing to authorize against. That
 /// makes this a root-of-trust operation, and the point of the command is to
 /// give it a name and a documented shape instead of leaving operators to
-/// hand-write `UPDATE users SET is_system_admin = true` — which is what the
-/// issue found people doing.
+/// write to the database by hand, which is what the issue found people doing.
+/// It adds a policy like any other system administrator has (`SystemAdmins`).
 ///
 /// Unlike `bootstrap` this runs on a populated deployment, and it promotes an
 /// account that already exists rather than seeding one. Its only guard is
@@ -133,9 +133,8 @@ struct GrantPlatformAdminCommand: AsyncCommand {
 
         let claimToken = signature.claim ? AccountClaimToken.generateToken() : nil
         let claimExpiresAt = Date().addingTimeInterval(UserController.claimTokenTTL)
-        let wasAlreadyAdmin = user.isSystemAdmin
 
-        try await app.db.transaction { db in
+        let wasAlreadyAdmin = try await app.db.transaction { db in
             // The enrollment check belongs *inside* the transaction that mints.
             // Read outside it, a concurrent claim or self-registration could
             // enroll the account's first credential in the gap, and this would
@@ -149,8 +148,7 @@ struct GrantPlatformAdminCommand: AsyncCommand {
                 guard credentialCount == 0 else { throw AlreadyEnrolledError(username: user.username) }
             }
 
-            user.isSystemAdmin = true
-            try await user.save(on: db)
+            let isNew = try await SystemAdmins.add(user, createdBy: nil, on: db)
 
             if let claimToken {
                 // Any older invite is superseded — leaving it live would give
@@ -170,6 +168,7 @@ struct GrantPlatformAdminCommand: AsyncCommand {
                 )
                 try await claim.save(on: db)
             }
+            return !isNew
         }
 
         // The highest-privilege mutation in the system, made outside the

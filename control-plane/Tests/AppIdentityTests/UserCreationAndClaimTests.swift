@@ -12,9 +12,10 @@ final class UserCreationAndClaimTests: BaseTestCase {
 
     private func makeAdminToken(on db: Database) async throws -> String {
         let admin = User(
-            username: "admin", email: "admin@example.com", displayName: "Admin", isSystemAdmin: true
+            username: "admin", email: "admin@example.com", displayName: "Admin"
         )
         try await admin.save(on: db)
+        try await admin.makeSystemAdmin(on: db)
         return try await admin.generateAPIKey(on: db)
     }
 

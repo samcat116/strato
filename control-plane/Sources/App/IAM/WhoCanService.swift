@@ -10,9 +10,8 @@ enum WhoCanSource: String, Content, Sendable {
     /// Bare org membership, which grants `org:read` + `project:create` with no
     /// binding behind it (see `IAMRoleRegistry.membershipDerivedActions`).
     case orgMembership
-    /// A system administrator, who bypasses authorization entirely. Re-expressed
-    /// as a tier-1 platform policy at cutover (#482); until then it is a
-    /// separate source rather than a binding.
+    /// A system administrator (`SystemAdmins`), whom Strato's own policy
+    /// `platform-system-admin` allows everything everywhere.
     case systemAdmin
 }
 
@@ -640,16 +639,14 @@ enum WhoCanService {
 
     /// System admins can perform any action on any resource.
     private static func systemAdminEntries(on db: any Database) async throws -> [WhoCanEntry] {
-        let admins = try await User.query(on: db).filter(\.$isSystemAdmin == true).all()
-        return admins.compactMap { admin in
-            guard let id = admin.id else { return nil }
-            return WhoCanEntry(
-                principal: WhoCanPrincipalRef(type: .user, id: id),
+        try await SystemAdmins.bindings(on: db).all().map { admin in
+            WhoCanEntry(
+                principal: WhoCanPrincipalRef(type: .user, id: admin.principalID),
                 source: .systemAdmin,
                 role: nil,
                 grantedOn: nil,
                 via: nil,
-                expiresAt: nil
+                expiresAt: admin.expiresAt
             )
         }
     }
