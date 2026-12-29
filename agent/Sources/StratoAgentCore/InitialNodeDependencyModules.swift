@@ -413,8 +413,7 @@ public struct CephClientNodeDependencyModule: NodeDependencyModule {
     /// placement closed on a QEMU-configured attach host with a reachable older
     /// daemon. A Firecracker-only host uses krbd and must not lose Ceph merely
     /// because an installed but unused libvirt daemon is older.
-    public static let minimumNamespacedRBDLibvirtVersion = LibvirtProbe.Version(
-        major: 11, minor: 6, patch: 0)
+    public static let minimumNamespacedRBDLibvirtVersion = HostSoftwareCatalog.minimumNamespacedRBDLibvirt
 
     public let id = NodeDependencyID.cephClient
     public let role = NodeDependencyRole.storage

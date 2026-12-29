@@ -1,0 +1,433 @@
+import Foundation
+import StratoShared
+
+/// The software contract carried by the agent, not an observation of this
+/// host. Installation metadata and compatibility policy are distinct: being
+/// able to observe a dependency does not authorize installing or replacing it.
+public enum HostSoftwareCatalog {
+    public enum Architecture: String, CaseIterable, Encodable, Sendable {
+        case x86_64, arm64
+
+        var go: String { self == .x86_64 ? "amd64" : "arm64" }
+    }
+
+    enum InstallWhen: String, Encodable, Sendable {
+        case base, ovn, cephCluster, telemetry, sandboxGuest, external
+    }
+
+    enum Provisioning: String, Encodable, Sendable {
+        case apt, pinnedRelease, agentRelease, external, kernel, operatingSystem
+    }
+
+    enum Ownership: String, Encodable, Sendable {
+        case sharedHost, strato, externalSite
+    }
+
+    struct Package: Encodable, Sendable {
+        let name: String
+        let architectures: [Architecture]
+        /// cephadm alone is installed without recommends (which include Docker).
+        let noInstallRecommends: Bool
+
+        init(_ name: String, architectures: [Architecture] = Architecture.allCases, noInstallRecommends: Bool = false) {
+            self.name = name
+            self.architectures = architectures
+            self.noInstallRecommends = noInstallRecommends
+        }
+    }
+
+    struct Checksum: Encodable, Sendable {
+        enum Kind: String, Encodable, Sendable { case releaseSHA256File, releaseSHA256Manifest, pinnedSHA256 }
+        let kind: Kind
+        /// Name of the upstream checksum asset. A manifest is not a pinned digest.
+        let file: String?
+        let sha256: String?
+
+        static func file(_ file: String) -> Self { .init(kind: .releaseSHA256File, file: file, sha256: nil) }
+        static func manifest(_ file: String) -> Self { .init(kind: .releaseSHA256Manifest, file: file, sha256: nil) }
+        static func pinned(_ digest: String) -> Self { .init(kind: .pinnedSHA256, file: nil, sha256: digest) }
+    }
+
+    struct Release: Encodable, Sendable {
+        struct Asset: Encodable, Sendable {
+            let architecture: Architecture
+            let name: String
+            let checksum: Checksum
+        }
+
+        let repository: String
+        let version: String
+        let tag: String
+        let assets: [Asset]
+
+        init(repository: String, version: String, tag: String, asset: (Architecture) -> (String, Checksum)) {
+            self.repository = repository
+            self.version = version
+            self.tag = tag
+            assets = Architecture.allCases.map { architecture in
+                let (name, checksum) = asset(architecture)
+                return Asset(architecture: architecture, name: name, checksum: checksum)
+            }
+        }
+    }
+
+    struct Setting: Encodable, Sendable {
+        let file: String
+        let key: String
+        let value: String
+    }
+
+    struct Entry: Encodable, Sendable {
+        let id: String
+        let platforms: [String]
+        let installWhen: InstallWhen
+        let provisioning: Provisioning
+        let ownership: Ownership
+        let packages: [Package]
+        let release: Release?
+        /// Release-relative pattern where the operator-selected agent release,
+        /// not a separate software pin, determines the artifact.
+        let agentReleaseAssets: [String]
+        let agentReleaseChecksumSuffix: String?
+        let binaries: [String]
+        let services: [String]
+        let configuration: [String]
+        let settings: [Setting]
+        let functionalCheck: String
+        let versionPolicy: DependencyVersionPolicy
+        let featureMinimums: [String: SoftwareVersion]
+        let notes: String?
+
+        init(
+            _ id: String, software: String, platforms: [String] = ["linux"],
+            installWhen: InstallWhen, provisioning: Provisioning, ownership: Ownership,
+            packages: [Package] = [], release: Release? = nil, agentReleaseAssets: [String] = [],
+            binaries: [String] = [], services: [String] = [], configuration: [String] = [], settings: [Setting] = [],
+            check: String, minimum: SoftwareVersion? = nil,
+            knownProblems: [DependencyVersionPolicy.KnownProblem] = [],
+            featureMinimums: [String: SoftwareVersion] = [:], notes: String? = nil
+        ) {
+            self.id = id
+            self.platforms = platforms
+            self.installWhen = installWhen
+            self.provisioning = provisioning
+            self.ownership = ownership
+            self.packages = packages
+            self.release = release
+            self.agentReleaseAssets = agentReleaseAssets
+            agentReleaseChecksumSuffix = agentReleaseAssets.isEmpty ? nil : ".sha256"
+            self.binaries = binaries
+            self.services = services
+            self.configuration = configuration
+            self.settings = settings
+            functionalCheck = check
+            versionPolicy = DependencyVersionPolicy(software: software, minimum: minimum, knownProblems: knownProblems)
+            self.featureMinimums = featureMinimums
+            self.notes = notes
+        }
+    }
+
+    struct Document: Encodable, Sendable {
+        let schemaVersion = 1
+        let managedInstallerPlatforms = ["linux"]
+        let architectures = Architecture.allCases
+        let managedPackageBaseline =
+            "Ubuntu 26.04 or later; an alternative distribution may supply compatible dependencies externally"
+        let software: [Entry]
+    }
+
+    // Canonical version floors. libvirt's RPC version has its own typed
+    // representation; preserve both its three-component display and the
+    // QEMU-vs-namespaced-RBD distinction.
+    public static let minimumLibvirt = LibvirtProbe.Version(major: 11, minor: 5, patch: 0)
+    public static let minimumNamespacedRBDLibvirt = LibvirtProbe.Version(major: 11, minor: 6, patch: 0)
+    public static let minimumOVN: SoftwareVersion = "26.03"
+
+    private static func version(_ text: String) -> SoftwareVersion {
+        guard let value = SoftwareVersion(parsing: text) else {
+            preconditionFailure("Invalid catalog version: \(text)")
+        }
+        return value
+    }
+
+    static let libvirt = Entry(
+        "libvirt", software: "libvirt", installWhen: .base, provisioning: .apt, ownership: .sharedHost,
+        packages: [.init("libvirt-daemon-system"), .init("libvirt-clients")], binaries: ["virsh"],
+        services: ["virtqemud.socket", "libvirtd.socket", "virtqemud.service", "libvirtd.service"],
+        configuration: ["/etc/libvirt/qemu.conf", "/etc/apparmor.d/local/abstractions/libvirt-qemu"],
+        settings: [
+            .init(file: "/etc/libvirt/qemu.conf", key: "user", value: "root"),
+            .init(file: "/etc/libvirt/qemu.conf", key: "group", value: "root"),
+            .init(file: "/etc/libvirt/qemu.conf", key: "dynamic_ownership", value: "1"),
+        ],
+        check:
+            "LibvirtProbe: virsh -c qemu:///system version --daemon; check reachable daemon version, not virsh version",
+        minimum: version(minimumLibvirt.description),
+        featureMinimums: ["qemuNamespacedRBD": version(minimumNamespacedRBDLibvirt.description)],
+        notes:
+            "11.5 fixes UEFI snapshot regressions. 11.6 is required only for QEMU attachment of namespaced Ceph RBD. User and group above are managed installer defaults; external configuration may differ."
+    )
+
+    static let ovnHost = Entry(
+        "ovn-host", software: "OVN", installWhen: .ovn, provisioning: .apt, ownership: .sharedHost,
+        packages: [.init("ovn-host"), .init("ovn-common")], binaries: ["ovn-controller", "ovn-appctl"],
+        services: ["ovn-host.service", "ovn-controller.service"],
+        check:
+            "OVNOVSNodeDependencyModule: host component version, active supervisor and functional OVN database connection",
+        minimum: minimumOVN)
+
+    static let ovnCentral = Entry(
+        "ovn-central", software: "The site's central OVN service", installWhen: .external, provisioning: .external,
+        ownership: .externalSite, binaries: ["ovn-northd", "ovsdb-server"],
+        services: ["ovn-central.service"],
+        check: "Read running ovn-northd version via the site's northbound database; report advisory findings",
+        knownProblems: [
+            .init(since: nil, fixedIn: minimumOVN, message: "Strato needs 26.03 or later"),
+            .init(
+                since: "26.03", fixedIn: "26.03.3",
+                message: "After a security group rule is removed, connections that are already open keep half working. "
+                    + "26.03.3 fixes this"),
+        ],
+        notes: "The host installer provides chassis packages only, not the central databases or northd.")
+
+    static let frr = Entry(
+        "frr", software: "FRR", installWhen: .ovn, provisioning: .apt, ownership: .sharedHost,
+        packages: [.init("frr"), .init("frr-pythontools")], binaries: ["zebra", "vtysh"], services: ["frr.service"],
+        configuration: ["/etc/frr/frr.conf", "/etc/frr/daemons", "/etc/apparmor.d/local/vrrpd"],
+        settings: [
+            .init(file: "/etc/frr/daemons", key: "bgpd", value: "yes"),
+            .init(file: "/etc/frr/daemons", key: "bfdd", value: "yes"),
+            .init(file: "/etc/frr/daemons", key: "vrrpd", value: "yes"),
+        ],
+        check: "FRRDependencyModule: service, expected BGP sessions and VRRP groups for the site's uplink",
+        minimum: "10.0",
+        notes:
+            "10.0 introduces redistribute table-direct. Only BGP or peered sites require FRR. Managed FRR settings apply only to configurations Strato owns."
+    )
+
+    static let firecracker = Entry(
+        "firecracker", software: "Firecracker", installWhen: .external, provisioning: .external, ownership: .sharedHost,
+        binaries: ["firecracker", "jailer"], configuration: ["firecracker_binary_path", "sandbox_jailer_binary_path"],
+        check:
+            "FirecrackerDependencyModule and HostPreflight: binary, /dev/kvm, socket directory, kernel pidfd and jailer support",
+        minimum: version(FirecrackerSnapshotFeatures.networkOverridesMinimumVersion),
+        knownProblems: [
+            .init(
+                since: "1.16", fixedIn: "1.16.2",
+                message: "The host can't reach a sandbox again after it was stopped and started. 1.16.2 fixes this")
+        ],
+        notes:
+            "Not installed by install.sh; never assume a managed release until a KVM snapshot/restore-tested pin exists."
+    )
+
+    static let spireAgent: Entry = {
+        let selected = "1.16.1"
+        let release = Release(repository: "https://github.com/spiffe/spire", version: selected, tag: "v\(selected)") {
+            architecture in
+            let asset = "spire-\(selected)-linux-\(architecture.go)-musl"
+            return ("\(asset).tar.gz", .manifest("\(asset)_sha256sum.txt"))
+        }
+        return Entry(
+            "spire-agent", software: "The SPIRE agent", installWhen: .base, provisioning: .pinnedRelease,
+            ownership: .strato, release: release, binaries: ["/usr/local/bin/spire-agent"],
+            services: ["spire-agent.service"],
+            configuration: ["/etc/spire/agent.conf", "/var/lib/spire/agent", "/var/run/spire/sockets/workload.sock"],
+            settings: [
+                .init(file: "/etc/spire/agent.conf", key: "log_level", value: "WARN"),
+                .init(file: "/etc/spire/agent.conf", key: "socket_path", value: "/var/run/spire/sockets/workload.sock"),
+            ],
+            check:
+                "SPIRENodeDependencyModule: usable X.509 SVID (including an external Workload API or files); supervised agent health",
+            knownProblems: [
+                .init(
+                    since: nil, fixedIn: "1.15",
+                    message: "Strato's SPIRE server supports 1.15 and later. "
+                        + "Run the agent's installer with --upgrade-spire-agent")
+            ],
+            notes: "Keep managed SPIRE aligned with the server at 1.16.1. External identity sources remain external.")
+    }()
+
+    static let alloy: Entry = {
+        let selected = "v1.17.1"
+        let release = Release(repository: "https://github.com/grafana/alloy", version: selected, tag: selected) {
+            ("alloy-linux-\($0.go).zip", .manifest("SHA256SUMS"))
+        }
+        return Entry(
+            "alloy", software: "Grafana Alloy", installWhen: .telemetry, provisioning: .pinnedRelease,
+            ownership: .strato, release: release, binaries: ["/usr/local/lib/strato/alloy"],
+            services: ["strato-alloy.service"], configuration: ["/etc/strato/alloy", "/var/lib/strato/alloy"],
+            settings: [
+                .init(
+                    file: "/etc/systemd/system/strato-alloy.service", key: "--server.http.listen-addr",
+                    value: "127.0.0.1:12346")
+            ],
+            check: "AlloyDependencyModule: active Strato Alloy unit and spiffe-helper certificate renewal unit",
+            notes: "The Strato-owned unit and paths must not replace the operator's Alloy. Telemetry requires systemd.")
+    }()
+
+    static let spiffeHelper: Entry = {
+        let selected = "v0.11.0"
+        let release = Release(repository: "https://github.com/spiffe/spiffe-helper", version: selected, tag: selected) {
+            architecture in
+            // These are the installer-reviewed hashes, not fetched at runtime.
+            let digest =
+                architecture == .x86_64
+                ? "7fba909574320d6a656e2e7d7f0657890fefad08a2abecd86c7bafe62d6d9134"
+                : "0386fd6113c4a4fcdd13cbf1663cdc29441d65f25c12a3662c6c9b01505bf329"
+            return ("spiffe-helper_\(selected)_Linux-\(architecture.rawValue).tar.gz", .pinned(digest))
+        }
+        return Entry(
+            "spiffe-helper", software: "spiffe-helper", installWhen: .telemetry, provisioning: .pinnedRelease,
+            ownership: .strato, release: release, binaries: ["/usr/local/bin/spiffe-helper"],
+            services: ["spiffe-helper.service"], configuration: ["/etc/spiffe-helper"],
+            check: "AlloyDependencyModule: active spiffe-helper supervisor (certificate renewal unit)",
+            notes:
+                "The current installer has legacy shared-looking paths; ownership must be established before modifying them."
+        )
+    }()
+
+    static let coredns: Entry = {
+        let selected = "1.12.0"
+        let release = Release(repository: "https://github.com/coredns/coredns", version: selected, tag: "v\(selected)")
+        {
+            architecture in
+            let asset = "coredns_\(selected)_linux_\(architecture.go).tgz"
+            return (asset, .file("\(asset).sha256"))
+        }
+        return Entry(
+            "coredns", software: "CoreDNS", installWhen: .ovn, provisioning: .pinnedRelease, ownership: .strato,
+            release: release, binaries: ["/usr/local/bin/coredns"], configuration: ["/var/lib/strato/resolver"],
+            check: "CoreDNSDependencyModule: resolver binary, rendered configuration and serving/restart state",
+            notes:
+                "Agent-supervised process, not a systemd unit. Zone reload behavior is verified for this pin in CoreDNSZoneRenderer."
+        )
+    }()
+
+    static let document = Document(software: [
+        .init(
+            "strato-agent", software: "Strato agent", installWhen: .base, provisioning: .agentRelease,
+            ownership: .strato,
+            agentReleaseAssets: ["strato-linux-{arch}.tar.gz", "strato-agent-linux-{arch}.tar.gz"],
+            binaries: ["/usr/local/bin/strato-agent"], services: ["strato-agent.service"],
+            configuration: ["/etc/strato/config.toml", "/var/lib/strato", "/etc/systemd/system/strato-agent.service"],
+            settings: [
+                .init(file: "/etc/systemd/system/strato-agent.service", key: "KillMode", value: "process"),
+                .init(file: "/etc/systemd/system/strato-agent.service", key: "Restart", value: "on-failure"),
+            ],
+            check: "Release checksum, executable --version, enrollment and healthy authenticated registration",
+            notes:
+                "Version comes from selected release; each archive requires its adjacent .sha256. Main prereleases use strato-agent-linux-*."
+        ),
+        .init(
+            "qemu", software: "QEMU / disk and firmware tooling", installWhen: .base, provisioning: .apt,
+            ownership: .sharedHost,
+            packages: [
+                .init("qemu-utils"), .init("qemu-system-x86", architectures: [.x86_64]),
+                .init("ovmf", architectures: [.x86_64]), .init("qemu-system-arm", architectures: [.arm64]),
+                .init("qemu-efi-aarch64", architectures: [.arm64]), .init("libglib2.0-0"),
+            ],
+            binaries: ["qemu-img"], configuration: ["/usr/share/qemu/firmware"],
+            check:
+                "HostPreflight / QemuImgDependencyModule: executable qemu-img, libvirt QEMU availability and firmware descriptors"
+        ),
+        libvirt,
+        .init(
+            "swtpm", software: "Software TPM", installWhen: .base, provisioning: .apt, ownership: .sharedHost,
+            packages: [.init("swtpm"), .init("swtpm-tools")], binaries: ["swtpm"],
+            check: "HostPreflight: executable swtpm; libvirt supervises the per-guest TPM"),
+        .init(
+            "seed-iso", software: "Cloud-init seed ISO", installWhen: .base, provisioning: .apt, ownership: .sharedHost,
+            packages: [.init("genisoimage")], binaries: ["genisoimage", "mkisofs"],
+            check: "Installer preflight: an executable ISO generator for cloud-init"),
+        .init(
+            "ceph-client", software: "Ceph client", installWhen: .base, provisioning: .apt, ownership: .sharedHost,
+            packages: [.init("ceph-common")], binaries: ["rbd"],
+            configuration: ["ceph.conf and keyring per configured backend"],
+            check:
+                "CephClientNodeDependencyModule: rbd executable; QEMU namespaced RBD feature floor; scoped operations prove pool access"
+        ),
+        .init(
+            "ceph-cluster", software: "Managed Ceph host tooling", installWhen: .cephCluster, provisioning: .apt,
+            ownership: .sharedHost,
+            packages: [
+                .init("cephadm", noInstallRecommends: true), .init("podman"), .init("lvm2"), .init("chrony"),
+                .init("openssh-server"),
+            ], binaries: ["cephadm", "podman"], services: ["chrony.service", "ssh.service"],
+            check: "CephHostPrerequisites and cluster health: cephadm, container runtime, LVM, clocks and SSH"),
+        .init(
+            "host-tools", software: "Host support tools", installWhen: .base, provisioning: .apt,
+            ownership: .sharedHost,
+            packages: [.init("socat"), .init("ca-certificates")], binaries: ["socat"],
+            check: "Installer package presence; no independent ongoing module"),
+        ovnHost,
+        .init(
+            "ovs", software: "Open vSwitch", installWhen: .ovn, provisioning: .apt, ownership: .sharedHost,
+            packages: [.init("openvswitch-switch"), .init("openvswitch-common")],
+            binaries: ["ovs-vswitchd", "ovs-vsctl"],
+            services: ["openvswitch-switch.service", "ovs-vswitchd.service"],
+            configuration: ["/run/openvswitch/db.sock"],
+            check: "OVNOVSNodeDependencyModule: active supervisor, version and reachable OVSDB"),
+        ovnCentral, frr,
+        .init(
+            "network-tools", software: "Resolver and routed uplink tools", installWhen: .ovn, provisioning: .apt,
+            ownership: .sharedHost, packages: [.init("procps"), .init("nftables")],
+            binaries: ["ip", "tc", "sysctl", "nft"],
+            check: "HostPreflight: ip, tc, OVN/OVS tools and reverse-path filtering; resolver/uplink functional probes",
+            notes:
+                "ip and tc come from iproute2, already expected by the installer; no explicit iproute2 package in its list today."
+        ),
+        spireAgent, coredns, alloy, spiffeHelper,
+        .init(
+            "telemetry-tools", software: "Telemetry archive tools", installWhen: .telemetry, provisioning: .apt,
+            ownership: .sharedHost, packages: [.init("unzip")], binaries: ["unzip"],
+            check: "Installer can extract Alloy archive"),
+        firecracker,
+        .init(
+            "sandbox-guest", software: "Sandbox guest kernel and image", installWhen: .sandboxGuest,
+            provisioning: .agentRelease, ownership: .strato,
+            agentReleaseAssets: ["sandbox-guest-x86_64.tar.gz", "sandbox-guest-aarch64.tar.gz"],
+            configuration: ["/var/lib/strato/sandbox/guest"],
+            check:
+                "SandboxGuestImageDependencyModule: guest image directory presence; runtime validates required artifacts",
+            notes:
+                "Guest asset follows selected agent release; adjacent .sha256 required. Requires externally supplied Firecracker and KVM."
+        ),
+        .init(
+            "linux-kernel", software: "Linux virtualization kernel interfaces", installWhen: .external,
+            provisioning: .kernel, ownership: .sharedHost,
+            check:
+                "HostPreflight and HypervisorProbe: /dev/kvm access for acceleration/Firecracker; kernel pidfd and vhost-vsock support where needed",
+            featureMinimums: ["firecrackerPIDFD": "5.3"],
+            notes:
+                "QEMU can use slow emulation without KVM. Firecracker requires KVM; do not infer capability from a kernel version alone."
+        ),
+        .init(
+            "apple-virtualization", software: "Apple Virtualization.framework", platforms: ["macos"],
+            installWhen: .external, provisioning: .operatingSystem, ownership: .sharedHost,
+            check: "Agent runtime entitlement and native virtualization availability probe",
+            notes:
+                "No managed Linux installer on macOS. Native agent operation needs an external identity source; this catalog is not proof of capability."
+        ),
+    ])
+
+    /// The apt request set for the installer options, without probing the
+    /// current host or implying that any of these components are needed there.
+    public static func aptPackages(
+        architecture: Architecture, ovn: Bool, cephCluster: Bool, telemetry: Bool
+    ) -> [String] {
+        var enabled: Set<InstallWhen> = [.base]
+        if ovn { enabled.insert(.ovn) }
+        if cephCluster { enabled.insert(.cephCluster) }
+        if telemetry { enabled.insert(.telemetry) }
+        return document.software.filter { $0.provisioning == .apt && enabled.contains($0.installWhen) }
+            .flatMap(\.packages).filter { $0.architectures.contains(architecture) }.map(\.name).sorted()
+    }
+
+    /// Stable, versioned JSON. The caller need not read configuration, have
+    /// root, run systemd or connect to the control plane to obtain it.
+    public static func json() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: try encoder.encode(document), as: UTF8.self)
+    }
+}

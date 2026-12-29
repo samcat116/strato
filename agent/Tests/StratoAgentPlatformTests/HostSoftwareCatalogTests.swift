@@ -1,0 +1,167 @@
+import Foundation
+import StratoShared
+import Testing
+@testable import StratoAgentCore
+
+@Suite("Host software catalog")
+struct HostSoftwareCatalogTests {
+    /// install.sh is still the bootstrap mirror until it hands host setup to
+    /// the downloaded agent. Read that actual file; do not run the installer.
+    private func installer() throws -> String {
+        let root = (1...4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        return try String(contentsOf: root.appendingPathComponent("deploy/agent/install.sh"), encoding: .utf8)
+    }
+
+    private func assignments(_ name: String, in text: String) throws -> [String] {
+        let regex = try NSRegularExpression(pattern: "(?m)^\\s*(?:local\\s+)?\(name)=\"([^\"]+)\"$")
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            Range(match.range(at: 1), in: text).map { String(text[$0]) }
+        }
+    }
+
+    private func function(_ name: String, in script: String) throws -> String {
+        let start = try #require(script.range(of: "\(name)() {"))
+        let end = try #require(script.range(of: "\n}\n", range: start.upperBound..<script.endIndex))
+        return String(script[start.upperBound..<end.lowerBound])
+    }
+
+    @Test("Catalog release pins and fixed checksums match the bootstrap installer")
+    func releaseParity() throws {
+        let script = try installer()
+        for (entry, variable, functionName, assetVariable) in [
+            (HostSoftwareCatalog.spireAgent, "SPIRE_VERSION", "download_spire_agent", "name"),
+            (HostSoftwareCatalog.alloy, "ALLOY_VERSION", "install_alloy", "zip"),
+            (HostSoftwareCatalog.spiffeHelper, "SPIFFE_HELPER_VERSION", "install_spiffe_helper", "tarball"),
+            (HostSoftwareCatalog.coredns, "COREDNS_VERSION", "install_coredns", "tarball"),
+        ] {
+            let release = try #require(entry.release)
+            #expect(try assignments(variable, in: script) == [release.version])
+            let body = try function(functionName, in: script)
+            let template = try #require(try assignments(assetVariable, in: body).first)
+            #expect(Set(release.assets.map(\.architecture)) == Set(HostSoftwareCatalog.Architecture.allCases))
+            for asset in release.assets {
+                let filename = template.replacingOccurrences(of: "${\(variable)}", with: release.version)
+                    .replacingOccurrences(of: "${GOARCH}", with: asset.architecture.go)
+                    .replacingOccurrences(of: "${ARCH}", with: asset.architecture.rawValue)
+                // SPIRE's filename variable omits the .tar.gz suffix.
+                #expect(asset.name == (entry.id == "spire-agent" ? filename + ".tar.gz" : filename))
+                switch entry.id {
+                case "spire-agent":
+                    #expect(body.contains("${name}_sha256sum.txt"))
+                    #expect(asset.checksum.kind == .releaseSHA256Manifest)
+                    #expect(asset.checksum.file == filename + "_sha256sum.txt")
+                case "alloy":
+                    #expect(body.contains("${base}/SHA256SUMS"))
+                    #expect(asset.checksum.kind == .releaseSHA256Manifest)
+                    #expect(asset.checksum.file == "SHA256SUMS")
+                case "coredns":
+                    #expect(body.contains("${base}/${tarball}.sha256"))
+                    #expect(asset.checksum.kind == .releaseSHA256File)
+                    #expect(asset.checksum.file == filename + ".sha256")
+                case "spiffe-helper":
+                    let digest = try #require(asset.checksum.sha256)
+                    #expect(digest.count == 64 && digest.allSatisfy { $0.isHexDigit })
+                    #expect(
+                        body.split(whereSeparator: \.isWhitespace).joined(separator: " ").contains(
+                            "\(release.version)/\(asset.architecture.rawValue)) expected=\(digest)"))
+                    #expect(asset.checksum.kind == .pinnedSHA256)
+                default:
+                    Issue.record("Unexpected release software: \(entry.id)")
+                }
+            }
+        }
+        #expect(HostSoftwareCatalog.firecracker.release == nil)
+        #expect(HostSoftwareCatalog.firecracker.installWhen == .external)
+    }
+
+    @Test("The complete apt request set matches the installer on both architectures and every option combination")
+    func packageParity() throws {
+        let script = try installer()
+        let body = try function("apt_packages", in: script)
+        let qemu = try assignments("qemu_system", in: body)
+        let firmware = try assignments("firmware", in: body)
+        #expect(qemu.count == 2 && firmware.count == 2)
+        let groups = try NSRegularExpression(pattern: "pkgs(?:\\+)?=\\(([^)]+)\\)")
+        let matches = groups.matches(in: body, range: NSRange(body.startIndex..., in: body))
+        #expect(matches.count == 6)  // base, libvirt/TPM, OVN, FRR, Ceph cluster, telemetry
+        guard matches.count == 6, qemu.count == 2, firmware.count == 2 else { return }
+        let lists = try matches.map { match in
+            let range = try #require(Range(match.range(at: 1), in: body))
+            return body[range].split(whereSeparator: \.isWhitespace).map {
+                $0.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            }
+        }
+        for architecture in HostSoftwareCatalog.Architecture.allCases {
+            // The shell's arm64 branch comes first, x86_64 is the else branch.
+            let archIndex = architecture == .arm64 ? 0 : 1
+            let base =
+                lists[0].map {
+                    switch $0 {
+                    case "$qemu_system": qemu[archIndex]
+                    case "$firmware": firmware[archIndex]
+                    default: $0
+                    }
+                } + lists[1]
+            for ovn in [false, true] {
+                for ceph in [false, true] {
+                    for telemetry in [false, true] {
+                        let expected =
+                            base + (ovn ? lists[2] + lists[3] : [])
+                            + (ceph ? lists[4] : []) + (telemetry ? lists[5] : [])
+                        let actual = HostSoftwareCatalog.aptPackages(
+                            architecture: architecture, ovn: ovn, cephCluster: ceph, telemetry: telemetry)
+                        #expect(actual == expected.sorted())
+                    }
+                }
+            }
+        }
+        let noRecommends = HostSoftwareCatalog.document.software.flatMap(\.packages)
+            .filter(\.noInstallRecommends).map(\.name)
+        #expect(noRecommends == ["cephadm"])
+        #expect(script.contains("--no-install-recommends cephadm"))
+    }
+
+    @Test("The installer and agent's actual version gates consume the catalog's floors")
+    func versions() throws {
+        let script = try installer()
+        #expect(try assignments("LIBVIRT_MIN_VERSION", in: script) == [LibvirtProbe.minimumVersion.description])
+        #expect(
+            try assignments("LIBVIRT_NAMESPACED_RBD_MIN_VERSION", in: script) == [
+                CephClientNodeDependencyModule.minimumNamespacedRBDLibvirtVersion.description
+            ])
+        #expect(
+            HostSoftwareCatalog.libvirt.versionPolicy.minimum?.description == LibvirtProbe.minimumVersion.description)
+        #expect(HostSoftwareCatalog.libvirt.featureMinimums["qemuNamespacedRBD"]?.description == "11.6.0")
+        #expect(DependencyVersionPolicy.ovnHost.minimum == AdvertiserRouter.minimumOVN)
+        #expect(DependencyVersionPolicy.ovnCentral.minimum == nil)  // advisory only
+        #expect(DependencyVersionPolicy.ovnCentral.warning(for: "26.03.2") != nil)
+        #expect(DependencyVersionPolicy.ovnCentral.warning(for: "26.03.3") == nil)
+        #expect(DependencyVersionPolicy.frr.minimum == "10.0")
+        #expect(
+            DependencyVersionPolicy.firecracker.minimum
+                == SoftwareVersion(parsing: FirecrackerSnapshotFeatures.networkOverridesMinimumVersion))
+        #expect(DependencyVersionPolicy.spireAgent.minimum == nil)
+    }
+
+    @Test("Versioned manifest JSON contains static metadata, never observed host state")
+    func json() throws {
+        let json = try HostSoftwareCatalog.json()
+        #expect(try HostSoftwareCatalog.json() == json)
+        let payload = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        #expect(payload["schemaVersion"] as? Int == 1)
+        #expect(payload["managedInstallerPlatforms"] as? [String] == ["linux"])
+        let entries = try #require(payload["software"] as? [[String: Any]])
+        #expect(entries.count == HostSoftwareCatalog.document.software.count)
+        let ids = entries.compactMap { $0["id"] as? String }
+        #expect(Set(ids).count == entries.count)
+        #expect(entries.allSatisfy { !($0["functionalCheck"] as? String ?? "").isEmpty })
+        let apple = try #require(entries.first { $0["id"] as? String == "apple-virtualization" })
+        #expect(apple["platforms"] as? [String] == ["macos"])
+        #expect(apple["installWhen"] as? String == "external")
+        let sandbox = try #require(entries.first { $0["id"] as? String == "sandbox-guest" })
+        #expect(sandbox["agentReleaseChecksumSuffix"] as? String == ".sha256")
+        let libvirt = try #require(entries.first { $0["id"] as? String == "libvirt" })
+        let policy = try #require(libvirt["versionPolicy"] as? [String: Any])
+        #expect(policy["minimum"] as? String == "11.5.0")
+    }
+}
