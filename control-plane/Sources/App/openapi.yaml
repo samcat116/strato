@@ -378,6 +378,7 @@ paths:
         for walking a whole list.
       tags: [Virtual Machines]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/OrganizationIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -1229,6 +1230,7 @@ paths:
       summary: List a virtual machine's checkpoints
       tags: [VM Snapshots]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
       responses:
@@ -1369,6 +1371,7 @@ paths:
       summary: List sandboxes
       tags: [Sandboxes]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/OrganizationIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -1951,6 +1954,7 @@ paths:
       summary: List a sandbox's snapshots
       tags: [Sandbox Snapshots]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
       responses:
@@ -2179,6 +2183,7 @@ paths:
       summary: List a project's images
       tags: [Images]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
       responses:
@@ -2188,6 +2193,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ImageListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2419,6 +2425,7 @@ paths:
         request per parent volume.
       tags: [Volumes]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - name: project_id
           in: query
           required: true
@@ -2445,6 +2452,7 @@ paths:
       summary: List volumes
       tags: [Volumes]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ProjectIdQuery"
         - name: status
           in: query
@@ -2774,6 +2782,7 @@ paths:
       summary: List a volume's snapshots
       tags: [Volumes]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
       responses:
@@ -2891,6 +2900,7 @@ paths:
       summary: List logical networks
       tags: [Networks]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ProjectIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -3122,6 +3132,7 @@ paths:
       summary: List load balancers
       tags: [Load Balancers]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ProjectIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -3420,6 +3431,7 @@ paths:
       summary: List floating IPs
       tags: [Floating IPs]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ProjectIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -3574,6 +3586,7 @@ paths:
       summary: List security groups
       tags: [Security Groups]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ProjectIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -3777,6 +3790,7 @@ paths:
       summary: List DNS zones
       tags: [DNS]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ProjectIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -3935,6 +3949,7 @@ paths:
       summary: List a zone's authored records
       tags: [DNS]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
       responses:
@@ -4905,6 +4920,8 @@ paths:
       summary: List the caller's organizations
       description: Returns every organization the authenticated user is a member of, each annotated with the caller's role.
       tags: [Organizations]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The caller's organizations.
@@ -4914,6 +4931,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/OrganizationDetail"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       operationId: createOrganization
@@ -4948,6 +4966,8 @@ paths:
         System-admin only. Unlike `GET /api/organizations`, results are not
         scoped to the caller's memberships, and `userRole` is always null.
       tags: [Organizations]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: Every organization, sorted by name.
@@ -4957,6 +4977,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/OrganizationDetail"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /api/organizations/invitations:
@@ -5235,6 +5256,8 @@ paths:
         named `OrganizationalUnit` on the wire and in the database; the
         user-facing term is "folder".
       tags: [Folders]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The organization's top-level folders.
@@ -5410,6 +5433,8 @@ paths:
       operationId: listChildFolders
       summary: List a folder's immediate children
       tags: [Folders]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The folder's direct child folders, sorted by name.
@@ -5989,6 +6014,8 @@ paths:
         folders (organizational units), sorted by name. A role on a project,
         or on a folder or organization above it, is what makes it readable.
       tags: [Projects]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The caller's projects.
@@ -5998,6 +6025,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ProjectSummary"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /api/projects/{projectID}:
     parameters:
@@ -6197,6 +6225,8 @@ paths:
         Every project in the organization's hierarchy, including projects nested
         under its folders.
       tags: [Projects]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The organization's projects.
@@ -6253,6 +6283,8 @@ paths:
       operationId: listFolderProjects
       summary: List a folder's projects
       tags: [Projects]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The folder's projects.
@@ -6881,6 +6913,7 @@ paths:
         against its last heartbeat.
       tags: [Agents]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/OrganizationIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -6891,6 +6924,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AgentListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /api/storage-devices:
@@ -7470,6 +7504,7 @@ paths:
         `view` on.
       tags: [Sites]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/OrganizationIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -7480,6 +7515,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SiteListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
     post:
@@ -8261,6 +8297,8 @@ paths:
       summary: List a project's service accounts
       description: Requires `serviceaccount:list` on the project.
       tags: [Service Accounts]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The project's service accounts.
@@ -11631,6 +11669,26 @@ components:
         unbounded rather than matching nothing.
       schema:
         type: string
+    MetadataFilterQuery:
+      name: filter
+      in: query
+      required: false
+      description: >-
+        Keeps only what matches, by the resource's own labels or annotations:
+        `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>`
+        for what lacks the key, and the same with `annotation:`. The first `=`
+        ends the key; write one that belongs to the key as `\=`, and a backslash
+        as `\\`. Repeat the parameter to combine up to 20 of them; all of
+        them have to match. Nothing is inherited, so a project's labels don't
+        match what is in it.
+      style: form
+      explode: true
+      schema:
+        type: array
+        maxItems: 20
+        items:
+          type: string
+        example: ["label:team=web", "!annotation:owner"]
     LabelChangeOrganizationIdQuery:
       name: organizationID
       in: query
@@ -12189,7 +12247,7 @@ components:
         selector:
           type: string
           maxLength: 8192
-          description: "Intersect project=<uuid>,environment=<name>,tag:<key>=<value>; or ids=<uuid;uuid>. `tag:` matches annotations. Environment/tag filters require a project. At most 100 targets."
+          description: "Intersect project=<uuid>,environment=<name>,label:<key>=<value>,annotation:<key>=<value>; or ids=<uuid;uuid>. Label and annotation terms can be repeated, and take the same forms as a list's `filter`. `tag:` is the older name of `annotation:`. Environment, label and annotation filters require a project. At most 100 targets."
         command:
           type: array
           minItems: 1

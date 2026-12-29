@@ -40,6 +40,7 @@ struct OrganizationalUnitController: RouteCollection {
         let ous = try await OrganizationalUnit.query(on: req.db)
             .filter(\.$organization.$id, .equal, organizationID)
             .filter(\.$parentOU.$id == nil)  // Only top-level OUs
+            .filter(req.metadataFilters())
             .sort(\.$name)
             .all()
 
@@ -286,6 +287,7 @@ struct OrganizationalUnitController: RouteCollection {
         // Get sub-OUs
         let subOUs = try await OrganizationalUnit.query(on: req.db)
             .filter(\.$parentOU.$id, .equal, ouID)
+            .filter(req.metadataFilters())
             .sort(\.$name)
             .all()
 

@@ -30,7 +30,8 @@ struct LoadBalancerController: RouteCollection {
         let paging = try ListPaging.decode(from: req)
         let requestedProjectId = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
 
-        var query = LoadBalancer.query(on: req.db)
+        var query = try LoadBalancer.query(on: req.db)
+            .filter(req.metadataFilters())
             .with(\.$logicalNetwork)
             .sort(\.$name)
             .sort(\.$id)

@@ -928,12 +928,16 @@ from the shared validator.
 
 ## Recorded fleet commands
 
-`strato vm run --selector 'project=<uuid>,environment=production,tag:role=web' -- <argv>`
+`strato vm run --selector 'project=<uuid>,environment=production,label:role=web' -- <argv>`
 resolves an intersection of filters. `ids=<uuid;uuid>` selects an explicit list.
-Environment and tag filters require a project; unknown, empty, duplicate and
-oversized selectors fail closed. Resolution is capped at 100 targets and filters
-in PostgreSQL. `tag:` matches the VM's annotations, which were called tags
-before. They narrow a query and confer no permission.
+`label:` and `annotation:` terms take the same forms as
+[a list's `filter`](../api-reference.md#finding-resources-by-label), can be
+repeated, and all have to match; a value can't contain a comma here. `tag:` is
+the older name of `annotation:`. Environment, label and annotation filters
+require a project; unknown, empty and oversized selectors, and a repeated
+`project`, `environment` or `ids`, fail closed. Resolution is capped at 100
+targets and filters in PostgreSQL. The filters narrow a query and confer no
+permission.
 
 `POST /api/vm-fleet-runs` saves an immutable command and target snapshot for ten
 minutes, without starting anything. The CLI prints the snapshot and asks for

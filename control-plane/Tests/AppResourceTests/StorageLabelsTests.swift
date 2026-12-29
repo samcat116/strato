@@ -334,6 +334,26 @@ struct StorageLabelsTests {
         }
     }
 
+    // MARK: - Finding
+
+    @Test("Every list finds resources by their labels and annotations", arguments: Kind.allCases)
+    func listsAreFiltered(kind: Kind) async throws {
+        try await withFixture { fixture in
+            let item = try fixture.path(kind)
+            try await fixture.send(
+                .PUT, item, as: fixture.admin,
+                Body(labels: metadataFilterLabels, annotations: metadataFilterAnnotations))
+            let id = try #require(item.split(separator: "/").last.flatMap { UUID(uuidString: String($0)) })
+            var lists = [item.split(separator: "/").dropLast().map { "/\($0)" }.joined()]
+            if kind == .volumeSnapshot {
+                lists.append("/api/volume-snapshots?project_id=\(try fixture.project.requireID())")
+            }
+            for list in lists {
+                try await expectMetadataFilters(fixture.app, list: list, find: id, as: fixture.admin)
+            }
+        }
+    }
+
     // MARK: - Creating
 
     @Test("Setting labels on something new takes the label permission", arguments: [Kind.image, .volume, .sandbox])

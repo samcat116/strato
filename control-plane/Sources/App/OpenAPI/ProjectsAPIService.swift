@@ -30,11 +30,13 @@ struct ProjectsAPIService: APIProtocol {
         // membership rows: a binding can reach a project in an organization
         // the caller is not a member of, and the item route allows that read
         // (STR-410). `decidedSummaries` still decides every row.
+        let filters = try req.metadataFilters()
         let visibility = try await ProjectVisibility.resolve(on: req)
         if try await visibility.listsNoRows(on: req) {
             return .ok(.init(body: .json([])))
         }
-        let candidates = try await Project.all(ids: visibility.candidateProjectIDs, on: req.db)
+        let candidates = try await Project.all(
+            ids: visibility.candidateProjectIDs, matching: filters, on: req.db)
 
         return .ok(
             .init(body: .json(try await decidedSummaries(for: candidates, visibility: visibility, on: req))))
@@ -323,7 +325,7 @@ struct ProjectsAPIService: APIProtocol {
             .all()
         let ouIDs = ous.compactMap { $0.id }
         let projects = try await Project.all(
-            inOrganization: organizationID, folders: ouIDs, on: req.db)
+            inOrganization: organizationID, folders: ouIDs, matching: req.metadataFilters(), on: req.db)
 
         return .ok(.init(body: .json(try await readableSummaries(for: projects, on: req))))
     }
@@ -384,6 +386,7 @@ struct ProjectsAPIService: APIProtocol {
 
         let projects = try await Project.query(on: req.db)
             .filter(\.$organizationalUnit.$id == ouID)
+            .filter(req.metadataFilters())
             .sort(\.$name)
             .all()
 

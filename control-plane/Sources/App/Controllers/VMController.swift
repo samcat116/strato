@@ -406,16 +406,17 @@ struct VMController: RouteCollection {
         // actually see is `canFilter`'s answer below, not this guard's.
         _ = try req.requireActingPrincipal()
 
+        let filters = try req.metadataFilters()
         let scope = try await Self.candidateScope(on: req)
         // A caller with no candidates gets an empty page. Asking about no rows
         // records that the list was scoped, which the middleware asserts.
         if scope == .none { _ = try await req.canFilter("vm:read", on: []) }
         if let rawCursor = req.query[String.self, at: "cursor"] {
             let cursor = try rawCursor.isEmpty ? nil : ListCursor(decoding: rawCursor)
-            return try await Self.cursorPage(after: cursor, limit: limit, scope: scope, on: req)
+            return try await Self.cursorPage(after: cursor, limit: limit, scope: scope, matching: filters, on: req)
         }
         let paging = try ListPaging.decode(from: req)
-        return try await Self.offsetPage(paging, scope: scope, on: req)
+        return try await Self.offsetPage(paging, scope: scope, matching: filters, on: req)
     }
 
     /// The VMs a list may consider before authorization: the organization
@@ -466,9 +467,10 @@ struct VMController: RouteCollection {
 
     /// Offset mode: the whole candidate set is authorized so `total` is exact.
     private static func offsetPage(
-        _ paging: ListPaging, scope: CandidateScope, on req: Request
+        _ paging: ListPaging, scope: CandidateScope, matching filters: [MetadataFilter], on req: Request
     ) async throws -> VMListPage {
-        var query = VM.query(on: req.db)
+        var query = try VM.query(on: req.db)
+            .filter(filters)
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
         switch scope {
@@ -496,7 +498,8 @@ struct VMController: RouteCollection {
     /// Cursor mode: at most `cursorScanBudget` candidates authorized, in
     /// keyset order, and only the returned VMs enriched.
     private static func cursorPage(
-        after start: ListCursor?, limit: Int, scope: CandidateScope, on req: Request
+        after start: ListCursor?, limit: Int, scope: CandidateScope, matching filters: [MetadataFilter],
+        on req: Request
     ) async throws -> VMListPage {
         let projectIDs: [UUID]?
         let vmIDs: [UUID]?
@@ -520,7 +523,7 @@ struct VMController: RouteCollection {
         scan: while selected.count < limit && examined < budget {
             let batchSize = min(max(limit, 100), budget - examined)
             let batch = try await candidateBatch(
-                after: cursor, projectIDs: projectIDs, vmIDs: vmIDs, size: batchSize, on: sql)
+                after: cursor, projectIDs: projectIDs, vmIDs: vmIDs, matching: filters, size: batchSize, on: sql)
             let readable = try await req.canFilter(
                 "vm:read", on: batch.map { IAMNode(type: .virtualMachine, id: $0.id) })
             // A short batch is the end of the candidates. Known before the
@@ -558,7 +561,8 @@ struct VMController: RouteCollection {
     /// 14+ `extract` is numeric) and then its id, so the order is total and a
     /// cursor survives the row it names being deleted.
     private static func candidateBatch(
-        after cursor: ListCursor?, projectIDs: [UUID]?, vmIDs: [UUID]?, size: Int, on sql: any SQLDatabase
+        after cursor: ListCursor?, projectIDs: [UUID]?, vmIDs: [UUID]?, matching filters: [MetadataFilter], size: Int,
+        on sql: any SQLDatabase
     ) async throws -> [CandidateRow] {
         let position: SQLQueryString =
             "(extract(epoch from COALESCE(created_at, 'epoch'::timestamptz)) * 1000000)::bigint"
@@ -567,6 +571,10 @@ struct VMController: RouteCollection {
             let scope: SQLQueryString =
                 " AND (project_id = ANY(\(bind: projectIDs ?? [])) OR id = ANY(\(bind: vmIDs ?? [])))"
             query = query + scope
+        }
+        for filter in filters {
+            let condition = try filter.predicate(on: VM.schema)
+            query = query + " AND \(condition)"
         }
         if let cursor {
             let after: SQLQueryString =

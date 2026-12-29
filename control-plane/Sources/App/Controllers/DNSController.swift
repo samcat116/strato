@@ -60,7 +60,7 @@ struct DNSController: RouteCollection {
     func visibleZones(req: Request) async throws -> [DNSZoneResponse] {
         let requestedProjectID = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
 
-        var query = DNSZone.query(on: req.db).sort(\.$name).sort(\.$id)
+        var query = try DNSZone.query(on: req.db).filter(req.metadataFilters()).sort(\.$name).sort(\.$id)
 
         // Project scoping runs for every caller, admins included: their
         // fleet-wide view comes from the tier-1 `platform-system-admin` policy
@@ -335,10 +335,12 @@ struct DNSController: RouteCollection {
     @Sendable
     func listRecords(req: Request) async throws -> PagedResponse<DNSRecordResponse> {
         let paging = try ListPaging.decode(from: req)
+        let filters = try req.metadataFilters()
         let zone = try await fetchZone(req: req, action: "dns:read")
         let zoneID = try zone.requireID()
         let records = try await DNSRecord.query(on: req.db)
             .filter(\.$zone.$id == zoneID)
+            .filter(filters)
             .sort(\.$name)
             .sort(\.$id)
             .all()

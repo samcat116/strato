@@ -54,7 +54,7 @@ struct NetworkController: RouteCollection {
             projectScope = resolved.candidateProjectIDs
         }
 
-        var query = LogicalNetwork.query(on: req.db)
+        var query = try LogicalNetwork.query(on: req.db).filter(req.metadataFilters())
         if let projectScope {
             // An empty scope reaches no project, and therefore no network.
             query = query.filter(\.$project.$id ~~ projectScope)

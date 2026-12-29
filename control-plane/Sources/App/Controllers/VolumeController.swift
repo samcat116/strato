@@ -45,7 +45,7 @@ struct VolumeController: RouteCollection {
     func listVolumes(req: Request) async throws -> PagedResponse<VolumeResponse> {
         let paging = try ListPaging.decode(from: req)
         // Build query
-        var query = Volume.query(on: req.db)
+        var query = try Volume.query(on: req.db).filter(req.metadataFilters())
 
         // Filter by project if specified
         var visibility: ProjectVisibility?
@@ -1576,6 +1576,7 @@ struct VolumeController: RouteCollection {
 
         let snapshots = try await VolumeSnapshot.query(on: req.db)
             .filter(\.$project.$id == projectID)
+            .filter(req.metadataFilters())
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
             .all()
@@ -1601,6 +1602,7 @@ struct VolumeController: RouteCollection {
 
         let snapshots = try await VolumeSnapshot.query(on: req.db)
             .filter(\.$volume.$id == volume.id!)
+            .filter(req.metadataFilters())
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
             .all()

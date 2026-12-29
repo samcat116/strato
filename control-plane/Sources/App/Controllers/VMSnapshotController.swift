@@ -161,6 +161,7 @@ extension VMController {
 
         let snapshots = try await VMSnapshot.query(on: req.db)
             .filter(\.$vm.$id == vmID)
+            .filter(req.metadataFilters())
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
             .all()

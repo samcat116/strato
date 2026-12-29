@@ -37,12 +37,14 @@ struct OrganizationController: RouteCollection {
         try await req.requirePlatformAction("platform:readOrganizations", "System admin access required")
 
         let organizations = try await Organization.query(on: req.db)
+            .filter(req.metadataFilters())
             .sort(\.$name)
             .all()
         return organizations.map { OrganizationResponse(from: $0, userRole: nil) }
     }
 
     func index(req: Request) async throws -> [OrganizationResponse] {
+        let filters = try req.metadataFilters()
         // Membership bounds the list; `org:read` decides each row, exactly as
         // `show` does. Membership grants that action, so a member loses a row
         // only to a guardrail or a restricted credential.
@@ -51,7 +53,9 @@ struct OrganizationController: RouteCollection {
         ).map(\.id)
         let organizations =
             readable.isEmpty
-            ? [] : try await Organization.query(on: req.db).filter(\.$id ~~ readable).sort(\.$name).all()
+            ? []
+            : try await Organization.query(on: req.db).filter(\.$id ~~ readable)
+                .filter(filters).sort(\.$name).all()
         let roles = try await Self.memberRoles(of: req.actingUserID, in: readable, on: req.db)
 
         return organizations.map { organization in

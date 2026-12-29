@@ -7012,7 +7012,7 @@ export interface components {
             result?: components["schemas"]["VMCommandResult"];
         };
         VMFleetPrepareRequest: {
-            /** @description Intersect project=<uuid>,environment=<name>,tag:<key>=<value>; or ids=<uuid;uuid>. `tag:` matches annotations. Environment/tag filters require a project. At most 100 targets. */
+            /** @description Intersect project=<uuid>,environment=<name>,label:<key>=<value>,annotation:<key>=<value>; or ids=<uuid;uuid>. Label and annotation terms can be repeated, and take the same forms as a list's `filter`. `tag:` is the older name of `annotation:`. Environment, label and annotation filters require a project. At most 100 targets. */
             selector: string;
             command: string[];
         };
@@ -13324,6 +13324,8 @@ export interface components {
         AuditFromQuery: string;
         /** @description Upper bound on `createdAt`. ISO8601 (with or without fractional seconds) or epoch seconds; an unparseable value is treated as unbounded rather than matching nothing. */
         AuditToQuery: string;
+        /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+        MetadataFilterQuery: string[];
         /** @description Return only changes in this organization. */
         LabelChangeOrganizationIdQuery: string;
         /** @description Return only changes on this type of resource (for example, `virtual_machine`). */
@@ -13499,6 +13501,8 @@ export interface operations {
     listVMs: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Scope results to one organization. */
                 organization_id?: components["parameters"]["OrganizationIdQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
@@ -14482,6 +14486,8 @@ export interface operations {
     listVMSnapshots: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
                 limit?: components["parameters"]["ListLimitQuery"];
                 /** @description Number of items to skip before the page starts. */
@@ -14651,6 +14657,8 @@ export interface operations {
     listSandboxes: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Scope results to one organization. */
                 organization_id?: components["parameters"]["OrganizationIdQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
@@ -15328,6 +15336,8 @@ export interface operations {
     listSandboxSnapshots: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
                 limit?: components["parameters"]["ListLimitQuery"];
                 /** @description Number of items to skip before the page starts. */
@@ -15597,6 +15607,8 @@ export interface operations {
     listImages: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
                 limit?: components["parameters"]["ListLimitQuery"];
                 /** @description Number of items to skip before the page starts. */
@@ -15620,6 +15632,7 @@ export interface operations {
                     "application/json": components["schemas"]["ImageListPage"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -15901,6 +15914,8 @@ export interface operations {
     listProjectVolumeSnapshots: {
         parameters: {
             query: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Project whose volume snapshots to list. */
                 project_id: string;
                 /** @description Maximum number of items to return per page (1–500). */
@@ -15931,6 +15946,8 @@ export interface operations {
     listVolumes: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Scope results to one project. */
                 project_id?: components["parameters"]["ProjectIdQuery"];
                 status?: components["schemas"]["VolumeStatus"];
@@ -16254,6 +16271,8 @@ export interface operations {
     listVolumeSnapshots: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
                 limit?: components["parameters"]["ListLimitQuery"];
                 /** @description Number of items to skip before the page starts. */
@@ -16395,6 +16414,8 @@ export interface operations {
     listNetworks: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Scope results to one project. */
                 project_id?: components["parameters"]["ProjectIdQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
@@ -16690,6 +16711,8 @@ export interface operations {
     listLoadBalancers: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Scope results to one project. */
                 project_id?: components["parameters"]["ProjectIdQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
@@ -17152,6 +17175,8 @@ export interface operations {
     listFloatingIPs: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Scope results to one project. */
                 project_id?: components["parameters"]["ProjectIdQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
@@ -17350,6 +17375,8 @@ export interface operations {
     listSecurityGroups: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Scope results to one project. */
                 project_id?: components["parameters"]["ProjectIdQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
@@ -17588,6 +17615,8 @@ export interface operations {
     listDNSZones: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Scope results to one project. */
                 project_id?: components["parameters"]["ProjectIdQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
@@ -17784,6 +17813,8 @@ export interface operations {
     listDNSRecords: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
                 limit?: components["parameters"]["ListLimitQuery"];
                 /** @description Number of items to skip before the page starts. */
@@ -18949,7 +18980,10 @@ export interface operations {
     };
     listOrganizations: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -18965,6 +18999,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganizationDetail"][];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -18997,7 +19032,10 @@ export interface operations {
     };
     listAllOrganizations: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -19013,6 +19051,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganizationDetail"][];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -19363,7 +19402,10 @@ export interface operations {
     };
     listFolders: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
+            };
             header?: never;
             path: {
                 /** @description The organization's id. */
@@ -19568,7 +19610,10 @@ export interface operations {
     };
     listChildFolders: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
+            };
             header?: never;
             path: {
                 /** @description The organization's id. */
@@ -20288,7 +20333,10 @@ export interface operations {
     };
     listProjects: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -20304,6 +20352,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectSummary"][];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -20535,7 +20584,10 @@ export interface operations {
     };
     listOrganizationProjects: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
+            };
             header?: never;
             path: {
                 /** @description The organization's id. */
@@ -20592,7 +20644,10 @@ export interface operations {
     };
     listFolderProjects: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
+            };
             header?: never;
             path: {
                 /** @description The organization's id. */
@@ -21329,6 +21384,8 @@ export interface operations {
     listAgents: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Scope results to one organization. */
                 organization_id?: components["parameters"]["OrganizationIdQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
@@ -21351,6 +21408,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentListPage"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -21926,6 +21984,8 @@ export interface operations {
     listSites: {
         parameters: {
             query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
                 /** @description Scope results to one organization. */
                 organization_id?: components["parameters"]["OrganizationIdQuery"];
                 /** @description Maximum number of items to return per page (1–500). */
@@ -21948,6 +22008,7 @@ export interface operations {
                     "application/json": components["schemas"]["SiteListPage"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -22787,7 +22848,10 @@ export interface operations {
     };
     listServiceAccounts: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
+            };
             header?: never;
             path: {
                 /** @description The project's id. */

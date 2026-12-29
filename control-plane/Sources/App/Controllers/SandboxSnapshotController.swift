@@ -187,6 +187,7 @@ extension SandboxController {
 
         let snapshots = try await SandboxSnapshot.query(on: req.db)
             .filter(\.$sandbox.$id == sandboxID)
+            .filter(req.metadataFilters())
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
             .all()
