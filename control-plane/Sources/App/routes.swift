@@ -21,6 +21,8 @@ func routes(_ app: Application) throws {
     try app.register(collection: RoleController())
     // IAM authored Cedar policies (issue #606)
     try app.register(collection: PolicyController())
+    // Policies: what is allowed or blocked, for whom, where and until when (#2002)
+    try app.register(collection: AccessPolicyController())
     // IAM authorization decision logs (issue #481)
     try app.register(collection: IAMDecisionLogController())
     try app.register(collection: APIKeyController())

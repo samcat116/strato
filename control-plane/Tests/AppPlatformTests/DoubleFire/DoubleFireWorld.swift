@@ -576,6 +576,12 @@ final class DoubleFireWorldBuilder {
              "cedarText":"forbid (principal == User::\\"{lowerOutsider}\\", action == Action::\\"image:delete\\",\
              resource in Organization::\\"{lowerOrg}\\");"}
             """, as: "policy")
+        try await api(
+            .POST, "/api/policies",
+            """
+            {"name":"spare-readers","effect":"allow","permissions":["viewer"],
+             "who":[{"type":"group","id":"{spareGroup}"}],"where":[{"type":"project","id":"{project}"}]}
+            """, as: "accessPolicy")
     }
 
     // MARK: - Signing in
