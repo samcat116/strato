@@ -47,6 +47,11 @@ final class ObjectStorageGateway: Model, @unchecked Sendable {
     @OptionalParent(key: "managing_agent_id")
     var managingAgent: Agent?
 
+    /// Until when the last managing agent may still be at it, if that one was
+    /// removed from Strato.
+    @OptionalField(key: "managed_until")
+    var managedUntil: Date?
+
     /// The Ceph release that the gateway says it is.
     @OptionalField(key: "release")
     var release: String?
