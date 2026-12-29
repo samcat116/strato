@@ -328,6 +328,61 @@ struct ResolverSupervisorTests {
         #expect(host.spawned() == 1)
     }
 
+    @Test("A controlled shutdown stops DNS even when the resolver owner is known, and fences late work")
+    func shutdownFencesLateReconcile() async {
+        let host = FakeResolverHost()
+        let original = supervisor(host: host)
+        await original.reconcile(request([a]))
+        host.setAdoptable(AdoptableResolver(pid: 1001))
+        await original.shutdown()
+        #expect(host.terminatedHandles() == 1)
+        #expect(host.removed() == 1)
+        await original.reconcile(request([b]))
+        await original.shutdown()
+        #expect(host.spawned() == 1)
+        #expect(host.written() == 1)
+        #expect(host.terminatedHandles() == 1)
+        #expect(await !original.isServing())
+    }
+
+    @Test("Shutdown fences a scheduled restart even when a failed child is already gone")
+    func shutdownFencesLateRestart() async {
+        let host = FakeResolverHost()
+        let clock = TestClock()
+        let original = supervisor(host: host, clock: clock)
+        await original.reconcile(request([a]))
+        await host.kill()
+        #expect(clock.scheduledCount() == 1)
+        await original.shutdown()
+        #expect(clock.scheduledCount() == 0)
+        await clock.advance(by: 300)
+        await original.reconcile(request([b]))
+        #expect(host.spawned() == 1)
+        #expect(await !original.isServing())
+    }
+
+    @Test("A replacement stopped before its first sync stops the recorded resolver")
+    func stopBeforeFirstSync() async {
+        let host = FakeResolverHost()
+        host.setAdoptable(AdoptableResolver(pid: 4242))
+        let successor = supervisor(host: host)
+        await successor.shutdown()
+        #expect(host.terminatedPIDs() == [4242])
+        #expect(host.removed() == 1)
+    }
+
+    @Test("Shutdown after drain does not restart a resolver")
+    func shutdownAfterDrain() async {
+        let host = FakeResolverHost()
+        let original = supervisor(host: host)
+        await original.reconcile(request([a]))
+        await original.reconcile(request([]))
+        await original.shutdown()
+        #expect(host.terminatedHandles() == 1)
+        #expect(host.removed() == 1)
+        #expect(host.spawned() == 1)
+    }
+
     // MARK: - Adoption
 
     @Test("A resolver a previous agent left running is adopted, not duplicated")
@@ -645,7 +700,7 @@ private final class FakeResolverHost: ResolverHosting, Sendable {
 
     func adoptable(root: String) -> AdoptableResolver? { state.withLock { $0.adoptableResolver } }
 
-    func isAlive(pid: Int32) -> Bool { state.withLock { !$0.deadPIDs.contains(pid) } }
+    func isAlive(pid: Int32, root: String) -> Bool { state.withLock { !$0.deadPIDs.contains(pid) } }
 
-    func terminate(pid: Int32) async { state.withLock { $0.terminatedByPID.append(pid) } }
+    func terminate(pid: Int32, root: String) async { state.withLock { $0.terminatedByPID.append(pid) } }
 }

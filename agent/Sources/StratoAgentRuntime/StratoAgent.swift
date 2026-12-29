@@ -17,9 +17,23 @@ public struct StratoAgent: AsyncParsableCommand {
         commandName: "strato-agent",
         abstract: "Strato hypervisor agent for managing virtual machines",
         version: BuildInfo.displayVersion,
-        subcommands: [Run.self, HostUplink.self, SetupFRR.self, SpiffeDelegatedProbe.self, MetadataServer.self],
+        subcommands: [
+            Run.self, HostSoftware.self, HostUplink.self, SetupFRR.self, SpiffeDelegatedProbe.self, MetadataServer.self,
+        ],
         defaultSubcommand: Run.self
     )
+}
+
+extension StratoAgent {
+    struct HostSoftware: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "host-software",
+            abstract: "Print the versioned host software catalog as JSON without changing this host")
+
+        func run() throws {
+            print(try HostSoftwareCatalog.json())
+        }
+    }
 }
 
 /// Options for `run`.
