@@ -108,6 +108,7 @@ struct PlatformActionTests {
 
             let surfaces: [(path: String, action: String)] = [
                 ("/api/audit-events", "platform:readAuditEvents"),
+                ("/api/label-changes", "platform:readAuditEvents"),
                 ("/api/iam/decision-logs", "platform:readDecisions"),
                 ("/api/iam/policy-set/version", "platform:readDecisions"),
                 ("/api/hierarchy/validate", "platform:readHierarchy"),

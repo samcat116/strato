@@ -268,7 +268,8 @@ final class VM: Model, @unchecked Sendable {
     @Field(key: "environment")
     var environment: String
 
-    /// See `LabeledResource`. Not published to the guest.
+    /// See `LabeledResource`. Policies can decide access by these. Not published
+    /// to the guest.
     @Field(key: "labels")
     var labels: [String: String]
 

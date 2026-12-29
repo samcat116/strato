@@ -137,13 +137,13 @@ struct StorageLabelsTests {
             case .volumeClone: path = "\(volumePath)/clone"
             case .volumeFromSnapshot:
                 path = "/api/volumes"
-                body.projectId = try project.requireID()
+                if body.projectId == nil { body.projectId = try project.requireID() }
                 body.sizeGB = 10
                 body.sourceSnapshotId = try volumeSnapshot.requireID()
             case .sandboxSnapshot: path = "\(try self.path(.sandbox))/snapshots"
             case .sandboxFork:
                 path = "/api/sandboxes"
-                body.projectId = try project.requireID()
+                if body.projectId == nil { body.projectId = try project.requireID() }
                 body.restoreFrom = try sandboxSnapshot.requireID()
             case .sandboxForkBatch:
                 path = "\(try self.path(.sandboxSnapshot))/fork"
@@ -262,11 +262,11 @@ struct StorageLabelsTests {
             label(image)
             try await image.save(on: app.db)
 
-            try await test(
-                Fixture(
-                    app: app, project: project, image: image, volume: volume, sandbox: sandbox, vm: vm,
-                    volumeSnapshot: volumeSnapshot, sandboxSnapshot: sandboxSnapshot, vmSnapshot: vmSnapshot,
-                    admin: tokens[0], editor: tokens[1]))
+            let fixture = Fixture(
+                app: app, project: project, image: image, volume: volume, sandbox: sandbox, vm: vm,
+                volumeSnapshot: volumeSnapshot, sandboxSnapshot: sandboxSnapshot, vmSnapshot: vmSnapshot,
+                admin: tokens[0], editor: tokens[1])
+            try await withLabelHistoryChecked(app) { try await test(fixture) }
         }
     }
 
@@ -331,6 +331,26 @@ struct StorageLabelsTests {
                 .PUT, fixture.path(kind), as: fixture.admin, Body(labels: ["team": "web"]))
             #expect(refused.status == .conflict)
             #expect(try await fixture.stored(kind) == Self.sourceMetadata)
+        }
+    }
+
+    // MARK: - Finding
+
+    @Test("Every list finds resources by their labels and annotations", arguments: Kind.allCases)
+    func listsAreFiltered(kind: Kind) async throws {
+        try await withFixture { fixture in
+            let item = try fixture.path(kind)
+            try await fixture.send(
+                .PUT, item, as: fixture.admin,
+                Body(labels: metadataFilterLabels, annotations: metadataFilterAnnotations))
+            let id = try #require(item.split(separator: "/").last.flatMap { UUID(uuidString: String($0)) })
+            var lists = [item.split(separator: "/").dropLast().map { "/\($0)" }.joined()]
+            if kind == .volumeSnapshot {
+                lists.append("/api/volume-snapshots?project_id=\(try fixture.project.requireID())")
+            }
+            for list in lists {
+                try await expectMetadataFilters(fixture.app, list: list, find: id, as: fixture.admin)
+            }
         }
     }
 
@@ -427,6 +447,78 @@ struct StorageLabelsTests {
             #expect(!made.copies.isEmpty)
             #expect(made.copies.allSatisfy { $0 == expected })
         }
+    }
+
+    @Test("A project admin can't change a locked label by copying", arguments: Copy.allCases)
+    func copyKeepsLockedLabel(copy: Copy) async throws {
+        try await withFixture { fixture in
+            if copy == .volumeFromSnapshot { try await export(fixture) }
+            let projectAdmin = try await admin(of: [fixture.project], fixture)
+            _ = try await LabelKeyLocks.lock(
+                ["data"], at: IAMNode(type: .organization, id: #require(fixture.project.$organization.id)),
+                createdBy: nil, on: fixture.app.db)
+
+            for labels in [["data": "public"], [:]] {
+                let refused = try await fixture.copy(copy, as: projectAdmin, Body(labels: labels))
+                #expect(refused.status == .forbidden)
+                #expect(refused.copies.isEmpty)
+            }
+            // The locked label goes along, and others can be added.
+            let labels = ["data": "restricted", "team": "web"]
+            let made = try await fixture.copy(copy, as: projectAdmin, Body(labels: labels))
+            #expect(made.status == .accepted)
+            #expect(!made.copies.isEmpty)
+            #expect(made.copies.allSatisfy { $0.labels == labels })
+        }
+    }
+
+    @Test(
+        "Bringing a label into another project takes the permission where its key is locked there",
+        arguments: [Copy.sandboxFork, .sandboxForkBatch])
+    func copyIntoALock(copy: Copy) async throws {
+        try await withFixture { fixture in
+            let db = fixture.app.db
+            let organizationID = try #require(fixture.project.$organization.id)
+            let builder = TestDataBuilder(db: db)
+            let folder = try await builder.createOU(
+                name: "Locked", description: "d",
+                organization: #require(await Organization.find(organizationID, on: db)))
+            let destination = try await builder.createProject(name: "Destination", description: "d", ou: folder)
+            let caller = try await admin(of: [fixture.project, destination], fixture)
+            _ = try await LabelKeyLocks.lock(
+                ["data"], at: IAMNode(type: .organizationalUnit, id: folder.requireID()), createdBy: nil, on: db)
+
+            let body = Body(projectId: try destination.requireID())
+            // Neither with it nor by dropping it, which would hide what it says there.
+            for labels in [nil, ["team": "web"]] {
+                var body = body
+                body.labels = labels
+                let refused = try await fixture.copy(copy, as: caller, body)
+                #expect(refused.status == .forbidden)
+                #expect(refused.copies.isEmpty)
+            }
+            let made = try await fixture.copy(copy, as: fixture.admin, body)
+            #expect(made.status == .accepted)
+            #expect(!made.copies.isEmpty && made.copies.allSatisfy { $0 == Self.sourceMetadata })
+        }
+    }
+
+    /// The key of somebody who administers `projects`, and nothing above them.
+    private func admin(of projects: [Project], _ fixture: Fixture) async throws -> String {
+        let db = fixture.app.db
+        let builder = TestDataBuilder(db: db)
+        let organizationID = try #require(fixture.project.$organization.id)
+        let organization = try #require(await Organization.find(organizationID, on: db))
+        let user = try await builder.createUser(username: "labels-project", email: "labels-project@example.com")
+        try await builder.addUserToOrganization(user: user, organization: organization)
+        user.currentOrganizationId = organizationID
+        try await user.save(on: db)
+        for project in projects {
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: user.requireID(), role: .admin, nodeType: .project,
+                nodeID: project.requireID(), createdBy: nil, on: db)
+        }
+        return try await user.generateAPIKey(on: db)
     }
 
     /// A volume is made only from a snapshot whose data is in object storage.

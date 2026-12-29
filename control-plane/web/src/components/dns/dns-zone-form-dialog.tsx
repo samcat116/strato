@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
@@ -29,6 +30,7 @@ export function DNSZoneFormDialog({
   });
   const [name, setName] = useState(initial.name);
   const [description, setDescription] = useState(initial.description);
+  const metadata = useMetadataDraft();
   const renaming = !!zone && name.trim() !== initial.name;
 
   return (
@@ -43,7 +45,7 @@ export function DNSZoneFormDialog({
       onSubmit={async () => {
         const data = { name: name.trim(), description: description.trim() };
         if (zone) await dnsApi.updateZone(zone.id, changedFields(initial, data));
-        else await dnsApi.createZone({ ...data, projectId });
+        else await dnsApi.createZone({ ...data, projectId, ...metadata.changes() });
         onSaved();
       }}
       successMessage={zone ? "DNS zone updated" : "DNS zone created"}
@@ -77,6 +79,7 @@ export function DNSZoneFormDialog({
           onChange={(event) => setDescription(event.target.value)}
         />
       </Field>
+      {!zone && <MetadataFields draft={metadata} node={projectNode(projectId)} />}
     </FormDialog>
   );
 }

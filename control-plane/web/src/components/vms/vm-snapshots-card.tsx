@@ -1,6 +1,14 @@
 "use client";
 
 import { confirmAction } from "@/providers/confirmation-provider";
+import {
+  LabelBadges,
+  MetadataFields,
+  MetadataRowAction,
+  metadataTargets,
+  projectNode,
+  useMetadataDraft,
+} from "@/components/metadata";
 import { Field } from "@/components/ui/field";
 import { FormDialogFrame } from "@/components/ui/form-dialog";
 import { formatDateTime } from "@/lib/format-time";
@@ -33,6 +41,8 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
   const [keepFor, setKeepFor] = useState(DEFAULT_RETENTION);
+  // A checkpoint starts with the VM's labels and annotations.
+  const metadata = useMetadataDraft(vm);
 
   // A checkpoint captures live machine state, so there has to be some: a
   // shut-down VM has no QEMU process to read memory from. The server enforces
@@ -43,6 +53,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
 
   const setCreateOpen = (open: boolean) => {
     setShowCreate(open);
+    metadata.reset(vm);
     if (!open) {
       setName("");
       setKeepFor(DEFAULT_RETENTION);
@@ -50,10 +61,13 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
   };
 
   const submitCreate = async () => {
+    const changes = metadata.checkedChanges();
+    if (!changes) return;
     const trimmed = name.trim();
     const payload = {
       name: trimmed || undefined,
       ttlSeconds: retentionSeconds(keepFor),
+      ...changes,
     };
     await runCreate({
       intentKey: JSON.stringify(["POST", `/api/vms/${vm.id}/snapshots`, payload]),
@@ -188,6 +202,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
                         ? ` · Kept until ${formatDateTime(snapshot.expiresAt)}`
                         : ""}
                     </p>
+                    <LabelBadges labels={snapshot.labels} />
                     {snapshot.errorMessage && (
                       <p className="mt-1 text-xs text-destructive">
                         {snapshot.errorMessage}
@@ -195,6 +210,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
                     )}
                   </div>
                   <div className="flex items-center gap-2">
+                    <MetadataRowAction target={metadataTargets.vmSnapshot(vm.id)(snapshot)} />
                     <Button
                       size="sm"
                       variant="outline"
@@ -258,6 +274,11 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
           />
         </Field>
         <SnapshotRetentionField id="vm-checkpoint-keep" value={keepFor} onChange={setKeepFor} />
+        <MetadataFields
+          draft={metadata}
+          node={projectNode(vm.projectId)}
+          labels={vm.labels}
+        />
       </FormDialogFrame>
     </>
   );

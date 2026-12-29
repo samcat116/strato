@@ -152,6 +152,7 @@ extension VolumeCommand {
     struct Clone: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Clone a volume into a new volume.")
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var metadataOptions: NewMetadataOptions
         @Argument(help: "Source volume id.") var id: String
         @Option(name: .long, help: "New volume name.") var name: String
         @Option(name: .long, help: "New volume description.") var description: String?
@@ -161,7 +162,11 @@ extension VolumeCommand {
             try await runHandlingCLIErrors {
                 let client = try CLIEnvironment.resolve(global).makeClient()
                 let result = try await client.cloneVolume(
-                    path: .init(volumeId: id), body: .json(.init(name: name, description: description))
+                    path: .init(volumeId: id),
+                    body: .json(
+                        .init(
+                            name: name, description: description, labels: try metadataOptions.labels,
+                            annotations: try metadataOptions.annotations))
                 ).accepted.body.json
                 try await handleMutation(
                     .init(id: result.mutationId), client: client, noWait: noWait, format: global.output,

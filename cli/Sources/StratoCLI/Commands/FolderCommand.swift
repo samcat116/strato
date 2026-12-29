@@ -9,15 +9,17 @@ struct FolderCommand: AsyncParsableCommand {
         subcommands: [
             List.self, Create.self, Get.self, Update.self, Delete.self, Tree.self, Move.self, Children.self,
             ChildCreate.self, Members.self, MemberGrant.self, MemberUpdate.self, MemberRevoke.self, GroupGrant.self,
-            GroupRevoke.self, Projects.self, ProjectCreate.self,
+            GroupRevoke.self, Projects.self, ProjectCreate.self, LabelsCommand<FolderMetadataTarget>.self,
         ])
 
     struct List: APIResultCommand {
         static let configuration = CommandConfiguration(commandName: "list", abstract: "List top-level folders.")
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @Argument(help: "Org id.") var org: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.listFolders(path: .init(organizationID: org)).ok.body.json
+            try await client.listFolders(path: .init(organizationID: org), query: .init(filter: filters.query)).ok.body
+                .json
         }
     }
 
@@ -28,7 +30,7 @@ struct FolderCommand: AsyncParsableCommand {
         @Option(
             name: .long,
             help:
-                "CreateFolderRequest JSON file. Required fields include name, description. Optional fields include parentOuId."
+                "CreateFolderRequest JSON file. Required fields include name, description. Optional fields include parentOuId, labels, annotations."
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
@@ -54,7 +56,9 @@ struct FolderCommand: AsyncParsableCommand {
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Org id.") var org: String
         @Argument(help: "Folder id.") var folder: String
-        @Option(name: .long, help: "UpdateFolderRequest JSON file. Optional fields include name, description.")
+        @Option(
+            name: .long,
+            help: "UpdateFolderRequest JSON file. Optional fields include name, description, labels, annotations.")
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await client.updateFolder(
@@ -105,10 +109,13 @@ struct FolderCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "children", abstract: "List a folder's immediate children.")
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @Argument(help: "Org id.") var org: String
         @Argument(help: "Folder id.") var folder: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.listChildFolders(path: .init(organizationID: org, ouID: folder)).ok.body.json
+            try await client.listChildFolders(
+                path: .init(organizationID: org, ouID: folder), query: .init(filter: filters.query)
+            ).ok.body.json
         }
     }
 
@@ -120,7 +127,7 @@ struct FolderCommand: AsyncParsableCommand {
         @Option(
             name: .long,
             help:
-                "CreateFolderRequest JSON file. Required fields include name, description. The folder argument sets parentOuId."
+                "CreateFolderRequest JSON file. Required fields include name, description. The folder argument sets parentOuId. Optional fields include labels, annotations."
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
@@ -229,10 +236,13 @@ struct FolderCommand: AsyncParsableCommand {
     struct Projects: APIResultCommand {
         static let configuration = CommandConfiguration(commandName: "projects", abstract: "List a folder's projects.")
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @Argument(help: "Org id.") var org: String
         @Argument(help: "Folder id.") var folder: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.listFolderProjects(path: .init(organizationID: org, ouID: folder)).ok.body.json
+            try await client.listFolderProjects(
+                path: .init(organizationID: org, ouID: folder), query: .init(filter: filters.query)
+            ).ok.body.json
         }
     }
 
@@ -245,7 +255,7 @@ struct FolderCommand: AsyncParsableCommand {
         @Option(
             name: .long,
             help:
-                "CreateProjectRequest JSON file. Required fields include name, description. The folder argument sets organizationalUnitId. Optional fields include defaultEnvironment, environments."
+                "CreateProjectRequest JSON file. Required fields include name, description. The folder argument sets organizationalUnitId. Optional fields include defaultEnvironment, environments, labels, annotations."
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {

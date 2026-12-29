@@ -22,6 +22,7 @@ import {
   Pencil,
   KeyRound,
 } from "lucide-react";
+import { MetadataCard, metadataTargets } from "@/components/metadata";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   DetailPageLoading,
@@ -367,6 +368,7 @@ export function VMDetailPage({ id }: { id: string }) {
           <VMVolumesCard vm={vm} />
           <VMSnapshotsCard vm={vm} />
           <VMMovesCard vm={vm} />
+          <MetadataCard target={metadataTargets.vm(vm)} onSaved={invalidateVMs} />
 
           <section aria-labelledby="configuration-heading" className="rounded-lg border bg-card p-4">
             <h2 id="configuration-heading" className="mb-3 text-sm font-semibold">Configuration</h2>
@@ -430,7 +432,7 @@ export function VMDetailPage({ id }: { id: string }) {
             </SecondarySection>
             <SecondarySection
               title="Instance metadata"
-              description={`${Object.keys(vm.annotations ?? {}).length} annotations · ${vm.sshAuthorizedKeys?.length ?? 0} SSH keys`}
+              description={`${vm.sshAuthorizedKeys?.length ?? 0} SSH keys`}
             >
               <VMMetadataCard vm={vm} onUpdated={invalidateVMs} />
             </SecondarySection>

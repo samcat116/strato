@@ -52,6 +52,14 @@ export function useRepairHierarchyIssues() {
   );
 }
 
+// A guardrail marks the labels it reads, and can lock them.
+const guardrailInvalidations = () => [
+  ["iam-guardrails"],
+  ["iam-policy-version"],
+  ["label-keys"],
+  ["label-locks"],
+];
+
 /**
  * The guardrails set on a project and on everything above it. Disabled ones are
  * included so that they can be enabled again; only the lists for each node
@@ -86,7 +94,7 @@ export function useCreateGuardrail() {
   return useInvalidatingMutation(
     (data: IAMGuardrailCreateRequest) =>
       platformOperationsApi.createGuardrail(data),
-    () => [["iam-guardrails"], ["iam-policy-version"]]
+    guardrailInvalidations
   );
 }
 
@@ -94,13 +102,13 @@ export function useUpdateGuardrail() {
   return useInvalidatingMutation(
     ({ id, data }: { id: string; data: IAMGuardrailUpdateRequest }) =>
       platformOperationsApi.updateGuardrail(id, data),
-    () => [["iam-guardrails"], ["iam-policy-version"]]
+    guardrailInvalidations
   );
 }
 
 export function useDeleteGuardrail() {
   return useInvalidatingMutation(
     (id: string) => platformOperationsApi.deleteGuardrail(id),
-    () => [["iam-guardrails"], ["iam-policy-version"]]
+    guardrailInvalidations
   );
 }
