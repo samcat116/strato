@@ -33,6 +33,9 @@ struct AccessPolicyWriter {
 
     /// - Parameter current: the policy that the draft replaces, if it exists.
     func check(_ draft: AccessPolicyDraft, replacing current: Current? = nil) async throws -> Checked {
+        if current == nil, let endsAt = draft.endsAt, endsAt <= Date() {
+            throw Abort(.badRequest, reason: "The date in 'until' has passed")
+        }
         let before = current.map { AccessPolicyDraft($0.policy, names: $0.names) }
         let draft = try draft.validated(
             nameChanged: draft.name != before?.name, permissionsChanged: draft.permissions != before?.permissions)
@@ -260,9 +263,6 @@ struct AccessPolicyWriter {
     // MARK: - Writes
 
     func create(_ draft: AccessPolicyDraft) async throws -> UUID {
-        if let endsAt = draft.endsAt, endsAt <= Date() {
-            throw Abort(.badRequest, reason: "The date in 'until' has passed")
-        }
         let checked = try await check(draft)
         let author = req.actingUserID
         let engine = req.application.cedarEngine

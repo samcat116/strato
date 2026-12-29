@@ -405,10 +405,10 @@ struct AccessPolicyEndpointTests {
             let base: [String: Any] = [
                 "name": "p", "effect": "allow", "permissions": ["viewer"], "who": [person], "where": [project],
             ]
-            func status(_ changes: [String: Any?]) async throws -> HTTPStatus {
+            func status(_ changes: [String: Any?], path: String = "") async throws -> HTTPStatus {
                 var body = base
                 for (key, value) in changes { body[key] = value }
-                return try await fixture.send(.POST, "", body).status
+                return try await fixture.send(.POST, path, body).status
             }
             let network = try await fixture.builder.createProject(
                 name: "x", description: "", organization: fixture.organization)
@@ -436,6 +436,7 @@ struct AccessPolicyEndpointTests {
             ]
             for changes in bad {
                 #expect(try await status(changes) == .badRequest, "\(changes)")
+                #expect(try await status(changes, path: "/preview") == .badRequest, "\(changes)")
             }
             #expect(try await status(["where": [Self.ref("project", UUID())]]) == .forbidden)
             #expect(try await status(["where": [Self.ref("project", network.id)]]) == .created)

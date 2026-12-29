@@ -65,6 +65,7 @@ struct WorkloadRouteAuthorizationTests {
             "POST \(vm)/interfaces/:interfaceID/retry": .only("vm:update"),
             "GET \(vm)/snapshots": .read("vm"),
             "POST \(vm)/snapshots": .only("vm:snapshot"),
+            "PUT \(vm)/snapshots/:snapshotID": .snapshot("vm", "snapshot"),
             "DELETE \(vm)/snapshots/:snapshotID": .snapshot("vm", "snapshot"),
             "POST \(vm)/snapshots/:snapshotID/restore": .snapshot("vm", "restore"),
 
@@ -87,6 +88,7 @@ struct WorkloadRouteAuthorizationTests {
             "POST \(sandbox)/ports/:port/preview": .only("sandbox:exec"),
             "GET \(sandbox)/snapshots": .read("sandbox"),
             "POST \(sandbox)/snapshots": .only("sandbox:snapshot"),
+            "PUT \(sandbox)/snapshots/:snapshotID": .snapshot("sandbox", "snapshot"),
             "DELETE \(sandbox)/snapshots/:snapshotID": .snapshot("sandbox", "snapshot"),
             "POST \(sandbox)/snapshots/:snapshotID/restore": .snapshot("sandbox", "restore"),
             // The rest depends on the body, which names the project that gets the forks.

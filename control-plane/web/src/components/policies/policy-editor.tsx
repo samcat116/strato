@@ -74,6 +74,9 @@ function useOptions(organizationId: string, draft: PolicyDraft) {
   return { ...names, permissions };
 }
 
+/** New values for a draft. The function form builds on the newest draft, for edits that took a while. */
+type DraftEdit = Partial<PolicyDraft> | ((current: PolicyDraft) => Partial<PolicyDraft>);
+
 /** Adds and changes policies. The form and the file show the same draft. */
 export function PolicyEditor({
   organizationId,
@@ -105,10 +108,13 @@ export function PolicyEditor({
   const options = useOptions(organizationId, draft);
   const file = usePolicyFile(organizationId, draft, setDraft, options, policy?.effect);
   /** A form edit wins over the file, which follows it. */
-  const edit = (changes: Partial<PolicyDraft>) => {
+  const edit = (changes: DraftEdit) => {
     file.reset();
     setError(null);
-    setDraft((current) => ({ ...current, ...changes }));
+    setDraft((current) => ({
+      ...current,
+      ...(typeof changes === "function" ? changes(current) : changes),
+    }));
   };
 
   // A policy made from a custom role keeps the role until permissions replace it.
@@ -416,7 +422,7 @@ function PolicyFields({
   hiddenPlaces: number;
   options: Options;
   findName: (field: "who" | "where", text: string) => Promise<Named>;
-  onEdit: (changes: Partial<PolicyDraft>) => void;
+  onEdit: (changes: DraftEdit) => void;
 }) {
   const blocks = draft.effect === "block";
   return (
@@ -524,7 +530,7 @@ function PolicyFields({
             options={options.principals}
             readOnly={readOnly}
             find={findName}
-            onChange={(who) => onEdit({ who })}
+            onChange={(change) => onEdit((current) => ({ who: change(current.who) }))}
           />
         )}
       </FieldGroup>
@@ -540,7 +546,7 @@ function PolicyFields({
             options={options.principals}
             readOnly={readOnly}
             find={findName}
-            onChange={(except) => onEdit({ except })}
+            onChange={(change) => onEdit((current) => ({ except: change(current.except) }))}
           />
         </FieldGroup>
       )}
@@ -565,7 +571,7 @@ function PolicyFields({
           options={options.places}
           readOnly={readOnly}
           find={findName}
-          onChange={(where) => onEdit({ where })}
+          onChange={(change) => onEdit((current) => ({ where: change(current.where) }))}
         />
         {hiddenPlaces > 0 && (
           <p className="text-xs text-muted-foreground">
@@ -647,13 +653,14 @@ function NamedList<Type extends string>({
   options: NamedOption<Named<Type>>[];
   readOnly: boolean;
   find: (field: "who" | "where", text: string) => Promise<Named>;
-  onChange: (items: Named<Type>[]) => void;
+  /** Gets a function because a lookup can end after other edits of the list. */
+  onChange: (change: (items: Named<Type>[]) => Named<Type>[]) => void;
 }) {
   const [problem, setProblem] = useState<string | null>(null);
   const same = (a: Named, b: Named) => a.type === b.type && a.id === b.id;
   const add = (item: Named<Type>) => {
     setProblem(null);
-    if (!items.some((other) => same(other, item))) onChange([...items, item]);
+    onChange((items) => (items.some((other) => same(other, item)) ? items : [...items, item]));
   };
   return (
     <>
@@ -666,7 +673,7 @@ function NamedList<Type extends string>({
               key={`${item.type}/${item.id}`}
               label={option?.label ?? item.name ?? item.id}
               detail={typeLabel(item.type) + where}
-              onRemove={() => onChange(items.filter((other) => !same(other, item)))}
+              onRemove={() => onChange((items) => items.filter((other) => !same(other, item)))}
             />
           );
         })}
