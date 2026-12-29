@@ -15,6 +15,9 @@ import Vapor
 /// This is only for rules that exist. Writing a new one asks at its node alone:
 /// what stands in the way there can be removed first.
 extension Request {
+    /// Which of these nodes an action is allowed on, with this credential.
+    typealias RuleQuestion = (String, [IAMNode], IAMRequestAuthState) async throws -> Set<IAMNode>
+
     func requireRuleAdministration(at node: IAMNode, write: Bool, _ deniedReason: String) async throws {
         guard try await !ruleAdministration(of: [node], write: write).isEmpty else {
             throw try await refusal(of: write ? "iam:setPolicy" : "iam:readPolicy", on: node, deniedReason)
@@ -28,20 +31,19 @@ extension Request {
     ///   decision log.
     func ruleAdministration(
         of nodes: some Collection<IAMNode>, write: Bool,
-        asking: ((String, [IAMNode]) async throws -> Set<IAMNode>)? = nil
+        asking: RuleQuestion? = nil
     ) async throws -> Set<IAMNode> {
-        let ask = asking ?? { try await self.canFilter($0, on: $1) }
+        let ask = asking ?? { try await self.canFilter($0, on: $1, state: $2) }
         let action = write ? "iam:setPolicy" : "iam:readPolicy"
-        var allowed = try await ask(action, Array(Set(nodes)))
+        var allowed = try await ask(action, Array(Set(nodes)), iamAuthState)
         let rest = Set(nodes).subtracting(allowed)
         guard !rest.isEmpty else { return allowed }
 
-        let chains = try await IAMResourceTree.resolve(Array(rest), cache: iamCache, on: db)
-        let above = Set(chains.values.flatMap { $0.chain.dropFirst() })
-        let administered = try await ask(action, Array(above))
-        allowed.formUnion(
-            rest.filter { chains[$0]?.chain.dropFirst().contains(where: administered.contains) == true })
-        if allowed.count < Set(nodes).count, try await !ask("platform:manageRules", [.platform]).isEmpty {
+        allowed.formUnion(try await rulesRecoverable(at: rest, write: write, asking: ask))
+        // This is a distinct platform operation, with its own credential check.
+        if allowed.count < Set(nodes).count,
+            try await !ask("platform:manageRules", [.platform], iamAuthState).isEmpty
+        {
             return Set(nodes)
         }
         return allowed

@@ -241,17 +241,17 @@ struct SecurityGroupController: RouteCollection {
         let groupId = try group.requireID()
         let request = try req.content.decodeValidated(CreateSecurityGroupRuleRequest.self)
 
-        let protocolName = try await SecurityGroupService.validateRule(
+        let validated = try await SecurityGroupService.validateRule(
             request, groupProjectID: group.$project.id, on: req.db)
 
         let rule = SecurityGroupRule(
             securityGroupID: groupId,
             direction: request.direction,
             ethertype: request.ethertype,
-            protocolName: protocolName,
+            protocolName: validated.protocolName,
             portRangeMin: request.portRangeMin,
             portRangeMax: request.portRangeMax,
-            remoteCIDR: request.remoteCIDR,
+            remoteCIDR: validated.remoteCIDR,
             remoteGroupID: request.remoteGroupId,
             log: request.log ?? false,
             description: request.description

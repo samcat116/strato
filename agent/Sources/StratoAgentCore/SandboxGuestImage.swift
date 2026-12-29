@@ -10,11 +10,11 @@ import StratoShared
 /// (`initramfs-<arch>.cpio.gz`), described by a `guest.json` manifest. The
 /// build pipeline in `sandbox-guest/` produces exactly this layout.
 ///
-/// This type is the shared contract for that layout. `SandboxRuntimeProbe`
-/// validates this manifest before advertising the base sandbox capability, so
-/// an old or unreadable installed image cannot receive new placements. The
-/// sandbox runtime (issue #421) calls ``resolve(atDirectory:architecture:fileManager:)``
-/// to turn the directory into concrete kernel/initramfs paths and boot args for
+/// This type is the shared contract for that layout. `SandboxRuntimeProbe` and
+/// `SandboxGuestImageDependencyModule` resolve the image before the agent
+/// offers sandboxes, so a host with an old, incomplete or foreign image gets no
+/// placements. The sandbox runtime (issue #421) calls
+/// ``resolve(atDirectory:architecture:fileManager:)`` to turn the directory into concrete kernel/initramfs paths and boot args for
 /// Firecracker, so the filenames live here rather than being hard-coded at the
 /// call site.
 ///
@@ -74,22 +74,6 @@ public struct SandboxGuestImage: Sendable, Equatable {
 
     /// Manifest filename inside the guest image directory.
     public static let manifestName = "guest.json"
-
-    /// The capabilities the installed guest advertises, without resolving any
-    /// artifact.
-    ///
-    /// Split out from ``resolve(atDirectory:architecture:fileManager:)`` for
-    /// the registration probe: it runs on every reconnect and asks only what
-    /// the guest can do, so requiring the host architecture's kernel and
-    /// initramfs to be present would answer a different question — and answer
-    /// it with an error that belongs to the base sandbox capability, not to
-    /// networking.
-    public static func capabilities(
-        atDirectory directory: String,
-        fileManager: FileManager = .default
-    ) throws -> Set<String> {
-        Set(try manifest(atDirectory: directory, fileManager: fileManager).capabilities)
-    }
 
     /// Read, decode and version-check the manifest.
     private static func manifest(

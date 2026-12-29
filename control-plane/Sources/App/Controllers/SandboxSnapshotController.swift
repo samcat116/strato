@@ -257,9 +257,12 @@ extension SandboxController {
     /// and boots the checkpoint — same sandbox, same identity, same agent
     /// (v1 pins restore placement to the snapshot's agent; the sandbox's
     /// IPAM allocations were never released, so its addresses still hold).
+    ///
+    /// Asks for the permission twice: on the sandbox, whose state this replaces,
+    /// and on the snapshot, which a policy can protect separately.
     func restoreSnapshot(req: Request) async throws -> Response {
         let actor = try req.requireMutationActor()
-        let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
+        let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:restore")
         let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
         let snapshotID = try snapshot.requireID()
         let sandboxID = try sandbox.requireID()
