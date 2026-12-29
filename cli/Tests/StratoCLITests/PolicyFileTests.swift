@@ -92,6 +92,7 @@ struct PolicyFileTests {
             ("allow: [viewer]", "needs a \"name\""),
             ("name: a\nname: b\nallow: [viewer]", "is there twice"),
             ("name: a\nblock: [x]\nwho: everyone\nwhere: [{org: a}]\nuntil: soon", "must be a day such as"),
+            ("name: a\nblock: [x]\nwho: everyone\nwhere: [{org: a}]\nuntil: 2027-02-30T18:00:00Z", "must be a day"),
             ("name: a\n  allow: [", "Line 2"),
             ("name: a\n---\nname: b", "Line"),
         ])
