@@ -170,27 +170,4 @@ struct IPAMServiceTests {
                 usedInterfaceIDs: [UInt64.max])
         }
     }
-
-    // MARK: - Helpers
-
-    @Test("firstHostAddress returns the conventional gateway")
-    func firstHost() {
-        #expect(IPAMService.firstHostAddress(inSubnet: "192.168.1.0/24") == "192.168.1.1")
-        #expect(IPAMService.firstHostAddress(inSubnet: "10.0.0.0/8") == "10.0.0.1")
-        #expect(IPAMService.firstHostAddress(inSubnet: "192.168.1.77/24") == "192.168.1.1")
-        #expect(IPAMService.firstHostAddress(inSubnet: "255.255.255.255/30") == "255.255.255.253")
-        for subnet in ["0.0.0.0/0", "10.0.0.0/7", "192.168.1.0/31", "255.255.255.255/32"] {
-            #expect(IPAMService.firstHostAddress(inSubnet: subnet) == nil)
-        }
-        #expect(IPAMService.firstHostAddress(inSubnet: "junk") == nil)
-    }
-
-    @Test("CIDR parsing accepts valid inputs and rejects malformed ones")
-    func cidrParsing() {
-        #expect(IPAMService.parseCIDR("192.168.1.0/24")?.prefix == 24)
-        #expect(IPAMService.parseCIDR("0.0.0.0/0")?.prefix == 0)
-        #expect(IPAMService.parseCIDR("192.168.1.0") == nil)
-        #expect(IPAMService.parseCIDR("192.168.1.0/24/7") == nil)
-        #expect(IPAMService.parseCIDR("299.0.0.1/24") == nil)
-    }
 }

@@ -107,10 +107,22 @@ final class IAMRequestAuthState: Sendable {
         return IAMRequestAuthState(suspendingCeilingOf: self)
     }
 
+    /// Rule recovery applies the credential ceiling to the actual rule, here,
+    /// before evaluating the principal's authority at a strict ancestor.
+    fileprivate func permitsRuleRecovery(action: String, targetChain: [IAMNode]) -> Bool {
+        !targetChain.isEmpty && restriction.permits(action: action, chain: targetChain)
+    }
+
+    /// Only the dedicated recovery check in this file may derive this probe
+    /// state, and only for rules that `permitsRuleRecovery` let through.
+    fileprivate func ruleRecoveryProbe() -> IAMRequestAuthState {
+        restriction.isUnrestricted ? self : IAMRequestAuthState(suspendingCeilingOf: self)
+    }
+
     /// The derived probe state. Frozen rather than refreshed, and that is safe
     /// here for the reason it would not be on the stored state: this object is
     /// built at the call site from a state the `Request.iamAuthState` accessor
-    /// has just refreshed, used for exactly one check, and dropped. It never
+    /// has just refreshed, used only for bounded probes, and dropped. It never
     /// reaches request storage, so `refreshCredential` never sees it.
     private init(suspendingCeilingOf other: IAMRequestAuthState) {
         self.adminPolicyUsed = other.adminPolicyUsed
@@ -463,6 +475,24 @@ extension Request {
         )
     }
 
+    /// Which of these nodes' rules the principal administers from a strict
+    /// ancestor, after independently enforcing the credential ceiling on each
+    /// affected rule. This does not grant access to those ancestors or serve
+    /// as a general authorization primitive.
+    func rulesRecoverable(
+        at nodes: Set<IAMNode>, write: Bool, asking ask: RuleQuestion
+    ) async throws -> Set<IAMNode> {
+        let action = write ? "iam:setPolicy" : "iam:readPolicy"
+        let state = iamAuthState
+        let chains = try await IAMResourceTree.resolve(Array(nodes), cache: iamCache, on: db)
+            .mapValues(\.chain)
+            .filter { state.permitsRuleRecovery(action: action, targetChain: $0.value) }
+        let above = Set(chains.values.flatMap { $0.dropFirst() })
+        guard !above.isEmpty else { return [] }
+        let administered = try await ask(action, Array(above), state.ruleRecoveryProbe())
+        return Set(chains.filter { $0.value.dropFirst().contains(where: administered.contains) }.keys)
+    }
+
     /// Scope a list: the subset of `nodes` the current user may `action`,
     /// decided in one batch (#687).
     ///
@@ -477,13 +507,21 @@ extension Request {
     ///   closed) — a list that cannot be scoped is an error, never a
     ///   silently-empty page.
     func canFilter(_ action: String, on nodes: [IAMNode]) async throws -> Set<IAMNode> {
+        try await canFilter(action, on: nodes, state: iamAuthState)
+    }
+
+    /// `canFilter` with a state that isn't the request's own, which only
+    /// `rulesRecoverable` has.
+    func canFilter(
+        _ action: String, on nodes: [IAMNode], state: IAMRequestAuthState
+    ) async throws -> Set<IAMNode> {
         let principal = try requireActingPrincipal()
         let decisions = try await IAMAuthorizer.authorize(
             principal: principal,
             action: action,
             nodes: nodes,
             context: IAMCheckContext(path: url.path, method: method.rawValue, requestID: id),
-            state: iamAuthState,
+            state: state,
             cache: iamCache,
             app: application,
             db: db

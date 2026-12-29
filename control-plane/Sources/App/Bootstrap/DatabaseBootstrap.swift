@@ -358,6 +358,8 @@ extension Application {
         // #2002: policies, which role bindings become part of.
         migrations.add(CreatePolicies())
         migrations.add(AddLabelsToStorageResources())
+        // #1913: ranges and addresses that were stored as typed.
+        migrations.add(NormalizeStoredNetworkRanges())
         migrations.add(LockPoliciesLosingNames())
         // #2039: when each policy was last used.
         migrations.add(CreatePolicyUsage())

@@ -333,6 +333,23 @@ struct SandboxFileAgentTests {
         }
     }
 
+    @Test("asking only for a file's headers gives the stream up too")
+    func headersOnly() async throws {
+        try await SandboxStreamFixture.run(
+            servers: [:], files: Self.files,
+            capabilities: [AgentProtocolCompatibility.sandboxStreams, AgentProtocolCompatibility.sandboxFiles]
+        ) { fixture in
+            // More often than the sandbox serves transfers at once.
+            for _ in 0..<(SandboxFileTransferLimits.concurrentPerSandbox + 1) {
+                let response = try await transfer(.HEAD, fixture)
+                #expect(response.status == .ok)
+                #expect(response.headers.first(name: "X-File-Mode") != nil)
+            }
+            try await expectEventually { await fixture.app.sandboxStreams.openStreams == 0 }
+            try await expectEventually { await fixture.agent.openStreams == 0 }
+        }
+    }
+
     @Test("an agent that only knows ports is not asked for files")
     func olderAgent() async throws {
         try await SandboxStreamFixture.run(servers: [:], files: Self.files) { fixture in

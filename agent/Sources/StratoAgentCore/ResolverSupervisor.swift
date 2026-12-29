@@ -258,6 +258,14 @@ public actor ResolverSupervisor {
     /// unreachable survived because of it.
     public func failures() -> Int { state.consecutiveFailures }
 
+    /// Identity of the resolver the supervisor actually owns. The runtime
+    /// rechecks this after a version probe so replacement never reports a
+    /// previous child's image as the current daemon.
+    public func dependencyProcessID() -> Int32? {
+        guard isServing() else { return nil }
+        return state.handle?.processIdentifier ?? state.adoptedPID
+    }
+
     /// What to report about CoreDNS on this host.
     public func dependencyStatus() -> CoreDNSDependencyModule.Status {
         // Failures stay recorded after the last network that needs a resolver is
