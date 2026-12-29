@@ -187,6 +187,52 @@ after an incident. It also shrinks how long guests last when the control plane o
 key service is down, since a certificate is renewed at about half its life. By
 default at least 24 minutes are left for a VM, and 6 for a sandbox.
 
+## Let other services take a VM's token
+
+A VM gets [JWTs](../architecture/guest-identity.md#jwt-svids) from the metadata
+service. A service that takes OpenID Connect tokens can check them itself. It
+needs three things:
+
+- **The issuer**, which each token names in `iss`:
+  `https://<Strato>/api/public/identity`. The service reads
+  `/.well-known/openid-configuration` below that URL and finds the public keys
+  from there, so it must reach Strato over HTTPS and trust its certificate.
+- **An audience** that you pick for the service and add to
+  `GUEST_IDENTITY_AUDIENCES`.
+- **The subject**: the VM's registration ID, `spiffe://<trust domain>/...`. Accept
+  only the ones that you mean. Every VM of the installation has the same issuer,
+  whichever organization it is in, because they share one trust domain.
+
+Compose and the Helm chart set the issuer from `BASE_URL` and `strato.baseUrl`.
+To use another URL that leads to the control plane, set `SPIFFE_JWT_ISSUER` in
+`.env`, or `spire.jwtIssuer` in the chart. It has to end in
+`/api/public/identity`. Changing it applies to new tokens at once, and services
+that know the old one refuse them.
+
+### Change an existing installation to RSA keys
+
+Tokens are signed with RSA keys (`RS256`), because a Ceph Object Gateway takes no
+others. An installation from before that signed with an elliptic-curve key
+(`ES256`), and SPIRE keeps the key it has until its next rotation, up to a week
+with the default settings. Strato takes both all the time. To change at once, once
+SPIRE runs with the new settings:
+
+```bash
+# Kubernetes: kubectl exec <release>-spire-server-0 -- /opt/spire/bin/spire-server ...
+docker compose exec spire-server spire-server localauthority jwt prepare \
+  -socketPath /tmp/spire-server/private/api.sock
+```
+
+Wait five minutes, so that everything that checks tokens has read the new key.
+Then sign with it, using the ID that the first command printed:
+
+```bash
+docker compose exec spire-server spire-server localauthority jwt activate \
+  -socketPath /tmp/spire-server/private/api.sock -authorityID <ID>
+```
+
+If a service outside Strato takes only `ES256`, let it take `RS256` first.
+
 ## Watch it
 
 **Metric:** `strato_guest_certificates_total`, with the labels `guest` (`vm` or

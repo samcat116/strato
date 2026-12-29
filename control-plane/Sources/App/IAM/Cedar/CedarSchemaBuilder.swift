@@ -84,6 +84,7 @@ enum CedarSchemaBuilder {
         case "volume": return [.volume, .volumeSnapshot] + projectContainers
         case "image": return [.image] + projectContainers
         case "network": return [.network] + projectContainers
+        case "objectstorage": return projectContainers
         // A pool with no owning organization is listed on the platform node.
         case "floatingip": return [.floatingIP, .platform] + projectContainers
         case "loadbalancer": return [.loadBalancer] + projectContainers

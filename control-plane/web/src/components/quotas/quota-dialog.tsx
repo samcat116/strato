@@ -38,6 +38,8 @@ type QuotaForm = {
   maxSandboxes: string;
   /** Blank means no volume count limit. */
   maxVolumes: string;
+  /** Blank means no object storage limit. */
+  maxObjectStorageGB: string;
   maxNetworks: string;
   environment: string;
   isEnabled: boolean;
@@ -51,6 +53,7 @@ const emptyForm: QuotaForm = {
   maxVMs: "10",
   maxSandboxes: "",
   maxVolumes: "",
+  maxObjectStorageGB: "",
   maxNetworks: "5",
   environment: "",
   isEnabled: true,
@@ -70,6 +73,7 @@ function formFromQuota(quota: HierarchyQuota | undefined): QuotaForm {
     maxVMs: String(quota.limits.maxVMs),
     maxSandboxes: String(quota.limits.maxSandboxes),
     maxVolumes: maxVolumes === null ? "" : String(maxVolumes),
+    maxObjectStorageGB: String(quota.limits.maxObjectStorageGB ?? ""),
     maxNetworks: String(quota.limits.maxNetworks),
     environment: quota.environment ?? "",
     isEnabled: quota.isEnabled,
@@ -77,7 +81,7 @@ function formFromQuota(quota: HierarchyQuota | undefined): QuotaForm {
 }
 
 /** The limits as the API takes them. Throws with what to fix if one is invalid. */
-function validateQuota(form: QuotaForm, withNetworks: boolean, isEdit: boolean) {
+function validateQuota(form: QuotaForm, isProjectWide: boolean, isEdit: boolean) {
   const name = form.name.trim();
   if (!name) throw new Error("Please enter a quota name");
 
@@ -85,8 +89,9 @@ function validateQuota(form: QuotaForm, withNetworks: boolean, isEdit: boolean) 
   const maxVMs = parseInt(form.maxVMs, 10);
   const maxMemoryGB = parseFloat(form.maxMemoryGB);
   const maxStorageGB = parseFloat(form.maxStorageGB);
-  // An environment's quota can't limit networks, which belong to the project.
-  const maxNetworks = withNetworks ? parseInt(form.maxNetworks, 10) : undefined;
+  // An environment's quota can't limit networks and object storage, which belong
+  // to the project.
+  const maxNetworks = isProjectWide ? parseInt(form.maxNetworks, 10) : undefined;
   if (
     !(maxVCPUs >= 1) ||
     !(maxVMs >= 1) ||
@@ -115,6 +120,14 @@ function validateQuota(form: QuotaForm, withNetworks: boolean, isEdit: boolean) 
     );
   }
 
+  const objectStorage = isProjectWide ? form.maxObjectStorageGB.trim() : "";
+  const maxObjectStorageGB = objectStorage === "" ? undefined : parseFloat(objectStorage);
+  if (maxObjectStorageGB !== undefined && !(maxObjectStorageGB > 0)) {
+    throw new Error(
+      "The object storage limit must be a positive number, or blank for no limit"
+    );
+  }
+
   return {
     name,
     maxVCPUs,
@@ -123,6 +136,7 @@ function validateQuota(form: QuotaForm, withNetworks: boolean, isEdit: boolean) 
     maxVMs,
     maxSandboxes,
     maxVolumes,
+    maxObjectStorageGB,
     isEnabled: form.isEnabled,
     ...(maxNetworks !== undefined && { maxNetworks }),
   };
@@ -163,9 +177,12 @@ export function QuotaDialog({
           ...(Object.fromEntries(
             Object.entries(data).filter(([key]) => key in changed)
           ) as Partial<typeof data>),
-          // Blank means "no volume count limit", which an update has to ask
-          // for: `0` is the API's sentinel for removing the limit.
+          // Blank means "no limit", which an update has to ask for: `0` is the
+          // API's sentinel for removing the limit.
           ...("maxVolumes" in changed && { maxVolumes: data.maxVolumes ?? 0 }),
+          ...("maxObjectStorageGB" in changed && {
+            maxObjectStorageGB: data.maxObjectStorageGB ?? 0,
+          }),
         },
       });
     } else if (target) {
@@ -185,7 +202,7 @@ export function QuotaDialog({
     : "Failed to create quota";
 
   const numberField = (
-    key: "maxVCPUs" | "maxVMs" | "maxSandboxes" | "maxMemoryGB" | "maxStorageGB" | "maxVolumes" | "maxNetworks",
+    key: "maxVCPUs" | "maxVMs" | "maxSandboxes" | "maxMemoryGB" | "maxStorageGB" | "maxVolumes" | "maxObjectStorageGB" | "maxNetworks",
     label: string,
     options: { step?: string; placeholder?: string } = {}
   ) => (
@@ -260,6 +277,11 @@ export function QuotaDialog({
           placeholder: "No limit",
         })}
         {!isEnvironmentScoped && numberField("maxNetworks", "Max Networks")}
+        {!isEnvironmentScoped &&
+          numberField("maxObjectStorageGB", "Max Object Storage (GiB, optional)", {
+            step: "0.5",
+            placeholder: "No limit",
+          })}
       </div>
 
       <CheckboxField
