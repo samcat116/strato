@@ -5997,6 +5997,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/policies/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare a set of policy files with the policies that exist
+         * @description Takes a whole set of files at once and says which policies applying it would add, change and remove, and who gains or loses what. It runs every check that applying runs, with the same refusals, and saves nothing. A policy remembers the name of the set that made it. Policies of other sets, or made without files, are left alone. One that says exactly what a file of the same name says is taken over by the set. Takes `iam:setPolicy` at every place that the set applies to, before and after.
+         */
+        post: operations["planAccessPolicies"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/policies/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make the policies what a set of files says
+         * @description Makes every change of a plan, or none of them. Answers `409` when the policies or the files changed after the plan with this `fingerprint` was made. Make a new plan then.
+         */
+        post: operations["applyAccessPolicies"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/policies/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get policies the way files say them
+         * @description The policies that were made without files, or those of one set of files, with names in place of IDs. It lists the ones that a file can't say with the reason, and leaves out the ones you can't read.
+         */
+        get: operations["exportAccessPolicies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/policies/{policyID}": {
         parameters: {
             query?: never;
@@ -6026,6 +6086,29 @@ export interface paths {
          * @description Fields left out stay as they are. `where` replaces the places that the caller sees, and keeps the ones that `hiddenPlaces` counts. Takes `iam:setPolicy` at every place the policy applies to, before and after the change, or at a place above. An allow can't become a block. A policy that sign-in or a set of files made can't be changed here. Answers `409` if the policy changed after the revision the caller sends.
          */
         patch: operations["updateAccessPolicy"];
+        trace?: never;
+    };
+    "/api/policies/{policyID}/detach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The policy's id. */
+                policyID: components["parameters"]["PolicyID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop managing a policy from files
+         * @description The policy stays as it is and can be changed here from then on. Its set of files no longer changes or removes it. While the set still has a file for it, applying the set takes it over again, or stops if the two differ.
+         */
+        post: operations["detachAccessPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/iam/policies": {
@@ -12550,6 +12633,8 @@ export interface components {
             originRef?: string;
             /** @description Whether you may change or remove it. Never for a policy that sign-in or a set of files made, because it changes there. */
             canChange: boolean;
+            /** @description Whether you may stop managing it from files. */
+            canDetach: boolean;
             /** @description Goes up with every change. */
             revision: number;
             /** Format: uuid */
@@ -12564,6 +12649,82 @@ export interface components {
             total: number;
             limit: number;
             offset: number;
+        };
+        /** @description One policy file. Who and where are a type and a name or ID, as `/api/policies/lookup` takes them. */
+        AccessPolicyFile: {
+            name: string;
+            description?: string;
+            effect: components["schemas"]["AccessPolicyEffect"];
+            permissions: string[];
+            /** @description Only for a block. Instead of `who`. */
+            everyone?: boolean;
+            who?: string[];
+            /** @description Only for a block. Who it skips. */
+            except?: string[];
+            where: string[];
+            /** Format: date-time */
+            until?: string;
+            when?: string;
+        };
+        AccessPolicyPlanRequest: {
+            /** Format: uuid */
+            organizationId: string;
+            /** @description A name for these files, which every plan and apply of them repeats. */
+            set: string;
+            policies: components["schemas"]["AccessPolicyFile"][];
+        };
+        AccessPolicyApplyRequest: {
+            /** Format: uuid */
+            organizationId: string;
+            set: string;
+            policies: components["schemas"]["AccessPolicyFile"][];
+            /** @description From the plan that this carries out. */
+            fingerprint: string;
+        };
+        AccessPolicyPlan: {
+            set: string;
+            /** @description Stands for these files and the policies they were compared with. */
+            fingerprint: string;
+            changes: components["schemas"]["AccessPolicyPlanChange"][];
+            /** @description How many policies already are what their file says. */
+            unchanged: number;
+            /** @description Who gains or loses what, over the whole set. It compares who, where and permissions, and doesn't look at policies outside the set. */
+            access: components["schemas"]["AccessPolicyPlanAccess"][];
+            /** @description How many more rows of `access` there are. */
+            moreAccess: number;
+        };
+        AccessPolicyPlanChange: {
+            name: string;
+            /**
+             * @description `take_over` is for a policy that says the same and wasn't made from these files. It is managed from them once they are applied.
+             * @enum {string}
+             */
+            kind: "add" | "change" | "take_over" | "remove";
+            /** @description The fields that differ. */
+            fields: {
+                field: string;
+                before: string[];
+                after: string[];
+            }[];
+        };
+        AccessPolicyPlanAccess: {
+            effect: components["schemas"]["AccessPolicyEffect"];
+            /** @description Left out for a block for everyone. */
+            who?: string;
+            where: string;
+            /** @description Permissions that are newly allowed or newly blocked. */
+            added: string[];
+            /** @description Permissions that are no longer allowed or no longer blocked. */
+            removed: string[];
+            /** @description It holds only under the condition of a policy. */
+            conditional: boolean;
+        };
+        AccessPolicyExport: {
+            policies: components["schemas"]["AccessPolicyFile"][];
+            skipped: {
+                name: string;
+                reason: string;
+            }[];
         };
         AccessPolicyLookupRequest: {
             /** Format: uuid */
@@ -24879,6 +25040,91 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    planAccessPolicies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessPolicyPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description What applying the files would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicyPlan"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    applyAccessPolicies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessPolicyApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description What was done. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicyPlan"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    exportAccessPolicies: {
+        parameters: {
+            query: {
+                organization: string;
+                /** @description Only the policies that this set of files made. */
+                set?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The policies. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicyExport"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getAccessPolicy: {
         parameters: {
             query?: never;
@@ -24945,6 +25191,34 @@ export interface operations {
         };
         responses: {
             /** @description The changed policy. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicy"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    detachAccessPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The policy's id. */
+                policyID: components["parameters"]["PolicyID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The policy. */
             200: {
                 headers: {
                     [name: string]: unknown;

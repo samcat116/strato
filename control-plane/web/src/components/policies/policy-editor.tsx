@@ -19,6 +19,7 @@ import { errorMessage } from "@/lib/errors";
 import {
   useCreateAccessPolicy,
   useDeleteAccessPolicy,
+  useDetachAccessPolicy,
   useUpdateAccessPolicy,
 } from "@/lib/hooks";
 import { confirmAction } from "@/providers/confirmation-provider";
@@ -96,6 +97,7 @@ export function PolicyEditor({
   const create = useCreateAccessPolicy();
   const update = useUpdateAccessPolicy();
   const remove = useDeleteAccessPolicy();
+  const detach = useDetachAccessPolicy();
   // The revision that the edits build on. If someone else changed the policy
   // meanwhile, saving says so.
   const [policy] = useState(opened);
@@ -151,6 +153,17 @@ export function PolicyEditor({
     }
   };
 
+  const stopFiles = async () => {
+    if (!policy || !(await confirmDetach(policy))) return;
+    setError(null);
+    try {
+      await detach.mutateAsync(policy.id);
+      toast.success(`${policy.name} no longer comes from files`);
+    } catch (failure) {
+      setError(errorMessage(failure, "The policy still comes from files"));
+    }
+  };
+
   return (
     <DetailPageShell>
       <form
@@ -173,7 +186,16 @@ export function PolicyEditor({
               : "The form and the file are the same policy. Edit either one."
           }
           actions={
-            !readOnly && (
+            policy?.canDetach ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={detach.isPending}
+                onClick={() => void stopFiles()}
+              >
+                Stop Managing from Files
+              </Button>
+            ) : !readOnly && (
               <div className="flex shrink-0 flex-wrap gap-2">
                 {policy && (
                   <Button
@@ -268,6 +290,15 @@ export function PolicyEditor({
       </form>
     </DetailPageShell>
   );
+}
+
+function confirmDetach(policy: AccessPolicy): Promise<boolean> {
+  return confirmAction({
+    title: `Stop managing ${policy.name} from files?`,
+    description:
+      "It stays as it is, and people can change it here. Remove its file too, or the next apply takes it over again or stops.",
+    confirmLabel: "Stop Managing",
+  });
 }
 
 export function confirmDelete(policy: AccessPolicy): Promise<boolean> {

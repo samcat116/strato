@@ -60,3 +60,7 @@ export function useUpdateAccessPolicy() {
 export function useDeleteAccessPolicy() {
   return useInvalidatingMutation((id: string) => accessPoliciesApi.delete(id), affected);
 }
+
+export function useDetachAccessPolicy() {
+  return useInvalidatingMutation((id: string) => accessPoliciesApi.detach(id), affected);
+}

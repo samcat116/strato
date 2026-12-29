@@ -579,6 +579,8 @@ final class DoubleFireWorldBuilder {
             {"name":"spare-readers","effect":"allow","permissions":["viewer"],
              "who":[{"type":"group","id":"{spareGroup}"}],"where":[{"type":"project","id":"{project}"}]}
             """, as: "accessPolicy")
+        try await api(
+            .POST, "/api/policies/plan", "{\(DoubleFireRequest.policyFiles)}", as: "filesPlan", id: "fingerprint")
     }
 
     // MARK: - Signing in

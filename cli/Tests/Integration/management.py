@@ -54,6 +54,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         policy = self.server.policies
         if path.endswith("/lookup"):
             return 200, dict(who=[], where=policy["where"])
+        if path.endswith("/plan"):
+            return 200, self.server.plan
+        if path.endswith("/apply"):
+            # Agreed to this plan, or it isn't applied.
+            return (200, self.server.plan) if self.server.calls[-1][3]["fingerprint"] == self.server.plan[
+                "fingerprint"] else (409, dict(error=True, reason="Make a new plan"))
+        if path.endswith("/export"):
+            return 200, self.server.export
+        if path.endswith("/detach"):
+            return 200, dict(policy, origin="manual", canChange=True, canDetach=False)
         if path.endswith("/preview"):
             return 200, dict(actions=policy["permissions"], affected=[], hiddenAffected=0)
         if self.command == "DELETE":
@@ -73,7 +83,7 @@ def check(binary, server, home):
     env = dict(os.environ, XDG_CONFIG_HOME=str(home), NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
     document = home / "request.json"
 
-    def run(args, reply=None, status=200, *, body=None, invalid=False, table=False, count=1):
+    def run(args, reply=None, status=200, *, body=None, invalid=False, table=False, count=1, code=0):
         server.response, server.calls = (status, reply), []
         options = ["--server", f"http://127.0.0.1:{server.server_port}"]
         if not table:
@@ -85,7 +95,7 @@ def check(binary, server, home):
         if invalid:
             assert proc.returncode and not proc.stdout and not server.calls, (proc, server.calls)
             return
-        assert proc.returncode == 0 and len(server.calls) == count, (proc, server.calls)
+        assert proc.returncode == code and len(server.calls) == count, (proc, server.calls)
         if body is not None:
             expected = dict(body) if isinstance(body, dict) else body
             if args[:2] == ["folder", "create"] and expected.get("parentOuId") is None:
@@ -178,7 +188,7 @@ def check(binary, server, home):
     policy = dict(
         id=ROLE, organizationId=ORG, name="p", effect="block", permissions=["vm:delete"], everyone=True, who=[],
         **{"except": [], "where": [dict(type="project", id=SITE, name="billing")]}, hiddenPlaces=0, ended=False,
-        origin="manual", canChange=True, revision=3)
+        origin="manual", canChange=True, canDetach=False, revision=3)
     server.policies = policy
     block = ["--block", "vm:delete", "--who", "everyone", "--until", "2027-01-31T18:00:00Z"]
     assert run(create + block, status=201, count=2)["id"] == ROLE
@@ -194,8 +204,37 @@ def check(binary, server, home):
     run(["policy", "delete", "p", "--org", ORG], count=2)
     assert server.calls[1][:3] == ("DELETE", f"/api/policies/{ROLE}", dict(revision="3"))
     assert "p" in run(["policy", "list", "--org", ORG], table=True)
-    server.policies = None
     print("PASS: policies by name, dry runs, revisions and options that contradict each other")
+
+    # A folder of files is one set. Leaving a file out of it removes its policy.
+    folder = home / "infra"
+    folder.mkdir()
+    scope = [str(folder), "--org", ORG]
+    run(["policy", "plan", *scope], invalid=True)
+    (folder / "bad.yaml").write_text("name: bad\nallows: [viewer]\n")
+    run(["policy", "plan", *scope], invalid=True)
+    (folder / "bad.yaml").unlink()
+    file = {"name": "p", "effect": "block", "permissions": ["vm:delete"], "everyone": True,
+            "where": ["project/billing"]}
+    server.export = dict(policies=[file], skipped=[dict(name="q", reason="It has ended")])
+    run(["policy", "export", *scope])
+    assert [path.name for path in folder.iterdir()] == ["p.yaml"]
+    server.plan = dict(set="infra", fingerprint="abc", unchanged=1, changes=[], access=[], moreAccess=0)
+    run(["policy", "plan", *scope])
+    assert server.calls[0][:2] == ("POST", "/api/policies/plan")
+    assert server.calls[0][3] == dict(organizationId=ORG, set="infra", policies=[file]), server.calls
+    server.plan["changes"] = [dict(name="p", kind="add", fields=[dict(field="block", before=[], after=["vm:delete"])])]
+    run(["policy", "plan", *scope, "--set", "other"], code=2)
+    assert server.calls[0][3]["set"] == "other"
+    run(["policy", "apply", *scope, "--yes"], count=2)
+    assert server.calls[1][:2] == ("POST", "/api/policies/apply") and server.calls[1][3]["fingerprint"] == "abc"
+    run(["policy", "apply", *scope, "--expect", "abc"], count=2)
+    # Without someone to ask, or with another plan than the expected one, nothing is applied.
+    run(["policy", "apply", *scope], code=1)
+    run(["policy", "apply", *scope, "--expect", "abd"], code=1)
+    assert run(["policy", "detach", ROLE], count=2)["origin"] == "manual"
+    server.policies = None
+    print("PASS: policy files, exit codes of a plan, and applying only what was agreed to")
 
     question = dict(action="project:read", node=dict(type="project", id=ORG))
     principals = [dict(type="service_account", id=USER), dict(type="workload", id=SITE)]

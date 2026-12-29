@@ -9469,6 +9469,92 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/policies/plan:
+    post:
+      operationId: planAccessPolicies
+      summary: Compare a set of policy files with the policies that exist
+      description: >-
+        Takes a whole set of files at once and says which policies applying it
+        would add, change and remove, and who gains or loses what. It runs every
+        check that applying runs, with the same refusals, and saves nothing.
+        A policy remembers the name of the set that made it. Policies of other
+        sets, or made without files, are left alone. One that says exactly what a
+        file of the same name says is taken over by the set. Takes
+        `iam:setPolicy` at every place that the set applies to, before and after.
+      tags: [Policies]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccessPolicyPlanRequest"
+      responses:
+        "200":
+          description: What applying the files would do.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicyPlan"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/policies/apply:
+    post:
+      operationId: applyAccessPolicies
+      summary: Make the policies what a set of files says
+      description: >-
+        Makes every change of a plan, or none of them. Answers `409` when the
+        policies or the files changed after the plan with this `fingerprint` was
+        made. Make a new plan then.
+      tags: [Policies]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccessPolicyApplyRequest"
+      responses:
+        "200":
+          description: What was done.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicyPlan"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/policies/export:
+    get:
+      operationId: exportAccessPolicies
+      summary: Get policies the way files say them
+      description: >-
+        The policies that were made without files, or those of one set of files,
+        with names in place of IDs. It lists the ones that a file can't say with the
+        reason, and leaves out the ones you can't read.
+      tags: [Policies]
+      parameters:
+        - name: organization
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: set
+          in: query
+          description: Only the policies that this set of files made.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The policies.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicyExport"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/policies/{policyID}:
     parameters:
       - $ref: "#/components/parameters/PolicyID"
@@ -9533,6 +9619,29 @@ paths:
           schema: { type: integer }
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/policies/{policyID}/detach:
+    parameters:
+      - $ref: "#/components/parameters/PolicyID"
+    post:
+      operationId: detachAccessPolicy
+      summary: Stop managing a policy from files
+      description: >-
+        The policy stays as it is and can be changed here from then on. Its set of
+        files no longer changes or removes it. While the set still has a file for it,
+        applying the set takes it over again, or stops if the two differ.
+      tags: [Policies]
+      responses:
+        "200":
+          description: The policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicy"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -22931,6 +23040,7 @@ components:
         - ended
         - origin
         - canChange
+        - canDetach
         - revision
       properties:
         id: { type: string, format: uuid }
@@ -22983,6 +23093,9 @@ components:
           description: >-
             Whether you may change or remove it. Never for a policy that sign-in or
             a set of files made, because it changes there.
+        canDetach:
+          type: boolean
+          description: Whether you may stop managing it from files.
         revision:
           type: integer
           description: Goes up with every change.
@@ -23000,6 +23113,153 @@ components:
         total: { type: integer }
         limit: { type: integer }
         offset: { type: integer }
+
+    AccessPolicyFile:
+      type: object
+      description: >-
+        One policy file. Who and where are a type and a name or ID, as
+        `/api/policies/lookup` takes them.
+      required: [name, effect, permissions, where]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        effect: { $ref: "#/components/schemas/AccessPolicyEffect" }
+        permissions:
+          type: array
+          items: { type: string }
+        everyone:
+          type: boolean
+          description: Only for a block. Instead of `who`.
+        who:
+          type: array
+          items: { type: string, example: group/Payments }
+        except:
+          type: array
+          description: Only for a block. Who it skips.
+          items: { type: string }
+        where:
+          type: array
+          items: { type: string, example: project/billing }
+        until: { type: string, format: date-time }
+        when: { type: string }
+
+    AccessPolicyPlanRequest:
+      type: object
+      required: [organizationId, set, policies]
+      properties:
+        organizationId: { type: string, format: uuid }
+        set:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: A name for these files, which every plan and apply of them repeats.
+        policies:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items: { $ref: "#/components/schemas/AccessPolicyFile" }
+
+    AccessPolicyApplyRequest:
+      type: object
+      required: [organizationId, set, policies, fingerprint]
+      properties:
+        organizationId: { type: string, format: uuid }
+        set: { type: string, minLength: 1, maxLength: 128 }
+        policies:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items: { $ref: "#/components/schemas/AccessPolicyFile" }
+        fingerprint:
+          type: string
+          description: From the plan that this carries out.
+
+    AccessPolicyPlan:
+      type: object
+      required: [set, fingerprint, changes, unchanged, access, moreAccess]
+      properties:
+        set: { type: string }
+        fingerprint:
+          type: string
+          description: Stands for these files and the policies they were compared with.
+        changes:
+          type: array
+          items: { $ref: "#/components/schemas/AccessPolicyPlanChange" }
+        unchanged:
+          type: integer
+          description: How many policies already are what their file says.
+        access:
+          type: array
+          description: >-
+            Who gains or loses what, over the whole set. It compares who, where and
+            permissions, and doesn't look at policies outside the set.
+          items: { $ref: "#/components/schemas/AccessPolicyPlanAccess" }
+        moreAccess:
+          type: integer
+          description: How many more rows of `access` there are.
+
+    AccessPolicyPlanChange:
+      type: object
+      required: [name, kind, fields]
+      properties:
+        name: { type: string }
+        kind:
+          type: string
+          description: >-
+            `take_over` is for a policy that says the same and wasn't made from these
+            files. It is managed from them once they are applied.
+          enum: [add, change, take_over, remove]
+        fields:
+          type: array
+          description: The fields that differ.
+          items:
+            type: object
+            required: [field, before, after]
+            properties:
+              field: { type: string }
+              before:
+                type: array
+                items: { type: string }
+              after:
+                type: array
+                items: { type: string }
+
+    AccessPolicyPlanAccess:
+      type: object
+      required: [effect, where, added, removed, conditional]
+      properties:
+        effect: { $ref: "#/components/schemas/AccessPolicyEffect" }
+        who:
+          type: string
+          description: Left out for a block for everyone.
+        where: { type: string }
+        added:
+          type: array
+          description: Permissions that are newly allowed or newly blocked.
+          items: { type: string }
+        removed:
+          type: array
+          description: Permissions that are no longer allowed or no longer blocked.
+          items: { type: string }
+        conditional:
+          type: boolean
+          description: It holds only under the condition of a policy.
+
+    AccessPolicyExport:
+      type: object
+      required: [policies, skipped]
+      properties:
+        policies:
+          type: array
+          items: { $ref: "#/components/schemas/AccessPolicyFile" }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [name, reason]
+            properties:
+              name: { type: string }
+              reason: { type: string }
 
     AccessPolicyLookupRequest:
       type: object

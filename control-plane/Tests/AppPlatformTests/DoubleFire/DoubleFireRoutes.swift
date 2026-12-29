@@ -128,6 +128,7 @@ extension DoubleFireRequest {
         "POST /api/authorization/who-can": "a read that takes a body",
         "POST /api/policies/preview": "a read that takes a body",
         "POST /api/policies/lookup": "a read that takes a body",
+        "POST /api/policies/plan": "a read that takes a body",
         "POST /api/iam/policies/validate": "a read that takes a body",
         "POST /api/iam/roles/validate": "a read that takes a body",
         "POST /agent/sandboxes/:sandboxID/idle-admission": "a read that takes a body",
@@ -683,5 +684,17 @@ extension DoubleFireRequest {
             """, note: "a block"),
         .init("PATCH /api/policies/{accessPolicy}", #"{"revision":1,"permissions":["vm:read"]}"#),
         .init("DELETE /api/policies/{accessPolicy}"),
+        .init(
+            "POST /api/policies/{accessPolicy}/detach",
+            before: "UPDATE policies SET origin = 'files', origin_ref = 'crew' WHERE id = '{accessPolicy}'"),
+        .init(
+            "POST /api/policies/apply",
+            #"{"fingerprint":"{filesPlan}",\#(policyFiles)}"#),
     ]
+
+    /// A set of one policy file, which the world has planned.
+    static let policyFiles = """
+        "organizationId":"{org}","set":"infra","policies":[{"name":"from-files","effect":"allow",\
+        "permissions":["viewer"],"who":["group/{spareGroup}"],"where":["project/{project}"]}]
+        """
 }

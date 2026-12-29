@@ -280,6 +280,23 @@ read is not found.
 All places of a policy are in one organization. An allow can't become a block.
 Policies from sign-in or files are changed only there.
 
+**Files.** `POST /api/policies/plan` and `/apply` take a whole set of policy files
+(`PolicyFileSet`). A set has a name, and each of its policies keeps it
+(`origin = files`, `origin_ref`). An apply adds, changes and removes only policies
+of its own set, all in one transaction. A file that says exactly the same as a
+policy made by hand takes that one over. Any other policy of the same name is a
+conflict. If none of the set's policies is in the files, they are refused, because
+that is what two repositories with one name look like. The caller must control
+every place that the set reaches.
+
+A plan has a `fingerprint` of the files and of each policy's `revision`. An apply
+needs it, and refuses when it would do something else than that plan. `access` in
+the plan is taken over the whole set, so moving a permission from one file to
+another shows nothing there. It doesn't look at policies outside the set.
+`GET /api/policies/export` gives the policies in the form that a plan takes, with
+the reason for each one that files can't say. `POST /api/policies/:id/detach` stops
+managing one from files.
+
 `POST /api/policies/lookup` turns names such as `vm/billing/web-1` into IDs, for
 the command line and for files. It finds only what the caller may read, and
 answers for anything else as if it didn't exist. A name that fits several things
