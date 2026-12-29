@@ -1,4 +1,5 @@
 import { api } from "@/lib/api/client";
+import { listAllPages } from "@/lib/api/pagination";
 import type { DNSRecord, DNSZone, FloatingIP, LoadBalancer, ServiceAccount } from "@/lib/api/platform-services";
 import type { Project } from "@/lib/api/projects";
 import type { LabelPlace } from "@/lib/hooks/use-label-keys";
@@ -68,6 +69,22 @@ function target(
   };
 }
 
+/** A snapshot can't be fetched by itself, so its labels are read from its list. */
+function snapshotTarget<Snapshot extends Metadata & { id?: string; name: string }>(
+  snapshot: Snapshot,
+  options: Omit<Parameters<typeof target>[1], "path" | "name" | "noun"> & { list: string }
+): MetadataTarget {
+  const { list, ...rest } = options;
+  return {
+    ...target(snapshot, { ...rest, name: snapshot.name, noun: "snapshot", path: `${list}/${snapshot.id}` }),
+    load: async () => {
+      const current = (await listAllPages<Snapshot>(list)).find(({ id }) => id === snapshot.id);
+      if (!current) throw new Error(`The snapshot '${snapshot.name}' no longer exists.`);
+      return current;
+    },
+  };
+}
+
 export const metadataTargets = {
   vm: (vm: VM) =>
     target(vm, {
@@ -81,13 +98,11 @@ export const metadataTargets = {
       queryKeys: ["vms"],
     }),
   vmSnapshot: (vmId: string) => (snapshot: VMSnapshot) =>
-    target(snapshot, {
-      name: snapshot.name,
-      noun: "snapshot",
+    snapshotTarget(snapshot, {
       place: projectNode(snapshot.projectId),
       node: { type: "vm_snapshot", id: snapshot.id },
       action: "vm:snapshot",
-      path: `/api/vms/${vmId}/snapshots/${snapshot.id}`,
+      list: `/api/vms/${vmId}/snapshots`,
       queryKeys: ["vms"],
     }),
   sandbox: (sandbox: Sandbox) =>
@@ -101,13 +116,11 @@ export const metadataTargets = {
       queryKeys: ["sandboxes"],
     }),
   sandboxSnapshot: (sandboxId: string) => (snapshot: SandboxSnapshot) =>
-    target(snapshot, {
-      name: snapshot.name,
-      noun: "snapshot",
+    snapshotTarget(snapshot, {
       place: projectNode(snapshot.projectId),
       node: { type: "sandbox_snapshot", id: snapshot.id },
       action: "sandbox:snapshot",
-      path: `/api/sandboxes/${sandboxId}/snapshots/${snapshot.id}`,
+      list: `/api/sandboxes/${sandboxId}/snapshots`,
       queryKeys: ["sandboxes"],
     }),
   image: (projectId: string) => (image: Image) =>
@@ -131,13 +144,11 @@ export const metadataTargets = {
       queryKeys: ["volumes"],
     }),
   volumeSnapshot: (snapshot: VolumeSnapshot) =>
-    target(snapshot, {
-      name: snapshot.name,
-      noun: "snapshot",
+    snapshotTarget(snapshot, {
       place: projectNode(snapshot.projectId),
       node: { type: "volume_snapshot", id: snapshot.id! },
       action: "volume:snapshot",
-      path: `/api/volumes/${snapshot.volumeId}/snapshots/${snapshot.id}`,
+      list: `/api/volumes/${snapshot.volumeId}/snapshots`,
       queryKeys: ["volume-snapshots", "volumes"],
     }),
   network: (network: Network) =>
