@@ -460,6 +460,50 @@ struct AccessPolicyEndpointTests {
         }
     }
 
+    @Test("Someone who leaves while a policy is saved doesn't get access back", arguments: [true, false])
+    func leftMeanwhile(namedBefore: Bool) async throws {
+        try await withFixture { fixture in
+            let (app, organizationID) = (fixture.app, try fixture.organization.requireID())
+            let memberID = try fixture.member.user.requireID()
+            let whom = [Self.ref("group", fixture.group.id), Self.ref("user", memberID)]
+            let policy = try await fixture.add([
+                "name": "viewers", "effect": "allow", "permissions": ["viewer"],
+                "who": namedBefore ? whom : [whom[0]], "where": [Self.ref("project", fixture.project.id)],
+            ])
+
+            let saving = try await app.db.transaction { db -> Task<TestingHTTPResponse, any Error> in
+                try await UserOrganization.query(on: db)
+                    .filter(\.$user.$id == memberID).filter(\.$organization.$id == organizationID).delete()
+                try await OffboardingSweep.userLeftOrganization(
+                    userID: memberID, organizationID: organizationID, on: db)
+                let sql = try #require(db as? any SQLDatabase)
+                let saving = Task {
+                    try await fixture.send(
+                        .PATCH, "/\(policy.id)",
+                        ["revision": policy.revision].merging(namedBefore ? ["name": "readers"] : ["who": whom]) { $1 })
+                }
+                var waiting = 0
+                for _ in 0..<400 where waiting == 0 {
+                    try await Task.sleep(for: .milliseconds(25))
+                    waiting =
+                        try await sql.raw(
+                            """
+                            SELECT count(*)::int AS waiting FROM pg_stat_activity
+                            WHERE datname = current_database() AND wait_event_type = 'Lock'
+                            """
+                        ).first(decodingColumn: "waiting", as: Int.self) ?? 0
+                }
+                #expect(waiting == 1)
+                return saving
+            }
+            let answer = try await saving.value
+            #expect(answer.status == .conflict, "\(answer.body.string)")
+            #expect(try await RoleBinding.query(on: app.db).filter(\.$principalID == memberID).count() == 0)
+            let kept = try await fixture.send(.GET, "/\(policy.id)").content.decode(Policy.self)
+            #expect(kept.name == "viewers" && kept.who.map(\.id) == [fixture.group.id])
+        }
+    }
+
     @Test("Changing where a policy applies keeps the places its author can't see")
     func hiddenPlacesStay() async throws {
         try await withFixture { fixture in
