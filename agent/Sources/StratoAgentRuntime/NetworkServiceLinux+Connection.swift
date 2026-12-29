@@ -17,6 +17,7 @@ extension NetworkServiceLinux {
         if isConnected { return }
         // Doesn't need OVN, and the control plane may be out of reach for now.
         await uplinkFirewall.resume()
+        await resolverFirewall.resume()
 
         let task: Task<Void, any Error>
         if let connecting {

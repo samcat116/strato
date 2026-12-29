@@ -110,7 +110,8 @@ extension NetworkServiceLinux {
         }
         if let routed = plan.routed, let bridge = plan.bridge {
             // First, because every step after it opens a way from VMs to this host.
-            try await uplinkFirewall.install(.init(bridge: bridge, uplink: routed, links: plan.uplinkDevices))
+            try await uplinkFirewall.install(
+                UplinkFirewallRules(bridge: bridge, uplink: routed, links: plan.uplinkDevices).script)
         }
         try await apply(plan.before)
         if !plan.commands.isEmpty {

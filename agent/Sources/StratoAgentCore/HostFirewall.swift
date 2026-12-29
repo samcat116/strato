@@ -1,8 +1,49 @@
 import Foundation
 import Logging
 
-/// The host's packet filter, as `UplinkFirewall` uses it.
-public protocol UplinkFirewallHosting: Sendable {
+/// An nftables table of the agent's, with rules that keep VMs away from this
+/// host's own services.
+///
+/// It is a table of its own, so that Docker's, firewalld's and an operator's
+/// rules stay as they are. A packet has to pass every table: these rules can only
+/// take away what the others allow, and nothing there can undo a drop here.
+public struct HostFirewallTable: Sendable, Equatable {
+    public let name: String
+    /// Where the rules are saved.
+    let scriptPath: String
+    /// The systemd unit that loads them when the host starts.
+    let unit: String
+
+    private init(_ purpose: String) {
+        name = "strato_\(purpose)"
+        scriptPath = "/var/lib/strato/\(purpose)-firewall.nft"
+        unit = "strato-\(purpose)-firewall.service"
+    }
+
+    /// See `UplinkFirewallRules`.
+    public static let uplink = Self("uplink")
+    /// See `ResolverFirewallRules`.
+    public static let resolver = Self("resolver")
+}
+
+public enum HostFirewallError: Error, Equatable, CustomStringConvertible, LocalizedError {
+    case unavailable(String)
+    case commandFailed(String)
+    /// The rules loaded, and were gone or different right after.
+    case notKept
+
+    public var description: String {
+        switch self {
+        case .unavailable(let reason): reason
+        case .commandFailed(let output): "Could not set the firewall rules that keep VMs away from this host: \(output)"
+        case .notKept: "Something removes the firewall rules that keep VMs away from this host as soon as they are set"
+        }
+    }
+    public var errorDescription: String? { description }
+}
+
+/// The host's packet filter, as `HostFirewall` uses it.
+public protocol HostFirewallHosting: Sendable {
     /// The rules on disk, which the host loads when it starts. Nil without any.
     func savedScript() async throws -> String?
     /// Also makes sure that the host loads them when it starts.
@@ -17,13 +58,13 @@ public protocol UplinkFirewallHosting: Sendable {
     func changes() async throws -> AsyncStream<Void>
 }
 
-/// Keeps `UplinkFirewallRules` loaded at a routed site (STR-444).
+/// Keeps the rules of a `HostFirewallTable` loaded (STR-444).
 ///
 /// Reloading a host's firewall often clears every table, so this doesn't wait for
 /// the next sync: it puts the rules back as soon as the kernel reports a change.
 /// The saved copy covers the time between the host's start and the agent's.
-public actor UplinkFirewall {
-    private let host: any UplinkFirewallHosting
+public actor HostFirewall {
+    private let host: any HostFirewallHosting
     private let retryDelay: Duration
     private let settleDelay: Duration
     private let logger: Logger
@@ -34,7 +75,7 @@ public actor UplinkFirewall {
     private var tail: Task<Void, Never>?
 
     public init(
-        host: any UplinkFirewallHosting, retryDelay: Duration = .seconds(5),
+        host: any HostFirewallHosting, retryDelay: Duration = .seconds(5),
         settleDelay: Duration = .milliseconds(200), logger: Logger
     ) {
         self.host = host
@@ -52,17 +93,17 @@ public actor UplinkFirewall {
                 try await firewall.apply(saved)
             }
         } catch {
-            logger.error("Could not restore the uplink firewall rules: \(error)")
+            logger.error("Could not restore the firewall rules: \(error)")
         }
     }
 
-    /// Called on every sync, before the host does anything else for a routed
-    /// uplink. When it throws, the host must not route traffic for VMs.
-    public func install(_ rules: UplinkFirewallRules) async throws {
-        try await inOrder { firewall in try await firewall.apply(rules.script) }
+    /// Called on every sync, before the host opens what the rules protect. `script`
+    /// is input for `nft -f`.
+    public func install(_ script: String) async throws {
+        try await inOrder { firewall in try await firewall.apply(script) }
     }
 
-    /// Called once the host no longer routes traffic for VMs.
+    /// Called once nothing needs the rules any more.
     public func remove() async throws {
         try await inOrder { firewall in
             guard try await firewall.host.savedScript() != nil || firewall.script != nil else { return }
@@ -73,7 +114,7 @@ public actor UplinkFirewall {
             try await firewall.host.unload()
             // Last, because it is what tells a later process to clean up.
             try await firewall.host.removeSaved()
-            firewall.logger.info("Removed the uplink firewall rules")
+            firewall.logger.info("Removed the firewall rules")
         }
     }
 
@@ -93,9 +134,9 @@ public actor UplinkFirewall {
         script = new
         listing = nil
         try await host.load()
-        guard let loaded = try await host.listing() else { throw UplinkFirewallError.notKept }
+        guard let loaded = try await host.listing() else { throw HostFirewallError.notKept }
         listing = loaded
-        if isChange { logger.info("Loaded the uplink firewall rules") }
+        if isChange { logger.info("Loaded the firewall rules") }
     }
 
     private func watchEnded() {
@@ -125,7 +166,7 @@ public actor UplinkFirewall {
     private func restoreOnce(isRetry: Bool) async throws {
         guard let script else { return }
         if let listing, try await host.listing() == listing { return }
-        if !isRetry { logger.warning("Something changed the uplink firewall rules. Putting them back") }
+        if !isRetry { logger.warning("Something changed the firewall rules. Putting them back") }
         listing = nil
         try await apply(script)
     }
@@ -133,7 +174,7 @@ public actor UplinkFirewall {
     /// Runs one operation at a time. An actor alone would let a restore start
     /// between the steps of an install.
     private func inOrder(
-        _ operation: @escaping @Sendable (isolated UplinkFirewall) async throws -> Void
+        _ operation: @escaping @Sendable (isolated HostFirewall) async throws -> Void
     ) async throws {
         let previous = tail
         let task = Task {
