@@ -93,12 +93,14 @@ boot_host() {
     --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp "$host_image" >/dev/null
   local _attempt
   for _attempt in $(seq 1 60); do
-    if docker exec "$name" systemctl is-active --quiet multi-user.target; then break; fi
+    if docker exec "$name" systemctl is-active --quiet multi-user.target 2>/dev/null; then break; fi
     sleep 1
   done
   docker exec "$name" systemctl is-active --quiet multi-user.target
-  docker cp "$repo/deploy/agent/install.sh" "$name:/tmp/install.sh"
-  docker exec "$name" chmod 0755 /tmp/install.sh
+  # docker cp does not copy into a container's tmpfs mounts. Use a regular
+  # path readable by the unprivileged refusal case, not /tmp.
+  docker cp "$repo/deploy/agent/install.sh" "$name:/usr/local/share/installer-under-test.sh"
+  docker exec "$name" chmod 0755 /usr/local/share/installer-under-test.sh
   # In the real installer, HTTP bootstrap is permitted only via loopback.
   # Route that loopback endpoint to this job's same-network control plane.
   docker exec "$name" systemd-run --quiet --unit=installer-test-api /usr/bin/socat \
@@ -118,7 +120,7 @@ boot_host "$old_node" "$old_image"
 
 install_on() {
   local name="$1" uid="$2" version="$3"
-  docker exec --user "$uid" "$name" bash /tmp/install.sh \
+  docker exec --user "$uid" "$name" bash /usr/local/share/installer-under-test.sh \
     --enrollment-token "$token" \
     --enrollment-api-url http://127.0.0.1:18080/api/agent-enrollments/bootstrap \
     --version "$version" --network-mode user
