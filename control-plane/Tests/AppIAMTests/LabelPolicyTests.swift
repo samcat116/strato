@@ -358,8 +358,8 @@ struct LabelPolicyTests {
                     "two values of 'team'"
                 ),
                 (["unlabeled": "block"], "Only a block"),
-                (["where": [try fixture.shop(["labels": [["key": ""]]])]], "key"),
-                (["who": [["type": "label", "key": ""]]], "key"),
+                (["where": [try fixture.shop(["labels": [["key": ""]]])]], "must not be empty"),
+                (["who": [["type": "label", "key": ""]]], "must not be empty"),
             ] as [([String: Any], String)] {
                 let body = try fixture.body(
                     "x", "allow", ["vm:restart"], ["who": [Self.payments]].merging(changes) { $1 })
