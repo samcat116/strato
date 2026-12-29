@@ -298,6 +298,8 @@ extension NetworkServiceLinux {
             return
         }
 
+        await protectHost(fromGuestsOf: resolverNetworks)
+
         // The host-namespace foot for each network, converged before the
         // process: CoreDNS binds these addresses, and `bind` naming one that
         // does not exist makes it refuse to start — for every network at once,
@@ -319,6 +321,27 @@ extension NetworkServiceLinux {
             ResolverRenderRequest(networks: networks), addressesAppeared: builtPorts)
         #endif
     }
+
+    #if os(Linux)
+    /// Before the interfaces, so that no guest gets there first.
+    ///
+    /// Without the rules the resolvers still run: a host without `nft` would
+    /// otherwise leave all its guests without names.
+    private func protectHost(fromGuestsOf networks: [ResolverNetworkConfig]) async {
+        do {
+            if networks.isEmpty {
+                try await resolverFirewall.remove()
+            } else {
+                try await resolverFirewall.install(ResolverFirewallRules.script)
+            }
+            resolverFirewallFailure = nil
+        } catch {
+            guard resolverFirewallFailure != "\(error)" else { return }
+            resolverFirewallFailure = "\(error)"
+            logger.error("Guests may be able to reach this host's services at their resolver's address: \(error)")
+        }
+    }
+    #endif
 
     /// Converge the host-namespace interface that terminates each network's
     /// resolver localport, plus its policy routing and rate limit. Returns

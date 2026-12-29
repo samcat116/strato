@@ -112,7 +112,7 @@ one process, not N.
 
 ### Isolation is explicit, because a host-namespace foot deserves it
 
-The resolver's interface is in the host namespace, on a tenant switch. Five
+The resolver's interface is in the host namespace, on a tenant switch. Six
 things are set on it and none is incidental:
 
 - `net.ipv4.conf.<dev>.forwarding=0` and the v6 equivalent, so the host does not
@@ -128,6 +128,10 @@ things are set on it and none is incidental:
 - `net.ipv6.conf.<dev>.accept_ra=0`, because a guest can emit Router
   Advertisements and a host that accepted them from inside a tenant network
   would take routes, and a default gateway, from it.
+- An nftables table drops what arrives there and is not DNS (added 2026-12-29).
+  Nothing above keeps a guest from connecting to the resolver's own address on
+  another port, where every service that listens on all of the host's addresses
+  answers.
 - The `ip rule` matches **only** the resolver's own source address, so nothing
   else on the host is steered into a tenant network's table.
 
