@@ -73,10 +73,22 @@ enum SystemAdmins {
     /// Refuses to remove the last lasting system admin. Call it in the transaction
     /// that removes the person, before anything else.
     static func requireAnother(besides userID: UUID, on db: any Database) async throws {
-        guard try await contains(userID, on: db) else { return }
+        // Someone may be making them system admin right now.
         try await lock(on: db)
+        guard try await contains(userID, on: db) else { return }
         guard try await hasLasting(on: db), try await !hasLasting(besides: userID, on: db) else { return }
         throw noneLeft
+    }
+
+    /// Saves a person whom their organization's directory switches off, unless they
+    /// are system admin: no directory decides about those.
+    static func saveUnlessAdmin(_ user: User, on db: any Database) async throws -> Bool {
+        try await db.transaction { db in
+            try await lock(on: db)
+            guard try await !contains(user.requireID(), on: db) else { return false }
+            try await user.save(on: db)
+            return true
+        }
     }
 
     // MARK: - Adding
