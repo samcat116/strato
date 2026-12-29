@@ -159,6 +159,17 @@ strato policy create no-changes-in-restricted --block 'vm:*' --who everyone \
 
 A block with a label needs `--unlabeled block` or `--unlabeled allow`, which decides about resources that have no such label. A policy that allows with a label can't allow creating.
 
+### Find access that nobody uses
+
+```bash
+strato policy list --unused 90d
+strato policy get billing-viewers
+```
+
+The list has the policies that allowed or blocked nothing for that long. A policy that is newer isn't listed, and says "not enough history yet". `get` names the permissions in it that nobody used for 90 days, and what it would be without them. The policy's page has a button that puts those in the form.
+
+Nothing is removed by itself. Before you do it, think of access that is only for emergencies, and of a block that nobody has run into yet.
+
 ### Keep policies in Git
 
 A folder holds one YAML file for each policy. The web interface shows the same text under "File".
@@ -222,7 +233,7 @@ Use the following commands to find the relevant scope and inspect existing setti
 | Network access | `strato network acl "$NETWORK"`, `strato floating-ip pools`, `strato load-balancer list --project "$PROJECT"` |
 | Tenant resources | `strato org projects "$ORG"`, `strato folder list "$ORG"`, `strato group list "$ORG"`, `strato group machines "$ORG" "$GROUP"`, `strato org members "$ORG"` |
 | Quotas | `strato quota project-list "$PROJECT"`, `strato quota usage "$QUOTA"` |
-| Access | `strato policy list --where project/billing --inherited`, `strato policy list --who user/bob@example.com`, `strato iam actions` |
+| Access | `strato policy list --where project/billing --inherited`, `strato policy list --who user/bob@example.com`, `strato policy list --unused 90d`, `strato iam actions` |
 | Rules from before policies | `strato role list --owner-type project --owner "$PROJECT"`, `strato guardrail list --node-type project --node "$PROJECT"` |
 | Identities and events | `strato service-account list "$PROJECT"`, `strato audit org "$ORG" --limit 20`, `strato webhook list "$ORG"` |
 | Infrastructure | `strato agent enrollments`, `strato site uplink "$SITE"`, `strato storage-device list --site "$SITE"`, `strato ceph get "$SITE"` |

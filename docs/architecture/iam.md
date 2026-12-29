@@ -1428,6 +1428,12 @@ on uses were recorded. Checks that only decide what a page shows, such as
 `POST /api/authorization/check`, run inside `PolicyUsage.asking` and don't count.
 Put a new one there too, or its permission will always look used.
 
+`GET /api/policies/:policyID/usage` compares that with what the policy covers. After
+90 days without a change to the policy, it names the actions that nobody used and,
+for an allow, gives its permissions without them (`PolicyUsage.reduce`). A set such
+as `editor` that was used in part is then written out, so it no longer gets the
+actions that later releases add. Nothing applies this by itself.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `IAM_DECISION_LOG_ENABLED` | on (off under tests) | Whether rows are written. The retention sweep runs either way. |
