@@ -1,6 +1,7 @@
 import Fluent
-import Vapor
 import Foundation
+import SQLKit
+import Vapor
 
 /// Safety: this mutable Fluent model stays inside one logical operation; child tasks
 /// receive IDs or immutable snapshots and reload their own instance.
@@ -135,12 +136,28 @@ extension SCIMExternalID {
             }
         }
 
-        try await SCIMExternalID.query(on: db)
-            .filter(\.$organization.$id == organizationID)
-            .filter(\.$resourceType == resourceType.rawValue)
-            .filter(\.$internalId == internalId)
-            .filter(\.$externalId != externalId)
-            .delete()
+        // Two requests can get here with a new mapping each. Under the locks the
+        // second one finds that its own is gone, and leaves the first one's.
+        try await db.transaction { tx in
+            guard let sql = tx as? any SQLDatabase else {
+                throw Abort(.internalServerError, reason: "SCIM external IDs require a SQL database")
+            }
+            let current = try await sql.raw(
+                """
+                SELECT external_id FROM scim_external_ids
+                WHERE organization_id = \(bind: organizationID) AND resource_type = \(bind: resourceType.rawValue)
+                    AND internal_id = \(bind: internalId)
+                ORDER BY id FOR UPDATE
+                """
+            ).all(decodingColumn: "external_id", as: String.self)
+            guard current.contains(externalId) else { return }
+            try await SCIMExternalID.query(on: tx)
+                .filter(\.$organization.$id == organizationID)
+                .filter(\.$resourceType == resourceType.rawValue)
+                .filter(\.$internalId == internalId)
+                .filter(\.$externalId != externalId)
+                .delete()
+        }
     }
 
     /// Delete mapping for a specific internal resource
