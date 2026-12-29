@@ -588,7 +588,8 @@ without `label:manage`:
 - A block of `label:manage` still refuses it, and so does a block of the create
   action that matches the label.
 
-`GET /api/projects/:projectID/own-labels` lists them. `usedInPolicies` marks the
+`GET /api/projects/:projectID/own-labels` lists them, without those that a block of
+`label:manage` refuses. `usedInPolicies` marks the
 keys that a policy in the project matches with one of the caller's values. The
 create forms fill those in, or ask when there are several values.
 

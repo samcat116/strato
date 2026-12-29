@@ -73,8 +73,21 @@ struct LabelKeyController: RouteCollection {
         try await req.authorize("project:read", on: project)
         let carried = try await OwnLabels.carried(
             by: req.requireActingPrincipal(), for: project, cache: req.iamCache, on: req.db)
-        let matched = try await OwnLabels.keys(of: carried, matchedIn: project, on: req.db)
-        let items = carried.sorted { $0.key < $1.key }.map {
+        // What a block refuses isn't offered: forms fill these in by themselves, and
+        // such a label would make them fail.
+        let offered = try await PolicyUsage.asking {
+            var offered: CarriedLabels = [:]
+            for (key, values) in carried {
+                for value in values {
+                    let decision = try await req.decision(
+                        IAMRoleRegistry.labelAction, on: project, newLabels: [key: value])
+                    if !decision.isBlocked { offered[key, default: []].insert(value) }
+                }
+            }
+            return offered
+        }
+        let matched = try await OwnLabels.keys(of: offered, matchedIn: project, on: req.db)
+        let items = offered.sorted { $0.key < $1.key }.map {
             OwnLabelListResponse.Item(key: $0, values: $1.sorted(), usedInPolicies: matched.contains($0))
         }
         return OwnLabelListResponse(items: items.filter(\.usedInPolicies) + items.filter { !$0.usedInPolicies })
