@@ -394,6 +394,7 @@ For your own gateway, `DELETE /api/sites/{id}/object-storage` makes Strato forge
 refused while projects have space there. If the gateway is gone for good, add `?abandonAccounts=true`: Strato
 then forgets their accounts and buckets too and frees their quota, but deletes nothing on the gateway.
 Access keys that projects have for it then keep working there, and Strato can no longer revoke them.
+Strato forgets the projects one by one, so if this request fails, send it again to finish.
 
 The gateway and everything in it stay as they are. Delete the user there if nothing else uses it. A
 site can't be deleted while it has a gateway.

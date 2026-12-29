@@ -207,10 +207,8 @@ public actor ObjectStorageManager {
                 keys = await manage(wanted.keys.values, in: account, settings, client)
             }
             var problem: String?
-            if let last = realized[account.accountID], last.account == account,
-                now() < last.at + Self.accountInterval
-            {
-            } else {
+            let last = realized[account.accountID]
+            if last?.account != account || last.map({ now() >= $0.at + Self.accountInterval }) ?? true {
                 realized[account.accountID] = nil
                 do {
                     try await client.realize(account)
@@ -389,8 +387,8 @@ public actor ObjectStorageManager {
             guard isCurrent(settings) else { return (reports, false) }
             var report = ObservedObjectRole(roleId: role.roleID, generation: role.generation)
             do {
-                if let last = realizedRoles[role.roleID], last.role == role, !isOld(last.at) {
-                } else {
+                let last = realizedRoles[role.roleID]
+                if last?.role != role || last.map({ isOld($0.at) }) ?? true {
                     realizedRoles[role.roleID] = nil
                     try await client.realize(role, in: account, issuer: issuer, as: manager(of: account, client))
                     if desired == settings { realizedRoles[role.roleID] = (role, now()) }
