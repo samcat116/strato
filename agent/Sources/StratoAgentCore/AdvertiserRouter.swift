@@ -37,7 +37,7 @@ public struct AdvertiserRouter: Equatable, Sendable {
 
     /// The first OVN release with `dynamic-routing-vrf-id`. An older one ignores
     /// the option and writes the routes to some other table.
-    public static let minimumOVN: SoftwareVersion = "26.03"
+    public static let minimumOVN = HostSoftwareCatalog.minimumOVN
 
     public var options: [String: String] {
         [

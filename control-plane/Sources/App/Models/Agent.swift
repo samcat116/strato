@@ -70,6 +70,14 @@ final class Agent: Model, Content, @unchecked Sendable {
     @Timestamp(key: "last_heartbeat", on: .none)
     var lastHeartbeat: Date?
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -393,6 +401,8 @@ final class Agent: Model, Content, @unchecked Sendable {
         self.resourceTelemetryReceivedAt = resourceTelemetryReceivedAt
         self.autoUpdate = false
         self.lastHeartbeat = lastHeartbeat
+        self.labels = [:]
+        self.annotations = [:]
     }
 
     /// Applies the mutable capacity fields from a periodic report and returns
@@ -905,6 +915,8 @@ struct AgentResponse: Content {
     let organizationId: UUID?
     let organizationalUnitId: UUID?
     let lastHeartbeat: Date?
+    let labels: [String: String]
+    let annotations: [String: String]
     let createdAt: Date?
     let isOnline: Bool
     /// The version this agent should be running (see `AgentVersionTarget`);
@@ -1013,6 +1025,8 @@ struct AgentResponse: Content {
         self.organizationId = agent.$organization.id
         self.organizationalUnitId = agent.$organizationalUnit.id
         self.lastHeartbeat = agent.lastHeartbeat
+        self.labels = agent.labels
+        self.annotations = agent.annotations
         self.createdAt = agent.createdAt
         self.isOnline = agent.isOnline(at: instant)
         self.targetVersion = targetVersion

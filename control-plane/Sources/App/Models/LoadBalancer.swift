@@ -87,6 +87,14 @@ final class LoadBalancer: Model, @unchecked Sendable {
     @OptionalParent(key: "created_by_id")
     var createdBy: User?
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -122,6 +130,8 @@ final class LoadBalancer: Model, @unchecked Sendable {
         self.healthCheckSuccessThreshold = healthCheck.successThreshold
         self.healthCheckFailureThreshold = healthCheck.failureThreshold
         self.$createdBy.id = createdByID
+        self.labels = [:]
+        self.annotations = [:]
     }
 
     /// Both API mutations and observations must read after taking the same row
@@ -273,8 +283,11 @@ struct CreateLoadBalancerRequest: Content, ValidatedRequestBody {
     let logicalNetworkId: UUID
     let `protocol`: LoadBalancerProtocol
     let healthCheck: LoadBalancerHealthCheckConfig?
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
         name = try Validate.name(name)
     }
 }
@@ -283,8 +296,11 @@ struct UpdateLoadBalancerRequest: Content, ValidatedRequestBody {
     var name: String?
     let `protocol`: LoadBalancerProtocol?
     let healthCheck: LoadBalancerHealthCheckConfig?
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
         name = try Validate.name(name)
     }
 }
@@ -350,6 +366,8 @@ struct LoadBalancerResponse: Content, Sendable {
     let healthCheck: LoadBalancerHealthCheckConfig
     let listeners: [LoadBalancerListenerResponse]
     let backends: [LoadBalancerBackendResponse]
+    let labels: [String: String]
+    let annotations: [String: String]
     let createdAt: Date?
     let updatedAt: Date?
 
@@ -373,6 +391,8 @@ struct LoadBalancerResponse: Content, Sendable {
         healthCheck = loadBalancer.healthCheck
         self.listeners = try listeners.map(LoadBalancerListenerResponse.init(from:))
         self.backends = try backends.map { try LoadBalancerBackendResponse(from: $0.0, interface: $0.1) }
+        labels = loadBalancer.labels
+        annotations = loadBalancer.annotations
         createdAt = loadBalancer.createdAt
         updatedAt = loadBalancer.updatedAt
     }

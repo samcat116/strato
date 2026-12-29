@@ -107,6 +107,9 @@ struct DNSController: RouteCollection {
             projectID: projectID,
             createdByID: req.actingUserID
         )
+        zone.labels = try await req.authorizedInitialLabels(
+            request.labels, in: IAMNode(type: .project, id: projectID))
+        zone.annotations = request.annotations ?? [:]
         do {
             try await zone.save(on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
@@ -151,6 +154,9 @@ struct DNSController: RouteCollection {
         if let description = request.description {
             zone.zoneDescription = description.trimmingCharacters(in: .whitespacesAndNewlines).nilWhenEmpty
         }
+        try await req.applyLabels(
+            request.labels, annotations: request.annotations, to: zone,
+            at: IAMNode(type: .dnsZone, id: zone.requireID()))
         let renamed = zone.name != originalName
         let affectedNetworkIDs =
             renamed ? try await DNSZoneService.attachedNetworkIDs(try zone.requireID(), on: req.db) : []
@@ -359,6 +365,9 @@ struct DNSController: RouteCollection {
             view: request.view ?? .both,
             createdByID: req.actingUserID
         )
+        record.labels = try await req.authorizedInitialLabels(
+            request.labels, in: IAMNode(type: .dnsZone, id: zoneID))
+        record.annotations = request.annotations ?? [:]
         let affectedNetworkIDs = try await DNSZoneService.attachedNetworkIDs(zoneID, on: req.db)
         do {
             // Every check here is read-then-write, and none of them is backed
@@ -431,7 +440,13 @@ struct DNSController: RouteCollection {
         if let view = request.view {
             record.view = view
         }
+        try await req.applyLabels(
+            request.labels, annotations: request.annotations, to: record,
+            at: IAMNode(type: .dnsRecord, id: record.requireID()))
         let ttlOrViewChanged = request.ttl != nil || request.view != nil
+        // Labels and annotations are never served, so changing only those must
+        // not make an agent do anything.
+        let servedChange = request.value != nil || ttlOrViewChanged
         let affectedNetworkIDs = try await DNSZoneService.attachedNetworkIDs(zoneID, on: req.db)
 
         do {
@@ -446,7 +461,9 @@ struct DNSController: RouteCollection {
                         zoneID: zoneID, name: record.name, type: record.type,
                         ttl: record.ttl, view: record.view, on: db)
                 }
-                try await DNSZoneService.advanceNetworkGenerations(affectedNetworkIDs, on: db)
+                if servedChange {
+                    try await DNSZoneService.advanceNetworkGenerations(affectedNetworkIDs, on: db)
+                }
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(
@@ -454,7 +471,7 @@ struct DNSController: RouteCollection {
                 reason: "\(record.type.recordDescription(capitalized: true)) with that value already exists at "
                     + "'\(DNSName.qualified(name: record.name, inZone: zone.name))'")
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        if servedChange { await req.application.agentService.syncDesiredStateToFleet() }
         return try DNSRecordResponse(from: record, zoneName: zone.name)
     }
 

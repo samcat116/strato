@@ -119,7 +119,7 @@ export default function SitesPage() {
       locationLabel: site.locationLabel ?? "",
       latitude: site.latitude?.toString() ?? "",
       longitude: site.longitude?.toString() ?? "",
-      labels: Object.entries(site.labels ?? {}).map(([key, value]) => ({
+      annotations: Object.entries(site.annotations ?? {}).map(([key, value]) => ({
         key,
         value,
       })),
@@ -198,20 +198,20 @@ export default function SitesPage() {
       return;
     }
 
-    const populatedLabels = form.labels.filter(
+    const populated = form.annotations.filter(
       ({ key, value }) => key !== "" || value !== ""
     );
-    if (populatedLabels.some(({ key }) => key === "")) {
-      toast.error("Every label value needs a key");
+    if (populated.some(({ key }) => key === "")) {
+      toast.error("Every annotation value needs a key");
       return;
     }
-    const labelKeys = populatedLabels.map(({ key }) => key);
-    if (new Set(labelKeys).size !== labelKeys.length) {
-      toast.error("Label keys must be unique");
+    const annotationKeys = populated.map(({ key }) => key);
+    if (new Set(annotationKeys).size !== annotationKeys.length) {
+      toast.error("Annotation keys must be unique");
       return;
     }
-    const labels = Object.fromEntries(
-      populatedLabels.map(({ key, value }) => [key, value])
+    const annotations = Object.fromEntries(
+      populated.map(({ key, value }) => [key, value])
     );
     const details = {
       description: form.description.trim() || undefined,
@@ -220,7 +220,7 @@ export default function SitesPage() {
       locationLabel: form.locationLabel.trim() || undefined,
       latitude,
       longitude,
-      labels,
+      annotations,
     };
 
     if (editingSite) {
@@ -228,6 +228,9 @@ export default function SitesPage() {
         id: editingSite.id,
         data: {
           ...details,
+          // A control plane that doesn't know annotations yet clears the labels
+          // it isn't sent.
+          labels: editingSite.annotations ? undefined : editingSite.labels,
           burstableResourcePolicy: form.burstablePolicy,
           networkControllerAgentId:
             form.networkControllerAgentId || editingSite.networkControllerAgentId,
