@@ -1,0 +1,496 @@
+import Fluent
+import Foundation
+import SQLKit
+import Vapor
+
+/// Checks a policy against its author's rights and saves it (#2002).
+///
+/// Permission is asked before the transaction and the policy's revision is
+/// checked inside it, so what was asked about is what gets changed.
+struct AccessPolicyWriter {
+    let req: Request
+
+    /// What an edit starts from.
+    struct Current: Sendable {
+        let policy: AccessPolicy
+        let names: AccessPolicyStore.Names
+        let id: UUID
+        let revision: Int
+    }
+
+    /// A draft that passed every check.
+    struct Checked: Sendable {
+        let draft: AccessPolicyDraft
+        let organizationID: UUID
+        /// Pairs of someone from outside the organization and a place, which this
+        /// change adds.
+        let external: [(principal: IAMPrincipal, place: IAMNode)]
+        /// Members of the organization whom this change names for the first time.
+        /// Someone who leaves meanwhile would need another permission.
+        let newMembers: [UUID]
+    }
+
+    // MARK: - Checks
+
+    /// - Parameter current: the policy that the draft replaces, if it exists.
+    func check(_ draft: AccessPolicyDraft, replacing current: Current? = nil) async throws -> Checked {
+        if current == nil, let endsAt = draft.endsAt, endsAt <= Date() {
+            throw Abort(.badRequest, reason: "The date in 'until' has passed")
+        }
+        let before = current.map { AccessPolicyDraft($0.policy, names: $0.names) }
+        let draft = try draft.validated(
+            nameChanged: draft.name != before?.name, permissionsChanged: draft.permissions != before?.permissions)
+        let added = draft.names.places.subtracting(before?.names.places ?? [])
+
+        // 1. The author may set policy at every place, old and new.
+        if let current {
+            try await requireControl(of: current)
+            try await Self.requireWhole(current, on: req.db)
+        }
+        let allowed = try await req.canFilter("iam:setPolicy", on: Array(added))
+        guard allowed.count == added.count else {
+            throw Abort(
+                .forbidden,
+                reason: "You can't set policies at \(describe(added.subtracting(allowed)))")
+        }
+
+        // One organization, which owns the policy.
+        let resolutions = try await IAMResourceTree.resolve(
+            Array(draft.names.places), cache: req.iamCache, on: req.db)
+        let roots = Set(resolutions.values.map { $0.chain.last })
+        guard let root = roots.first, let root, root.type == .organization else {
+            throw Abort(.badRequest, reason: "A policy can only apply to an organization and what is in it")
+        }
+        guard roots.count == 1, current == nil || current?.policy.organizationID == root.id else {
+            throw Abort(.badRequest, reason: "Every place of a policy must be in the same organization")
+        }
+        if draft.customRoleID == nil {
+            try requireReach(of: draft)
+        } else if !added.isEmpty || draft.condition != nil {
+            // A condition compiles from the listed permissions, and there are none.
+            throw Abort(
+                .conflict,
+                reason:
+                    "This policy takes its permissions from a role. List its permissions before adding \(added.isEmpty ? "a condition" : "places")"
+            )
+        }
+
+        let (external, newMembers) = try await requireNames(of: draft, replacing: before, organizationID: root.id)
+        try await requireAdministratorOnlyActions(of: draft, replacing: before, added: added)
+        if draft.effect == .block { try await requireWayBack(from: draft, chains: resolutions.mapValues(\.chain)) }
+        try await requireCondition(of: draft)
+        return Checked(draft: draft, organizationID: root.id, external: external, newMembers: newMembers)
+    }
+
+    static let noAdministratorLeft = Abort(
+        .conflict,
+        reason:
+            "The organization would have no administrator left. One person needs 'admin' on it by name, without an end date"
+    )
+
+    /// What `save` checks after its write, asked before it, for a preview.
+    func requireAdministrator(after checked: Checked, replacing current: Current) async throws {
+        let organizationID = checked.organizationID
+        guard try await OrganizationAdmins.hasLasting(organizationID, on: req.db),
+            try await !OrganizationAdmins.hasLasting(organizationID, withoutPolicy: current.id, on: req.db),
+            try await !OrganizationAdmins.wouldLast(checked.draft, of: organizationID, on: req.db)
+        else { return }
+        throw Self.noAdministratorLeft
+    }
+
+    /// The name must be free. The database decides that when a policy is saved;
+    /// this is for a preview.
+    func requireFreeName(_ checked: Checked, replacing current: Current?) async throws {
+        let taken = AccessPolicy.query(on: req.db).filter(\.$organizationID == checked.organizationID)
+            .filter(\.$name == checked.draft.name)
+        if let current { taken.filter(\.$id != current.id) }
+        if try await taken.first() != nil { throw Self.nameTaken(checked.draft.name) }
+    }
+
+    private static func nameTaken(_ name: String) -> Abort {
+        Abort(.conflict, reason: "The organization already has a policy named '\(name)'")
+    }
+
+    /// Whoever changes or deletes a policy must hold every place it applies to:
+    /// they would change access there too.
+    func requireControl(of current: Current) async throws {
+        switch current.policy.origin {
+        case .signIn:
+            throw Abort(
+                .conflict,
+                reason: "Sign-in made this policy and keeps it up to date. Change the provider's role mapping instead")
+        case .files:
+            throw Abort(
+                .conflict,
+                reason: "This policy comes from the files '\(current.policy.originRef ?? "")'. Change it there")
+        case .manual, .invitation: break
+        }
+        let held = try await req.ruleAdministration(of: current.names.places, write: true)
+        let missing = current.names.places.count - held.count
+        guard missing == 0 else {
+            throw Abort(
+                .forbidden,
+                reason:
+                    "This policy also applies to \(missing) \(missing == 1 ? "place" : "places") where you can't set policies"
+            )
+        }
+    }
+
+    /// At least one permission must mean something at each place.
+    private func requireReach(of draft: AccessPolicyDraft) throws {
+        let entries = draft.entries
+        let types = Set(
+            IAMRoleRegistry.allActions.filter(entries.covers).flatMap(CedarSchemaBuilder.resourceTypes(for:)))
+        for type in Set(draft.names.places.map(\.type)).sorted(by: { $0.rawValue < $1.rawValue })
+        where types.isDisjoint(with: CedarSchemaBuilder.descendantTypes(of: type.cedarEntityType)) {
+            throw Abort(.badRequest, reason: "None of these permissions means anything on a \(Self.label(type))")
+        }
+    }
+
+    /// Everyone named exists, and whoever is from outside the organization is
+    /// there with permission.
+    ///
+    /// The permission is asked first, and an ID that nobody has counts as from
+    /// outside, so a refusal doesn't tell whether it exists.
+    private func requireNames(
+        of draft: AccessPolicyDraft, replacing before: AccessPolicyDraft?, organizationID: UUID
+    ) async throws -> (external: [(principal: IAMPrincipal, place: IAMNode)], newMembers: [UUID]) {
+        let known = (before?.names.who ?? []).union(before?.names.except ?? [])
+        let named = draft.names.who.union(draft.names.except)
+        var outside: Set<IAMPrincipal> = []
+        for principal in named
+        where try await CrossOrgBindingGate.isExternal(
+            principalType: principal.type, principalID: principal.id, organizationID: organizationID, on: req.db)
+        {
+            outside.insert(principal)
+        }
+
+        var pairs: [(principal: IAMPrincipal, place: IAMNode)] = []
+        let widened = before.map { widens($0, to: draft) } ?? true
+        for principal in outside {
+            for place in draft.names.places
+            where widened || !known.contains(principal) || before?.names.places.contains(place) != true {
+                pairs.append((principal, place))
+            }
+        }
+        let places = Set(pairs.map(\.place))
+        guard try await req.canFilter("iam:grantExternal", on: Array(places)).count == places.count else {
+            throw Abort(
+                .forbidden,
+                reason:
+                    "This policy names someone from outside the organization, which takes the iam:grantExternal permission at every place"
+            )
+        }
+
+        let new = named.subtracting(known)
+        let names = try await IAMPrincipalNames.names(of: Array(new), on: req.db)
+        if let missing = new.first(where: { names[$0] == nil }) {
+            throw Abort(.badRequest, reason: "There is no \(missing.type.rawValue) with the ID \(missing.id)")
+        }
+        // Agents and service accounts have registrations too. Those don't act as
+        // workloads, so a policy for one would do nothing.
+        let workloads = new.filter { $0.type == .workload }.map(\.id)
+        if !workloads.isEmpty {
+            let acting = try await WorkloadRegistration.query(on: req.db)
+                .filter(\.$id ~~ workloads).filter(\.$kind == .workload).count()
+            guard acting == workloads.count else {
+                throw Abort(.badRequest, reason: "One of the workloads belongs to an agent or a service account")
+            }
+        }
+        guard draft.effect == .allow else { return ([], []) }
+        return (
+            pairs.filter { !known.contains($0.principal) || before?.names.places.contains($0.place) != true },
+            new.subtracting(outside).filter { $0.type == .user }.map(\.id)
+        )
+    }
+
+    /// Whether the new version lets those who are named already do more, or for
+    /// longer.
+    private func widens(_ old: AccessPolicyDraft, to new: AccessPolicyDraft) -> Bool {
+        let actions = { (draft: AccessPolicyDraft) in IAMRoleRegistry.allActions.filter(draft.entries.covers) }
+        return !actions(new).isSubset(of: actions(old)) || new.condition != old.condition
+            || (new.endsAt ?? .distantFuture) > (old.endsAt ?? .distantFuture)
+    }
+
+    /// Some actions reach past the place they are allowed at, so only whoever runs
+    /// the whole installation hands them out (#1947).
+    private func requireAdministratorOnlyActions(
+        of draft: AccessPolicyDraft, replacing before: AccessPolicyDraft?, added: Set<IAMNode>
+    ) async throws {
+        guard draft.effect == .allow,
+            let action = IAMRoleRegistry.systemAdminOnlyActions.filter(draft.entries.covers).min()
+        else { return }
+        if let before, added.isEmpty, draft.names.who.isSubset(of: before.names.who), !widens(before, to: draft) {
+            return
+        }
+        try await req.requirePlatformAction(
+            "platform:manageRules", "Only a system administrator can allow '\(action)'")
+    }
+
+    /// A block must not take away its author's right to change it.
+    ///
+    /// The author keeps that right at a container above the place, as long as the
+    /// block doesn't reach there. A condition doesn't count as a way out: whether
+    /// it holds can change.
+    private func requireWayBack(from draft: AccessPolicyDraft, chains: [IAMNode: [IAMNode]]) async throws {
+        guard draft.entries.covers(GuardrailStore.policyWriteAction) else { return }
+        let author = try req.requireActingPrincipal()
+        var identities: Set<IAMPrincipal> = [author]
+        if author.type == .user {
+            let groups = try await UserGroup.query(on: req.db).filter(\.$user.$id == author.id).all()
+            identities.formUnion(groups.map { IAMPrincipal(type: .group, id: $0.$group.id) })
+        }
+        guard draft.everyone || !identities.isDisjoint(with: draft.names.who),
+            identities.isDisjoint(with: draft.names.except)
+        else { return }
+
+        for place in draft.names.places {
+            // From the top down to the first place that the block covers.
+            let above = (chains[place] ?? []).reversed().prefix { !draft.names.places.contains($0) }
+            if try await !req.canFilter(GuardrailStore.policyWriteAction, on: Array(above)).isEmpty { continue }
+            guard try await req.can("platform:manageRules", on: .platform) else {
+                throw Abort(
+                    .conflict,
+                    reason:
+                        "This block would also stop you from changing it. Add yourself to 'except', or leave out iam:setPolicy"
+                )
+            }
+        }
+    }
+
+    private func requireCondition(of draft: AccessPolicyDraft) async throws {
+        guard let condition = draft.condition else { return }
+        let source = ConditionalPolicyDescriptor(
+            id: UUID(), name: draft.name, effect: draft.effect, permissions: draft.entries,
+            callers: ConditionalPolicyDescriptor.callers(
+                naming: draft.names.who.map(\.type), everyone: draft.everyone),
+            condition: condition
+        ).source
+        do {
+            // Refuses text that closes the expression and starts another policy.
+            _ = try CedarAuthoredPolicyInspector.describe(
+                cedarText: source.text, policyID: source.id, forWrite: true)
+        } catch let error as CedarAuthoredPolicyTextError {
+            throw Abort(.badRequest, reason: "The condition in 'when' isn't valid Cedar. \(error.reason)")
+        }
+        let schemaText = CedarSchemaBuilder.schemaText(roles: try await RoleStore.allDescriptors(on: req.db))
+        if let issue = req.application.cedarEngine.policyIssue(schemaText: schemaText, policy: source) {
+            throw Abort(.badRequest, reason: "The condition in 'when' doesn't fit this policy: \(issue)")
+        }
+    }
+
+    // MARK: - Writes
+
+    func create(_ draft: AccessPolicyDraft) async throws -> UUID {
+        let checked = try await check(draft)
+        let author = req.actingUserID
+        let engine = req.application.cedarEngine
+        let id = UUID()
+        try await save(checked, replacing: nil) { db in
+            let draft = checked.draft
+            let policy = AccessPolicy(
+                id: id, organizationID: checked.organizationID, name: draft.name, description: draft.description,
+                effect: draft.effect, permissions: draft.permissions, everyone: draft.everyone,
+                condition: draft.condition, endsAt: draft.endsAt, createdBy: author)
+            try await Self.namingConflicts(draft.name) { try await policy.create(on: db) }
+            try await AccessPolicyStore.insertNames(
+                of: policy, who: draft.names.who, except: draft.names.except, places: draft.names.places, on: db)
+            if policy.effect == .block {
+                try await PolicyBlockMirror.write(policy, names: draft.names, engine: engine, on: db)
+            }
+        }
+        return id
+    }
+
+    func update(_ current: Current, to draft: AccessPolicyDraft) async throws {
+        let checked = try await check(draft, replacing: current)
+        let engine = req.application.cedarEngine
+        try await save(checked, replacing: current) { db in
+            let draft = checked.draft
+            let policy = try await Self.locked(current, on: db)
+            try await Self.requireWhole(current, on: db)
+            policy.name = draft.name
+            policy.description = draft.description
+            policy.permissions = draft.permissions
+            policy.customRoleID = draft.customRoleID
+            policy.everyone = draft.everyone
+            policy.condition = draft.condition
+            policy.endsAt = draft.endsAt
+            policy.revision += 1
+            try await Self.namingConflicts(draft.name) { try await policy.save(on: db) }
+            try await AccessPolicyStore.replaceNames(of: policy, with: draft.names, on: db)
+            if policy.effect == .block {
+                try await PolicyBlockMirror.write(policy, names: draft.names, engine: engine, on: db)
+            }
+        }
+        await recordRemovedOutsiders(current, keeping: checked.draft.names, organizationID: checked.organizationID)
+    }
+
+    func delete(_ current: Current) async throws {
+        try await requireControl(of: current)
+        let id = current.id
+        let checked = Checked(
+            draft: AccessPolicyDraft(current.policy, names: current.names),
+            organizationID: current.policy.organizationID, external: [], newMembers: [])
+        try await save(checked, replacing: current, verb: "deleted") { db in
+            _ = try await Self.locked(current, on: db)
+            try await AccessPolicy.query(on: db).filter(\.$id == id).delete()
+        }
+        await recordRemovedOutsiders(current, keeping: .init(), organizationID: checked.organizationID)
+    }
+
+    /// Runs the write with the organization and its projects held still, so that
+    /// the last administrator can't be removed twice at once and no folder or
+    /// project moves away in between.
+    private func save(
+        _ checked: Checked, replacing current: Current?, verb: String = "saved",
+        _ write: @Sendable @escaping (any Database) async throws -> Void
+    ) async throws {
+        let organizationID = checked.organizationID
+        // An older server compiles every block. This one compiles only conditions.
+        let compiled =
+            checked.draft.effect == .block || checked.draft.condition != nil || current?.policy.condition != nil
+        let author = req.actingUserID
+        let (old, new) = (current?.names ?? .init(), checked.draft.names)
+        let newPrincipals = new.who.union(new.except).subtracting(old.who.union(old.except))
+        let newPlaces = new.places.subtracting(old.places)
+        // What is above each place, as the checks saw it.
+        let chains = try await IAMResourceTree.resolve(
+            Array(new.places.union(old.places)), cache: req.iamCache, on: req.db
+        ).values.map(\.chain).sorted { ($0.first?.id.uuidString ?? "") < ($1.first?.id.uuidString ?? "") }
+        // Folders, and the sites and agents in them. What is in a project is held by
+        // its project.
+        let inFolders = chains.filter { chain in
+            chain.contains { $0.type == .organizationalUnit } && !chain.contains { $0.type == .project }
+        }
+        try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
+            guard let sql = db as? any SQLDatabase else {
+                throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
+            }
+            // First, as for a move, which then changes folders and projects.
+            if !inFolders.isEmpty { try await FolderTreeService.lockFolderTree(organizationID: organizationID, on: db) }
+            try await AccessPolicyStore.keep(newPrincipals, on: db)
+            // Not FOR UPDATE: a role grant elsewhere holds a folder or project and
+            // then refers to the organization, which would be a deadlock.
+            try await sql.raw(
+                "SELECT id FROM organizations WHERE id = \(bind: organizationID) FOR NO KEY UPDATE"
+            ).run()
+            for chain in chains { try await ProjectTransferIAM.lockForWrite(chain: chain, on: db) }
+            try await AccessPolicyStore.keep(newPlaces, on: db)
+            for chain in inFolders {
+                guard let place = chain.first, try await IAMResourceTree.ancestors(of: place, on: db) == chain
+                else { throw Self.movedFolder }
+            }
+            try await Self.keepMembers(checked.newMembers, of: organizationID, on: db)
+            let hadAdmin = try await OrganizationAdmins.hasLasting(organizationID, on: db)
+            try await write(db)
+            if hadAdmin, try await !OrganizationAdmins.hasLasting(organizationID, on: db) {
+                throw Self.noAdministratorLeft
+            }
+            if compiled {
+                try await PolicySetVersionService.bump(
+                    reason: "policy \(verb): \(checked.draft.name)", changedBy: author, on: db)
+            }
+        }
+        if compiled { await req.application.announcePolicySetChange() }
+        for pair in checked.external {
+            await CrossOrgBindingGate.recordCrossOrgEvent(
+                .crossOrgGrant, principalType: pair.principal.type, principalID: pair.principal.id,
+                role: checked.draft.permissions.joined(separator: ", "), node: pair.place, req: req)
+        }
+    }
+
+    private func recordRemovedOutsiders(
+        _ current: Current, keeping names: AccessPolicyStore.Names, organizationID: UUID
+    ) async {
+        guard current.policy.effect == .allow else { return }
+        for principal in current.names.who {
+            let gone =
+                names.who.contains(principal)
+                ? current.names.places.subtracting(names.places) : current.names.places
+            guard !gone.isEmpty,
+                (try? await CrossOrgBindingGate.isExternal(
+                    principalType: principal.type, principalID: principal.id, organizationID: organizationID,
+                    on: req.db)) == true
+            else { continue }
+            for place in gone {
+                await CrossOrgBindingGate.recordCrossOrgEvent(
+                    .crossOrgRevoke, principalType: principal.type, principalID: principal.id,
+                    role: current.policy.permissions.joined(separator: ", "), node: place, req: req)
+            }
+        }
+    }
+
+    /// Whoever leaves an organization loses what its policies give them. A save that
+    /// began before that must not give it back.
+    private static func keepMembers(_ userIDs: [UUID], of organizationID: UUID, on db: any Database) async throws {
+        guard !userIDs.isEmpty else { return }
+        guard let sql = db as? any SQLDatabase else {
+            throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
+        }
+        let kept = try await sql.raw(
+            """
+            SELECT id FROM user_organizations
+            WHERE organization_id = \(bind: organizationID) AND user_id = ANY(\(bind: userIDs))
+            ORDER BY id FOR KEY SHARE
+            """
+        ).all()
+        guard kept.count == userIDs.count else {
+            throw Abort(
+                .conflict, reason: "Someone whom this policy names just left the organization. Load the names again")
+        }
+    }
+
+    /// The policy as it was when the caller read it, held until the write is done.
+    private static func locked(_ current: Current, on db: any Database) async throws -> AccessPolicy {
+        let id = current.id
+        guard let sql = db as? any SQLDatabase else {
+            throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
+        }
+        try await sql.raw("SELECT id FROM policies WHERE id = \(bind: id) FOR UPDATE").run()
+        guard let policy = try await AccessPolicy.find(id, on: db) else {
+            throw Abort(.notFound, reason: "Policy not found")
+        }
+        // Names also go without an edit, when somebody leaves or something is deleted.
+        guard try await AccessPolicyStore.holdNames(of: id, on: sql), policy.revision == current.revision,
+            try await AccessPolicyStore.names(of: [id], on: db)[id] == current.names
+        else { throw Self.outdated }
+        return policy
+    }
+
+    private static func requireWhole(_ current: Current, on db: any Database) async throws {
+        guard try await AccessPolicyStore.isWhole(current.policy, current.names, on: db) else {
+            throw Abort(
+                .conflict,
+                reason:
+                    "A server with an older version of Strato took away part of what this policy gives, and saving it would give that back. Delete the policy and add a new one with what should stay"
+            )
+        }
+    }
+
+    private static var movedFolder: Abort {
+        Abort(.conflict, reason: "The folders above changed in the meantime. Reload and try again.")
+    }
+
+    static var outdated: Abort {
+        Abort(.conflict, reason: "Someone changed this policy after you opened it. Load it again")
+    }
+
+    private static func namingConflicts(_ name: String, _ write: () async throws -> Void) async throws {
+        do {
+            try await write()
+        } catch let error as any DatabaseError where error.isConstraintFailure {
+            throw nameTaken(name)
+        }
+    }
+
+    // MARK: - Words
+
+    private func describe(_ nodes: Set<IAMNode>) -> String {
+        nodes.count == 1 ? "this \(Self.label(nodes.first!.type))" : "\(nodes.count) of these places"
+    }
+
+    static func label(_ type: IAMNodeType) -> String {
+        type == .organizationalUnit ? "folder" : type.rawValue.replacingOccurrences(of: "_", with: " ")
+    }
+}

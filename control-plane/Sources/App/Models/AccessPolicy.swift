@@ -18,6 +18,14 @@ enum AccessPolicyOrigin: String, Codable, Sendable, CaseIterable {
     case invitation
     /// A set of policy files. `origin_ref` is the name of the set.
     case files
+
+    /// Whether people change it directly. The others change at their source.
+    var isEditable: Bool {
+        switch self {
+        case .manual, .invitation: true
+        case .signIn, .files: false
+        }
+    }
 }
 
 /// A policy: what it allows or blocks, for whom, where, and until when (#2002).
