@@ -160,8 +160,12 @@ describe("the policy editor", () => {
     show(<PolicyEditor organizationId="org" policy={policy()} />);
     pick("Add who it is for", "user/mia");
     fireEvent.click(screen.getByRole("button", { name: "Remove web-1" }));
+    // Saving now would leave the name out.
+    type(screen.getByLabelText("Description"), "why");
+    expect(screen.getByRole("button", { name: "Save Policy" })).toBeDisabled();
     answer({ who: [{ type: "user", id: "u-1", name: "mia" }], where: [] });
     await waitFor(() => expect(file().value).toContain("- user: mia"));
+    expect(screen.getByRole("button", { name: "Save Policy" })).toBeEnabled();
     expect(file().value).not.toContain("web-1");
   });
 
