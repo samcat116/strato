@@ -173,7 +173,7 @@ public enum PolicyFile {
         if let day = try? Date(text, strategy: day), day.formatted(Self.day) == text {
             return day.addingTimeInterval(86400)
         }
-        guard let time = try? Date(text, strategy: .iso8601) else {
+        guard let time = InternetDate.parse(text) else {
             throw Problem(
                 reason: "\"until\" must be a day such as 2027-01-31 or a time such as 2027-01-31T18:00:00Z.")
         }
