@@ -35,6 +35,8 @@ interface OIDCProviderDialogProps {
   onOpenChange: (open: boolean) => void;
   /** When set, the dialog edits this provider instead of creating one. */
   provider?: OIDCProvider | null;
+  /** Whether the user may choose the roles and groups that a sign-in gives. */
+  canSetAccess?: boolean;
 }
 
 const DEFAULT_SCOPES = "openid profile email";
@@ -47,6 +49,7 @@ export function OIDCProviderDialog({
   open,
   onOpenChange,
   provider,
+  canSetAccess = true,
 }: OIDCProviderDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -57,6 +60,7 @@ export function OIDCProviderDialog({
           key={provider?.id ?? "create"}
           orgId={orgId}
           provider={provider}
+          canSetAccess={canSetAccess}
           onOpenChange={onOpenChange}
         />
       </DialogContent>
@@ -67,10 +71,12 @@ export function OIDCProviderDialog({
 function ProviderForm({
   orgId,
   provider,
+  canSetAccess,
   onOpenChange,
 }: {
   orgId: string;
   provider?: OIDCProvider | null;
+  canSetAccess: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const isEdit = !!provider;
@@ -365,11 +371,18 @@ function ProviderForm({
             </div>
           </TabsContent>
           <TabsContent value="access" className={TAB_PANEL}>
-            <OIDCAccessFields
-              orgId={orgId}
-              value={access}
-              onChange={setAccess}
-            />
+            {canSetAccess ? (
+              <OIDCAccessFields
+                orgId={orgId}
+                value={access}
+                onChange={setAccess}
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                People who sign in become members without a role. Giving them
+                roles or groups needs permission to manage access.
+              </p>
+            )}
           </TabsContent>
         </Tabs>
       </DialogForm>

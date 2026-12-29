@@ -96,6 +96,8 @@ struct OIDCController: RouteCollection {
             defaultRoleID: createRequest.defaultRoleID
         )
 
+        try await requireRoleAdministration(for: provider, req: req)
+
         try await req.db.transaction { db in
             // Checked again under a lock: two identical requests can both pass
             // the check above.
@@ -159,6 +161,7 @@ struct OIDCController: RouteCollection {
         }
 
         let updateRequest = try req.content.decode(UpdateOIDCProviderRequest.self)
+        try await requireRoleAdministration(for: provider, req: req)
 
         if let name = updateRequest.name { provider.name = name }
         if let clientID = updateRequest.clientID { provider.clientID = clientID }
@@ -235,6 +238,8 @@ struct OIDCController: RouteCollection {
                     "Provider must keep either a discovery URL or all of authorization endpoint, token endpoint, and JWKS URI"
             )
         }
+
+        try await requireRoleAdministration(for: provider, req: req)
 
         try await provider.save(on: req.db)
 
@@ -571,8 +576,7 @@ struct OIDCController: RouteCollection {
             )
 
             // Authenticate user
-            req.auth.login(user)
-            req.stampSessionEpoch(for: user)
+            try await req.beginSession(for: user)
 
             // Retain what RP-initiated logout needs: the provider that issued
             // this session and the raw ID token (sent as id_token_hint so the
@@ -620,6 +624,18 @@ struct OIDCController: RouteCollection {
 
     private func verifyOrganizationAdminAccess(req: Request, organizationID: UUID) async throws {
         try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+    }
+
+    /// A provider that gives the people who sign in a role or a group grants
+    /// access, which is `iam:setPolicy`. Every setting of such a provider counts:
+    /// pointing it at another identity service decides who gets that access.
+    private func requireRoleAdministration(for provider: OIDCProvider, req: Request) async throws {
+        guard
+            provider.defaultRoleID != nil || !provider.roleMappingsArray.isEmpty
+                || !provider.adminClaimValuesArray.isEmpty || !provider.groupMappingsArray.isEmpty
+        else { return }
+        try await OrganizationAccessService.requireOrganizationAction(
+            "iam:setPolicy", organizationID: provider.$organization.id, on: req)
     }
 
     /// Read paths remain member-accessible and redact admin-only detail when
