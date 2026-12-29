@@ -1,6 +1,7 @@
 import AppTestSupport
 import Fluent
 import Foundation
+import SQLKit
 import Testing
 import Vapor
 import VaporTesting
