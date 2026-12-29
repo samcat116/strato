@@ -35,7 +35,7 @@ extension SandboxController {
             to: .writeFiles(path: path, archive: isArchive, mode: mode), in: sandbox, req: req)
         let upload: SandboxFileTransfer.Upload
         do {
-            upload = try await SandboxFileTransfer(stream, limits: limits).upload(req.body)
+            upload = try await SandboxFileTransfer(stream, limits: limits).upload(req.bodyChunks)
         } catch {
             await stream.close()
             throw Self.transferFailure(error)
@@ -96,6 +96,9 @@ extension SandboxController {
                     throw error
                 }
             }, count: download.sizeBytes ?? -1)
+        // The answer to HEAD has no body, so nothing would run the closure above,
+        // and the stream would stay open and keep the sandbox awake.
+        if req.method == .HEAD { await stream.close() }
         return response
     }
 

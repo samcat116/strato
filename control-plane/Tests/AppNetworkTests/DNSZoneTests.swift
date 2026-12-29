@@ -755,13 +755,11 @@ final class DNSZoneTests {
         let v4 = try DNSZoneService.validatedValue("192.0.2.5", type: .a)
         #expect(v4 == "192.0.2.5")
         #expect(throws: (any Error).self) { try DNSZoneService.validatedValue("not-an-ip", type: .a) }
-        // Swift's integer parsing accepts leading zeros and a leading `+`, so
-        // without canonicalization these would be three storable rows for one
-        // address — and three A values on the wire for one name.
-        let paddedV4 = try DNSZoneService.validatedValue("010.0.0.1", type: .a)
-        #expect(paddedV4 == "10.0.0.1")
-        let signedV4 = try DNSZoneService.validatedValue("+10.0.0.1", type: .a)
-        #expect(signedV4 == "10.0.0.1")
+        // Other spellings of one address are refused, so one address is one
+        // row, and never read as octal by whoever resolves the name.
+        for loose in ["010.0.0.1", "+10.0.0.1", "10.0.0.01"] {
+            #expect(throws: (any Error).self) { try DNSZoneService.validatedValue(loose, type: .a) }
+        }
         // Canonicalized so the uniqueness index means what it says.
         let v6 = try DNSZoneService.validatedValue("2001:0DB8::0001", type: .aaaa)
         #expect(v6 == "2001:db8::1")

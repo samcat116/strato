@@ -8,6 +8,17 @@ import SwiftProtobuf
 // address uniqueness by string comparison, so "fd00::1" and "FD00:0:0::1"
 // must never both reach storage.
 
+/// A number as written in an address or prefix: decimal digits only. `Int("+1")`
+/// is 1, and some parsers read `010` as octal, so signs and leading zeros would
+/// give text that other software refuses or understands differently.
+private func strictDecimal(_ text: some StringProtocol, upTo limit: Int) -> Int? {
+    guard (1...3).contains(text.utf8.count), text.utf8.allSatisfy({ (0x30...0x39).contains($0) }),
+        text.utf8.count == 1 || text.utf8.first != 0x30,
+        let value = Int(text), value <= limit
+    else { return nil }
+    return value
+}
+
 /// Address family discriminator, stored alongside addresses in the database
 /// and used to split mixed lists (e.g. DNS servers) when programming
 /// family-specific config.
@@ -126,7 +137,7 @@ public struct IPv4Address: CustomStringConvertible, Equatable, Hashable, Sendabl
         guard parts.count == 4 else { return nil }
         var value: UInt32 = 0
         for part in parts {
-            guard let octet = UInt8(part) else { return nil }
+            guard let octet = strictDecimal(part, upTo: 255) else { return nil }
             value = (value << 8) | UInt32(octet)
         }
         self.raw = value
@@ -147,8 +158,10 @@ public struct IPv4Address: CustomStringConvertible, Equatable, Hashable, Sendabl
 }
 
 /// An IPv4 network in CIDR notation. `base` is the address as written (not
-/// masked); use `networkAddress` for the masked form.
-public struct IPv4CIDR: Equatable, Sendable {
+/// masked); use `networkAddress` for the masked form. `description` is the
+/// masked form with the prefix, which is what storage and OVN need: OVN refuses
+/// a masked address with host bits set.
+public struct IPv4CIDR: CustomStringConvertible, Equatable, Sendable {
     public let base: IPv4Address
     public let prefix: Int
 
@@ -158,11 +171,10 @@ public struct IPv4CIDR: Equatable, Sendable {
     }
 
     public init?(_ string: String) {
-        let parts = string.split(separator: "/")
+        let parts = string.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 2,
             let base = IPv4Address(String(parts[0])),
-            let prefix = Int(parts[1]),
-            (0...32).contains(prefix)
+            let prefix = strictDecimal(parts[1], upTo: 32)
         else {
             return nil
         }
@@ -181,6 +193,10 @@ public struct IPv4CIDR: Equatable, Sendable {
 
     public var networkAddress: IPv4Address {
         IPv4Address(raw: base.raw & mask)
+    }
+
+    public var description: String {
+        "\(networkAddress)/\(prefix)"
     }
 
     public func contains(_ address: IPv4Address) -> Bool {
@@ -233,9 +249,9 @@ public struct IPv6Address: CustomStringConvertible, Equatable, Hashable, Sendabl
                     result.append(UInt16(v4.raw >> 16))
                     result.append(UInt16(v4.raw & 0xffff))
                 } else {
-                    guard piece.count >= 1, piece.count <= 4, let value = UInt16(piece, radix: 16) else {
-                        return nil
-                    }
+                    guard (1...4).contains(piece.utf8.count), piece.first?.isHexDigit == true,
+                        let value = UInt16(piece, radix: 16)
+                    else { return nil }
                     result.append(value)
                 }
             }
@@ -398,11 +414,10 @@ public struct IPv6CIDR: CustomStringConvertible, Equatable, Sendable {
     }
 
     public init?(_ string: String) {
-        let parts = string.split(separator: "/")
+        let parts = string.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 2,
             let base = IPv6Address(String(parts[0])),
-            let prefix = Int(parts[1]),
-            (0...128).contains(prefix)
+            let prefix = strictDecimal(parts[1], upTo: 128)
         else {
             return nil
         }

@@ -78,9 +78,9 @@ public enum SandboxRuntimeProbe {
     ///   - firecracker: The Firecracker entry from `HypervisorProbe.probeAll`
     ///     (post host-preflight gating), or nil when none was probed.
     ///   - guestImagePath: Where the guest base image is installed
-    ///     (`sandbox_guest_image_path`). The current manifest schema is part of
-    ///     the base capability: an old installed guest must be replaced before
-    ///     this agent accepts sandbox placements.
+    ///     (`sandbox_guest_image_path`). It must be usable as a sandbox would
+    ///     use it: a current manifest with a build for this host's CPU, and
+    ///     that build's kernel and initramfs.
     ///   - jailerBlockedReason: Non-nil when `sandbox_jailer_mode = "required"`
     ///     could not be satisfied at agent start (issue #425). Running
     ///     untrusted workloads unjailed on a host whose operator demanded the
@@ -93,6 +93,7 @@ public enum SandboxRuntimeProbe {
     ///     Only `.overlay` can realize a sandbox NIC — the veth-plus-in-namespace-TAP
     ///     recipe is OVN/OVS all the way down, and Firecracker's only network
     ///     backend is a TAP opened by name.
+    ///   - architecture: The CPU the guest image must have a build for.
     ///   - fileManager: Injected for testing.
     public static func probe(
         firecracker: HypervisorSupport?,
@@ -100,6 +101,7 @@ public enum SandboxRuntimeProbe {
         jailerBlockedReason: String? = nil,
         jailsNewSandboxes: Bool = false,
         networkCapability: NetworkCapability? = nil,
+        architecture: CPUArchitecture = .current,
         fileManager: FileManager = .default
     ) -> Report {
         if let jailerBlockedReason {
@@ -119,19 +121,17 @@ public enum SandboxRuntimeProbe {
         guard fileManager.fileExists(atPath: guestImagePath) else {
             return .unavailable("sandbox guest base image not present at \(guestImagePath)")
         }
-        let capabilities: Set<String>
+        let guestImage: SandboxGuestImage
         do {
-            capabilities = try SandboxGuestImage.capabilities(
-                atDirectory: guestImagePath, fileManager: fileManager)
+            guestImage = try SandboxGuestImage.resolve(
+                atDirectory: guestImagePath, architecture: architecture, fileManager: fileManager)
         } catch {
-            return .unavailable(
-                "the installed sandbox guest image could not be read: "
-                    + ((error as? LocalizedError)?.errorDescription ?? "\(error)"))
+            return .unavailable("the installed sandbox guest image can't be used: \(error.localizedDescription)")
         }
         return Report(
             capable: true,
             networkingUnavailabilityReason: networkingUnavailability(
-                guestImagePath: guestImagePath, capabilities: capabilities,
+                guestImagePath: guestImagePath, capabilities: guestImage.capabilities,
                 jailsNewSandboxes: jailsNewSandboxes, networkCapability: networkCapability))
     }
 
