@@ -3,6 +3,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useState } from "react";
 import {
+  Archive,
   ChevronLeft,
   ChevronRight,
   Database,
@@ -63,6 +64,7 @@ interface SitesTableProps {
   onCreate: () => void;
   onEdit: (site: Site) => void;
   onCephStorage: (site: Site) => void;
+  onObjectStorage: (site: Site) => void;
   onUplink: (site: Site) => void;
   onUplinkAddresses: (site: Site) => void;
   onDelete: (site: Site) => void;
@@ -85,6 +87,7 @@ export function SitesTable({
   onCreate,
   onEdit,
   onCephStorage,
+  onObjectStorage,
   onUplink,
   onUplinkAddresses,
   onDelete,
@@ -233,6 +236,9 @@ export function SitesTable({
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => onCephStorage(site)}>
                             <Database className="h-4 w-4" />Ceph storage
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => onObjectStorage(site)}>
+                            <Archive className="h-4 w-4" />S3 gateway
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => onUplink(site)}>
                             <Router className="h-4 w-4" />Uplink

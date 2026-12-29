@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  Archive,
   Boxes,
   Building2,
   Camera,
@@ -86,6 +87,7 @@ export const navTree: NavItem[] = [
       { label: "Devices", href: "/storage/devices", icon: HardDrive },
       { label: "Volumes", href: "/storage/volumes", icon: Database },
       { label: "Snapshots", href: "/storage/snapshots", icon: Camera },
+      { label: "Buckets", href: "/storage/buckets", icon: Archive },
     ],
   },
   {
