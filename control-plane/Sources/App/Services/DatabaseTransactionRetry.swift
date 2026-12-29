@@ -27,6 +27,26 @@ enum DatabaseTransactionFailure: String, Sendable {
         else { return nil }
         return postgres.serverInfo?[.constraintName]
     }
+
+    /// The 409 for a write that a unique or foreign key refused, or nil for any
+    /// other error. A handler that can say more should catch the error itself.
+    static func conflict(_ error: any Error) -> Abort? {
+        guard let info = (error as? PSQLError)?.serverInfo else { return nil }
+        let record = info[.tableName].map { $0.replacingOccurrences(of: "_", with: " ") } ?? "records"
+        switch info[.sqlState] {
+        case "23505":
+            // "Key (project_id, name)=(…) already exists." The last column says
+            // what clashes, and the ones before it say where.
+            let column = info[.detail]?.prefix { $0 != ")" }.split { "(, ".contains($0) }.last
+            let what = column.map { " with the same \($0.replacingOccurrences(of: "_", with: " "))" } ?? ""
+            return Abort(.conflict, reason: "There is already an entry\(what) in \(record)")
+        case "23503":
+            return Abort(
+                .conflict, reason: "Something that this request depends on in \(record) has just changed. Try again.")
+        default:
+            return nil
+        }
+    }
 }
 
 struct DatabaseTransactionRetryExhausted: AbortError {
