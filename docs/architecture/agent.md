@@ -772,7 +772,7 @@ The checksums are compiled into the agent (`GuestAgentBootstrap.package`,
 `GuestIdentityBootstrap.package`), so they change together with the release pin, and
 an operator can place the file by hand on a host without internet. The installer
 mounts the seed disk (label `cidata`), checks the same SHA-256 and installs from it.
-A download holds up the VM for at most 30 seconds. After a failure, the host waits
+A download holds up the VM for at most 30 seconds per package. After a failure, the host waits
 five minutes before it tries again, and VMs get a seed without the package.
 
 Without a package on the seed disk, first boot downloads
