@@ -474,27 +474,16 @@ struct AccessPolicyController: RouteCollection {
         guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
         let lastUsed = try await PolicyUsage.lastDays(of: policies.compactMap(\.id), on: sql)
         let principals = shown.reduce(into: Set<IAMPrincipal>()) { $0.formUnion($1.who.union($1.except)) }
-        let principalNames = try await IAMPrincipalNames.names(of: Array(principals), on: db)
-        let guests = try await guests(among: principals, on: db)
+        let named = try await named(principals, on: db)
         let places = shown.reduce(into: Set<IAMNode>()) { $0.formUnion($1.places) }.intersection(readable)
         let placeNames = try await IAMNodeNames.names(of: Array(places), on: db)
-        let machines = principals.reduce(into: [IAMPrincipal: IAMNode]()) { nodes, principal in
-            let name = guests[principal] ?? Name(type: .init(principal.type), id: principal.id)
-            nodes[principal] = name.type.node.map { IAMNode(type: $0, id: name.id) }
-        }
-        let projects = try await IAMNodeNames.projects(of: Array(places) + machines.values, on: db)
+        let projects = try await IAMNodeNames.projects(of: Array(places), on: db)
         let roleIDs = policies.compactMap(\.customRoleID)
         let roles =
             roleIDs.isEmpty ? [] : try await IAMRoleDefinition.query(on: db).filter(\.$id ~~ roleIDs).all()
 
         func list(_ principals: Set<IAMPrincipal>) -> [NamedPrincipal] {
-            principals.map { principal in
-                let name = guests[principal] ?? Name(type: .init(principal.type), id: principal.id)
-                return NamedPrincipal(
-                    type: name.type, id: name.id, name: principalNames[principal],
-                    project: machines[principal].flatMap { projects[$0] })
-            }
-            .sorted {
+            principals.compactMap { named[$0] }.sorted {
                 ($0.type.rawValue, $0.name ?? "", $0.id.uuidString) < (
                     $1.type.rawValue, $1.name ?? "", $1.id.uuidString
                 )
@@ -561,6 +550,24 @@ struct AccessPolicyController: RouteCollection {
                 case .sandbox: .workload(sandboxes[name.id]?.principalID ?? name.id)
                 case .workload: .workload(name.id)
                 }
+        }
+    }
+
+    /// How each of these is shown.
+    static func named(
+        _ principals: Set<IAMPrincipal>, on db: any Database
+    ) async throws -> [IAMPrincipal: NamedPrincipal] {
+        let names = try await IAMPrincipalNames.names(of: Array(principals), on: db)
+        let guests = try await guests(among: principals, on: db)
+        let shown = principals.reduce(into: [IAMPrincipal: Name]()) {
+            $0[$1] = guests[$1] ?? Name(type: .init($1.type), id: $1.id)
+        }
+        let nodes = shown.compactMapValues { name in name.type.node.map { IAMNode(type: $0, id: name.id) } }
+        let projects = try await IAMNodeNames.projects(of: Array(nodes.values), on: db)
+        return shown.reduce(into: [:]) { result, entry in
+            result[entry.key] = NamedPrincipal(
+                type: entry.value.type, id: entry.value.id, name: names[entry.key],
+                project: nodes[entry.key].flatMap { projects[$0] })
         }
     }
 

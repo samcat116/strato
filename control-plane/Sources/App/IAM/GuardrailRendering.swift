@@ -187,12 +187,10 @@ struct GuardrailRendering: Sendable {
         case .group(let id):
             if principalType == .group { return principalID == id }
             // A ceiling on a group covers its members: the group is how the
-            // grant reaches the user, so it has to be how the ceiling does too.
-            let memberships = try await UserGroup.query(on: db)
-                .filter(\.$user.$id == principalID)
-                .filter(\.$group.$id == id)
-                .count()
-            return memberships > 0
+            // grant reaches them, so it has to be how the ceiling does too.
+            return try await GroupMembers.identities(
+                of: IAMPrincipal(type: principalType, id: principalID), on: db
+            ).contains(IAMPrincipal(type: .group, id: id))
 
         case .externalToOrganization:
             // Without a resolvable organization there is no "outside" to be

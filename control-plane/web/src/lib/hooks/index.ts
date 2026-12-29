@@ -150,6 +150,9 @@ export {
   useAddGroupMembers,
   useRemoveGroupMember,
   groupErrorMessage,
+  useGroupMachines,
+  useAddGroupMachine,
+  useRemoveGroupMachine,
 } from "./use-groups";
 export {
   useRoles,

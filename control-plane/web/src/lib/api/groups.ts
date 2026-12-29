@@ -3,6 +3,7 @@
 import { api, apiClient } from "./client";
 import type {
   Group,
+  GroupMachine,
   GroupMember,
   CreateGroupRequest,
   UpdateGroupRequest,
@@ -55,6 +56,31 @@ export const groupsApi = {
   removeMember(orgId: string, groupId: string, userId: string): Promise<void> {
     return api.delete(
       `/api/organizations/${orgId}/groups/${groupId}/members/${userId}`
+    );
+  },
+
+  // Machines
+  listMachines(orgId: string, groupId: string, signal?: AbortSignal): Promise<GroupMachine[]> {
+    return api.get<GroupMachine[]>(
+      `/api/organizations/${orgId}/groups/${groupId}/machines`, undefined, signal
+    );
+  },
+
+  addMachines(
+    orgId: string,
+    groupId: string,
+    machines: Pick<GroupMachine, "type" | "id">[]
+  ): Promise<void> {
+    return api.post(`/api/organizations/${orgId}/groups/${groupId}/machines`, { machines });
+  },
+
+  removeMachine(
+    orgId: string,
+    groupId: string,
+    { type, id }: Pick<GroupMachine, "type" | "id">
+  ): Promise<void> {
+    return api.delete(
+      `/api/organizations/${orgId}/groups/${groupId}/machines/${type}/${id}`
     );
   },
 };

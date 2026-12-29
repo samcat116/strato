@@ -539,6 +539,9 @@ final class DoubleFireWorldBuilder {
         try await api(
             .POST, "/api/projects/{project}/service-accounts", #"{"name":"robot"}"#, as: "serviceAccount")
         try await api(
+            .POST, "/api/organizations/{org}/groups/{group}/machines",
+            #"{"machines":[{"type":"service_account","id":"{serviceAccount}"}]}"#)
+        try await api(
             .POST, "/api/service-accounts/{serviceAccount}/registrations",
             #"{"spiffeId":"spiffe://strato.local/workload/robot"}"#, as: "accountRegistration")
         try await api(

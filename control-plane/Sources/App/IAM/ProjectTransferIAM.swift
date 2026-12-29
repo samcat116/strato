@@ -140,6 +140,17 @@ enum ProjectTransferIAM {
         try await sql.raw(
             "DELETE FROM policy_entries WHERE kind = 'where' AND \(places(in: id, typeColumn: "entity_type", idColumn: "entity_id"))"
         ).run()
+        // A machine can only be in groups of its own organization.
+        try await sql.raw(
+            """
+            DELETE FROM group_machines
+            WHERE service_account_id IN (SELECT id FROM service_accounts WHERE project_id = \(bind: id))
+                OR registration_id IN (
+                    SELECT id FROM workload_registrations
+                    WHERE vm_id IN (SELECT id FROM vms WHERE project_id = \(bind: id))
+                        OR sandbox_id IN (SELECT id FROM sandboxes WHERE project_id = \(bind: id)))
+            """
+        ).run()
     }
 
     /// Whether a row names the project itself or a resource in it.

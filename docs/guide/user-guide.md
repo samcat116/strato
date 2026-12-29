@@ -107,6 +107,16 @@ permission. The answer names the policies that allow or block it.
 
 Policies written in Cedar are on **Custom Policies**.
 
+### Put people and machines in a group
+
+A group gives several people and machines the same access. Open **Access**,
+**Groups** and choose **Manage** in a group's row. Add people from the list, and
+VMs, sandboxes or service accounts by name. A policy that names the group counts
+for all of them from their next request.
+
+A group that your identity provider fills takes no machines. Make another group
+for them, and name both in the policy.
+
 ## Check usage and access
 
 - On **Quotas**, choose **View usage** to compare reservations with actual

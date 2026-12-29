@@ -363,5 +363,7 @@ extension Application {
         migrations.add(LockPoliciesLosingNames())
         // #2039: when each policy was last used.
         migrations.add(CreatePolicyUsage())
+        // #2007: machines in groups.
+        migrations.add(CreateGroupMachines())
     }
 }

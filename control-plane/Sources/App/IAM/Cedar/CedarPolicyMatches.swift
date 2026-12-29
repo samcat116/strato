@@ -88,7 +88,8 @@ struct CedarPolicyMatches: Equatable, Sendable {
     ]
 
     /// The same type guards as `RoleDescriptor.canonicalPermitText`, for the same
-    /// reason. A group matches through the caller's group edges.
+    /// reason. A group matches through a person's group edges; a machine in one is
+    /// named itself (`EntitySliceLoader`).
     private static func namesCaller(_ side: String) -> String {
         """
             (principal is User &&
@@ -163,12 +164,11 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
                 """)
     }
 
-    /// The callers a policy that names these principals can match. A group's
-    /// members are people.
+    /// The callers a policy that names these principals can match. Anyone can be
+    /// in a group.
     static func callers(naming principals: some Sequence<IAMPrincipalType>, everyone: Bool) -> Set<IAMPrincipalType> {
-        everyone
-            ? [.user, .serviceAccount, .workload]
-            : Set(principals.map { $0 == .group ? .user : $0 })
+        let principals = Set(principals)
+        return everyone || principals.contains(.group) ? [.user, .serviceAccount, .workload] : principals
     }
 
     static func all(on db: any Database) async throws -> [ConditionalPolicyDescriptor] {

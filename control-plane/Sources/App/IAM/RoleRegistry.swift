@@ -10,9 +10,9 @@ import Foundation
 /// registry (issue #491): a service account is a durable, project-scoped
 /// principal that SPIFFE identities authenticate *as*; a `workload` is a
 /// directly registered SPIFFE identity (`workload_registrations` row) with no
-/// service account behind it. Machine principals hold nothing by membership —
-/// no groups, no org membership — so every grant they have is an explicit,
-/// listable binding.
+/// service account behind it. Machines can be in groups (#2007) but are never
+/// members of an organization, so every grant they have is a listable binding of
+/// their own or of a group.
 enum IAMPrincipalType: String, Codable, Sendable, CaseIterable {
     case user
     case group

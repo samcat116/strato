@@ -89,6 +89,22 @@ struct PolicyTests {
             ] as NSDictionary)
     }
 
+    @Test("Only machines can be added to a group's machines")
+    func machines() async throws {
+        let web = #"{"type":"virtual_machine","id":"\#(Self.web)","name":"web-1","project":"billing"}"#
+        let bob = #"{"type":"user","id":"\#(Self.bob)","name":"bob"}"#
+        let transport = MockTransport(responses: [
+            .init(statusCode: 200, json: #"{"who":[\#(web)],"where":[]}"#),
+            .init(statusCode: 200, json: #"{"who":[\#(web),\#(bob)],"where":[]}"#),
+        ])
+        try await withClient(transport) { policies in
+            let machines = try await policies.machines(["vm/web-1"])
+            #expect(machines.map(\.type) == [.virtualMachine])
+            #expect(machines.map(\.id) == [Self.web])
+            await #expect(throws: CLIError.self) { try await policies.machines(["vm/web-1", "user/bob"]) }
+        }
+    }
+
     @Test("Without names nothing is asked, and an unknown policy is an error")
     func nothingFound() async throws {
         let transport = MockTransport(responses: [

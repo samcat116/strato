@@ -35,7 +35,7 @@ export function GroupsTable({
   const handleDelete = async (group: Group) => {
     if (
       !await confirmAction(
-        `Delete the group "${group.name}"? Its members stay in the organization.`
+        `Delete the group "${group.name}"? Its members stay, and lose what it gives them.`
       )
     ) {
       return;
@@ -54,7 +54,7 @@ export function GroupsTable({
 
   return (
     <ResourceTable
-      columns={["Name", "Description", "Members"]}
+      columns={["Name", "Description", "People", "Machines"]}
       isLoading={isLoading}
       isEmpty={groups.length === 0}
       emptyMessage="No groups yet."
@@ -71,6 +71,9 @@ export function GroupsTable({
             </TableCell>
             <TableCell className="text-foreground/80 text-sm">
               {group.memberCount ?? 0}
+            </TableCell>
+            <TableCell className="text-foreground/80 text-sm">
+              {group.machineCount ?? 0}
             </TableCell>
             <TableCell className="text-right">
               <div className="flex items-center justify-end gap-1">

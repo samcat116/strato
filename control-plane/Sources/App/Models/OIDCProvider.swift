@@ -206,6 +206,12 @@ extension OIDCProvider {
         return string
     }
 
+    /// The groups that sign-in fills. Without a claim to read, the mappings do
+    /// nothing.
+    var managedGroupIDs: Set<UUID> {
+        groupsClaim == nil ? [] : Set(groupMappingsArray.map(\.groupID))
+    }
+
     /// Get group mappings as a typed array
     var groupMappingsArray: [OIDCGroupMapping] {
         guard let data = groupMappings.data(using: .utf8),

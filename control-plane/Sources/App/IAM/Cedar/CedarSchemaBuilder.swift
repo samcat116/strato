@@ -194,13 +194,12 @@ enum CedarSchemaBuilder {
         lines.append("    \(CedarText.stringLiteral("environment"))?: String,")
         lines.append("};")
         // A directly registered SPIFFE workload identity (issue #491).
-        // Principal-only and deliberately attribute-free: a workload is not a
-        // member of anything — no groups, no orgs — so every grant it has is
-        // an explicit binding, and the membership-shaped platform policies
-        // (`principal is User`-scoped) never apply to it. ServiceAccount is
-        // declared with the node types below: it is a resource as well as a
-        // principal.
-        lines.append("entity Workload;")
+        // Principal-only and deliberately attribute-free: a workload can be in
+        // groups (#2007) but not in an organization, so the membership-shaped
+        // platform policies (`principal is User`-scoped) never apply to it.
+        // ServiceAccount is declared with the node types below: it is a
+        // resource as well as a principal.
+        lines.append("entity Workload in [Group];")
 
         // `environment` is declared (optionally) on every node type, not just
         // the three that store one: an environment-conditioned guardrail
@@ -208,7 +207,8 @@ enum CedarSchemaBuilder {
         // validator rejects a `has` that can never be true. Container types
         // simply never carry the attribute at evaluation time.
         for entity in CedarEntityType.nodeTypes where entity != .user {
-            let parents = parentTypes(for: entity)
+            // A service account can be in groups, as a workload can.
+            let parents = parentTypes(for: entity) + (entity == .serviceAccount ? [.group] : [])
             let head =
                 parents.isEmpty
                 ? "entity \(entity.rawValue)"
