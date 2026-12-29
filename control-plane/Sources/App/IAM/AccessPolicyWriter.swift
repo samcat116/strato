@@ -349,13 +349,17 @@ struct AccessPolicyWriter {
         let chains = try await IAMResourceTree.resolve(
             Array(new.places.union(old.places)), cache: req.iamCache, on: req.db
         ).values.map(\.chain).sorted { ($0.first?.id.uuidString ?? "") < ($1.first?.id.uuidString ?? "") }
-        let folders = chains.filter { $0.first?.type == .organizationalUnit }
+        // Folders, and the sites and agents in them. What is in a project is held by
+        // its project.
+        let inFolders = chains.filter { chain in
+            chain.contains { $0.type == .organizationalUnit } && !chain.contains { $0.type == .project }
+        }
         try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
             guard let sql = db as? any SQLDatabase else {
                 throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
             }
             // First, as for a move, which then changes folders and projects.
-            if !folders.isEmpty { try await FolderTreeService.lockFolderTree(organizationID: organizationID, on: db) }
+            if !inFolders.isEmpty { try await FolderTreeService.lockFolderTree(organizationID: organizationID, on: db) }
             try await AccessPolicyStore.keep(newPrincipals, on: db)
             // Not FOR UPDATE: a role grant elsewhere holds a folder or project and
             // then refers to the organization, which would be a deadlock.
@@ -364,8 +368,8 @@ struct AccessPolicyWriter {
             ).run()
             for chain in chains { try await ProjectTransferIAM.lockForWrite(chain: chain, on: db) }
             try await AccessPolicyStore.keep(newPlaces, on: db)
-            for chain in folders {
-                guard let folder = chain.first, try await IAMResourceTree.ancestors(of: folder, on: db) == chain
+            for chain in inFolders {
+                guard let place = chain.first, try await IAMResourceTree.ancestors(of: place, on: db) == chain
                 else { throw Self.movedFolder }
             }
             let hadAdmin = try await OrganizationAdmins.hasLasting(organizationID, on: db)
