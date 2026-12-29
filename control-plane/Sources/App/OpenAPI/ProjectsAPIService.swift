@@ -928,9 +928,7 @@ struct ProjectsAPIService: APIProtocol {
     /// told them apart: a guardrail forbidding `project:create`, or a
     /// credential restricted to reads, was never asked about the create.
     private static func requireProjectCreate(in container: IAMNode, on req: Request) async throws {
-        guard try await req.can("project:create", on: container) else {
-            throw Abort(.forbidden, reason: "Not permitted to create projects here")
-        }
+        try await req.authorize("project:create", on: container, "Not permitted to create projects here")
     }
 
     private static func createProject(

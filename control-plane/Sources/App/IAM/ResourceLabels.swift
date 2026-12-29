@@ -230,18 +230,16 @@ extension Request {
     private func requireLabelChange(
         from old: [String: String], to new: [String: String], on node: IAMNode
     ) async throws -> Set<UUID> {
-        guard try await can(IAMRoleRegistry.labelAction, on: node, newLabels: new) else {
-            throw Abort(
-                .forbidden,
-                reason: "Changing labels requires '\(IAMRoleRegistry.labelAction)'. Nothing was saved.")
-        }
+        try await authorize(
+            IAMRoleRegistry.labelAction, on: node, newLabels: new,
+            "Changing labels requires '\(IAMRoleRegistry.labelAction)'. Nothing was saved.", hint: "Nothing was saved.")
         return try await requireLabelLocksAllow(
             LabelKeyLocks.changed(from: old, to: new), at: node, "Changing it")
     }
 
     private func requireCreation(_ action: String, on node: IAMNode, labels: [String: String]) async throws {
-        guard try await can(action, on: node, newLabels: labels) else {
-            throw Abort(.forbidden, reason: "A policy here doesn't allow '\(action)' with these labels.")
-        }
+        try await authorize(
+            action, on: node, newLabels: labels, "A policy here doesn't allow '\(action)' with these labels.",
+            hint: "It depends on the labels of what you create.")
     }
 }
