@@ -778,15 +778,16 @@ allow or block, exceptions, guardrails and custom policies written in Cedar.
   project to another organization takes its machines out of their groups in the
   same transaction.
 - **A group that an identity provider fills holds people only.** That is a group
-  made by SCIM and one that an OIDC provider maps a claim to (`GroupManager`).
-  Adding a machine there is refused, and so is mapping a claim to a group with
-  machines in it.
+  that SCIM made or changed and one that an OIDC provider maps a claim to
+  (`GroupManager`). Adding a machine there is refused, and so are mapping a claim
+  to a group with machines in it and changing one over SCIM.
 - **Nobody edits by hand what a provider decides.** In a group synced over SCIM,
   people can't be added here, and only those the sync didn't add can be removed.
   In a group that sign-in fills, the same goes for people who sign in with that
   provider. `user_groups.source` says who added a person: `manual`, `scim`,
-  `sign_in` or both of these, and null when nobody wrote it down. The rule ends when the provider
-  can't act any more: no working SCIM token, or a provider that is off.
+  `sign_in` or both of these, and null when nobody wrote it down. The rule ends
+  when the provider can't act any more: no working SCIM token, or a provider that
+  is off.
 - **Changing the machines takes `group:manage`**, like changing the people. The
   API is `/api/organizations/{id}/groups/{id}/machines`.
 - **Servers from before this don't count machines in groups.** Until all of them
