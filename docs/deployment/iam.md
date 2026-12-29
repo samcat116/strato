@@ -285,11 +285,11 @@ curl -fsS "$STRATO_URL/api/iam/label-coverage?nodeType=organization&nodeId=$ORG&
 ```
 
 Project admins may change labels in their project, which would let them get around
-such a rule. When you create a guardrail on an organization or folder, Strato
-therefore locks the label keys that it reads: from then on, only people with
-`label:manage` at that place can set, change or remove them. Find the locks under
-**Locked Labels** in the organization's settings and on each folder's page. See
-[labels in rules](../architecture/iam.md#labels-in-rules) for the details.
+such a rule. When you create a guardrail on an organization or folder, or a policy
+there that blocks, Strato therefore locks the label keys that it reads: from then
+on, only people with `label:manage` at that place can set, change or remove them.
+Find the locks under **Locked Labels** in the organization's settings and on each
+folder's page. See [labels in rules](../architecture/iam.md#labels-in-rules) for the details.
 
 ## Programmatic credentials
 
