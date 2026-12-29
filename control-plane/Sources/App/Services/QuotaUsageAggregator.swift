@@ -325,7 +325,7 @@ struct QuotaUsageAggregator {
                  WHERE \(networkScope)) AS network_count,
                 (SELECT COUNT(*)::bigint FROM load_balancers
                  WHERE \(networkScope)) AS load_balancer_count,
-                (SELECT COALESCE(SUM(reserved_bytes), 0)::bigint FROM object_storage_accounts
+                (SELECT COALESCE(SUM(GREATEST(reserved_bytes, allowed_bytes)), 0)::bigint FROM object_storage_accounts
                  WHERE \(networkScope)) AS object_storage_bytes
             """
         ).first(decoding: Totals.self)

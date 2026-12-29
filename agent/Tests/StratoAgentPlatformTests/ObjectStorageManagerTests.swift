@@ -194,7 +194,7 @@ struct ObjectStorageManagerTests {
             isDeleted: isDeleted)
     }
 
-    private func desired(_ accounts: [DesiredObjectAccount], cluster: String? = nil) -> DesiredObjectStorage {
+    private func desired(_ accounts: [DesiredObjectAccount], cluster: String? = "cluster-1") -> DesiredObjectStorage {
         var desired = desired
         desired.accounts.values = accounts
         desired.optionalClusterID = cluster
@@ -265,6 +265,23 @@ struct ObjectStorageManagerTests {
         await manager.apply(bigger)
         await manager.settle()
         #expect(await manager.observed?.accounts.values.first?.hasLastError == false)
+        await manager.stop()
+    }
+
+    @Test("No account is made before the control plane knows the gateway's cluster")
+    func unknownCluster() async throws {
+        let gateway = ScriptedGateway()
+        let manager = manager(gateway)
+        await manager.apply(desired([account()], cluster: nil))
+        await manager.settle()
+        #expect(await manager.observed?.clusterID == "cluster-1")
+        #expect(await manager.observed?.accounts.values.isEmpty == true)
+        #expect(gateway.changes.isEmpty)
+        // The answer doesn't have to wait for the next minute.
+        await manager.apply(desired([account()]))
+        await manager.settle()
+        #expect(await manager.observed?.accounts.values.count == 1)
+        #expect(gateway.changes == ["POST", "PUT"])
         await manager.stop()
     }
 
