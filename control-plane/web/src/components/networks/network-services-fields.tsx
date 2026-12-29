@@ -64,18 +64,22 @@ interface NetworkServicesFieldsProps {
   onResolverEnabledChange: (value: boolean) => void;
   metadataEnabled: boolean;
   onMetadataEnabledChange: (value: boolean) => void;
+  privateObjectStorage: boolean;
+  onPrivateObjectStorageChange: (value: boolean) => void;
   /** Where an existing network's resolver answers, once it has been enabled. */
   resolverAddresses?: string[];
 }
 
 /**
- * What a network offers its guests: DHCP, the built-in DNS resolver (STR-40)
- * and the instance metadata service (STR-49), plus the settings they share.
+ * What a network offers its guests: DHCP, the built-in DNS resolver (STR-40),
+ * the instance metadata service (STR-49) and a private way to the site's S3
+ * gateway (#1683), plus the settings they share.
  * Shared by the create and edit network dialogs.
  *
- * The three are separate switches because they are realized separately. DHCP
+ * They are separate switches because they are realized separately. DHCP
  * is OVN's responder; the resolver and the metadata service are addresses on
  * the network's own OVN localport, and both keep working with DHCP off.
+ * Private object storage uses the resolver's address and its answers.
  *
  * DHCP decides how guests are addressed: when enabled, agents program OVN's
  * DHCP responder to deliver the control-plane-allocated IP plus the DNS and
@@ -98,11 +102,13 @@ export function NetworkServicesFields({
   onResolverEnabledChange,
   metadataEnabled,
   onMetadataEnabledChange,
+  privateObjectStorage,
+  onPrivateObjectStorageChange,
   resolverAddresses = [],
 }: NetworkServicesFieldsProps) {
   return (
     <div className="space-y-4 rounded-md border border-border p-4">
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2">
         <CheckboxField
           id="networkDhcp"
           label="OVN DHCP"
@@ -135,6 +141,18 @@ export function NetworkServicesFields({
           info="Lets guests read their own metadata at 169.254.169.254, and at fd00:ec2::254 on dual-stack networks."
           checked={metadataEnabled}
           onCheckedChange={onMetadataEnabledChange}
+        />
+        <CheckboxField
+          id="networkPrivateObjectStorage"
+          label="Private object storage"
+          hint={
+            privateObjectStorage && !resolverEnabled
+              ? "Needs the built-in DNS resolver."
+              : undefined
+          }
+          info="Guests reach the site's S3 gateway through their host, so they can use buckets without external access. The gateway's name stays the same."
+          checked={privateObjectStorage}
+          onCheckedChange={onPrivateObjectStorageChange}
         />
       </div>
       <div className="grid gap-4 sm:grid-cols-3">

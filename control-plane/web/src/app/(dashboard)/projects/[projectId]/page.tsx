@@ -7,6 +7,7 @@ import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { DetailPageHeader, DetailPageShell } from "@/components/ui/detail-page-shell";
 import { MetadataCard, metadataTargets } from "@/components/metadata";
 import { PlaceAccess } from "@/components/policies";
+import { ProjectObjectStorageCard } from "@/components/projects/project-object-storage-card";
 import { ProjectUsageCard } from "@/components/projects/project-usage-card";
 import { RolesSection, PoliciesSection } from "@/components/iam";
 import { useProject, usePermissions } from "@/lib/hooks";
@@ -68,6 +69,7 @@ export default function ProjectDetailPage() {
       ) : project ? (
         <>
           <ProjectUsageCard projectId={projectId} />
+          <ProjectObjectStorageCard projectId={projectId} />
           <MetadataCard target={metadataTargets.project(project)} />
           <PlaceAccess type="project" id={projectId} />
           <RolesSection

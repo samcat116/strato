@@ -98,6 +98,9 @@ final class DoubleFireOutside: Sendable {
         app.clients.use { [sent] in DoubleFireInternet(on: $0.eventLoopGroup.next(), sent: sent) }
         DoubleFireSPIREServer.install(spire, on: app)
         app.guestCertificateAuthority = DoubleFireCertificateAuthority()
+        app.identityTokenIssuer = try IdentityTokenIssuer(
+            issuer: "https://strato.example.com/api/public/identity", source: StaticJWTAuthoritySource(),
+            logger: app.logger)
         app.agentArtifactResolver = AgentArtifactResolver { _, _, _ in
             ResolvedAgentArtifact(
                 url: "https://releases.example.com/agent.tar.gz", sha256: String(repeating: "a", count: 64),
@@ -732,6 +735,13 @@ final class DoubleFireWorldBuilder {
             #"{"endpoint":"http://10.0.0.1:7480","accessKey":"admin","secretKey":"secret"}"#)
         try await api(
             .PUT, "/api/projects/{project}/object-storage/{externalSite}", #"{"reservedGB":5}"#)
+        try await api(
+            .POST, "/api/buckets", #"{"name":"assets","projectId":"{project}","siteId":"{externalSite}"}"#,
+            as: "bucket")
+        try await api(
+            .POST, "/api/projects/{project}/object-storage/{externalSite}/keys",
+            #"{"name":"backup","access":"read","bucketIds":["{bucket}"]}"#, as: "storageKey")
+        try await api(.PUT, "/api/vms/{stoppedVM}/buckets/{bucket}", #"{"access":"read"}"#)
         for name in ["movableVM", "movingVM"] { try await buildMovable(name) }
         try await api(
             .POST, "/api/vms/{movingVM}/migrate", #"{"targetAgentId":"{target}"}"#, as: "migration")

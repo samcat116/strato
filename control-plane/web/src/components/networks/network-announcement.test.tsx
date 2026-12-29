@@ -22,6 +22,7 @@ const network: Network = {
   dnsServers: [],
   metadataEnabled: true,
   resolverEnabled: true,
+  privateObjectStorage: false,
   externalAccess: true,
   uplinkAddress: "203.0.113.17",
   siteId: "site-1",

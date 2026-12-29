@@ -95,6 +95,11 @@ struct CurrentSchemaBaselineTests {
             // site of a host's OVN database and the STR-465 labels.
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
+            try await AddPrivateObjectStorage().revert(on: app.db)
+            try await AddObjectStorageUsage().revert(on: app.db)
+            try await CreateObjectStorageRoles().revert(on: app.db)
+            try await CreateObjectStorageKeys().revert(on: app.db)
+            try await CreateObjectStorageBuckets().revert(on: app.db)
             try await CreateObjectStorageAccounts().revert(on: app.db)
             try await CreateObjectStorageGateways().revert(on: app.db)
             try await CreateLabelKeyLocks().revert(on: app.db)
@@ -226,6 +231,11 @@ struct CurrentSchemaBaselineTests {
             try await LockPoliciesLosingNames().prepare(on: app.db)
             try await CreateObjectStorageGateways().prepare(on: app.db)
             try await CreateObjectStorageAccounts().prepare(on: app.db)
+            try await CreateObjectStorageBuckets().prepare(on: app.db)
+            try await CreateObjectStorageKeys().prepare(on: app.db)
+            try await CreateObjectStorageRoles().prepare(on: app.db)
+            try await AddObjectStorageUsage().prepare(on: app.db)
+            try await AddPrivateObjectStorage().prepare(on: app.db)
             try await CreatePolicyUsage().prepare(on: app.db)
             try await CreateGroupMachines().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
@@ -301,17 +311,26 @@ struct CurrentSchemaBaselineTests {
             // uniques) and replaces a check. Its accounts add two tables (four columns,
             // a key, a foreign key, two uniques; 13 columns, a key, two foreign
             // keys, two uniques, a check, another index), two columns to the first and
-            // two resource_quotas columns.
+            // two resource_quotas columns. Buckets add a table (23 columns, a key,
+            // three foreign keys, a unique, two more indexes, the two deferred triggers
+            // for the history of its labels). Access keys add two
+            // (14 columns, a key, two foreign keys, a unique, a check, two more
+            // indexes; three columns, a key, two foreign keys, a unique, another
+            // index) and replace the check on secrets again. VMs' access to buckets adds
+            // two (eight columns, a key, two foreign keys, a unique, another index;
+            // four columns, a key, two foreign keys, a unique, a check, another index).
+            // What is measured on them adds six columns to accounts and three to buckets.
+            // Private object storage adds one to networks.
             // #2039 adds one table (three columns, primary key, foreign key) and
             // one policies column.
             // #2007 adds one table (five columns, primary key, three foreign keys, a
             // check, two unique constraints and two indexes).
-            #expect(upgradedCounts.tables == 103)
-            #expect(upgradedCounts.columns == 1379)
-            #expect(upgradedCounts.constraints == 524)
-            #expect(upgradedCounts.indexes == 369)
+            #expect(upgradedCounts.tables == 108)
+            #expect(upgradedCounts.columns == 1442)
+            #expect(upgradedCounts.constraints == 549)
+            #expect(upgradedCounts.indexes == 386)
             #expect(upgradedCounts.enums == baselineCounts.enums)
-            #expect(upgradedCounts.triggers == baselineCounts.triggers + 48)
+            #expect(upgradedCounts.triggers == baselineCounts.triggers + 50)
             #expect(upgradedCounts.functions == baselineCounts.functions + 10)
             let logs = try await MigrationLog.query(on: app.db).sort(\.$batch).all()
             #expect(logs.first?.name == CurrentSchemaBaseline().name)
@@ -359,6 +378,11 @@ struct CurrentSchemaBaselineTests {
         try await withTestApp { app in
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
+            try await AddPrivateObjectStorage().revert(on: app.db)
+            try await AddObjectStorageUsage().revert(on: app.db)
+            try await CreateObjectStorageRoles().revert(on: app.db)
+            try await CreateObjectStorageKeys().revert(on: app.db)
+            try await CreateObjectStorageBuckets().revert(on: app.db)
             try await CreateObjectStorageAccounts().revert(on: app.db)
             try await CreateObjectStorageGateways().revert(on: app.db)
             try await CreateLabelKeyLocks().revert(on: app.db)
@@ -456,6 +480,11 @@ struct CurrentSchemaBaselineTests {
             // Agent models read those columns.
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
+            try await AddPrivateObjectStorage().revert(on: app.db)
+            try await AddObjectStorageUsage().revert(on: app.db)
+            try await CreateObjectStorageRoles().revert(on: app.db)
+            try await CreateObjectStorageKeys().revert(on: app.db)
+            try await CreateObjectStorageBuckets().revert(on: app.db)
             try await CreateObjectStorageAccounts().revert(on: app.db)
             try await CreateObjectStorageGateways().revert(on: app.db)
             try await CreateLabelKeyLocks().revert(on: app.db)

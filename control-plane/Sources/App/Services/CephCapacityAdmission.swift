@@ -112,39 +112,45 @@ enum CephCapacityAdmission {
         in pool: StoragePool?, for operation: String, on db: any Database, logger: Logger? = nil
     ) async throws {
         guard let pool, let assessment = try await assess(pool: pool, on: db) else { return }
-        switch assessment.state {
-        case .available, .unobserved:
-            return
-        case .stale:
+        if assessment.state == .stale {
             logger?.warning(
                 "Ceph capacity observation is stale; admitting without a capacity check",
                 metadata: [
                     "storagePool": .string(pool.name),
                     "observedAt": .string(assessment.observedAt.map { "\($0)" } ?? ""),
                 ])
-            return
+        }
+        if let refusal = refusal(assessment, by: "Storage pool '\(pool.name)'", of: operation) { throw refusal }
+    }
+
+    /// Why `subject`, which is on the assessed cluster, can't accept `operation`. Nil
+    /// if it can.
+    static func refusal(_ assessment: CephCapacityAssessment, by subject: String, of operation: String) -> Abort? {
+        switch assessment.state {
+        case .available, .unobserved, .stale:
+            return nil
         case .preparing:
-            throw Abort(
+            return Abort(
                 .conflict,
-                reason: "Storage pool '\(pool.name)' cannot accept \(operation) yet: its Ceph cluster is still being "
+                reason: "\(subject) cannot accept \(operation) yet: its Ceph cluster is still being "
                     + "told about the project. Try again in a minute.")
         case .full:
-            throw Abort(
+            return Abort(
                 .conflict,
-                reason: "Storage pool '\(pool.name)' cannot accept \(operation): a disk of its Ceph cluster is full, "
+                reason: "\(subject) cannot accept \(operation): a disk of its Ceph cluster is full, "
                     + "so the cluster takes no writes at all. An operator has to add capacity or free space.")
         case .nearFull where (assessment.usedRatio ?? 1) < admissionCeilingRatio:
-            throw Abort(
+            return Abort(
                 .conflict,
-                reason: "Storage pool '\(pool.name)' cannot accept \(operation): a disk of its Ceph cluster is nearly "
+                reason: "\(subject) cannot accept \(operation): a disk of its Ceph cluster is nearly "
                     + "full. This is separate from your quota; an operator has to add capacity or free space.")
         case .nearFull:
             let percent = Int(((assessment.usedRatio ?? 1) * 100).rounded(.down))
             let ceiling = Int((admissionCeilingRatio * 100).rounded())
-            throw Abort(
+            return Abort(
                 .conflict,
                 reason:
-                    "Storage pool '\(pool.name)' cannot accept \(operation): its Ceph cluster is \(percent)% full, "
+                    "\(subject) cannot accept \(operation): its Ceph cluster is \(percent)% full, "
                     + "at or above the \(ceiling)% admission limit. This is separate from your quota; "
                     + "an operator has to add capacity or free space in the cluster.")
         }
