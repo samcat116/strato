@@ -24,7 +24,8 @@ struct GuardrailCommand: AsyncParsableCommand {
     }
 
     struct Create: SupersededByPolicies {
-        static let configuration = CommandConfiguration(commandName: "create", abstract: "Create a guardrail.")
+        static let configuration = CommandConfiguration(
+            commandName: "create", abstract: "Create a guardrail. Policies have replaced them.", shouldDisplay: false)
         @OptionGroup var global: GlobalOptions
         @Option(
             name: .long,

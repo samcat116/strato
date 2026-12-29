@@ -3,8 +3,7 @@
 Every authorization decision in Strato is made by an embedded
 [Cedar](https://www.cedarpolicy.com/) evaluator running inside each
 control-plane replica, with Postgres as the only authorization store. This page
-covers the resource tree, the policy tiers, roles and guardrails, identity and
-credentials, and how the evaluator is wired into the request path.
+covers the resource tree, the policy tiers, policies, identity and credentials, and how the evaluator is wired into the request path.
 
 Statements marked **INVARIANT** are load-bearing: the rest of the design
 depends on them. Operator configuration is in
@@ -78,8 +77,14 @@ lives in and who may write it. All tiers use one language and one evaluator.
 |---|---|---|---|
 | **0 — Structure** | Legal parentage, resource types | Strato (schema) | Write time → `400` |
 | **1 — Platform policy** | Built-in policies such as `platform-system-admin` | Strato | Evaluation; immutable to customers |
-| **2 — Guardrails** | Ceilings on what tier 3 can grant | Org, folder, and project admins | Evaluation; explained at write time |
-| **3 — Grants** | Policies, role bindings and authored policies | Customers | Evaluation |
+| **2 — Blocks** | Policies that block, and guardrails from before them | Org, folder, and project admins | Evaluation; explained at write time |
+| **3 — Grants** | Policies that allow, and the rules from before them | Customers | Evaluation |
+
+[Policies](#policies) are the one way to allow or block something. The other rules
+described here, [guardrails](#guardrails-tier-2), [custom roles](#roles-are-rows) and
+[authored policies](#authored-policies), are from before them. They still decide,
+and can be changed and deleted, but not added. See
+[turning them into policies](#turning-older-rules-into-policies).
 
 ## Guardrails (tier 2)
 
@@ -367,6 +372,33 @@ An older server gives nothing for such an allow. For a block, its guardrail cove
 all of the place, all callers where the policy names some by label, and no
 exceptions by label: more than the block says, until the update is done.
 
+### Turning older rules into policies
+
+`App convert-rules` (`RuleConversion`) turns custom roles, guardrails and authored
+policies into policies. Without `--apply` it is a trial of the same work: everything
+runs in one transaction, which is rolled back.
+
+- **A guardrail** becomes a block with the same actions, place and callers. Its
+  matchers and what a hand-written text says beyond its scope become the
+  `condition`.
+- **An authored policy** becomes an allow or a block in the same way.
+- **A custom role** is copied into every policy that uses it, as `permissions` and,
+  if its text has a condition, as part of the `condition`. Then the role goes.
+- **A rule that no policy can express stays**, with a reason that says what to do:
+  one that allows everyone or every permission, one that is switched off, a role
+  that a sign-in provider or an open invitation gives.
+- **A rule that decides nothing is removed**, such as a role that nobody has.
+
+**INVARIANT: converting changes no decision.** `RuleConversionCheck` asks the
+evaluator the same questions before and after, inside the transaction: the callers
+and places that the rules name, some that they don't, and each action, up to a limit
+for each rule. One different answer rolls everything back.
+
+`POST` to `/api/iam/roles`, `/api/iam/guardrails` and `/api/iam/policies` answers
+`410` (`Application.requireAcceptsOlderRules`). The stores, the endpoints and this
+command go in a later release, which refuses to start on a database that still has
+such rules.
+
 ### Role bindings
 
 `role_bindings` holds the pairs of the policies that allow:
@@ -615,7 +647,7 @@ anything below, setting that label, changing it, or removing it also takes
 - An update replaces all labels, and is decided on the labels the resource had
   when the request began. If somebody else changes them before it is saved, it is
   refused with `409`, so it can't undo a change to a locked label.
-- **Writing an authored guardrail locks the keys that its text newly reads**, at
+- **Changing an authored guardrail locks the keys that its text newly reads**, at
   the guardrail's node. `lockLabelKeys` replaces that choice; an empty list locks
   none. Keys can't be locked at a project, so for a guardrail there, whoever has
   `label:manage` on the project can change whether it applies. The same goes for

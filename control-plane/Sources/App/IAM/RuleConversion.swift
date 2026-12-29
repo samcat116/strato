@@ -106,7 +106,8 @@ enum RuleConversion {
         }
         guard try await RoleBinding.query(on: db).filter(\.$roleID == id).filter(\.$policyID == nil).count() == 0
         else {
-            throw Unconvertible.byHand("Some of its grants aren't policies yet. That takes about a minute; run this again")
+            throw Unconvertible.byHand(
+                "Some of its grants aren't policies yet. That takes about a minute; run this again")
         }
 
         let policies = try await AccessPolicy.query(on: db).filter(\.$customRoleID == id).all()
@@ -220,7 +221,8 @@ enum RuleConversion {
         who: Set<IAMPrincipal>, place: IAMNode, condition: String?
     ) -> AccessPolicyDraft {
         AccessPolicyDraft(
-            name: AccessPolicyStore.slug(name, limit: 50), description: description ?? name, effect: effect,
+            name: AccessPolicyStore.slug(name, limit: 50),
+            description: description.flatMap { $0.isEmpty ? nil : $0 } ?? name, effect: effect,
             permissions: permissions, everyone: who.isEmpty,
             names: AccessPolicyStore.Names(who: who, places: [place]), condition: condition)
     }
@@ -336,7 +338,8 @@ enum RuleConversion {
         return made
     }
 
-    private static func freeName(_ wanted: String, in organizationID: UUID, on db: any Database) async throws -> String {
+    private static func freeName(_ wanted: String, in organizationID: UUID, on db: any Database) async throws -> String
+    {
         // A policy's name can't look like an ID.
         let base = wanted.isEmpty || UUID(uuidString: wanted) != nil ? "converted-rule" : wanted
         let taken = Set(

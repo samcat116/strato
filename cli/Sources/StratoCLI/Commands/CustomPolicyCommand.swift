@@ -31,7 +31,9 @@ struct CustomPolicyCommand: AsyncParsableCommand {
     }
 
     struct Create: SupersededByPolicies {
-        static let configuration = CommandConfiguration(commandName: "create", abstract: "Create an authored policy.")
+        static let configuration = CommandConfiguration(
+            commandName: "create", abstract: "Create a custom policy. Policies have replaced them.",
+            shouldDisplay: false)
         @OptionGroup var global: GlobalOptions
         @Option(
             name: .long,

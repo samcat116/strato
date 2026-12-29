@@ -22,7 +22,8 @@ struct RoleCommand: AsyncParsableCommand {
     }
 
     struct Create: SupersededByPolicies {
-        static let configuration = CommandConfiguration(commandName: "create", abstract: "Create a role.")
+        static let configuration = CommandConfiguration(
+            commandName: "create", abstract: "Create a role. Policies have replaced them.", shouldDisplay: false)
         @OptionGroup var global: GlobalOptions
         @Option(
             name: .long,

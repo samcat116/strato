@@ -125,7 +125,9 @@ struct RuleConversionTests {
             let account = ServiceAccount(name: "ci", projectID: projectID)
             try await account.save(on: app.db)
             who["ci"] = .serviceAccount(try account.requireID())
-            for (name, role) in [("editor", IAMRole.editor), ("night", .editor), ("outsider", .viewer), ("ci", .editor)] {
+            for (name, role) in [
+                ("editor", IAMRole.editor), ("night", .editor), ("outsider", .viewer), ("ci", .editor),
+            ] {
                 _ = try await RoleBindingService.grant(
                     principalType: who[name]!.type, principalID: who[name]!.id, role: role, nodeType: .project,
                     nodeID: projectID, createdBy: nil, on: app.db)
@@ -145,7 +147,8 @@ struct RuleConversionTests {
     func guardrails() async throws {
         try await withFixture { fixture in
             let open = try await fixture.access()
-            try await fixture.guardrail("Production: hands off!", ["vm:delete", "volume:*"], .any, .environment("production"))
+            try await fixture.guardrail(
+                "Production: hands off!", ["vm:delete", "volume:*"], .any, .environment("production"))
             try await fixture.guardrail("night", ["vm:restart"], .group(fixture.who["group"]!.id))
             try await fixture.guardrail("outside", ["*"], .externalToOrganization)
             try await fixture.guardrail(
@@ -177,7 +180,8 @@ struct RuleConversionTests {
             // Older servers still compile guardrails, so each block left a copy there.
             let copies = try await Guardrail.query(on: fixture.app.db).all()
             #expect(copies.count == 4 && copies.allSatisfy { $0.policyID != nil })
-            #expect(try await fixture.convert(apply: true) == ["There are no custom roles, guardrails or custom policies."])
+            #expect(
+                try await fixture.convert(apply: true) == ["There are no custom roles, guardrails or custom policies."])
         }
     }
 
@@ -200,7 +204,8 @@ struct RuleConversionTests {
                 """)
             try await fixture.policy(
                 "project-only", .forbid,
-                "forbid (principal, action == Action::\"vm:create\", resource == \(project)) unless { principal is User };")
+                "forbid (principal, action == Action::\"vm:create\", resource == \(project)) unless { principal is User };"
+            )
             try await fixture.policy(
                 "everybody", .permit,
                 "permit (principal is User, action == Action::\"image:read\", resource in \(project));")
@@ -225,7 +230,9 @@ struct RuleConversionTests {
             let one = try await fixture.converted("one-vm")
             #expect(one.policy.condition == nil && one.names.who == [fixture.who["group"]!])
             // Only the project itself, not what is in it.
-            #expect(try await fixture.converted("project-only").policy.condition?.contains("resource == \(project)") == true)
+            #expect(
+                try await fixture.converted("project-only").policy.condition?.contains("resource == \(project)") == true
+            )
         }
     }
 

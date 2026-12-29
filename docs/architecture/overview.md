@@ -205,12 +205,12 @@ authenticated by their SPIFFE SVID.
 Authorization is a built-in IAM system evaluated **in-process** by an
 embedded [Cedar](https://www.cedarpolicy.com/) policy engine — there is no
 external authorization service. Postgres is the only authorization store
-(role bindings, guardrails, the resource tree), which makes grants
+(policies, the resource tree), which makes grants
 transactional with the resources they protect. Access derives from walking
 up the resource hierarchy — `organization` → folder (`organizational_unit`
 on the wire) → `project` → resource. Explicit `forbid` beats explicit `permit`
-beats default deny. The full design — the model, roles, guardrails, decision
-logging — is in [iam](./iam.md).
+beats default deny. The full design, with decision logging, is in
+[iam](./iam.md).
 
 Integration points:
 
@@ -221,12 +221,12 @@ Integration points:
 - Checks funnel into `IAMAuthorizer`. Handlers use `req.can` /
   `req.authorize` for per-object checks. System admins are allowed by a
   tier-1 policy inside the evaluator, not by a bypass.
-- **Roles** are nested global action groups
-  (`viewer ⊂ operator ⊂ editor ⊂ admin`) bound at organization, folder,
-  project or resource level. Creating a project or an organization makes the
+- **Policies** say what is allowed or blocked, for whom, where and until when.
+  `viewer ⊂ operator ⊂ editor ⊂ admin` are nested sets of permissions, and a
+  place is an organization, folder, project or single resource. Creating a project or an organization makes the
   creator its admin; creating anything inside a project grants nothing.
-- **Guardrails** are forbid-only ceilings that inherit downward and bind
-  system admins like everyone else.
+- **Blocks** inherit downward, win over every allow, and bind system admins
+  like everyone else.
 - Every decision lands in the decision log, and the **can-i / who-can** API
   (`/api/authorization/*`) answers hypothetical and reverse queries.
 
@@ -282,7 +282,7 @@ backends, with retention pruning.
 | [networking](./networking.md) | OVN/OVS design, IPAM, security groups, floating IPs, BGP |
 | [dns](./dns.md) | Zones, hostnames, record assembly, and where records are realized |
 | [storage](./storage.md) | Image storage, `StorageBackend`, volumes, snapshots, storage pools |
-| [iam](./iam.md) | Cedar-based authorization: resource tree, tiers, roles, guardrails, enforcement |
+| [iam](./iam.md) | Cedar-based authorization: resource tree, tiers, policies, enforcement |
 | [guest-identity](./guest-identity.md) | SPIFFE identities for VMs and sandboxes: JWT-SVIDs and X.509 certificates |
 | [agent-updates](./agent-updates.md) | Operator-triggered and fleet-wide agent updates |
 | [agent-dependency-management](./agent-dependency-management.md) | How agents observe host software and how that gates placement |

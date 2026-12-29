@@ -167,7 +167,8 @@ struct RuleConversionCheck: Sendable {
             try await GroupMembers.members(of: holders.filter { $0.type == .group }.map(\.id), on: db).values.joined())
         found.formUnion(holders.filter { $0.type != .group && $0.type != .label }.prefix(maximumPrincipals))
 
-        found.formUnion(try await User.query(on: db).sort(\.$id).limit(maximumOthers).all().compactMap(\.id).map(IAMPrincipal.user))
+        found.formUnion(
+            try await User.query(on: db).sort(\.$id).limit(maximumOthers).all().compactMap(\.id).map(IAMPrincipal.user))
         found.formUnion(
             try await ServiceAccount.query(on: db).sort(\.$id).limit(maximumOthers).all().compactMap(\.id)
                 .map(IAMPrincipal.serviceAccount))
