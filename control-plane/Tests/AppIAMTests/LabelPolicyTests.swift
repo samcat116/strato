@@ -277,7 +277,7 @@ struct LabelPolicyTests {
             #expect(
                 try await fixture.refusal(
                     fixture.body("none", "allow", ["vm:create"], ["who": [Self.payments], "where": [team]])
-                ).contains("create"))
+                ).contains("creating"))
 
             try await fixture.add("create", "allow", ["vm:create"], ["who": [Self.payments]])
             #expect(try await fixture.canCreate(caller, labels: ["team": "search"]))
