@@ -114,6 +114,10 @@ A group gives several people and machines the same access. Open **Access**,
 VMs, sandboxes or service accounts by name. A policy that names the group counts
 for all of them from their next request.
 
+Choose the tag in a group's row to give it labels, such as `team` = `payments`.
+Everyone and everything in the group then carries them. **Members** shows which
+labels each person has, and from which groups.
+
 A group that your identity provider fills says so in its row. Change its people
 at the provider. It takes no machines: make another group for them, and name
 both in the policy.

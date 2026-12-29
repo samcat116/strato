@@ -72,6 +72,33 @@ enum GroupMembers {
         return groups
     }
 
+    /// The labels each of these carries: those of every group it is in (#2003).
+    ///
+    /// Nobody has labels of their own, or whoever may label a VM could make it a
+    /// member of any team. A group's labels take the label permission on its
+    /// organization, and count only for what belongs to that organization.
+    static func labels(
+        of principals: some Collection<IAMPrincipal>, inOrganization organizationID: UUID, on db: any Database
+    ) async throws -> [IAMPrincipal: [CarriedLabel]] {
+        let groups = try await groups(of: principals, on: db)
+        let labeled = Dictionary(
+            uniqueKeysWithValues: try await Group.query(on: db)
+                .filter(\.$id ~~ Set(groups.values.joined())).filter(\.$organization.$id == organizationID)
+                .all().map { (try $0.requireID(), $0) })
+        return groups.mapValues { ids in
+            var sources: [CarriedLabel.Pair: [CarriedLabel.Source]] = [:]
+            for group in ids.compactMap({ labeled[$0] }) {
+                guard let id = group.id else { continue }
+                for (key, value) in group.labels {
+                    sources[.init(key: key, value: value), default: []].append(.init(id: id, name: group.name))
+                }
+            }
+            return sources.map { pair, groups in
+                CarriedLabel(key: pair.key, value: pair.value, groups: groups.sorted { $0.name < $1.name })
+            }.sorted { ($0.key, $0.value) < ($1.key, $1.value) }
+        }
+    }
+
     /// The members of each of these groups. One without any is left out.
     static func members(
         of groups: some Collection<UUID>, on db: any Database
@@ -94,5 +121,23 @@ enum GroupMembers {
     static func identities(of principal: IAMPrincipal, on db: any Database) async throws -> Set<IAMPrincipal> {
         let groups = try await groups(of: [principal], on: db)[principal] ?? []
         return Set(groups.map { IAMPrincipal(type: .group, id: $0) }).union([principal])
+    }
+}
+
+/// A label that somebody or something has through its groups. Several groups can
+/// give the same one, or different values of one key.
+struct CarriedLabel: Content, Equatable {
+    let key: String
+    let value: String
+    let groups: [Source]
+
+    struct Source: Content, Equatable {
+        let id: UUID
+        let name: String
+    }
+
+    fileprivate struct Pair: Hashable {
+        let key: String
+        let value: String
     }
 }

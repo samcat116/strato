@@ -144,12 +144,17 @@ struct RecordLabelChanges: AsyncMigration {
 
     /// Records the changes of labels in `table` from now on.
     static func record(on table: String, as type: IAMNodeType, in sql: any SQLDatabase) async throws {
+        try await record(on: table, named: type.rawValue, in: sql)
+    }
+
+    /// Records the changes under a type that only the history knows.
+    static func record(on table: String, named type: String, in sql: any SQLDatabase) async throws {
         try await sql.raw(
             """
             CREATE CONSTRAINT TRIGGER record_new_labels AFTER INSERT ON \(ident: table)
             DEFERRABLE INITIALLY DEFERRED
             FOR EACH ROW WHEN (NEW.labels <> '{}'::jsonb)
-            EXECUTE FUNCTION record_label_changes(\(literal: type.rawValue))
+            EXECUTE FUNCTION record_label_changes(\(literal: type))
             """
         ).run()
         try await sql.raw(
@@ -157,16 +162,20 @@ struct RecordLabelChanges: AsyncMigration {
             CREATE CONSTRAINT TRIGGER record_changed_labels AFTER UPDATE OF labels ON \(ident: table)
             DEFERRABLE INITIALLY DEFERRED
             FOR EACH ROW WHEN (NEW.labels IS DISTINCT FROM OLD.labels)
-            EXECUTE FUNCTION record_label_changes(\(literal: type.rawValue))
+            EXECUTE FUNCTION record_label_changes(\(literal: type))
             """
         ).run()
+    }
+
+    static func stopRecording(on table: String, in sql: any SQLDatabase) async throws {
+        try await sql.raw("DROP TRIGGER record_changed_labels ON \(ident: table)").run()
+        try await sql.raw("DROP TRIGGER record_new_labels ON \(ident: table)").run()
     }
 
     func revert(on database: any Database) async throws {
         guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
         for table in Self.tables {
-            try await sql.raw("DROP TRIGGER record_changed_labels ON \(ident: table.name)").run()
-            try await sql.raw("DROP TRIGGER record_new_labels ON \(ident: table.name)").run()
+            try await Self.stopRecording(on: table.name, in: sql)
         }
         try await sql.raw("DROP FUNCTION record_label_changes()").run()
         try await sql.raw("DROP FUNCTION insert_label_changes(text, jsonb, jsonb)").run()

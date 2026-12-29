@@ -472,6 +472,14 @@ struct OrganizationController: RouteCollection {
 
         let roles = try await OrganizationRoles.ofMembers(of: organizationID, on: req.db)
         let displayNames = try await RoleDisplayNames.forRoleIDs(Array(roles.values), on: req.db)
+        let readsGroups = try await PolicyUsage.asking {
+            try await req.can("group:read", on: IAMNode(type: .organization, id: organizationID))
+        }
+        let labels =
+            readsGroups
+            ? try await GroupMembers.labels(
+                of: members.map { IAMPrincipal.user($0.$user.id) }, inOrganization: organizationID, on: req.db)
+            : nil
 
         return members.map { userOrg in
             let role = roles[userOrg.$user.id]
@@ -482,7 +490,8 @@ struct OrganizationController: RouteCollection {
                 email: userOrg.user.email,
                 role: role,
                 roleDisplayName: role.map(displayNames.displayName(forRoleID:)),
-                joinedAt: userOrg.createdAt
+                joinedAt: userOrg.createdAt,
+                labels: labels.map { $0[.user(userOrg.$user.id)] ?? [] }
             )
         }
     }

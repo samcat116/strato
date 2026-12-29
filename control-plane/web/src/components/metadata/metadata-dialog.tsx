@@ -37,9 +37,15 @@ export function MetadataDialog({
 }) {
   const { permissions } = usePermissions([
     { key: "update", action: target.action, node: target.node },
+    { key: "label", action: "label:manage", node: target.node },
   ]);
-  return permissions.update ? (
-    <EditMetadataDialog target={target} onClose={onClose} onSaved={onSaved} />
+  return permissions.update || (target.labelsAlone && permissions.label) ? (
+    <EditMetadataDialog
+      target={target}
+      mayAnnotate={permissions.update}
+      onClose={onClose}
+      onSaved={onSaved}
+    />
   ) : (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent>
@@ -47,7 +53,11 @@ export function MetadataDialog({
           <DialogTitle>Labels and Annotations</DialogTitle>
           <DialogDescription>{target.name}</DialogDescription>
         </DialogHeader>
-        <MetadataPairs kind="labels" pairs={target.metadata.labels} />
+        <MetadataPairs
+          kind="labels"
+          pairs={target.metadata.labels}
+          note={target.labelsNote}
+        />
         <MetadataPairs
           kind="annotations"
           pairs={target.metadata.annotations}
@@ -60,10 +70,12 @@ export function MetadataDialog({
 
 function EditMetadataDialog({
   target,
+  mayAnnotate,
   onClose,
   onSaved,
 }: {
   target: MetadataTarget;
+  mayAnnotate: boolean;
   onClose: () => void;
   onSaved?: () => void;
 }) {
@@ -97,6 +109,9 @@ function EditMetadataDialog({
         node={target.node}
         place={target.place}
         labels={opened.labels}
+        labelsNote={target.labelsNote}
+        annotations={opened.annotations}
+        mayAnnotate={mayAnnotate}
         note={target.annotationsNote}
       />
     </FormDialog>

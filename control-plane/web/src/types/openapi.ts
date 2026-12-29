@@ -3895,7 +3895,7 @@ export interface paths {
         get: operations["getGroup"];
         /**
          * Update a group
-         * @description Requires `group:manage` on the organization. Only `name` and `description` are mutable.
+         * @description Requires `group:manage` on the organization, and `label:manage` there to change labels: everyone and everything in the group carries them, and policies can match on them. A request with nothing but `labels` takes only the latter. A sync never changes labels.
          */
         put: operations["updateGroup"];
         post?: never;
@@ -10261,6 +10261,19 @@ export interface components {
             roleDisplayName?: string | null;
             /** Format: date-time */
             joinedAt?: string;
+            /** @description The labels this person carries from groups of the organization. Absent without `group:read` there. */
+            labels?: components["schemas"]["CarriedLabel"][];
+        };
+        /** @description A label that somebody or something has through its groups. One key can have several values, from different groups. */
+        CarriedLabel: {
+            key: string;
+            value: string;
+            /** @description The groups it comes from. */
+            groups: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            }[];
         };
         AddOrganizationMemberRequest: {
             /** @description Email address of an existing user to invite. */
@@ -10418,6 +10431,8 @@ export interface components {
             description: string;
             /** Format: uuid */
             organizationId: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** @description How many people are in it. */
             memberCount?: number | null;
             /** @description How many service accounts, VMs, sandboxes and other workloads are in it. */
@@ -10429,11 +10444,15 @@ export interface components {
         CreateGroupRequest: {
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         /** @description Omitted fields are left unchanged. */
         UpdateGroupRequest: {
             name?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         /** @description What fills a group from outside Strato. */
         GroupManager: {
@@ -14915,7 +14934,7 @@ export interface components {
         MetadataFilterQuery: string[];
         /** @description Return only changes in this organization. */
         LabelChangeOrganizationIdQuery: string;
-        /** @description Return only changes on this type of resource (for example, `virtual_machine`). */
+        /** @description Return only changes on this type of resource (for example, `virtual_machine`), or on groups (`group`). */
         LabelChangeResourceTypeQuery: string;
         /** @description Return only changes on this resource. */
         LabelChangeResourceIdQuery: string;
@@ -21767,7 +21786,10 @@ export interface operations {
     };
     listGroups: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
+            };
             header?: never;
             path: {
                 /** @description The organization's id. */
@@ -26813,7 +26835,7 @@ export interface operations {
             query?: {
                 /** @description Return only changes in this organization. */
                 organizationID?: components["parameters"]["LabelChangeOrganizationIdQuery"];
-                /** @description Return only changes on this type of resource (for example, `virtual_machine`). */
+                /** @description Return only changes on this type of resource (for example, `virtual_machine`), or on groups (`group`). */
                 resourceType?: components["parameters"]["LabelChangeResourceTypeQuery"];
                 /** @description Return only changes on this resource. */
                 resourceID?: components["parameters"]["LabelChangeResourceIdQuery"];
@@ -26851,7 +26873,7 @@ export interface operations {
     listOrganizationLabelChanges: {
         parameters: {
             query?: {
-                /** @description Return only changes on this type of resource (for example, `virtual_machine`). */
+                /** @description Return only changes on this type of resource (for example, `virtual_machine`), or on groups (`group`). */
                 resourceType?: components["parameters"]["LabelChangeResourceTypeQuery"];
                 /** @description Return only changes on this resource. */
                 resourceID?: components["parameters"]["LabelChangeResourceIdQuery"];

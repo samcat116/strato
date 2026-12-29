@@ -59,6 +59,33 @@ describe("OrganizationMembersSection", () => {
     vi.restoreAllMocks();
   });
 
+  it("shows the labels people carry and the groups they come from, to who may read groups", async () => {
+    vi.mocked(organizationsApi.listMembers).mockResolvedValue([
+      {
+        id: "ana",
+        username: "ana",
+        displayName: "Ana",
+        email: "ana@example.com",
+        labels: [
+          { key: "team", value: "payments", groups: [{ id: "g1", name: "Payments" }, { id: "g2", name: "On call" }] },
+        ],
+      },
+      { id: "me", username: "me", displayName: "Me", email: "me@example.com", labels: [] },
+    ]);
+    renderSection();
+    const row = (await screen.findByText("Ana")).closest("tr")!;
+    expect(within(row).getByText("team=payments")).toBeTruthy();
+    expect(within(row).getByText("from Payments, On call")).toBeTruthy();
+    cleanup();
+
+    vi.mocked(organizationsApi.listMembers).mockResolvedValue([
+      { id: "ana", username: "ana", displayName: "Ana", email: "ana@example.com" },
+    ]);
+    renderSection();
+    await screen.findByText("Ana");
+    expect(screen.queryByRole("columnheader", { name: "Labels" })).toBeNull();
+  });
+
   it("invites a user without adding them to the member list and lets the admin withdraw", async () => {
     const send = vi.spyOn(organizationsApi, "addMember").mockResolvedValue({ ceilings: [] });
     const cancel = vi.spyOn(organizationsApi, "cancelInvitation").mockResolvedValue(undefined);

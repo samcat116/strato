@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { PageActions } from "@/components/layout/org-access-page";
 import { PoliciesAction } from "@/components/policies";
+import { CarriedLabels } from "@/components/metadata";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -57,6 +58,8 @@ export function OrganizationMembersSection({
       node: { type: "organization", id: orgId },
     },
   ]);
+  // Only those who may read groups are told what comes from them.
+  const showsLabels = members.some((member) => member.labels !== undefined);
   const canSetAccess = canManage && (permissions.set_policy ?? false);
   const removeMember = useRemoveOrganizationMember(orgId);
   const leaveOrganization = useLeaveOrganization(orgId);
@@ -141,7 +144,7 @@ export function OrganizationMembersSection({
         />
         <ResourceListControls label="members" {...list.controls} />
         <ResourceTable
-          columns={["User", "Joined"]}
+          columns={showsLabels ? ["User", "Labels", "Joined"] : ["User", "Joined"]}
           isLoading={query.isLoading}
           isEmpty={list.pageItems.length === 0}
           emptyMessage="No members match your search."
@@ -158,6 +161,11 @@ export function OrganizationMembersSection({
                     {member.email}
                   </div>
                 </TableCell>
+                {showsLabels && (
+                  <TableCell>
+                    <CarriedLabels labels={member.labels ?? []} />
+                  </TableCell>
+                )}
                 <TableCell className="text-muted-foreground">
                   {member.joinedAt ? formatDate(member.joinedAt) : "—"}
                 </TableCell>
