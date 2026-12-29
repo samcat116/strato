@@ -8,18 +8,19 @@ struct SecurityGroupCommand: AsyncParsableCommand {
         commandName: "security-group", abstract: "Manage security groups, rules and attachments.",
         subcommands: [
             List.self, Create.self, Get.self, Update.self, Delete.self, RuleCreate.self, RuleDelete.self, Attach.self,
-            Detach.self,
+            Detach.self, LabelsCommand<SecurityGroupMetadataTarget>.self,
         ])
 
     struct List: APIResultCommand {
         static let configuration = CommandConfiguration(commandName: "list", abstract: "List security groups.")
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @OptionGroup var paging: ListOptions
         @Option(name: .long, help: "Project UUID.", transform: listFilterID) var project: String?
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await paging.collect(id: { $0.id }) { limit, offset in
                 let page = try await client.listSecurityGroups(
-                    query: .init(projectId: project, limit: limit, offset: offset)
+                    query: .init(filter: filters.query, projectId: project, limit: limit, offset: offset)
                 ).ok.body.json
                 return (page.items, page.total, page.offset)
             }
@@ -32,7 +33,7 @@ struct SecurityGroupCommand: AsyncParsableCommand {
         @Option(
             name: .long,
             help:
-                "CreateSecurityGroupRequest JSON file. Required fields include name, projectId. Optional fields include description."
+                "CreateSecurityGroupRequest JSON file. Required fields include name, projectId. Optional fields include description, labels, annotations."
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
@@ -54,7 +55,10 @@ struct SecurityGroupCommand: AsyncParsableCommand {
             commandName: "update", abstract: "Update a security group's name or description.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Security group id.") var securityGroup: String
-        @Option(name: .long, help: "UpdateSecurityGroupRequest JSON file. Optional fields include name, description.")
+        @Option(
+            name: .long,
+            help:
+                "UpdateSecurityGroupRequest JSON file. Optional fields include name, description, labels, annotations.")
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await client.updateSecurityGroup(
