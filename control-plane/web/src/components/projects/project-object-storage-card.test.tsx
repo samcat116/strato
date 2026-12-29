@@ -1,10 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { objectStorageApi, type ObjectStorageSpace } from "@/lib/api/object-storage";
 import * as hooks from "@/lib/hooks";
 import { ProjectObjectStorageCard } from "./project-object-storage-card";
+
+const switchProject = vi.fn();
+vi.mock("@/providers", () => ({ useProjectContext: () => ({ switchProject }) }));
 
 const GIB = 1024 ** 3;
 const space = (siteId: string, usage?: Partial<NonNullable<ObjectStorageSpace["usage"]>>) =>
@@ -62,6 +65,12 @@ it("shows how much is in use, when that was measured, and what runs out", async 
   expect(west).toHaveTextContent("———");
   expect(north).toHaveTextContent("Uploads fail until you delete objects");
   expect(south).toHaveTextContent("Not measured yet");
+});
+
+it("opens the buckets of the project it is about", async () => {
+  show([space("e")]);
+  fireEvent.click(await screen.findByRole("link", { name: "View Buckets" }));
+  expect(switchProject).toHaveBeenCalledWith("p1");
 });
 
 it("stays away from projects without object storage", async () => {
