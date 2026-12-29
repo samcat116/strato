@@ -667,7 +667,8 @@ The gateway can't tell an agent with old orders from one with new ones, so two m
 it at the same time:
 
 - The choice is kept while the agent is online. Another one takes over only after the control plane
-  has not heard from it for five minutes.
+  has not heard from it for five minutes. An agent that is forced offline or removed gets no shorter
+  time; `managed_until` keeps it for one whose row is gone.
 - An agent stops working on the gateway four minutes after the last sync, or the last poll that
   brought nothing new. It checks this before each change.
 
@@ -685,11 +686,13 @@ and the tenant's name, and neither ever changes.
   released.
 - **Foreign accounts.** The agent only touches an account whose name and tenant are the ones Strato
   gave it.
-- **The right cluster.** The first report records the Ceph cluster's ID. The agent leaves the
-  gateway's accounts alone if the address ever leads to another cluster.
+- **The right cluster.** The first report records the Ceph cluster's ID, and the agent makes no account
+  before the control plane has sent that ID back. It leaves the gateway's accounts alone if the address
+  ever leads to another cluster.
 - **Quota.** `ResourceQuota` counts the reserved size, not what is stored, and only in quotas without
-  an environment. The gateway enforces the size for each account.
-- **Lock order.** The project's network lock, the gateway's row, then the quotas.
+  an environment. The gateway enforces the size for each account. A size that shrank counts in full
+  (`allowed_bytes`) until the agent reports the smaller one as done.
+- **Lock order.** The projects' network locks, the gateway's row, then the quotas.
 
 ## Subprocess budgets
 

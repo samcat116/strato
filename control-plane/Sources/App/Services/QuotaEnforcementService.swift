@@ -290,6 +290,7 @@ struct QuotaEnforcementService {
     static func validateNetworkTransfer(
         networkCount: Int,
         loadBalancerCount: Int = 0,
+        objectStorageBytes: Int64 = 0,
         sourceQuotas: [ResourceQuota],
         destinationQuotas: [ResourceQuota],
         on db: Database
@@ -310,6 +311,12 @@ struct QuotaEnforcementService {
                 throw Abort(
                     .forbidden,
                     reason: "Quota '\(quota.name)' exceeded: \(loadBalancerCheck.reason ?? "limit reached")")
+            }
+            let objectStorageCheck = quota.canAccommodateObjectStorage(objectStorageBytes)
+            guard objectStorageCheck.allowed else {
+                throw Abort(
+                    .forbidden,
+                    reason: "Quota '\(quota.name)' exceeded: \(objectStorageCheck.reason ?? "limit reached")")
             }
         }
         return affected

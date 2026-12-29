@@ -42,8 +42,10 @@ enum ObjectStorageAccounts {
         guard existing.reservedBytes != bytes else { return existing }
         // Before the change, as the quotas are recounted first.
         try await QuotaEnforcementService.reserveObjectStorage(
-            for: current, bytes: bytes - existing.reservedBytes, on: db)
+            for: current, bytes: max(bytes - existing.allowedBytes, 0), on: db)
         existing.reservedBytes = bytes
+        // Less only counts once the gateway knows.
+        existing.allowedBytes = max(bytes, existing.allowedBytes)
         existing.generation += 1
         existing.lastError = nil
         try await existing.save(on: db)
@@ -73,6 +75,41 @@ enum ObjectStorageAccounts {
         try await QuotaEnforcementService.releaseObjectStorage(projectID: projectID, on: db)
     }
 
+    /// Forgets all accounts of a gateway that is given up, and returns the gateway
+    /// locked, so that no new ones can come. Nil if there is none.
+    static func abandonAll(on gatewayID: UUID, in db: any Database) async throws -> ObjectStorageGateway? {
+        func accounts() async throws -> [ObjectStorageAccount] {
+            try await ObjectStorageAccount.query(on: db).filter(\.$gateway.$id == gatewayID).all()
+        }
+        // The projects' locks come before the gateway's row.
+        let projects = Set(try await accounts().map(\.$project.id))
+        for id in projects.sorted(by: { $0.uuidString < $1.uuidString }) {
+            try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: id, on: db)
+        }
+        guard let gateway = try await ObjectStorageAuthority.locked(gatewayID, on: db) else { return nil }
+        let abandoned = try await accounts()
+        guard projects.isSuperset(of: abandoned.map(\.$project.id)) else {
+            throw Abort(.conflict, reason: "Another project just reserved space on this gateway. Try again")
+        }
+        for account in abandoned {
+            try await forget(account.requireID(), projectID: account.$project.id, in: db)
+        }
+        return gateway
+    }
+
+    /// Frees the quota for what an account shrank by, now that the gateway knows.
+    static func releaseShrunk(_ id: UUID, projectID: UUID, in db: any Database) async throws {
+        try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: projectID, on: db)
+        // It may have changed again since the report.
+        guard try await ObjectStorageAccount.lockRow(id, on: db),
+            let account = try await ObjectStorageAccount.find(id, on: db),
+            account.observedGeneration == account.generation, account.allowedBytes != account.reservedBytes
+        else { return }
+        account.allowedBytes = account.reservedBytes
+        try await account.save(on: db)
+        try await QuotaEnforcementService.releaseObjectStorage(projectID: projectID, on: db)
+    }
+
     static func account(
         of projectID: UUID, on gatewayID: UUID, in db: any Database
     ) async throws -> ObjectStorageAccount? {
@@ -80,8 +117,32 @@ enum ObjectStorageAccounts {
             .filter(\.$gateway.$id == gatewayID).first()
     }
 
-    /// An account can't change its tenant, and the project's new place may not be
-    /// served by the site.
+    /// Fails if `project`, which has its new place already, can't take its space there.
+    /// Returns how much its quotas have to hold. An account can't change its tenant,
+    /// which is its organization's.
+    static func requireMovable(_ project: Project, to organizationID: UUID, on db: any Database) async throws -> Int64 {
+        let accounts = try await ObjectStorageAccount.query(on: db).filter(\.$project.$id == project.requireID())
+            .with(\.$gateway, { $0.with(\.$site) }).all()
+        guard !accounts.isEmpty else { return 0 }
+        let tenant = try await ObjectStorageTenant.query(on: db).filter(\.$organization.$id == organizationID).first()
+        for account in accounts {
+            guard account.tenant == tenant?.name else {
+                throw Abort(
+                    .conflict,
+                    reason: "Cannot transfer a project that has object storage to another organization. Give up its "
+                        + "space first.")
+            }
+            let site = account.gateway.site
+            guard try await NetworkController.siteScopeContains(project: project, site: site, on: db) else {
+                throw Abort(
+                    .conflict,
+                    reason: "The project has object storage on site '\(site.name)', which doesn't serve its new place. "
+                        + "Give up its space there first.")
+            }
+        }
+        return accounts.reduce(0) { $0 + max($1.reservedBytes, $1.allowedBytes) }
+    }
+
     static func requireNone(in projectID: UUID, to action: String, on db: any Database) async throws {
         guard try await ObjectStorageAccount.query(on: db).filter(\.$project.$id == projectID).count() == 0 else {
             throw Abort(

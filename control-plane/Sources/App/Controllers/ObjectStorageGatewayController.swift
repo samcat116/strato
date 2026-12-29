@@ -76,18 +76,10 @@ struct ObjectStorageGatewayController: RouteCollection {
     func delete(req: Request) async throws -> HTTPStatus {
         let siteID = try await req.authorizedSite(action: "site:manage").requireID()
         let abandonsAccounts = try req.query.get(Bool?.self, at: "abandonAccounts") ?? false
-        if abandonsAccounts, let id = try await Self.gateway(of: siteID, on: req.db)?.requireID() {
-            // One transaction each, as every project has its own lock.
-            for account in try await ObjectStorageAccount.query(on: req.db).filter(\.$gateway.$id == id).all() {
-                try await DatabaseTransactionRetry.run(on: req.db) { db in
-                    try await ObjectStorageAccounts.forget(
-                        account.requireID(), projectID: account.$project.id, in: db)
-                }
-            }
-        }
-        let agent = try await req.db.transaction { db in
+        let agent = try await DatabaseTransactionRetry.run(on: req.db) { db in
             guard let id = try await Self.gateway(of: siteID, on: db)?.requireID(),
-                let gateway = try await ObjectStorageAuthority.locked(id, on: db)
+                let gateway = try await abandonsAccounts
+                    ? ObjectStorageAccounts.abandonAll(on: id, in: db) : ObjectStorageAuthority.locked(id, on: db)
             else { throw Self.missing }
             guard try await gateway.isUnused(on: db) else {
                 throw Abort(
