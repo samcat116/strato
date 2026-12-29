@@ -63,7 +63,11 @@ struct LibvirtGuestSeedRefusalTests {
                     try await service.createVM(vmId: id, spec: spec)
                     Issue.record("Domain creation accepted refused seed staging")
                 } catch let error as HypervisorServiceError {
-                    guard case .diskError = error else { Issue.record("Unexpected pre-seed error: \(error)"); return }
+                    guard case .diskError(let message) = error else {
+                        Issue.record("Unexpected pre-seed error: \(error)")
+                        return
+                    }
+                    #expect(message.contains(stage) == (kind == "building"))
                 }
                 #expect(definitions.values.isEmpty)
                 #expect(try String(contentsOfFile: iso, encoding: .utf8) == "published ISO")

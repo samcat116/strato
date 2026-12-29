@@ -34,10 +34,36 @@ extension Request {
         return principal
     }
 
+    /// The caller as a mutation, an event or an idempotency key records it.
+    ///
+    /// Recording who acted needs no person, so it is apart from
+    /// `requireActingUser`, which decides whether a machine may act at all.
+    func requireMutationActor() throws -> MutationActor {
+        MutationActor(principal: try requireActingPrincipal())
+    }
+
+    /// The caller's id for a column that references `users`, such as
+    /// `created_by_id`. Nil for a machine: those columns say which person made
+    /// a row, and the resource event and the audit log name the machine.
+    var actingUserID: UUID? { auth.get(User.self)?.id }
+
+    /// The caller's name in an audit record: a username, or the SPIFFE ID a
+    /// machine authenticated with.
+    var auditUsername: String? {
+        auth.get(User.self)?.username ?? authenticatedWorkload?.spiffeID.uri
+    }
+
+    /// What an audit record of this request adds about the machine that made
+    /// it. Empty for a person.
+    func auditActorMetadata() async -> [String: String] {
+        guard auth.get(User.self) == nil, let principal = authenticatedWorkload?.principal else { return [:] }
+        return await MachinePrincipalNames.auditMetadata(for: principal, on: db)
+    }
+
     /// Reject a machine principal on a surface that structurally needs a human
-    /// user record — the self-scoped identity plane (your API keys, your
-    /// passkeys, your OAuth sessions), where "you" has no meaning for a service
-    /// account.
+    /// user record: starting an organization, inviting somebody to one, making
+    /// a credential a person answers for. Say why at each call. Everywhere
+    /// else a machine may do what its roles allow.
     ///
     /// A 403 with a reason, not the bare 401 an `auth.require(User.self)` would
     /// produce: the credential authenticated fine, it just cannot act here.

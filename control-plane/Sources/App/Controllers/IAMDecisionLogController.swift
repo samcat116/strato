@@ -22,6 +22,9 @@ struct IAMDecisionLogController: RouteCollection {
         let path: String?
         let method: String?
         let subject: String
+        /// What people call a machine principal. Absent for a person, whom the
+        /// subject already identifies, and for a machine that is gone.
+        let subjectName: String?
         let action: String?
         let nodeType: String?
         let nodeID: UUID?
@@ -38,12 +41,13 @@ struct IAMDecisionLogController: RouteCollection {
         let credentialID: UUID?
         let createdAt: Date?
 
-        init(_ entry: IAMDecisionLog) throws {
+        init(_ entry: IAMDecisionLog, subjectName: String? = nil) throws {
             self.id = try entry.requireID()
             self.requestID = entry.requestID
             self.path = entry.path
             self.method = entry.method
             self.subject = entry.subject
+            self.subjectName = subjectName
             self.action = entry.action
             self.nodeType = entry.nodeType
             self.nodeID = entry.nodeID
@@ -98,7 +102,12 @@ struct IAMDecisionLogController: RouteCollection {
             query.filter(\.$createdAt < before)
         }
 
-        return try await query.all().map { try DecisionLogDTO($0) }
+        let entries = try await query.all()
+        let machines = entries.compactMap { IAMPrincipal(machineSubject: $0.subject) }
+        let names = try await MachinePrincipalNames.names(of: machines, on: req.db)
+        return try entries.map { entry in
+            try DecisionLogDTO(entry, subjectName: IAMPrincipal(machineSubject: entry.subject).flatMap { names[$0] })
+        }
     }
 
     /// `GET /api/iam/decision-logs/summary?sinceHours=24&limit=200` — the

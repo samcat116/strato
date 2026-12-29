@@ -152,7 +152,7 @@ final class VolumeSnapshot: Model, @unchecked Sendable {
         size: Int64,
         agentId: String? = nil,
         expiresAt: Date? = nil,
-        createdByID: UUID
+        createdByID: UUID?
     ) {
         self.id = id
         self.name = name

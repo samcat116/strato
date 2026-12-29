@@ -74,7 +74,8 @@ final class CephStorageTests {
                 username: "ceph-outsider", email: "ceph-outsider@example.com")
             let cases: [(String, User?, HTTPStatus, String)] = [
                 ("invalid", nil, .badRequest, "Invalid site ID"),
-                (UUID().uuidString, nil, .notFound, "Site not found"),
+                (UUID().uuidString, nil, .unauthorized, "Not authenticated"),
+                (UUID().uuidString, outsider, .notFound, "Site not found"),
                 (siteID.uuidString, outsider, .forbidden, "Insufficient permissions for this operation"),
                 (siteID.uuidString, fixture.user, .notFound, "Ceph cluster not registered"),
             ]

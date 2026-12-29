@@ -29,8 +29,6 @@ struct HierarchyController: RouteCollection {
     // MARK: - Hierarchy Navigation
 
     func getFullHierarchy(req: Request) async throws -> OrganizationHierarchyResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         // Verify user has access to organization
@@ -48,8 +46,6 @@ struct HierarchyController: RouteCollection {
     }
 
     func getAllResources(req: Request) async throws -> OrganizationResourcesResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         // Verify user has access to organization
@@ -109,8 +105,6 @@ struct HierarchyController: RouteCollection {
     }
 
     func getResourceSummary(req: Request) async throws -> ResourceSummaryResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         // Verify user has access to organization
@@ -145,8 +139,6 @@ struct HierarchyController: RouteCollection {
     // MARK: - Search and Navigation
 
     func searchHierarchy(req: Request) async throws -> HierarchySearchResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
         guard let query = req.query[String.self, at: "q"] else {
@@ -170,17 +162,13 @@ struct HierarchyController: RouteCollection {
     }
 
     func globalSearchHierarchy(req: Request) async throws -> HierarchySearchResponse {
-        let user = try req.auth.require(User.self)
-
         guard let query = req.query[String.self, at: "q"] else {
             throw Abort(.badRequest, reason: "Search query parameter 'q' is required")
         }
 
         let entityType = req.query[String.self, at: "type"]  // Optional filter by entity type
 
-        // Get all organizations the user belongs to
-        try await user.$organizations.load(on: req.db)
-        let organizationIDs = user.organizations.compactMap { $0.id }
+        let organizationIDs = try await req.callerOrganizationIDs()
 
         let results = try await HierarchySearchService.search(
             organizationIDs: organizationIDs, includeVMs: false, query: query, entityType: entityType, on: req)
@@ -194,8 +182,6 @@ struct HierarchyController: RouteCollection {
     }
 
     func getEntityPath(req: Request) async throws -> EntityPathResponse {
-        _ = try req.auth.require(User.self)
-
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid parameters")
         let entityID = try req.requireUUIDParameter("entityID", reason: "Invalid parameters")
         guard let entityType = req.parameters.get("entityType")

@@ -122,7 +122,6 @@ struct SiteController: RouteCollection {
 
     /// Every site the caller may read, by name, ready for slicing.
     func visibleSites(req: Request) async throws -> [SiteResponse] {
-        _ = try req.auth.require(User.self)
         let orgFilter = try await OrganizationAccessService.organizationListFilter(on: req)
 
         var query = Site.query(on: req.db).sort(\.$name).sort(\.$id)

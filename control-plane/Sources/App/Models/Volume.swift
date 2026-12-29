@@ -279,7 +279,7 @@ final class Volume: Model, @unchecked Sendable {
         format: VolumeFormat = .qcow2,
         volumeType: VolumeType = .data,
         status: VolumeStatus = .creating,
-        createdByID: UUID,
+        createdByID: UUID?,
         poolID: UUID? = nil,
         diskAttachment: DiskAttachment? = nil,
         reconcilerAgentId: String? = nil,

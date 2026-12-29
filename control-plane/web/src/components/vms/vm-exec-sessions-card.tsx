@@ -45,7 +45,7 @@ export function VMExecSessionsCard({ vmId }: { vmId: string }) {
             {sessions.data?.map((session) => (
               <div key={session.sessionId} className="flex items-center justify-between gap-4">
                 <div>
-                  <p>{session.username || session.userId}</p>
+                  <p>{session.username || session.actorId}</p>
                   <p className="text-xs text-muted-foreground">Attached {formatDateTime(session.attachedAt)}</p>
                   {session.terminationRequested && <p>Termination pending</p>}
                 </div>

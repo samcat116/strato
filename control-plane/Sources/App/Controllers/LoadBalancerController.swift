@@ -6,7 +6,7 @@ import Vapor
 /// sync is the retryable delivery mechanism, so no ResourceOperation is needed.
 struct LoadBalancerController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
-        let loadBalancers = routes.grouped("api", "load-balancers").grouped(User.guardMiddleware())
+        let loadBalancers = routes.grouped("api", "load-balancers")
         loadBalancers.get(use: list)
         loadBalancers.post(use: create)
         loadBalancers.get(":loadBalancerId", use: get)
@@ -27,7 +27,6 @@ struct LoadBalancerController: RouteCollection {
 
     @Sendable
     func list(req: Request) async throws -> PagedResponse<LoadBalancerResponse> {
-        _ = try req.auth.require(User.self)
         let paging = try ListPaging.decode(from: req)
         let requestedProjectId = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
 
@@ -63,7 +62,6 @@ struct LoadBalancerController: RouteCollection {
 
     @Sendable
     func create(req: Request) async throws -> LoadBalancerResponse {
-        let user = try req.auth.require(User.self)
         let request = try req.content.decodeValidated(CreateLoadBalancerRequest.self)
         let name = request.name
         let healthCheck = request.healthCheck ?? .disabled
@@ -80,7 +78,7 @@ struct LoadBalancerController: RouteCollection {
             projectID: projectID,
             on: req.db)
 
-        let creatorID = try user.requireID()
+        let creatorID = req.actingUserID
         let loadBalancer: LoadBalancer
         do {
             loadBalancer = try await DatabaseTransactionRetry.run(on: req.db) { db in

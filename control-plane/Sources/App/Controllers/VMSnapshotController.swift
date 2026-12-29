@@ -37,7 +37,7 @@ extension VMController {
     /// pauses it only for the duration of the save — so no VM desired state
     /// changes here.
     func createSnapshot(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Checkpointing a VM")
+        let actor = try req.requireMutationActor()
         let vm = try await authorizedVM(req: req, action: "vm:snapshot")
         let vmID = try vm.requireID()
 
@@ -85,7 +85,6 @@ extension VMController {
             (trimmedName?.isEmpty == false)
             ? trimmedName! : "checkpoint-\(Int(Date().timeIntervalSince1970))"
 
-        let userID = try user.requireID()
         let snapshot = VMSnapshot(
             name: name,
             description: request.description ?? "",
@@ -94,7 +93,7 @@ extension VMController {
             environment: vm.environment,
             agentId: agentId,
             expiresAt: nil,
-            createdByID: userID)
+            createdByID: req.actingUserID)
         // Admission estimate: the machine state is bounded by the memory the
         // guest was granted. Replaced by the agent's actual figure once its
         // observed report carries one.
@@ -106,7 +105,7 @@ extension VMController {
         let memory = vm.memory
         let accepted = try await req.db.transaction { db -> ResourceMutation.Accepted in
             try await IdempotencyService.reserve(
-                req.idempotencyContext, actor: .user(userID), on: db)
+                req.idempotencyContext, actor: actor, on: db)
             // Checkpoint state draws from the shared storage quota pool
             // (issue #415 enforcement points).
             try await QuotaEnforcementService.reserveSnapshotStorage(
@@ -122,7 +121,7 @@ extension VMController {
                 from: acceptedAt)
             try await snapshot.save(on: db)
             return try await SnapshotArtifactMutation.recordCapture(
-                snapshot, actor: .user(userID), idempotencyContext: req.idempotencyContext, on: db)
+                snapshot, actor: actor, idempotencyContext: req.idempotencyContext, on: db)
         }
 
         let snapshotID = try snapshot.requireID()
@@ -163,7 +162,7 @@ extension VMController {
     /// observed report stops listing the artifact, which is what makes a delete
     /// durable across a control-plane restart.
     func deleteSnapshot(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Deleting a VM checkpoint")
+        let actor = try req.requireMutationActor()
         let vm = try await authorizedVM(req: req, action: "vm:read")
         let snapshot = try await fetchSnapshot(req: req, vm: vm)
         let snapshotID = try snapshot.requireID()
@@ -175,7 +174,7 @@ extension VMController {
         }
 
         let accepted = try await SnapshotArtifactMutation.delete(
-            snapshot, actor: .user(try user.requireID()),
+            snapshot, actor: actor,
             idempotencyContext: req.idempotencyContext,
             idempotencyResponseBody: { @Sendable snapshot, accepted, _ in
                 try AcceptedMutation(VMSnapshotResponse(from: snapshot), accepted).encodedBody()
@@ -198,7 +197,7 @@ extension VMController {
     /// same agent. v1 pins restore placement to the agent that took the
     /// checkpoint, because the machine state lives inside disks on that host.
     func restoreSnapshot(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Restoring a VM checkpoint")
+        let actor = try req.requireMutationActor()
         let vm = try await authorizedVM(req: req, action: "vm:read")
         let snapshot = try await fetchSnapshot(req: req, vm: vm)
         let snapshotID = try snapshot.requireID()
@@ -240,9 +239,8 @@ extension VMController {
         try await Self.requireEdgeNonceCapableAgent(
             agentId, requiring: .vmCheckpoint, app: req.application)
 
-        let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
-            .restore, on: vm, actor: .user(userID), dispatch: .stateSync,
+            .restore, on: vm, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
             // Serialize with both retention and explicit deletion until the

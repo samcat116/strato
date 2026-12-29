@@ -37,23 +37,17 @@ struct UserDirectoryVisibility: Sendable {
 
     /// Resolve the caller's candidate user records.
     static func resolve(on req: Request) async throws -> UserDirectoryVisibility {
-        guard let user = req.auth.get(User.self), let userID = user.id else {
-            throw Abort(.unauthorized)
-        }
+        // The same single `isSystemAdmin` read outside the evaluator that
+        // `ProjectVisibility` documents: it can only *skip* narrowing, never
+        // grant. An admin's reach is the tier-1 policy rather than a binding,
+        // so a bindings-derived candidate set would be just their own record
+        // and would hide the directory the evaluator allows.
+        let caller = try await CallerBindings.load(on: req)
+        guard !caller.isSystemAdmin else { return UserDirectoryVisibility(candidateUserIDs: nil) }
 
-        // Cached for the request (#686), and the same single `isSystemAdmin`
-        // read outside the evaluator that `ProjectVisibility` documents: it can
-        // only *skip* narrowing, never grant. An admin's reach is the tier-1
-        // policy rather than a binding, so a bindings-derived candidate set
-        // would be just their own record and would hide the directory the
-        // evaluator allows.
-        let facts = try await IAMUserFacts.load(userID: userID, cache: req.iamCache, on: req.db)
-        guard !facts.isSystemAdmin else { return UserDirectoryVisibility(candidateUserIDs: nil) }
-
-        // `platform-user-self`: the caller's own record, always a candidate.
-        var candidates: Set<UUID> = [userID]
-        candidates.formUnion(
-            try await boundRecords(userID: userID, groupIDs: facts.groupIDs, on: req.db))
+        var candidates = Set(try await caller.nodes([.user], on: req.db).map(\.id))
+        // `platform-user-self`: a person's own record, always a candidate.
+        if let userID = req.actingUserID { candidates.insert(userID) }
         guard let authored = try await authoredPermitRecords(on: req) else {
             // An authored permit whose reach cannot be bounded. Widening to "no
             // narrowing" is the only safe answer; every record it puts in front
@@ -63,36 +57,6 @@ struct UserDirectoryVisibility: Sendable {
         candidates.formUnion(authored)
 
         return UserDirectoryVisibility(candidateUserIDs: Array(candidates))
-    }
-
-    /// The user records the caller's active role bindings hang on — theirs and
-    /// their groups'.
-    ///
-    /// Deliberately unfiltered by role, and conditioned bindings deliberately
-    /// kept: which actions a role carries is the compiled set's business, and
-    /// re-reading that here would be the parallel authorization model this
-    /// split exists to avoid. A binding whose role does not grant `user:read`
-    /// costs one candidate that the evaluator then denies.
-    private static func boundRecords(
-        userID: UUID, groupIDs: [UUID], on db: any Database
-    ) async throws -> Set<UUID> {
-        var principals: [(IAMPrincipalType, UUID)] = [(.user, userID)]
-        principals += groupIDs.map { (IAMPrincipalType.group, $0) }
-
-        let bindings = try await RoleBinding.query(on: db)
-            .group(.or) { anyPrincipal in
-                for (type, id) in principals {
-                    anyPrincipal.group(.and) { thisPrincipal in
-                        thisPrincipal.filter(\.$principalType == type.rawValue)
-                        thisPrincipal.filter(\.$principalID == id)
-                    }
-                }
-            }
-            .filter(\.$nodeType == IAMNodeType.user.rawValue)
-            .active()
-            .all()
-
-        return Set(bindings.map(\.nodeID))
     }
 
     /// The user records authored permit policies (issue #606) could grant

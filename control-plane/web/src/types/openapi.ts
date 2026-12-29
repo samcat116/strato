@@ -3405,7 +3405,7 @@ export interface paths {
         put?: never;
         /**
          * Create a folder
-         * @description Requires `folder:create` on the organization, and on the parent folder when one is given. Pass `parentOuId` to nest the folder; otherwise it is created at the top level. Names must be unique within the parent scope. Folders nest at most 32 levels deep; a create past that is rejected with 400. A parent whose stored chain loops is rejected with 409.
+         * @description Requires `folder:create` on the parent folder, or on the organization for a folder at the top level. Pass `parentOuId` to nest the folder; otherwise it is created at the top level. Names must be unique within the parent scope. Folders nest at most 32 levels deep; a create past that is rejected with 400. A parent whose stored chain loops is rejected with 409.
          */
         post: operations["createFolder"];
         delete?: never;
@@ -3433,13 +3433,13 @@ export interface paths {
         get: operations["getFolder"];
         /**
          * Update a folder
-         * @description Requires `folder:update` on the organization and on the folder. Only `name` and `description` are mutable.
+         * @description Requires `folder:update` on the folder. The parent doesn't change here; use the move endpoint for that.
          */
         put: operations["updateFolder"];
         post?: never;
         /**
          * Delete a folder
-         * @description Requires `folder:delete` on the organization and on the folder. The folder must be empty: child folders or projects beneath it are rejected with 409.
+         * @description Requires `folder:delete` on the folder. The folder must be empty: child folders or projects beneath it are rejected with 409.
          */
         delete: operations["deleteFolder"];
         options?: never;
@@ -3488,7 +3488,7 @@ export interface paths {
         put?: never;
         /**
          * Move a folder
-         * @description Requires `folder:update` on the organization and on the folder, and `folder:create` on the destination. Reparents the folder (a null `newParentOuId` moves it to the top level) and rewrites the materialized paths and depths of every descendant. Moving a folder under itself or into its own descendant is rejected with 400, as is a move that would leave any folder in the subtree more than 32 levels deep. Moves within an organization are serialized and their ancestry is revalidated as they commit, so two concurrent moves cannot create a cycle. A destination whose stored chain already loops is rejected with 409. A folder whose own stored chain loops fails authorization for everyone; operators repair it with the `App reparent-folder` command.
+         * @description Requires `folder:update` on the folder and on every place it leaves, and `folder:create` on the destination. The places it leaves are its parent folder (or the organization at the top level) and each folder further up that isn't above the destination too. Reparents the folder (a null `newParentOuId` moves it to the top level) and rewrites the materialized paths and depths of every descendant. Moving a folder under itself or into its own descendant is rejected with 400, as is a move that would leave any folder in the subtree more than 32 levels deep. Moves within an organization are serialized and their ancestry is revalidated as they commit, so two concurrent moves cannot create a cycle. A destination whose stored chain already loops is rejected with 409. A folder whose own stored chain loops fails authorization for everyone; operators repair it with the `App reparent-folder` command.
          */
         post: operations["moveFolder"];
         delete?: never;
@@ -3514,7 +3514,7 @@ export interface paths {
         put?: never;
         /**
          * Create a child folder
-         * @description Requires `folder:create` on the organization and on the parent folder. The parent is taken from the path; any `parentOuId` in the body is ignored. Names must be unique within the parent. Folders nest at most 32 levels deep; a create past that is rejected with 400. A parent whose stored chain loops is rejected with 409.
+         * @description Requires `folder:create` on the parent folder. The parent is taken from the path; any `parentOuId` in the body is ignored. Names must be unique within the parent. Folders nest at most 32 levels deep; a create past that is rejected with 400. A parent whose stored chain loops is rejected with 409.
          */
         post: operations["createChildFolder"];
         delete?: never;
@@ -7491,8 +7491,19 @@ export interface components {
         LiveVMExecSession: {
             /** Format: uuid */
             sessionId: string;
+            /**
+             * @description Whether a person, a service account or a workload holds the session.
+             * @enum {string}
+             */
+            actorType: "user" | "service_account" | "workload";
             /** Format: uuid */
-            userId: string;
+            actorId: string;
+            /**
+             * Format: uuid
+             * @description The same id as `actorId`, when a person holds the session.
+             */
+            userId?: string;
+            /** @description A username, or the SPIFFE ID a machine signed in with. */
             username?: string;
             /** Format: date-time */
             attachedAt: string;
@@ -11959,6 +11970,8 @@ export interface components {
             method?: string;
             /** @description The principal the check was made for. */
             subject: string;
+            /** @description The name of the service account, VM, sandbox or workload in `subject`. Absent for a person and for a machine that is gone. */
+            subjectName?: string;
             /** @description The canonical action Cedar evaluated. */
             action?: string;
             nodeType?: string;

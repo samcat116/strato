@@ -57,10 +57,10 @@ struct CedarSchemaTests {
         #expect(op != editor)
         #expect(editor != admin)
         // `admin` carries the whole vocabulary except the actions no role
-        // carries by design: `project:create` (bare org membership grants it),
-        // the identity-plane `user:*` set, the system-admin-only actions, the
-        // platform's own, and the in-guest execution pair. The first three reach
-        // principals through the tier-1 policies, never through a binding;
+        // carries by design: the identity-plane `user:*` set, the
+        // system-admin-only actions, the platform's own, and the in-guest
+        // execution pair. The first three reach principals through the tier-1
+        // policies, never through a binding;
         // in-guest execution reaches them only through a custom role somebody
         // wrote on purpose.
         let roleless = IAMRoleRegistry.identityActions
@@ -68,7 +68,6 @@ struct CedarSchemaTests {
             .union(IAMRoleRegistry.guestExecutionActions)
             .union(IAMRoleRegistry.guestConfigurationActions)
             .union(IAMRoleRegistry.platformActions)
-            .union(["project:create"])
         #expect(admin == IAMRoleRegistry.allActions.subtracting(roleless))
     }
 
@@ -124,11 +123,11 @@ struct CedarSchemaTests {
         }
     }
 
-    @Test("Membership-derived project:create belongs to no seeded role")
-    func membershipActionOutsideRoles() {
-        for role in IAMRole.allCases {
-            #expect(!IAMRoleRegistry.actions(for: role).contains("project:create"))
-        }
+    /// A machine can't be a member, so only a role can let it create projects.
+    @Test("What membership grants, a role grants too")
+    func membershipActionsAreInRoles() {
+        #expect(IAMRoleRegistry.roles(granting: "org:read").contains(.viewer))
+        #expect(IAMRoleRegistry.roles(granting: "project:create") == [.admin])
     }
 
     // MARK: - Service groups
