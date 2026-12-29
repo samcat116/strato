@@ -981,6 +981,11 @@ struct VolumeController: RouteCollection {
             .detach, on: volume, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
+            // Asked again now that the row is locked: an identical request may
+            // have detached the volume, or it may be on another VM by now.
+            guard volume.$vm.id == vmId else {
+                throw Abort(.conflict, reason: "Volume is not attached to any VM")
+            }
             // Every attachment column at once, through the one function that
             // owns the transition, so the row can never come to rest describing
             // half an attachment (STR-129).
@@ -1340,7 +1345,15 @@ struct VolumeController: RouteCollection {
             snapshot.extendConvergenceDeadline(
                 by: OperationResourceKind.volumeSnapshot.completionBudgetSeconds(for: .create),
                 from: acceptedAt)
-            try await snapshot.save(on: db)
+            do {
+                try await snapshot.save(on: db)
+            } catch
+                where DatabaseTransactionFailure.uniqueConstraint(error)
+                == "uq:volume_snapshots.volume_id+volume_snapshots.name"
+            {
+                throw Abort(
+                    .conflict, reason: "A snapshot named '\(snapshot.name)' of this volume already exists")
+            }
             return try await SnapshotArtifactMutation.recordCapture(
                 snapshot, actor: actor, idempotencyContext: req.idempotencyContext, on: db)
         }

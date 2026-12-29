@@ -98,18 +98,14 @@ enum WorkloadRegistry {
     /// mapping first-class for every later connection, which is rejected if
     /// the same URI ever resolves to a different principal.
     static func registerAgent(identity: AgentIdentity, on db: any Database) async throws {
-        do {
-            try await WorkloadRegistration(spiffeID: identity.key, kind: .agent, agentName: identity.name)
-                .save(on: db)
-        } catch {
-            guard let dbError = error as? any DatabaseError, dbError.isConstraintFailure else { throw error }
-            // A concurrent connection won the insert race; the unique key
-            // guarantees the winner registered the same URI. Verify it names
-            // the same agent rather than adopting it blind.
-            guard
-                let existing = try await resolve(spiffeID: identity.key, on: db),
-                existing == .agent(name: identity.name)
-            else { throw error }
+        let registration = WorkloadRegistration(spiffeID: identity.key, kind: .agent, agentName: identity.name)
+        registration.createdAt = Date()
+        guard try await !registration.insertUnlessPresent(on: db) else { return }
+        // A concurrent connection won the insert race; the unique key
+        // guarantees the winner registered the same URI. Verify it names
+        // the same agent rather than adopting it blind.
+        guard try await resolve(spiffeID: identity.key, on: db) == .agent(name: identity.name) else {
+            throw Abort(.forbidden, reason: "This SPIFFE identity is registered to another principal")
         }
     }
 
