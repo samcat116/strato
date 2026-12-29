@@ -119,6 +119,14 @@ final class ReplicaRoutingAgentServiceTests {
         try await app.shutdownForTesting()
     }
 
+    /// A project that the registered agents serve.
+    private func project(in app: Application) async throws -> UUID {
+        let organization = try await Organization.query(on: app.db).sort(\.$createdAt).first()
+        return try await TestDataBuilder(db: app.db).createProject(
+            name: "Routed", description: "Served by the agents", organization: organization
+        ).requireID()
+    }
+
     private func registerAgent(
         app: Application,
         named agentName: String = "routed-agent",
@@ -317,7 +325,8 @@ final class ReplicaRoutingAgentServiceTests {
         try await withApp { app, _, _ in
             let agentId = try await self.registerAgent(app: app)
 
-            let schedulable = await app.workloadPlacement.schedulableAgentsFromDatabase()
+            let schedulable = try await app.workloadPlacement.schedulableAgentsFromDatabase(
+                serving: project(in: app))
             #expect(schedulable.count == 1)
             let entry = try #require(schedulable.first)
             #expect(entry.id == agentId)
@@ -333,7 +342,8 @@ final class ReplicaRoutingAgentServiceTests {
             _ = try await self.registerAgent(app: app, named: "older")
             _ = try await self.registerAgent(
                 app: app, named: "current", protocolCapabilities: [AgentProtocolCompatibility.vmGuestIdentity])
-            let schedulable = await app.workloadPlacement.schedulableAgentsFromDatabase()
+            let schedulable = try await app.workloadPlacement.schedulableAgentsFromDatabase(
+                serving: project(in: app))
             #expect(schedulable.filter(\.supportsVMGuestIdentity).map(\.name) == ["current"])
             #expect(schedulable.count == 2)
         }

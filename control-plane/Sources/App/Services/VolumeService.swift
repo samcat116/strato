@@ -208,6 +208,7 @@ enum VolumeService {
                 }
 
                 let agents = try await Agent.query(on: tx).all()
+                    .serving(projectID: committed.$project.id, on: tx)
                 guard
                     let replacement = selectCephReconciler(
                         from: agents, pool: committedPool,

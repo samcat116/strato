@@ -1286,8 +1286,8 @@ Only `platform-system-admin` permits anything on this node:
   grant it on the organization's own hosts.
 - **`agent:renewCredentials`** — giving a registered node a new SPIRE
   identity. Whoever redeems the result can act as the node and read the
-  configuration of every workload placed on it, which can include projects a
-  folder admin with `agent:manage` cannot access.
+  configuration of every workload placed on it, which can include projects that
+  someone with `agent:manage` cannot access.
 - **`network:announce`** — announcing a network's private subnets outside its
   site. The outside has one routing table for all projects, so the first to
   announce a range keeps others from it.

@@ -9,7 +9,7 @@ constraints, the scoring strategies, reservations, and how failures surface.
 | Component | File | Role |
 |---|---|---|
 | `SchedulerService` | `control-plane/Sources/App/Services/SchedulerService.swift` | Filtering, strategies and reservation. Registered at boot with `app.useScheduler`; read as `app.scheduler` |
-| `WorkloadPlacementService` | `control-plane/Sources/App/Services/WorkloadPlacementService.swift` | Builds `SchedulableAgent` candidates from the database (`schedulableAgentsFromDatabase()`), calls the scheduler, and persists the placement |
+| `WorkloadPlacementService` | `control-plane/Sources/App/Services/WorkloadPlacementService.swift` | Builds `SchedulableAgent` candidates from the database (`schedulableAgentsFromDatabase(serving:)`), calls the scheduler, and persists the placement |
 | `VMCreationWorkflow` | `control-plane/Sources/App/Workflows/VMCreationWorkflow.swift` | Calls `app.workloadPlacement.createVM()` in the background after the create request has been accepted |
 
 ```
@@ -17,7 +17,7 @@ POST /api/vms  →  202 Accepted
     ↓ (background)
 WorkloadPlacementService.createVM()
     ↓
-schedulableAgentsFromDatabase()
+schedulableAgentsFromDatabase(serving: project)
     ↓
 SchedulerService.selectAndReserveAgent()
     ↓
@@ -45,11 +45,31 @@ queued are kept, and a delete prevents placement.
 
 ## Selection
 
-1. Load the candidate agents from the database.
+1. Load the online agents that [serve the workload's project](#who-an-agent-serves)
+   from the database.
 2. Filter by the [hard constraints](#hard-constraints), in order. Each stage
    throws its own error when it eliminates every candidate.
 3. Keep the agents whose available CPU, memory and disk cover the request.
 4. Apply the [strategy](#strategies) to the remaining agents.
+
+### Who an agent serves
+
+An agent takes workloads only from the organization or folder it is enrolled
+for. A project is served by the agents of its organization and of every folder
+above it, never by those of another organization or of a folder beside it. An
+agent without an owner serves nobody.
+
+This is a security boundary, not a preference. A host can read everything
+placed on it, including environment variables, registry credentials and disks,
+and an organization's admins can enroll hosts of their own. So every choice of a
+host starts from `serving(projectID:on:)` (`Models/OrganizationScope.swift`): VM
+and sandbox placement, local volumes, the client that manages a Ceph volume or
+an image's base in a pool, and the target of a live migration.
+
+Agents that serve a project but fail a constraint below are never replaced by
+agents that don't serve it. With none left, placement fails with
+`noAvailableAgents`. What is already placed stays where it is, also when its
+project or host changes organization.
 
 ### Hard constraints
 
@@ -60,7 +80,7 @@ differently from what was requested. In filter order:
 | Constraint | An agent is eligible when | Error |
 |---|---|---|
 | Resource class site | It is in the site of the workload's [resource class](./resource-classes-contract.md), which must not conflict with network site pinning | `resourceClassAdmissionRefused` |
-| Online | Its status is `online` | `noAvailableAgents` |
+| Online | Its status is `online` and it serves the project | `noAvailableAgents` |
 | Site pinning | It is in the site that one of the VM's networks is pinned to. Linux workloads also need that site's OVN fabric; native Apple workloads use NAT and keep only the same-site constraint | `siteUnsatisfied` |
 | Hypervisor | It reported the workload's hypervisor backend as available at registration | `unsupportedHypervisor`, or `noUsableHypervisors` when no online agent reports any backend |
 | Sandbox runtime | Sandboxes only: it advertised the sandbox runtime (Firecracker and KVM usable, sandbox guest base image installed). Firecracker support alone does not qualify | `sandboxRuntimeUnsatisfied` |
