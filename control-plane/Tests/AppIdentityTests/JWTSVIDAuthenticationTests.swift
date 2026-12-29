@@ -329,6 +329,38 @@ struct JWTSVIDAuthenticationTests {
         }
     }
 
+    /// A try takes as long as the SPIRE client's timeout, and requests would wait for it.
+    @Test("While SPIRE is unreachable, held keys keep working and requests don't each retry it")
+    func failedRefreshIsHeldOff() async throws {
+        let signer = try TestJWTSVIDSigner()
+        let source = MutableJWTAuthoritySource(trustDomain: Self.trustDomain, jwks: signer.jwks)
+        func makeStore(cooldown: TimeInterval) -> JWTSVIDAuthorityStore {
+            JWTSVIDAuthorityStore(
+                source: source, audience: Self.audience, logger: Logger(label: "test.jwt-svid"),
+                refreshInterval: 0, failedRefreshCooldown: cooldown)
+        }
+        let token = try await signer.sign(
+            subject: "spiffe://strato.local/ci/builder", audience: [Self.audience])
+
+        for (cooldown, expectedTries) in [(3600.0, 1), (0.0, 3)] {
+            await source.setUnreachable(false)
+            let store = makeStore(cooldown: cooldown)
+            _ = try await store.verify(token: token)
+            await source.setUnreachable(true)
+            let before = await source.fetchCount
+            for _ in 0..<3 { _ = try await store.verify(token: token) }
+            #expect(await source.fetchCount - before == expectedTries)
+        }
+
+        // Without keys there is nothing to fall back on, so every request asks.
+        let cold = makeStore(cooldown: 3600)
+        let before = await source.fetchCount
+        for _ in 0..<2 {
+            await #expect(throws: (any Error).self) { _ = try await cold.verify(token: token) }
+        }
+        #expect(await source.fetchCount - before == 2)
+    }
+
     // MARK: - Authentication against the registry
 
     @Test("A registered service account authenticates and is authorized by its bindings")
@@ -567,6 +599,12 @@ actor MutableJWTAuthoritySource: JWTAuthoritySource {
         self.jwks = jwks
     }
 
+    private var isUnreachable = false
+
+    func setUnreachable(_ isUnreachable: Bool) {
+        self.isUnreachable = isUnreachable
+    }
+
     /// Make fetches block until `openGate()` is called.
     func closeGate() {
         let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
@@ -586,6 +624,7 @@ actor MutableJWTAuthoritySource: JWTAuthoritySource {
             // Suspends until openGate() finishes the stream.
             for await _ in gateStream {}
         }
+        if isUnreachable { throw JWTSVIDVerificationError.noAuthorities(trustDomain: trustDomain) }
         return jwks
     }
 }

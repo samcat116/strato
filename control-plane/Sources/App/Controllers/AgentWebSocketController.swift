@@ -64,6 +64,8 @@ struct AgentWebSocketController: RouteCollection {
 
     // Non-async handler - runs on WebSocket's event loop
     private func websocketHandler(req: Request, ws: WebSocket) {
+        guard req.application.openWebSockets.add(ws) else { return }
+
         // Register message handlers IMMEDIATELY (before any await) so no frame
         // can slip through while authentication is in flight.
         let state = MessageState(MessageStateValue(), eventLoop: ws.eventLoop)

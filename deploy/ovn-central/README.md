@@ -78,3 +78,69 @@ ovn-nbctl --db=tcp:<central-host>:6641 show
 
 Then ping between the two VMs on the same logical network. That traffic crosses
 the geneve tunnel.
+
+## Established connections and security group revocation
+
+OVN 26.03.0–26.03.2 has an ACL-tier bug affecting established connections
+([#1657](https://github.com/samcat116/strato/issues/1657)). When an allow rule is
+removed and the remaining ACLs deny that traffic, new connections are blocked,
+but an existing connection can continue to pass some packets. Retransmits can
+keep a TCP session usable. A successful rule update or a failed new connection
+is not proof that an existing connection was revoked.
+
+The fix is in the **central `ovn-northd` process**, not the version of
+`ovn-controller` on a hypervisor. OVN fixed it in
+[26.03.3](https://www.ovn.org/en/releases/changelog_v26.03.3/) and 26.09.0.
+The Agents page warns about the central version when it can read it.
+Check the running process on the central host:
+
+```sh
+# Inside the existing Compose deployment:
+docker compose exec ovn-central ovn-appctl -t ovn-northd version
+# Or on a native OVN central host:
+ovn-appctl -t ovn-northd version
+```
+
+This is a read-only query of the running daemon. An installed package version
+alone is not sufficient if that daemon has not been restarted. On a logical
+switch with stateful ACLs configured above tier 0, inspect the generated
+southbound flows (run inside the central container for a Compose deployment;
+set `LOGICAL_SWITCH` to the relevant logical switch name or UUID):
+
+```sh
+ovn-sbctl lflow-list "$LOGICAL_SWITCH" |
+    grep -E 'ls_(in|out)_acl_eval' |
+    grep 'priority=1 ' |
+    grep 'ct_mark.blocked == 1'
+```
+
+For each direction using tiered ACLs, the fallback flow must also match
+`reg8[30..31]` at the highest configured tier in that direction. On the affected
+build that condition is missing. An untiered direction legitimately lacks the
+condition, so don't interpret it as evidence of the bug. No matching rows,
+unreadable output, or the presence of the condition alone does not establish
+end-to-end revocation.
+
+As of December 28, 2026, the Ubuntu 26.04 stable release, updates, security and
+backports repositories offer only
+[`ovn-central` 26.03.0-2](https://packages.ubuntu.com/resolute/ovn-central)
+on amd64 and arm64. Do not enable `resolute-proposed` or change OVN release series to work around
+this. Until a supported fixed build is in use and validated, do not rely on
+security group rule removal alone for immediate isolation of established
+connections. If isolation cannot wait, use an independent, authorized isolation
+mechanism (such as stopping the affected workload) and verify the connection
+can no longer pass traffic. Do not flush the site's conntrack state wholesale.
+
+When a fixed package on the supported release series becomes available, check
+`apt-cache policy ovn-central ovn-host` after refreshing package lists in an
+isolated staging build. Refresh the Ubuntu base and rebuild the affected
+images without reusing the package-install cache. Plan a maintenance window;
+back up both OVN databases and verify a recovery path before changing
+production. Follow the
+[OVN upgrade order](https://docs.ovn.org/en/stable/intro/install/ovn-upgrades.html):
+upgrade the chassis/host controllers first, then upgrade and restart the central
+service, preserving its persistent NB/SB database volumes. Verify the running
+central version, the tier-gated logical flows, chassis connectivity and both
+new and already-established connection revocation in a disposable staging
+network before relying on the fix. A successful new-connection test alone is
+not enough.
