@@ -1,9 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { Plus } from "lucide-react";
-import { PageActions } from "@/components/layout/org-access-page";
-import { Button } from "@/components/ui/button";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import {
   Card,
@@ -12,6 +9,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { usePolicies } from "@/lib/hooks";
+import { ReplacedByPolicies } from "./older-rules";
 import { PoliciesTable } from "./policies-table";
 import { PolicyFormDialog } from "./policy-form-dialog";
 import type { IAMPolicy, IAMRoleOwnerType } from "@/types/api";
@@ -19,7 +17,7 @@ import type { IAMPolicy, IAMRoleOwnerType } from "@/types/api";
 interface PoliciesSectionProps {
   ownerType: IAMRoleOwnerType;
   ownerId: string;
-  /** Whether the current user can create/edit/delete policies (owner admin). */
+  /** Whether the current user can edit and delete policies (owner admin). */
   canManage: boolean;
   /** Set where the page has other sections, so this one needs its own title. */
   embedded?: boolean;
@@ -39,42 +37,26 @@ export function PoliciesSection({
     refetch,
   } = usePolicies(ownerType, ownerId);
 
-  const [formOpen, setFormOpen] = useState(false);
   const [editingPolicy, setEditingPolicy] = useState<IAMPolicy | null>(null);
 
-  const handleCreate = () => {
-    setEditingPolicy(null);
-    setFormOpen(true);
-  };
-
-  const handleEdit = (policy: IAMPolicy) => {
-    setEditingPolicy(policy);
-    setFormOpen(true);
-  };
-
-  const createButton = canManage && (
-    <Button size={embedded ? "sm" : "default"} onClick={handleCreate}>
-      <Plus />
-      Create Policy
-    </Button>
-  );
+  // Nothing new can be added here, so an empty list has nothing to say.
+  if (embedded && policies.length === 0 && !error) return null;
 
   return (
     <>
-      {!embedded && <PageActions>{createButton}</PageActions>}
       <Card className="bg-card border-border">
         {embedded && (
-          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+          <CardHeader>
             <CardTitle
               className="text-lg font-semibold text-foreground"
-              info="Your own Cedar rules for everything in here. A forbid always wins, even over a role."
+              info="Cedar rules for everything in here, from before there were policies. A forbid always wins."
             >
-              Policies
+              Custom Cedar Policies
             </CardTitle>
-            {createButton}
           </CardHeader>
         )}
         <CardContent>
+          <ReplacedByPolicies what="Custom Cedar policies" />
           {!canManage && (
             <p className="text-sm text-muted-foreground mb-4">
               You need admin rights here to change them.
@@ -92,18 +74,19 @@ export function PoliciesSection({
             policies={policies}
             isLoading={isLoading}
             canManage={canManage}
-            onEdit={handleEdit}
+            onEdit={setEditingPolicy}
           />
         </CardContent>
       </Card>
 
-      <PolicyFormDialog
-        ownerType={ownerType}
-        ownerId={ownerId}
-        open={formOpen}
-        onOpenChange={setFormOpen}
-        policy={editingPolicy}
-      />
+      {editingPolicy && (
+        <PolicyFormDialog
+          ownerType={ownerType}
+          ownerId={ownerId}
+          policy={editingPolicy}
+          onClose={() => setEditingPolicy(null)}
+        />
+      )}
     </>
   );
 }

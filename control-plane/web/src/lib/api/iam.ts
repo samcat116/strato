@@ -6,13 +6,11 @@ import type {
   IAMBindableRolesResponse,
   IAMNodeType,
   IAMPolicy,
-  IAMPolicyCreateRequest,
   IAMPolicyListResponse,
   IAMPolicyUpdateRequest,
   IAMPolicyValidateRequest,
   IAMPolicyValidateResponse,
   IAMRole,
-  IAMRoleCreateRequest,
   IAMRoleListResponse,
   IAMRoleOwnerType,
   IAMRoleUpdateRequest,
@@ -44,10 +42,6 @@ export const iamApi = {
     }, signal);
   },
 
-  createRole(data: IAMRoleCreateRequest): Promise<IAMRole> {
-    return api.post<IAMRole>("/api/iam/roles", data);
-  },
-
   updateRole(roleId: string, data: IAMRoleUpdateRequest): Promise<IAMRole> {
     return api.patch<IAMRole>(`/api/iam/roles/${roleId}`, data);
   },
@@ -77,10 +71,6 @@ export const iamApi = {
       ownerType,
       ownerId,
     }, signal);
-  },
-
-  createPolicy(data: IAMPolicyCreateRequest): Promise<IAMPolicy> {
-    return api.post<IAMPolicy>("/api/iam/policies", data);
   },
 
   updatePolicy(

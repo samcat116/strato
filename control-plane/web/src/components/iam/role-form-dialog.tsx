@@ -2,7 +2,7 @@
 
 import { confirmAction } from "@/providers/confirmation-provider";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Loader2, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,7 +21,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { iamApi } from "@/lib/api/iam";
 import {
   useActionCatalog,
-  useCreateRole,
   useUpdateRole,
   useValidateRole,
   iamErrorMessage,
@@ -32,30 +31,26 @@ import type { IAMRole, IAMRoleOwnerType } from "@/types/api";
 interface RoleFormDialogProps {
   ownerType: IAMRoleOwnerType;
   ownerId: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  /** When provided, edits (or, if managed, views) this role. */
-  role?: IAMRole | null;
+  /** The role to edit or, if managed, view. */
+  role: IAMRole;
+  onClose: () => void;
 }
 
 export function RoleFormDialog({
   ownerType,
   ownerId,
-  open,
-  onOpenChange,
   role,
+  onClose,
 }: RoleFormDialogProps) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="bg-card border-border text-foreground sm:max-w-2xl">
-        {/* Keyed so all state resets when the target role (or create vs. edit)
-            changes. */}
         <RoleForm
-          key={role?.id ?? "new"}
+          key={role.id}
           ownerType={ownerType}
           ownerId={ownerId}
-          role={role ?? null}
-          onClose={() => onOpenChange(false)}
+          role={role}
+          onClose={onClose}
         />
       </DialogContent>
     </Dialog>
@@ -70,37 +65,31 @@ function RoleForm({
 }: {
   ownerType: IAMRoleOwnerType;
   ownerId: string;
-  role: IAMRole | null;
+  role: IAMRole;
   onClose: () => void;
 }) {
-  const isEdit = !!role;
-  const readOnly = !!role?.managed;
+  const readOnly = role.managed;
 
-  const createRole = useCreateRole(ownerType, ownerId);
   const updateRole = useUpdateRole(ownerType, ownerId);
   const validateRole = useValidateRole();
-  const isPending = createRole.isPending || updateRole.isPending;
+  const isPending = updateRole.isPending;
 
   const { data: services = [], isLoading: catalogLoading } = useActionCatalog();
 
-  const [name, setName] = useState(role?.name ?? "");
-  const [description, setDescription] = useState(role?.description ?? "");
+  const [name, setName] = useState(role.name);
+  const [description, setDescription] = useState(role.description ?? "");
   const [tab, setTab] = useState<"actions" | "cedar">("actions");
 
   const [selectedActions, setSelectedActions] = useState<Set<string>>(
-    () => new Set(role?.actions ?? [])
+    () => new Set(role.actions)
   );
 
   // Cedar preview state (generated from the selected actions).
-  const [preview, setPreview] = useState(role?.cedarText ?? "");
+  const [preview, setPreview] = useState(role.cedarText);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  // The id the generated/edited Cedar text is conditioned on. For an edit it is
-  // the role's own id; for a create the validate round-trip hands one out.
-  const allocatedIdRef = useRef<string | null>(role?.id ?? null);
-
   // Advanced mode: the raw Cedar textarea is the source of truth on submit.
   const [advanced, setAdvanced] = useState(false);
-  const [cedarText, setCedarText] = useState(role?.cedarText ?? "");
+  const [cedarText, setCedarText] = useState(role.cedarText);
   const [cedarActions, setCedarActions] = useState<string[] | null>(null);
   const [cedarError, setCedarError] = useState<string | null>(null);
 
@@ -112,7 +101,7 @@ function RoleForm({
   const [customCedar, setCustomCedar] = useState(false);
 
   useEffect(() => {
-    if (!role || role.managed) return;
+    if (role.managed) return;
     let cancelled = false;
     const openAdvanced = () => {
       if (cancelled) return;
@@ -168,13 +157,12 @@ function RoleForm({
     iamApi
       .validateRole({
         actions: [...selectedActions],
-        id: allocatedIdRef.current ?? undefined,
+        id: role.id,
       })
       .then((res) => {
         if (cancelled) return;
         setPreview(res.cedarText);
         setPreviewError(null);
-        allocatedIdRef.current = res.id;
       })
       .catch((error) => {
         if (cancelled) return;
@@ -219,9 +207,8 @@ function RoleForm({
     try {
       const res = await validateRole.mutateAsync({
         actions: [...selectedActions],
-        id: allocatedIdRef.current ?? undefined,
+        id: role.id,
       });
-      allocatedIdRef.current = res.id;
       setCedarText(res.cedarText);
       setCedarActions(res.actions);
       setCedarError(null);
@@ -236,9 +223,8 @@ function RoleForm({
     try {
       const res = await validateRole.mutateAsync({
         cedarText,
-        id: allocatedIdRef.current ?? undefined,
+        id: role.id,
       });
-      allocatedIdRef.current = res.id;
       setCedarActions(res.actions);
       setCedarError(null);
       toast.success(`Valid — grants ${res.actions.length} action(s)`);
@@ -267,7 +253,7 @@ function RoleForm({
     // Backstop for the escalation footgun: if this role had custom Cedar and the
     // user has switched back to the picker, saving replaces the authored policy
     // with the canonical permit for the selected actions — confirm first.
-    if (isEdit && !advanced && customCedar) {
+    if (!advanced && customCedar) {
       if (
         !await confirmAction(
           "This role has Cedar conditions that the action picker can't show. Saving from the picker removes them, which may give more access. Continue?"
@@ -278,46 +264,19 @@ function RoleForm({
     }
 
     try {
-      if (isEdit && role) {
-        await updateRole.mutateAsync({
-          roleId: role.id,
-          data: advanced
-            ? { name: trimmedName, description: description.trim(), cedarText }
-            : {
-                name: trimmedName,
-                description: description.trim(),
-                actions: [...selectedActions],
-              },
-        });
-        toast.success(`Updated ${trimmedName}`);
-      } else {
-        await createRole.mutateAsync(
-          advanced
-            ? {
-                name: trimmedName,
-                description: description.trim() || undefined,
-                ownerType,
-                ownerId,
-                cedarText,
-                id: allocatedIdRef.current ?? undefined,
-              }
-            : {
-                name: trimmedName,
-                description: description.trim() || undefined,
-                ownerType,
-                ownerId,
-                actions: [...selectedActions],
-              }
-        );
-        toast.success(`Created ${trimmedName}`);
-      }
+      await updateRole.mutateAsync({
+        roleId: role.id,
+        data: {
+          name: trimmedName,
+          description: description.trim(),
+          ...(advanced ? { cedarText } : { actions: [...selectedActions] }),
+        },
+      });
+      toast.success(`Updated ${trimmedName}`);
       onClose();
     } catch (error) {
       toast.error(
-        iamErrorMessage(
-          error,
-          isEdit ? "Failed to update role" : "Failed to create role"
-        )
+        iamErrorMessage(error, "Failed to update role")
       );
     }
   };
@@ -332,7 +291,7 @@ function RoleForm({
               : "Pick the actions this role gives. You can also edit its Cedar policy."
           }
         >
-          {readOnly ? "View role" : isEdit ? "Edit role" : "Create role"}
+          {readOnly ? "View role" : "Edit role"}
         </DialogTitle>
         {readOnly && (
           <DialogDescription>
@@ -466,7 +425,7 @@ function RoleForm({
             <TabsContent value="cedar" className="mt-3 space-y-2">
               {readOnly ? (
                 <Textarea
-                  value={role?.cedarText ?? ""}
+                  value={role.cedarText}
                   readOnly
                   rows={10}
                   spellCheck={false} className="font-mono text-xs resize-y bg-muted/40"
@@ -599,12 +558,10 @@ function RoleForm({
               {isPending ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  {isEdit ? "Saving…" : "Creating…"}
+                  Saving…
                 </>
-              ) : isEdit ? (
-                "Save changes"
               ) : (
-                "Create role"
+                "Save changes"
               )}
             </Button>
           )}

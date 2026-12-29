@@ -183,8 +183,6 @@ export const platformOperationsApi = {
   /** The guardrails set on a node itself, disabled ones included. */
   attachedGuardrails: (nodeType: string, nodeId: string, signal?: AbortSignal) =>
     api.get<IAMGuardrailListResponse>("/api/iam/guardrails", { nodeType, nodeId }, signal),
-  createGuardrail: (data: IAMGuardrailCreateRequest) =>
-    api.post<IAMGuardrailWriteResponse>("/api/iam/guardrails", data),
   updateGuardrail: (id: string, data: IAMGuardrailUpdateRequest) =>
     api.patch<IAMGuardrailWriteResponse>(`/api/iam/guardrails/${id}`, data),
   deleteGuardrail: (id: string) => api.delete<void>(`/api/iam/guardrails/${id}`),

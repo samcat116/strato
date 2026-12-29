@@ -78,7 +78,7 @@ export function PoliciesTable({
       columns={["Name", "Effect", "Enabled"]}
       isLoading={isLoading}
       isEmpty={policies.length === 0}
-      emptyMessage="No authored policies yet."
+      emptyMessage="None. Policies have replaced them."
       hasActions={canManage}
     >
       {policies.map((policy) => {

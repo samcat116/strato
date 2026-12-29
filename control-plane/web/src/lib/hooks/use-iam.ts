@@ -2,11 +2,9 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { iamApi } from "@/lib/api/iam";
 import { errorMessage } from "@/lib/errors";
 import type {
-  IAMPolicyCreateRequest,
   IAMPolicyUpdateRequest,
   IAMPolicyValidateRequest,
   IAMNodeType,
-  IAMRoleCreateRequest,
   IAMRoleOwnerType,
   IAMRoleUpdateRequest,
   IAMRoleValidateRequest,
@@ -29,18 +27,6 @@ export function useBindableRoles(nodeType: IAMNodeType, nodeId: string) {
     queryFn: ({ signal }) => iamApi.listBindableRoles(nodeType, nodeId, signal),
     enabled: !!nodeId,
     select: (data) => data.roles,
-  });
-}
-
-export function useCreateRole(ownerType: IAMRoleOwnerType, ownerId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (data: IAMRoleCreateRequest) => iamApi.createRole(data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["iam-roles", ownerType, ownerId],
-      });
-    },
   });
 }
 
@@ -101,18 +87,6 @@ export function usePolicies(ownerType: IAMRoleOwnerType, ownerId: string) {
     queryFn: ({ signal }) => iamApi.listPolicies(ownerType, ownerId, signal),
     enabled: !!ownerId,
     select: (data) => data.policies,
-  });
-}
-
-export function useCreatePolicy(ownerType: IAMRoleOwnerType, ownerId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (data: IAMPolicyCreateRequest) => iamApi.createPolicy(data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["iam-policies", ownerType, ownerId],
-      });
-    },
   });
 }
 
