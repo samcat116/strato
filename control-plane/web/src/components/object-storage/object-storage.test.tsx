@@ -332,6 +332,18 @@ describe("a site's gateway", () => {
       expect(screen.getByLabelText("Endpoint")).toBeInTheDocument();
     });
 
+    it("says what is wrong while the gateway goes on running", async () => {
+      vi.spyOn(objectStorageGatewaysApi, "get").mockResolvedValue({
+        ...managed,
+        health: "ok",
+        managed: { ...managed.managed!, isRunning: true },
+      });
+      vi.spyOn(sitesApi, "getCephCluster").mockResolvedValue(cluster);
+      show(<GatewayDialog site={sites[0]} onClose={() => {}} />);
+      expect(await screen.findByText("The storage controller is offline")).toBeInTheDocument();
+      expect(screen.queryByText(/The cluster is setting it up/)).toBeNull();
+    });
+
     it("says what it waits for, and keeps the certificate when it changes", async () => {
       vi.spyOn(objectStorageGatewaysApi, "get").mockResolvedValue(managed);
       vi.spyOn(sitesApi, "getCephCluster").mockResolvedValue(cluster);

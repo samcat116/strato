@@ -231,13 +231,12 @@ function ManagedGatewayState({
       {managed.isRunning ? (
         <GatewayState gateway={gateway} />
       ) : (
-        <div className="space-y-1 rounded-lg border p-3 text-sm">
-          <p className="text-muted-foreground">
-            The cluster is setting it up. This takes a few minutes.
-          </p>
-          {managed.issue && <p className="text-destructive">{managed.issue}</p>}
-        </div>
+        <p className="rounded-lg border p-3 text-sm text-muted-foreground">
+          The cluster is setting it up. This takes a few minutes.
+        </p>
       )}
+      {/* A gateway that runs can have one too, such as a change that nobody makes. */}
+      {managed.issue && <p className="text-sm text-destructive">{managed.issue}</p>}
       <p className="text-xs text-muted-foreground">
         {managed.hostnames.length > 0 && `Runs on ${managed.hostnames.join(", ")}. `}
         {expiry && (
