@@ -1134,6 +1134,15 @@ decision lands in `iam_decision_logs`, separate from the mutation
   derives its `adminBypass` marker from the determining policy ids.
 - Rows are append-only and carry no foreign keys.
 
+**When a policy was last used** is kept apart from this log, in `policy_usage`: the
+last day, in UTC, on which each policy and each of its permissions allowed or
+blocked something (`PolicyUsage`). All policies that allowed a request count. A
+server writes a policy and an action once a day and answers later uses from
+memory, so a busy policy costs a set lookup. `policies.usage_since` says from when
+on uses were recorded. Checks that only decide what a page shows, such as
+`POST /api/authorization/check`, run inside `PolicyUsage.asking` and don't count.
+Put a new one there too, or its permission will always look used.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `IAM_DECISION_LOG_ENABLED` | on (off under tests) | Whether rows are written. The retention sweep runs either way. |
