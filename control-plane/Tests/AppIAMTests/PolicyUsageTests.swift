@@ -240,8 +240,8 @@ struct PolicyUsageTests {
             #expect(later.unused.count + 2 == later.actions.count)
             // The list counts from the last change too, or a policy that somebody has
             // just extended would be shown as unused.
-            let shown = try await fixture.send(.GET, "/api/policies/\(id)").content.decode(
-                AccessPolicyController.Policy.self)
+            let listed = try await fixture.send(.GET, "/api/policies/\(id)", as: fixture.admin)
+            let shown = try listed.content.decode(AccessPolicyController.Policy.self)
             #expect(shown.usageSince == later.since)
 
             // Nobody tried, which doesn't make a block useless.
