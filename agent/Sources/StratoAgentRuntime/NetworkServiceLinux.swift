@@ -55,7 +55,11 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// Whether BGP connects this host to an upstream router, if FRR says.
     let hasUpstreamSession: @Sendable () async -> Bool?
     /// Keeps VMs away from this host's own services at a routed site (STR-444).
-    let uplinkFirewall: UplinkFirewall
+    let uplinkFirewall: HostFirewall
+    /// Keeps VMs away from them on the interfaces of the networks' resolvers.
+    let resolverFirewall: HostFirewall
+    /// Why the last try to load those rules failed, to log that once.
+    var resolverFirewallFailure: String?
     /// Says when an operator is moving the host's only card (STR-440).
     let hostUplinkMoves = HostUplinkMoveStore.standard
     /// Absolute paths to iproute2's `ip` and `tc`, plus procps's `sysctl`,
@@ -152,7 +156,8 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
         self.linkLocalServiceRatePPS = linkLocalServiceRatePPS
         self.resolverSupervisor = resolverSupervisor
         self.hasUpstreamSession = hasUpstreamSession
-        self.uplinkFirewall = UplinkFirewall(host: UplinkFirewallHost(), logger: logger)
+        self.uplinkFirewall = HostFirewall(host: HostFirewallHost(.uplink), logger: logger)
+        self.resolverFirewall = HostFirewall(host: HostFirewallHost(.resolver), logger: logger)
         self.logger = logger
 
         #if os(Linux)
