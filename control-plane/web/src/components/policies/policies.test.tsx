@@ -6,6 +6,7 @@ import { ApiError } from "@/lib/api/client";
 import { confirmAction } from "@/providers/confirmation-provider";
 import type { AccessPolicy } from "@/types/api";
 import { PlaceAccess, PolicyEditor, PolicyList } from ".";
+import { itemKey } from "./policy-model";
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 const search = vi.hoisted(() => ({ value: "" }));
@@ -184,6 +185,13 @@ describe("the policy editor", () => {
       where: [{ type: "project", id: "p-1", labels: [{ key: "class", value: "restricted" }] }],
       unlabeled: "allow",
     });
+  });
+
+  it("tells a label key that reads like a rule on shared labels from that rule", () => {
+    const key = (narrowing: object) => itemKey({ ...billing, ...narrowing });
+    expect(key({ labels: [{ key: "same team" }] })).not.toBe(key({ sameLabels: ["team"] }));
+    expect(key({ sameLabels: ["a", "b"] })).not.toBe(key({ sameLabels: ["a b"] }));
+    expect(key({ sameLabels: ["a", "b"] })).toBe(key({ sameLabels: ["b", "a"] }));
   });
 
   it("takes everyone who carries a label, typed by its name", async () => {

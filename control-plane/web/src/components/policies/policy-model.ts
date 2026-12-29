@@ -46,8 +46,8 @@ export const narrowingTexts = ({ labels = [], sameLabels = [] }: Named): string[
 ];
 
 /** The same for two that a policy can't tell apart. */
-export const itemKey = (item: Named) =>
-  [`${item.type}/${item.id}`, ...narrowingTexts(item).sort()].join(" ");
+export const itemKey = ({ type, id, labels = [], sameLabels = [] }: Named) =>
+  JSON.stringify([type, id, labels.map(formatLabel).sort(), [...sameLabels].sort()]);
 
 /** Where the policies apply that make people system admins. They belong to no organization. */
 export const INSTALLATION: Place = {
