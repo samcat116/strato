@@ -23082,7 +23082,7 @@ components:
           items: { type: string }
         conditional:
           type: boolean
-          description: One of the policies behind it has a condition.
+          description: It holds only under the condition of a policy.
 
     AccessPolicyExport:
       type: object
