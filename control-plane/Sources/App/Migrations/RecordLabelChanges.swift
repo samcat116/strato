@@ -26,6 +26,11 @@ struct RecordLabelChanges: AsyncMigration {
     ]
 
     func prepare(on database: any Database) async throws {
+        // Its table locks have to last until the triggers are there.
+        try await database.transaction { try await install(on: $0) }
+    }
+
+    private func install(on database: any Database) async throws {
         guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
         try await sql.raw(
             """
