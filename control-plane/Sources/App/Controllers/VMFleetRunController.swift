@@ -96,24 +96,17 @@ struct VMFleetRunController: RouteCollection {
         var run = VMRunCommandRequest(command: body.command)
         try run.validate()
         let selector = try VMFleetSelector(body.selector)
-        var query = VM.query(on: req.db)
-        var hasReadableExplicitTargets = true
+        var ids: [UUID]?
         if let projectID = selector.projectID {
             guard try await req.can("project:read", on: IAMNode(type: .project, id: projectID)) else {
                 throw Abort(.notFound, reason: "Project not found")
             }
-            query = query.filter(\.$project.$id == projectID)
-        } else if let ids = selector.ids {
+        } else if let named = selector.ids {
             // Authorize opaque IDs before loading VM rows across projects.
-            let readable = try await req.canFilter("vm:read", on: ids.map { IAMNode(type: .virtualMachine, id: $0) })
-            let permittedIDs = ids.filter { readable.contains(IAMNode(type: .virtualMachine, id: $0)) }
-            hasReadableExplicitTargets = !permittedIDs.isEmpty
-            query = query.filter(\.$id ~~ permittedIDs)
+            let readable = try await req.canFilter("vm:read", on: named.map { IAMNode(type: .virtualMachine, id: $0) })
+            ids = named.filter { readable.contains(IAMNode(type: .virtualMachine, id: $0)) }
         }
-        if let environment = selector.environment { query = query.filter(\.$environment == environment) }
-        // In SQL, before the target limit. Matching is no access decision.
-        try query.filter(selector.metadata)
-        let vms = hasReadableExplicitTargets ? try await Self.readable(query, on: req) : []
+        let vms = ids?.isEmpty == true ? [] : try await Self.readableTargets(of: selector, ids: ids, on: req)
         guard vms.count <= Self.maxTargets else {
             throw Abort(.badRequest, reason: "Selector exceeds 100 VMs; narrow it")
         }
@@ -141,16 +134,23 @@ struct VMFleetRunController: RouteCollection {
         return try await response(fleet, on: req.db)
     }
 
-    /// The VMs of `query` that the caller can read, up to one more than a run can
-    /// have. Only those count toward the limit, so that the refusal doesn't say
-    /// how many VMs match that the caller can't see.
-    private static func readable(_ query: QueryBuilder<VM>, on req: Request) async throws -> [VM] {
+    /// The VMs that `selector` finds and the caller can read, up to one more than
+    /// a run can have. Only those count toward the limit, so that the refusal
+    /// doesn't say how many VMs match that the caller can't see.
+    private static func readableTargets(
+        of selector: VMFleetSelector, ids: [UUID]?, on req: Request
+    ) async throws -> [VM] {
         var found: [VM] = []
         var last: UUID?
         while found.count <= maxTargets {
-            let page = query.copy().sort(\.$id).limit(maxTargets + 1)
-            if let last { page.filter(\.$id > last) }
-            let vms = try await page.all()
+            let query = VM.query(on: req.db).sort(\.$id).limit(maxTargets + 1)
+            if let projectID = selector.projectID { query.filter(\.$project.$id == projectID) }
+            if let ids { query.filter(\.$id ~~ ids) }
+            if let environment = selector.environment { query.filter(\.$environment == environment) }
+            if let last { query.filter(\.$id > last) }
+            // In SQL, before the target limit. Matching is no access decision.
+            try query.filter(selector.metadata)
+            let vms = try await query.all()
             let visible = try await req.canFilter(
                 "vm:read", on: vms.compactMap { $0.id.map { IAMNode(type: .virtualMachine, id: $0) } })
             found += vms.filter { vm in
