@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -9,7 +9,7 @@ import {
 } from "@/lib/api/platform-services";
 import type { ActionCheckItem, Network, VM } from "@/types/api";
 import { attachableLoadBalancers } from "./attachable-load-balancers";
-import { AttachFloatingIPDialog } from "./floating-ip-dialogs";
+import { AllocateFloatingIPDialog, AttachFloatingIPDialog } from "./floating-ip-dialogs";
 import { FloatingIPTable } from "./floating-ip-table";
 
 const denied = vi.hoisted(() => new Set<string>());
@@ -153,5 +153,31 @@ describe("FloatingIPTable", () => {
     expect(
       screen.queryByRole("button", { name: "Attach 203.0.113.5" })
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("AllocateFloatingIPDialog", () => {
+  it("sends one key for a double click", async () => {
+    const allocate = vi.spyOn(floatingIPsApi, "allocate").mockResolvedValue(address);
+    const onSaved = vi.fn();
+    render(
+      <AllocateFloatingIPDialog
+        pools={pools}
+        projectId="project-1"
+        projectName="Web"
+        onClose={vi.fn()}
+        onSaved={onSaved}
+      />
+    );
+    const form = button("Allocate Floating IP").closest("form")!;
+    act(() => {
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+
+    const keys = allocate.mock.calls.map((call) => call[1]);
+    expect(keys[0]).toBeTruthy();
+    expect(new Set(keys).size).toBe(1);
   });
 });

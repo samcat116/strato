@@ -39,8 +39,8 @@ export const vmsApi = {
   replaceGuestConfiguration(id: string, body: ReplaceVMGuestConfigurationRequest, key?: string): Promise<VM | AcceptedMutation<VM>> {
     return api.put(`/api/vms/${id}/guest-config`, body, undefined, key);
   },
-  runCommand(id: string, body: components["schemas"]["VMRunCommandRequest"]) {
-    return api.post<Operation>(`/api/vms/${id}/actions/run`, body);
+  runCommand(id: string, body: components["schemas"]["VMRunCommandRequest"], key: string) {
+    return api.post<Operation>(`/api/vms/${id}/actions/run`, body, undefined, key);
   },
 
   exec(id: string, body: GuestExecRequest): Promise<GuestExecSession> {

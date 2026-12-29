@@ -945,6 +945,70 @@ final class GuestExecTests {
         }
     }
 
+    @Test("A repeated Idempotency-Key runs a VM command once and never stores its output with the key")
+    func vmRunReplay() async throws {
+        try await withSandboxTestApp { app, user, project, _, token in
+            user.isSystemAdmin = true
+            try await user.save(on: app.db)
+            let vm = try await TestDataBuilder(db: app.db).createVM(name: "run-vm", project: project)
+            vm.guestAgentEnabled = true
+            _ = try await self.registerAgent(app: app, vm: vm, supportsVMGuestExec: true)
+            vm.setStatus(.running)
+            try await vm.save(on: app.db)
+
+            func run(_ command: String) async throws -> (HTTPStatus, OperationResponse?) {
+                var result: (HTTPStatus, OperationResponse?) = (.internalServerError, nil)
+                try await app.test(.POST, "/api/vms/\(vm.id!)/actions/run") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    req.headers.replaceOrAdd(name: "Idempotency-Key", value: "run-once")
+                    try req.content.encode(ExecBody(command: [command]))
+                } afterResponse: { res in
+                    result = (res.status, try? res.content.decode(OperationResponse.self))
+                }
+                return result
+            }
+
+            let first = try await run("/usr/bin/id")
+            #expect(first.0 == .accepted)
+            let id = try #require(first.1?.id)
+
+            // The command has finished with output by the time the client retries.
+            let execution = try #require(try await VMCommandExecution.find(id, on: app.db))
+            execution.status = .succeeded
+            execution.error = nil
+            try await execution.save(on: app.db)
+            let payload = try #require(try await VMCommandPayload.find(id, on: app.db))
+            payload.stdout = Data("SECRET_OUTPUT".utf8)
+            payload.stderr = Data()
+            payload.exitCode = 0
+            payload.truncated = false
+            try await payload.save(on: app.db)
+
+            let retry = try await run("/usr/bin/id")
+            #expect(retry.0 == .accepted)
+            #expect(retry.1?.id == id)
+            #expect(retry.1?.status == .succeeded)
+            #expect(retry.1?.result?.stdout == "SECRET_OUTPUT")
+            #expect(try await VMCommandExecution.query(on: app.db).count() == 1)
+            #expect(try await self.auditEvents(ofType: "vm.command.requested", on: app).count == 1)
+
+            #expect(try await run("/usr/bin/whoami").0 == .unprocessableEntity)
+            #expect(try await VMCommandExecution.query(on: app.db).count() == 1)
+
+            let claim = try #require(try await IdempotencyKey.query(on: app.db).first())
+            let stored = String(decoding: try #require(claim.responseBody), as: UTF8.self)
+            #expect(stored.contains(id.uuidString))
+            #expect(!stored.contains("SECRET_OUTPUT"))
+
+            // Without its own record, the command answers as it was accepted.
+            try await execution.delete(on: app.db)
+            let later = try await run("/usr/bin/id")
+            #expect(later.0 == .accepted)
+            #expect(later.1?.id == id)
+            #expect(later.1?.result == nil)
+        }
+    }
+
     // MARK: - Session manager lifecycle
 
     private func mintPendingSession(
