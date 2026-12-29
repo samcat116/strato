@@ -120,8 +120,15 @@ struct PlaceLabels: Codable, Hashable, Sendable {
 }
 
 extension PlaceLabels {
-    /// For a list: `class=restricted, same team`.
-    var text: String { (labels.map(\.text) + same.map { "same \(LabelTerm(key: $0).text)" }).joined(separator: ", ") }
+    /// For people: `class=restricted, same team`. A label with spaces or commas gets
+    /// quotes, so that the label `same team` doesn't read like the same `team`.
+    var text: String {
+        func quoted(_ label: LabelTerm) -> String {
+            let text = label.text
+            return text.contains(where: { $0.isWhitespace || ",\"[]".contains($0) }) ? text.debugDescription : text
+        }
+        return (labels.map(quoted) + same.map { "same \(quoted(LabelTerm(key: $0)))" }).joined(separator: ", ")
+    }
 }
 
 /// How a policy's labels narrow its places.

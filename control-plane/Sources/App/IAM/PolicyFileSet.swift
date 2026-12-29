@@ -388,7 +388,20 @@ struct PolicyFileSet {
     private static func parts(of names: AccessPolicyStore.Names) -> [String] {
         names.who.map(\.subject).sorted() + [""] + names.except.map(\.subject).sorted() + [""]
             + names.places.map { "\($0.type.rawValue):\($0.id)" }.sorted() + [names.narrowing.unlabeled?.rawValue ?? ""]
-            + names.narrowing.places.flatMap { place, ways in ways.map { "\(place.id) \($0.text)" } }.sorted()
+            + names.narrowing.places.flatMap { place, ways in ways.map { part(of: $0, at: place) } }.sorted()
+    }
+
+    /// Field by field, not the text for people, so that no two meanings count as one.
+    private static func part(of labels: PlaceLabels, at place: IAMNode) -> String {
+        struct Part: Encodable {
+            let type: String
+            let id: UUID
+            let labels: PlaceLabels
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let part = Part(type: place.type.rawValue, id: place.id, labels: labels)
+        return (try? encoder.encode(part)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
     private func describe(
