@@ -9248,7 +9248,7 @@ paths:
             A place, as `type/ID`, such as
             `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`. The policies that make
             people system administrators are at
-            `platform/00000000-0000-0000-0000-000000000000`.
+            `platform/00000000-0000-0000-0000-0000000000ff`.
           schema: { type: string }
         - name: inherited
           in: query
@@ -22140,7 +22140,7 @@ components:
       description: >-
         Nodes callers can name in IAM requests. User records are lookup
         targets and do not inherit grants from the organization tree.
-        `platform`, with the ID `00000000-0000-0000-0000-000000000000`, is the
+        `platform`, with the ID `00000000-0000-0000-0000-0000000000ff`, is the
         whole installation. Only the policies of system administrators apply
         there.
       enum:

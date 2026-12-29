@@ -12168,7 +12168,7 @@ export interface components {
          */
         IAMPrincipalType: "user" | "group" | "service_account" | "workload";
         /**
-         * @description Nodes callers can name in IAM requests. User records are lookup targets and do not inherit grants from the organization tree. `platform`, with the ID `00000000-0000-0000-0000-000000000000`, is the whole installation. Only the policies of system administrators apply there.
+         * @description Nodes callers can name in IAM requests. User records are lookup targets and do not inherit grants from the organization tree. `platform`, with the ID `00000000-0000-0000-0000-0000000000ff`, is the whole installation. Only the policies of system administrators apply there.
          * @enum {string}
          */
         IAMNodeType: "organization" | "organizational_unit" | "project" | "virtual_machine" | "sandbox" | "image" | "network" | "floating_ip" | "load_balancer" | "security_group" | "dns_zone" | "dns_record" | "volume" | "volume_snapshot" | "sandbox_snapshot" | "vm_snapshot" | "site" | "agent" | "service_account" | "user" | "platform";
@@ -24657,7 +24657,7 @@ export interface operations {
             query?: {
                 /** @description The organization whose policies to list. */
                 organization?: string;
-                /** @description A place, as `type/ID`, such as `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`. The policies that make people system administrators are at `platform/00000000-0000-0000-0000-000000000000`. */
+                /** @description A place, as `type/ID`, such as `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`. The policies that make people system administrators are at `platform/00000000-0000-0000-0000-0000000000ff`. */
                 where?: string;
                 /** @description With `where`, also list the policies set above the place. */
                 inherited?: boolean;
