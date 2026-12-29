@@ -108,7 +108,7 @@ extension FirecrackerSandboxRuntime {
     }
 
     func suspensionArchive(sandboxId: String, snapshotId: String) -> String {
-        sandboxDirectory(sandboxId) + "/hibernation/" + snapshotId
+        sandboxDirectory(sandboxId) + "/\(Self.hibernationDirectoryName)/" + snapshotId
     }
 
     func suspensionRecord(sandboxId: String) async throws -> SandboxSuspensionRecord? {

@@ -715,8 +715,9 @@ struct AgentWebSocketController: RouteCollection {
 
                 // Frames accepted before EOF belong ahead of disconnect
                 // cleanup. In particular, final exec output/exit must reach
-                // the browser before its session is torn down.
-                Task {
+                // the browser before its session is torn down. Tracked, because
+                // this uses the database, which shutdown closes.
+                req.application.backgroundTasks.spawn {
                     await authorityTask.value
                     await processor.finishAndDrain()
                     guard

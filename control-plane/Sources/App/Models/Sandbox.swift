@@ -528,7 +528,11 @@ struct SandboxDetailResponse: Content {
     let disk: Int64?
     let entrypoint: [String]?
     let cmd: [String]?
+    /// Variables often hold secrets, so their values are empty unless the
+    /// caller may run commands in the sandbox, where they could read them.
     let env: [String: String]
+    /// Whether the values in `env` were left out.
+    let envValuesHidden: Bool
     let workingDir: String?
     let ttlSeconds: Int?
     /// Earliest idle deadline, extended by admitted activity. Active or unknown
@@ -590,8 +594,8 @@ struct SandboxDetailResponse: Content {
     let updatedAt: Date?
 
     init(
-        from sandbox: Sandbox, securityGroupsEnforced: Bool? = nil, spiffeId: String? = nil,
-        certificateSpiffeId: String? = nil
+        from sandbox: Sandbox, showsEnvironmentValues: Bool = false, securityGroupsEnforced: Bool? = nil,
+        spiffeId: String? = nil, certificateSpiffeId: String? = nil
     ) {
         self.spiffeId = spiffeId
         self.certificateSpiffeId = certificateSpiffeId
@@ -611,7 +615,8 @@ struct SandboxDetailResponse: Content {
         self.disk = sandbox.disk
         self.entrypoint = sandbox.entrypoint
         self.cmd = sandbox.cmd
-        self.env = sandbox.env
+        self.env = showsEnvironmentValues ? sandbox.env : sandbox.env.mapValues { _ in "" }
+        self.envValuesHidden = !showsEnvironmentValues && !sandbox.env.isEmpty
         self.workingDir = sandbox.workingDir
         self.ttlSeconds = sandbox.ttlSeconds
         self.expiresAt = sandbox.expiresAt

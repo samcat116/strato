@@ -6,7 +6,7 @@ import Vapor
 /// phase). Mirrors Project's parent model: exactly one of organization /
 /// organizational unit, stored as two nullable FK columns with the one-of
 /// invariant enforced in application code.
-enum OrganizationScope: Equatable, Sendable {
+enum OrganizationScope: Hashable, Sendable {
     case organization(UUID)
     case organizationalUnit(UUID)
 
@@ -101,5 +101,36 @@ enum OrganizationScope: Equatable, Sendable {
                 throw Abort(.badRequest, reason: "Folder \(id) does not exist")
             }
         }
+    }
+}
+
+extension OrganizationScope {
+    /// Every scope that contains the project: the folders above it, and its
+    /// organization. Empty when the project is gone or belongs to neither.
+    static func containing(projectID: UUID, on db: any Database) async throws -> Set<OrganizationScope> {
+        guard let project = try await Project.find(projectID, on: db) else { return [] }
+        if let organizationID = project.$organization.id { return [.organization(organizationID)] }
+        var scopes: Set<OrganizationScope> = []
+        var folderID = project.$organizationalUnit.id
+        while let id = folderID, scopes.insert(.organizationalUnit(id)).inserted {
+            guard let folder = try await OrganizationalUnit.find(id, on: db) else { break }
+            scopes.insert(.organization(folder.$organization.id))
+            folderID = folder.$parentOU.id
+        }
+        return scopes
+    }
+}
+
+extension Sequence<Agent> {
+    /// The hosts that may run this project's workloads and hold its data: those
+    /// enrolled for its organization or for a folder above it.
+    ///
+    /// Every choice of a host has to start from this. A host sees the
+    /// environment variables, pull credentials and disks of what is placed on
+    /// it, and an organization's admins can enroll hosts of their own (#1943).
+    /// A host without an owner serves nobody.
+    func serving(projectID: UUID, on db: any Database) async throws -> [Agent] {
+        let scopes = try await OrganizationScope.containing(projectID: projectID, on: db)
+        return filter { $0.organizationScope.map(scopes.contains) ?? false }
     }
 }

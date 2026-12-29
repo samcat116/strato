@@ -78,11 +78,15 @@ struct ProjectsAPIService: APIProtocol {
             required: false,
             on: req.db)
 
+        let moveAuthorization: ProjectTransferIAM.MoveAuthorization?
         if let destination {
             try await OrganizationAccessService.requireProjectAction(
                 "project:transfer", project: project, on: req)
             try await OrganizationAccessService.requireAdmin(
                 organizationID: destination.rootOrganizationID, on: req)
+            moveAuthorization = try await Self.authorizeMove(projectID: projectID, to: destination, on: req)
+        } else {
+            moveAuthorization = nil
         }
 
         try Validate.labels(
@@ -171,8 +175,9 @@ struct ProjectsAPIService: APIProtocol {
 
             try project.validate()
             if let destination {
+                guard let moveAuthorization else { throw Abort(.internalServerError) }
                 try await Self.moveProject(
-                    project, projectID: projectID, to: destination, on: db)
+                    project, projectID: projectID, to: destination, authorization: moveAuthorization, on: db)
             } else {
                 project.path = try await project.buildPath(on: db)
                 try await project.save(on: db)
@@ -579,6 +584,7 @@ struct ProjectsAPIService: APIProtocol {
         // they do not administer.
         try await OrganizationAccessService.requireAdmin(
             organizationID: destination.rootOrganizationID, on: req)
+        let moveAuthorization = try await Self.authorizeMove(projectID: projectID, to: destination, on: req)
 
         try await Self.validateNameUniqueness(
             name: project.name,
@@ -590,7 +596,7 @@ struct ProjectsAPIService: APIProtocol {
 
         try await req.db.transaction { db in
             try await Self.moveProject(
-                project, projectID: projectID, to: destination, on: db)
+                project, projectID: projectID, to: destination, authorization: moveAuthorization, on: db)
         }
 
         let vmCount = try await Self.vmCount(projectID, on: req.db)
@@ -714,10 +720,22 @@ struct ProjectsAPIService: APIProtocol {
         return nil
     }
 
+    private static func authorizeMove(
+        projectID: UUID, to destination: ProjectDestination, on req: Request
+    ) async throws -> ProjectTransferIAM.MoveAuthorization {
+        let target =
+            destination.ouID.map { IAMNode(type: .organizationalUnit, id: $0) }
+            ?? IAMNode(type: .organization, id: destination.rootOrganizationID)
+        return try await ProjectTransferIAM.authorizeMove(
+            project: IAMNode(type: .project, id: projectID), destination: target,
+            destinationOrganization: destination.rootOrganizationID, on: req)
+    }
+
     private static func moveProject(
         _ project: Project,
         projectID: UUID,
         to destination: ProjectDestination,
+        authorization: ProjectTransferIAM.MoveAuthorization,
         on db: any Database
     ) async throws {
         let cephAccessCount = try await CephProjectAccess.query(on: db)
@@ -744,7 +762,6 @@ struct ProjectsAPIService: APIProtocol {
 
         project.$organization.id = destination.organizationID
         project.$organizationalUnit.id = destination.ouID
-        project.path = try await project.buildPath(on: db)
         try project.validate()
 
         let destinationQuotas = try await QuotaEnforcementService.applicableProjectWideQuotas(
@@ -756,6 +773,11 @@ struct ProjectsAPIService: APIProtocol {
             destinationQuotas: destinationQuotas,
             on: db)
 
+        // The existing project and quota locks precede the folder-tree lock in
+        // the global lock order. Validate against the pinned tree immediately
+        // before committing the parent change, including the destination.
+        try await ProjectTransferIAM.lockAuthorizedMove(authorization, on: db)
+        project.path = try await project.buildPath(on: db)
         try await project.save(on: db)
         try await QuotaEnforcementService.resyncAndSaveReservations(
             affectedQuotas, on: db)

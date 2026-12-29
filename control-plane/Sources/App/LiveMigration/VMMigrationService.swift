@@ -152,8 +152,9 @@ struct VMMigrationService {
         for subject: Subject, named targetAgentID: UUID?, on db: any Database
     ) async throws -> [SchedulableAgent] {
         let siteID = subject.source.$site.id
-        let schedulable = await app.workloadPlacement.schedulableAgentsFromDatabase(on: db)
-            .filter { $0.siteID == siteID }
+        let schedulable = await app.workloadPlacement.schedulableAgentsFromDatabase(
+            serving: subject.vm.$project.id, on: db
+        ).filter { $0.siteID == siteID }
         if let targetAgentID {
             guard let target = try await Agent.find(targetAgentID, on: db) else {
                 throw Abort(.notFound, reason: "Target agent not found")
@@ -196,6 +197,9 @@ struct VMMigrationService {
         let instant = try await ClusterClock.read(on: db)
         guard targetID != subject.sourceID else { return "the VM already runs there" }
         guard target.$site.id == subject.source.$site.id else { return "it is in another site" }
+        guard try await !CollectionOfOne(target).serving(projectID: subject.vm.$project.id, on: db).isEmpty else {
+            return "it does not serve the VM's organization or folder"
+        }
         guard target.isOnline(at: instant), !target.administrativelyOffline else { return "it is offline" }
         guard target.liveMigrationEndpoint != nil else { return "live migration is not enabled on it" }
         // Emulated and hardware-accelerated guests have different CPUs, also of the same type.

@@ -4,6 +4,7 @@ import { api } from "./client";
 import type {
   Organization,
   OrganizationMember,
+  InvitableAccount,
   OrganizationInvitation,
   CreateOrganizationRequest,
   GrantWriteResponse,
@@ -51,6 +52,11 @@ export const organizationsApi = {
     return api.get(`${base}/invitations`, undefined, signal);
   },
 
+  /** The account an invitation to this address would reach. */
+  invitableAccount(orgId: string, email: string, signal?: AbortSignal): Promise<InvitableAccount> {
+    return api.get(`/api/organizations/${orgId}/invitations/account`, { email }, signal);
+  },
+
   acceptInvitation({ organizationID, id }: OrganizationInvitation): Promise<void> {
     return api.post(`/api/organizations/${organizationID}/invitations/${id}/accept`);
   },
@@ -62,10 +68,10 @@ export const organizationsApi = {
   /** Creates a pending invitation. The role applies only after acceptance. */
   addMember(
     orgId: string,
-    userEmail: string,
+    invitee: { userEmail: string; username: string; accountID: string },
     role: string | null
   ): Promise<GrantWriteResponse> {
-    return api.post(`/api/organizations/${orgId}/members`, { userEmail, role });
+    return api.post(`/api/organizations/${orgId}/members`, { ...invitee, role });
   },
 
   removeMember(orgId: string, userId: string): Promise<void> {

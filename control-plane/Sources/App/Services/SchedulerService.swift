@@ -348,7 +348,8 @@ enum SchedulerError: Error, CustomStringConvertible, Sendable {
         switch self {
         case .resourceClassAdmissionRefused(let reason): return reason
         case .noAvailableAgents:
-            return "No online agents available for VM placement"
+            return "No online agent serves this project. Agents only take workloads from the organization or folder "
+                + "they are enrolled for"
         case .unsupportedHypervisor(let required, let onlineAgents, let agentsWithoutHypervisors):
             var message =
                 "No online agent supports the \(required.displayName) hypervisor (\(onlineAgents) online agent(s) checked)"

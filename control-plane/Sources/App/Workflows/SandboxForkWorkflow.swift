@@ -62,15 +62,20 @@ extension SandboxCreationWorkflow {
         }
     }
 
-    /// Loads a snapshot the caller may read and refuses one that could never be
+    /// Loads a snapshot the caller may fork and refuses one that could never be
     /// forked. `requireSnapshotAvailableForFork` repeats the parts that can
     /// change under the lineage lock.
+    ///
+    /// Takes `sandbox:export`, the action for taking the checkpoint elsewhere,
+    /// not `sandbox:read`: whoever owns the fork can run commands in it, so a
+    /// fork gives away the source's memory and files like a download does.
     static func resolveForkSource(
         snapshotID: UUID, namesNetwork: Bool, req: Request
     ) async throws -> ForkSource {
         try await req.authorize(
-            "sandbox:read", on: IAMNode(type: .sandboxSnapshot, id: snapshotID),
-            "You don't have permission to read this snapshot")
+            "sandbox:export", on: IAMNode(type: .sandboxSnapshot, id: snapshotID),
+            "You don't have permission to fork this snapshot",
+            hint: "A fork holds everything the source had in memory and on disk.")
         guard let snapshot = try await SandboxSnapshot.find(snapshotID, on: req.db) else {
             throw Abort(.notFound, reason: "Restore snapshot not found")
         }
@@ -221,8 +226,11 @@ extension SandboxCreationWorkflow {
     /// caller is shown to still have access to them. A fork that has been
     /// deleted since keeps the entry the first answer stored.
     static func replayForkBatch(body: Data, req: Request) async throws -> Response {
+        // Redact every cached fork before decoding, including legacy payloads.
+        // Only current, authorized rows can recover their values below.
+        let redacted = try SandboxCachedMutationResponse.redactingEnvironment(in: body, batch: true)
         let stored = try ContentConfiguration.global.requireDecoder(for: .json).decode(
-            ForkSandboxSnapshotResponse.self, from: ByteBuffer(data: body), headers: [:])
+            ForkSandboxSnapshotResponse.self, from: ByteBuffer(data: redacted), headers: [:])
         let remaining = try await Sandbox.query(on: req.db)
             .filter(\.$id ~~ stored.forks.compactMap(\.resource.id)).all()
         let current = Dictionary(uniqueKeysWithValues: try remaining.map { (try $0.requireID(), $0) })
