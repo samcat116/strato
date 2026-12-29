@@ -62,7 +62,8 @@ final class SiteTests {
                 username: "site-outsider", email: "site-outsider@example.com")
             let cases: [(String, User?, HTTPStatus, String)] = [
                 ("invalid", nil, .badRequest, "Invalid site ID"),
-                (UUID().uuidString, nil, .notFound, "Site not found"),
+                (UUID().uuidString, nil, .unauthorized, "Not authenticated"),
+                (UUID().uuidString, outsider, .notFound, "Site not found"),
                 (siteID.uuidString, outsider, .forbidden, "Insufficient permissions for this operation"),
             ]
             // Call handlers directly so middleware cannot hide their own checks.

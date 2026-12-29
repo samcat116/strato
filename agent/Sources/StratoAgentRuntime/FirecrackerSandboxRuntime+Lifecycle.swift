@@ -1138,7 +1138,7 @@ extension FirecrackerSandboxRuntime {
             // provision below configures Firecracker against exactly that TAP.
             await removeJailArtifacts(plan, removingNetns: false)
         }
-        removeArtifacts(sandboxId)
+        try? removeStorageKeepingCheckpoints(sandboxId: sandboxId)
         sandboxes.removeValue(forKey: sandboxId)
 
         // The same device set, not a dropped one: since STR-104 a networked
@@ -1224,6 +1224,8 @@ extension FirecrackerSandboxRuntime {
         // The caller may release the durable UID immediately after this
         // returns, so teardown is deliberately not best effort.
         try await prepareJailUIDRelease(for: sandboxId, jailUID: jailUID)
+        try removePathForJailUIDRelease(
+            sandboxDirectory(sandboxId), description: "sandbox storage")
         if let id = UUID(uuidString: sandboxId) {
             try suspensionStore.remove(sandboxId: id)
             try credentialLedger.remove(sandboxId: sandboxId)

@@ -529,8 +529,10 @@ struct SandboxDetailResponse: Content {
     let resourceClassKind: WorkloadResourceClassKind
     let id: UUID?
     let name: String
-    let labels: [String: String]
-    let annotations: [String: String]
+    /// Optional, because a fork that is asked for again answers with its stored
+    /// response, which can be older than labels.
+    let labels: [String: String]?
+    let annotations: [String: String]?
     let projectId: UUID?
     let environment: String
     let image: String

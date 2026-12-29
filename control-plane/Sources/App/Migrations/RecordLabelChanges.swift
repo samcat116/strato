@@ -5,8 +5,12 @@ import SQLKit
 ///
 /// Triggers write it rather than the code that changes a label, so a change
 /// can't be saved without its record: whichever path it takes, the row that is
-/// stored is the row that is compared, in the same statement. Who did it is the
-/// one thing the database can't see, and comes from `LabelChange.attribute`.
+/// stored is the row that is compared, in the same transaction. Who did it is
+/// the one thing the database can't see, and comes from `LabelChange.attribute`.
+///
+/// They run as the transaction commits, not when the row is written: until then
+/// everybody still sees the old labels, so that is when the change happened, and
+/// the organization it is recorded in is the one the resource is in by then.
 ///
 /// Nothing in the table references another one, because the record outlives the
 /// resource and whoever changed it.
@@ -64,9 +68,9 @@ struct RecordLabelChanges: AsyncMigration {
             """
         ).run()
 
-        // `clock_timestamp()`, not the transaction's start: the row is locked by
-        // now, so two changes of one resource get the times they happened in,
-        // even when the later one's transaction began first.
+        // `clock_timestamp()`, not the transaction's start: the row stays locked
+        // until the commit, so two changes of one resource get the times they
+        // happened in, even when the later one's transaction began first.
         try await sql.raw(
             """
             CREATE FUNCTION insert_label_changes(kind text, resource jsonb, previous jsonb) RETURNS void
@@ -127,14 +131,16 @@ struct RecordLabelChanges: AsyncMigration {
             ).run()
             try await sql.raw(
                 """
-                CREATE TRIGGER record_new_labels AFTER INSERT ON \(ident: table.name)
+                CREATE CONSTRAINT TRIGGER record_new_labels AFTER INSERT ON \(ident: table.name)
+                DEFERRABLE INITIALLY DEFERRED
                 FOR EACH ROW WHEN (NEW.labels <> '{}'::jsonb)
                 EXECUTE FUNCTION record_label_changes(\(literal: table.type.rawValue))
                 """
             ).run()
             try await sql.raw(
                 """
-                CREATE TRIGGER record_changed_labels AFTER UPDATE OF labels ON \(ident: table.name)
+                CREATE CONSTRAINT TRIGGER record_changed_labels AFTER UPDATE OF labels ON \(ident: table.name)
+                DEFERRABLE INITIALLY DEFERRED
                 FOR EACH ROW WHEN (NEW.labels IS DISTINCT FROM OLD.labels)
                 EXECUTE FUNCTION record_label_changes(\(literal: table.type.rawValue))
                 """

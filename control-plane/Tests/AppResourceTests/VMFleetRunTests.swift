@@ -33,7 +33,7 @@ struct VMFleetRunTests {
 
     private func preview(deadline: Date) -> VMFleetRun {
         VMFleetRun(
-            actorID: UUID(), apiKeyID: nil, command: ["/usr/bin/id"],
+            caller: .user(UUID()), apiKeyID: nil, command: ["/usr/bin/id"],
             entries: [VMFleetEntry(vmID: UUID(), state: "skipped", reason: "VM is missing or inaccessible")],
             deadline: deadline)
     }
@@ -144,7 +144,7 @@ struct VMFleetRunTests {
             entries.append(VMFleetEntry(vmID: execution.vmID, state: "queued", operationID: try execution.requireID()))
         }
         let fleet = VMFleetRun(
-            actorID: UUID(), apiKeyID: nil, command: ["/usr/bin/id"], entries: entries,
+            caller: .user(UUID()), apiKeyID: nil, command: ["/usr/bin/id"], entries: entries,
             deadline: Date().addingTimeInterval(7200))
         fleet.confirmed = true
         try await fleet.create(on: app.db)

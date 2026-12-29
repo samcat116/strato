@@ -12,14 +12,14 @@ import Vapor
 /// site pin); allocations are project resources (scoped like networks).
 struct FloatingIPController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
-        let pools = routes.grouped("api", "floating-ip-pools").grouped(User.guardMiddleware())
+        let pools = routes.grouped("api", "floating-ip-pools")
         pools.get(use: listPools)
         pools.post(use: createPool)
         pools.get(":poolId", use: getPool)
         pools.put(":poolId", use: updatePool)
         pools.delete(":poolId", use: deletePool)
 
-        let floatingIPs = routes.grouped("api", "floating-ips").grouped(User.guardMiddleware())
+        let floatingIPs = routes.grouped("api", "floating-ips")
         floatingIPs.get(use: listFloatingIPs)
         floatingIPs.post(use: allocateFloatingIP)
         floatingIPs.get(":floatingIpId", use: getFloatingIP)
@@ -105,7 +105,6 @@ struct FloatingIPController: RouteCollection {
 
     /// Every pool the caller may read, by name, ready for slicing.
     func visiblePools(req: Request) async throws -> [FloatingIPPoolResponse] {
-        _ = try req.auth.require(User.self)
         let pools = try await FloatingIPPool.query(on: req.db).sort(\.$name).sort(\.$id).all()
         guard !pools.isEmpty else {
             // Nothing to decide, which the evaluator's batch path records.
@@ -342,7 +341,6 @@ struct FloatingIPController: RouteCollection {
 
     /// Every floating IP the caller may read, newest first, ready for slicing.
     func visibleFloatingIPs(req: Request) async throws -> [FloatingIPResponse] {
-        _ = try req.auth.require(User.self)
         let requestedProjectId = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
 
         var query = try FloatingIP.query(on: req.db)
@@ -390,7 +388,6 @@ struct FloatingIPController: RouteCollection {
     /// POST /api/floating-ips — allocate the lowest free address in a pool.
     @Sendable
     func allocateFloatingIP(req: Request) async throws -> FloatingIPResponse {
-        _ = try req.auth.require(User.self)
         let request = try req.content.decodeValidated(CreateFloatingIPRequest.self)
 
         let project = try await req.authorizedProjectForCreate(
@@ -473,13 +470,15 @@ struct FloatingIPController: RouteCollection {
     @Sendable
     func releaseFloatingIP(req: Request) async throws -> HTTPStatus {
         let floatingIP = try await fetchFloatingIPWithAction(req: req, action: "floatingip:release")
-        guard floatingIP.$interface.id == nil, floatingIP.$loadBalancer.id == nil else {
-            throw Abort(.conflict, reason: "Floating IP is attached; detach it first")
-        }
         let floatingIpId = try floatingIP.requireID()
+        let projectID = floatingIP.$project.id
 
-        try await req.db.transaction { db in
-            try await floatingIP.delete(on: db)
+        try await DatabaseTransactionRetry.run(on: req.db) { db in
+            let current = try await Self.lockedFloatingIP(floatingIpId, projectID: projectID, on: db)
+            guard current.$interface.id == nil, current.$loadBalancer.id == nil else {
+                throw Abort(.conflict, reason: "Floating IP is attached; detach it first")
+            }
+            try await current.delete(on: db)
             try await RoleBindingService.revokeAll(nodeType: .floatingIP, nodeID: floatingIpId, on: db)
         }
         return .noContent
@@ -520,142 +519,147 @@ struct FloatingIPController: RouteCollection {
             "VM", in: vm.$project.id,
             sameProjectAs: "the floating IP", in: floatingIP.$project.id)
 
-        let interfaces = try await VMNetworkInterface.query(on: req.db)
-            .filter(\.$vm.$id == vmID)
-            .with(\.$addresses)
-            // The response reports the NIC's network by name as well as id.
-            .with(\.$logicalNetwork)
-            .sort(\.$orderIndex)
-            .all()
-        let interface: VMNetworkInterface
-        if let interfaceId = request.interfaceId {
-            guard let match = interfaces.first(where: { $0.id == interfaceId }) else {
-                throw Abort(.badRequest, reason: "Interface \(interfaceId) does not belong to VM \(vmID)")
-            }
-            interface = match
-        } else {
-            guard let first = interfaces.first else {
-                throw Abort(.conflict, reason: "VM has no network interfaces")
-            }
-            interface = first
-        }
-        let interfaceId = try interface.requireID()
-
-        if floatingIP.$loadBalancer.id != nil {
-            throw Abort(.conflict, reason: "Floating IP is already attached; detach it first")
-        }
-        if let currentId = floatingIP.$interface.id {
-            guard currentId == interfaceId else {
-                throw Abort(.conflict, reason: "Floating IP is already attached; detach it first")
-            }
-            return try FloatingIPResponse(from: floatingIP, interface: interface)
-        }
-
-        // The NAT rule needs the NIC's fixed IPv4 as its logical IP, and a
-        // router with an uplink to live on — so the NIC's network must have
-        // egress (`externalAccess`); an isolated network's router deliberately
-        // has no uplink to NAT through.
-        guard interface.ipv4Address != nil else {
-            throw Abort(.conflict, reason: "Interface has no IPv4 address to NAT to")
-        }
-        guard let network = try await LogicalNetwork.find(interface.$logicalNetwork.id, on: req.db) else {
-            throw Abort(.conflict, reason: "Interface's network no longer exists")
-        }
-        guard network.externalAccess else {
-            throw Abort(
-                .conflict,
-                reason: "Network '\(network.name)' has no external access; floating IPs need an egress network")
-        }
-        // A site-pinned pool only answers for its own site's OVN deployment.
-        let pool = try await floatingIP.$pool.get(on: req.db)
-        if network.$site.id != pool.$site.id {
-            throw Abort(
-                .conflict,
-                reason: "Pool '\(pool.name)' is pinned to a different site than network '\(network.name)'")
-        }
-        // Refuse *unplaced* VMs outright: an attach accepted now has no
-        // realizing agent to carry the NAT rule, and the API would report an
-        // attached address nothing backs.
-        _ = try await Self.requireNATRealizingAgent(
-            for: vm,
-            offlineGrace: req.controlPlaneConfiguration.double(.siteControllerOfflineGraceSeconds),
-            on: req.db)
-        // One floating IP per NIC: two rules would fight over the NIC's
-        // outbound SNAT. This read is the friendly-error fast path; the
-        // partial unique index on interface_id is the authority — two
-        // concurrent attaches can both pass this check, and the second one's
-        // save then fails the constraint (caught below).
-        let existingOnNIC = try await FloatingIP.query(on: req.db)
-            .filter(\.$interface.$id == interfaceId)
-            .count()
-        guard existingOnNIC == 0 else {
-            throw Abort(.conflict, reason: "Interface already has a floating IP attached")
-        }
-
-        floatingIP.$interface.id = interfaceId
+        let floatingIpId = try floatingIP.requireID()
+        let projectID = floatingIP.$project.id
+        let offlineGrace = req.controlPlaneConfiguration.double(.siteControllerOfflineGraceSeconds)
+        let committed: (FloatingIPResponse, Bool)
         do {
-            try await req.db.transaction { db in
-                try await floatingIP.save(on: db)
+            committed = try await DatabaseTransactionRetry.run(on: req.db) { db in
+                let current = try await Self.lockedFloatingIP(floatingIpId, projectID: projectID, on: db)
+                guard let currentVM = try await VM.find(vmID, on: db) else {
+                    throw Abort(.notFound, reason: "VM not found")
+                }
+                try ProjectContainment.require(
+                    "VM", in: currentVM.$project.id,
+                    sameProjectAs: "the floating IP", in: current.$project.id)
+
+                let interfaces = try await VMNetworkInterface.query(on: db)
+                    .filter(\.$vm.$id == vmID)
+                    .with(\.$addresses)
+                    // The response reports the NIC's network by name as well as id.
+                    .with(\.$logicalNetwork)
+                    .sort(\.$orderIndex)
+                    .all()
+                let interface: VMNetworkInterface
+                if let interfaceId = request.interfaceId {
+                    guard let match = interfaces.first(where: { $0.id == interfaceId }) else {
+                        throw Abort(.badRequest, reason: "Interface \(interfaceId) does not belong to VM \(vmID)")
+                    }
+                    interface = match
+                } else {
+                    guard let first = interfaces.first else {
+                        throw Abort(.conflict, reason: "VM has no network interfaces")
+                    }
+                    interface = first
+                }
+                let interfaceId = try interface.requireID()
+
+                if current.$loadBalancer.id != nil {
+                    throw Abort(.conflict, reason: "Floating IP is already attached; detach it first")
+                }
+                if let currentId = current.$interface.id {
+                    guard currentId == interfaceId else {
+                        throw Abort(.conflict, reason: "Floating IP is already attached; detach it first")
+                    }
+                    return (try FloatingIPResponse(from: current, interface: interface), false)
+                }
+
+                // Network edits share the project admission lock, so the
+                // egress check sees the current committed network state.
+                guard interface.ipv4Address != nil else {
+                    throw Abort(.conflict, reason: "Interface has no IPv4 address to NAT to")
+                }
+                guard let network = try await LogicalNetwork.find(interface.$logicalNetwork.id, on: db) else {
+                    throw Abort(.conflict, reason: "Interface's network no longer exists")
+                }
+                guard network.externalAccess else {
+                    throw Abort(
+                        .conflict,
+                        reason: "Network '\(network.name)' has no external access; floating IPs need an egress network")
+                }
+                // A site-pinned pool only answers for its own site's OVN deployment.
+                let pool = try await current.$pool.get(on: db)
+                if network.$site.id != pool.$site.id {
+                    throw Abort(
+                        .conflict,
+                        reason: "Pool '\(pool.name)' is pinned to a different site than network '\(network.name)'")
+                }
+                // Refuse unplaced VMs: no agent would realize the NAT.
+                _ = try await Self.requireNATRealizingAgent(for: currentVM, offlineGrace: offlineGrace, on: db)
+
+                // Check under admission; the partial unique index is still
+                // the final authority for the one-floating-IP-per-NIC rule.
+                let existingOnNIC = try await FloatingIP.query(on: db)
+                    .filter(\.$interface.$id == interfaceId)
+                    .count()
+                guard existingOnNIC == 0 else {
+                    throw Abort(.conflict, reason: "Interface already has a floating IP attached")
+                }
+
+                current.$interface.id = interfaceId
+                try await current.save(on: db)
                 try await DesiredStateGenerationWriter.advanceOrThrow(
                     schema: LogicalNetwork.schema, id: try network.requireID(), resource: "Network", on: db)
+                return (try FloatingIPResponse(from: current, interface: interface), true)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "Interface already has a floating IP attached")
         }
 
-        // Ring the fleet for the new NAT desired state (the site's controller
-        // realizes it); a lost doorbell is caught by unconditional refetches.
-        await req.application.agentService.syncDesiredStateToFleet()
-
-        req.logger.info(
-            "Floating IP attached",
-            metadata: [
-                "floatingIpId": .string(floatingIP.id!.uuidString),
-                "address": .string(floatingIP.address),
-                "strato.vm.id": .string(vmID.uuidString),
-                "interfaceId": .string(interfaceId.uuidString),
-            ])
-        return try FloatingIPResponse(from: floatingIP, interface: interface)
+        let (response, changed) = committed
+        if changed {
+            // Ring the fleet for the committed NAT desired state; a lost
+            // doorbell is caught by unconditional refetches.
+            await req.application.agentService.syncDesiredStateToFleet()
+            req.logger.info(
+                "Floating IP attached",
+                metadata: [
+                    "floatingIpId": .string(response.id.uuidString),
+                    "address": .string(response.address),
+                    "strato.vm.id": .string(vmID.uuidString),
+                    "interfaceId": .string(response.interfaceId?.uuidString ?? ""),
+                ])
+        }
+        return response
     }
 
     /// POST /api/floating-ips/:floatingIpId/detach
     @Sendable
     func detachFloatingIP(req: Request) async throws -> FloatingIPResponse {
         let floatingIP = try await fetchFloatingIPWithAction(req: req, action: "floatingip:detach")
-        guard floatingIP.$interface.id != nil || floatingIP.$loadBalancer.id != nil else {
-            return try FloatingIPResponse(from: floatingIP)
-        }
-        let interface = try await loadedInterface(of: floatingIP, on: req.db)
-        let loadBalancer = try await loadedLoadBalancer(of: floatingIP, on: req.db)
-
-        floatingIP.$interface.id = nil
-        floatingIP.$loadBalancer.id = nil
-        // Bump the (former) network's generation for the same replay-safety
-        // reason as attach; the NAT rule drops out of the desired state and
-        // the agent tears it down.
-        let network: LogicalNetwork?
-        if let networkID = interface?.$logicalNetwork.id ?? loadBalancer?.$logicalNetwork.id {
-            network = try await LogicalNetwork.find(networkID, on: req.db)
-        } else {
-            network = nil
-        }
-        try await req.db.transaction { db in
-            try await floatingIP.save(on: db)
-            if let network {
-                try await DesiredStateGenerationWriter.advanceOrThrow(
-                    schema: LogicalNetwork.schema, id: try network.requireID(), resource: "Network", on: db)
+        let floatingIpId = try floatingIP.requireID()
+        let projectID = floatingIP.$project.id
+        let (response, changed) = try await DatabaseTransactionRetry.run(on: req.db) { db in
+            let current = try await Self.lockedFloatingIP(floatingIpId, projectID: projectID, on: db)
+            guard current.$interface.id != nil || current.$loadBalancer.id != nil else {
+                return (try FloatingIPResponse(from: current), false)
             }
+            let interface = try await loadedInterface(of: current, on: db)
+            let loadBalancer = try await loadedLoadBalancer(of: current, on: db)
+
+            current.$interface.id = nil
+            current.$loadBalancer.id = nil
+            try await current.save(on: db)
+            // The former network's generation advances with the detach so
+            // an older generation cannot replay the removed NAT rule.
+            if let networkID = interface?.$logicalNetwork.id ?? loadBalancer?.$logicalNetwork.id {
+                try await DesiredStateGenerationWriter.advanceOrThrow(
+                    schema: LogicalNetwork.schema, id: networkID, resource: "Network", on: db)
+            }
+            return (try FloatingIPResponse(from: current), true)
         }
 
-        await req.application.agentService.syncDesiredStateToFleet()
+        if changed {
+            await req.application.agentService.syncDesiredStateToFleet()
 
-        req.logger.info(
-            "Floating IP detached",
-            metadata: [
-                "floatingIpId": .string(floatingIP.id!.uuidString),
-                "address": .string(floatingIP.address),
-            ])
-        return try FloatingIPResponse(from: floatingIP)
+            req.logger.info(
+                "Floating IP detached",
+                metadata: [
+                    "floatingIpId": .string(response.id.uuidString),
+                    "address": .string(response.address),
+                ])
+        }
+        return response
     }
 
     // MARK: - Helpers
@@ -671,68 +675,98 @@ struct FloatingIPController: RouteCollection {
             "Load balancer", in: loadBalancer.$project.id,
             sameProjectAs: "the floating IP", in: floatingIP.$project.id)
 
-        if floatingIP.$interface.id != nil {
-            throw Abort(.conflict, reason: "Floating IP is already attached; detach it first")
-        }
-        if let currentID = floatingIP.$loadBalancer.id {
-            guard currentID == loadBalancerID else {
-                throw Abort(.conflict, reason: "Floating IP is already attached; detach it first")
-            }
-            let loaded = try await loadedLoadBalancer(of: floatingIP, on: req.db)
-            return try FloatingIPResponse(from: floatingIP, loadBalancer: loaded)
-        }
-
-        guard
-            let network = try await LogicalNetwork.find(
-                loadBalancer.$logicalNetwork.id, on: req.db)
-        else {
-            throw Abort(.conflict, reason: "Load balancer's network no longer exists")
-        }
-        guard network.externalAccess else {
-            throw Abort(
-                .conflict,
-                reason: "Network '\(network.name)' has no external access; floating IPs need an egress network")
-        }
-        let pool = try await floatingIP.$pool.get(on: req.db)
-        guard network.$site.id == pool.$site.id else {
-            throw Abort(
-                .conflict,
-                reason: "Pool '\(pool.name)' is pinned to a different site than network '\(network.name)'")
-        }
-        guard let site = try await Site.find(network.$site.id, on: req.db) else {
-            throw Abort(.conflict, reason: "Load balancer's network site no longer exists")
-        }
-        if let refusal = SiteNetworkAuthority.refusal(
-            try await SiteNetworkAuthority.resolve(
-                forSite: site,
-                offlineGrace: req.controlPlaneConfiguration.double(.siteControllerOfflineGraceSeconds),
-                on: req.db),
-            consequence: "nothing would realize the load balancer's external address")
-        {
-            throw refusal
-        }
-
-        let existing = try await FloatingIP.query(on: req.db)
-            .filter(\.$loadBalancer.$id == loadBalancerID)
-            .count()
-        guard existing == 0 else {
-            throw Abort(.conflict, reason: "Load balancer already has a floating IP attached")
-        }
-
-        floatingIP.$loadBalancer.id = loadBalancerID
+        let floatingIpId = try floatingIP.requireID()
+        let projectID = floatingIP.$project.id
+        let offlineGrace = req.controlPlaneConfiguration.double(.siteControllerOfflineGraceSeconds)
+        let committed: (FloatingIPResponse, Bool)
         do {
-            try await req.db.transaction { db in
-                try await floatingIP.save(on: db)
+            committed = try await DatabaseTransactionRetry.run(on: req.db) { db in
+                let current = try await Self.lockedFloatingIP(floatingIpId, projectID: projectID, on: db)
+                guard let currentLoadBalancer = try await LoadBalancer.find(loadBalancerID, on: db) else {
+                    throw Abort(.notFound, reason: "Load balancer not found")
+                }
+                try ProjectContainment.require(
+                    "Load balancer", in: currentLoadBalancer.$project.id,
+                    sameProjectAs: "the floating IP", in: current.$project.id)
+
+                if current.$interface.id != nil {
+                    throw Abort(.conflict, reason: "Floating IP is already attached; detach it first")
+                }
+                if let currentID = current.$loadBalancer.id {
+                    guard currentID == loadBalancerID else {
+                        throw Abort(.conflict, reason: "Floating IP is already attached; detach it first")
+                    }
+                    let loaded = try await loadedLoadBalancer(of: current, on: db)
+                    return (try FloatingIPResponse(from: current, loadBalancer: loaded), false)
+                }
+
+                // The project lock also serializes load-balancer deletion and
+                // network edits before this read of the target's egress state.
+                guard
+                    let network = try await LogicalNetwork.find(
+                        currentLoadBalancer.$logicalNetwork.id, on: db)
+                else {
+                    throw Abort(.conflict, reason: "Load balancer's network no longer exists")
+                }
+                guard network.externalAccess else {
+                    throw Abort(
+                        .conflict,
+                        reason: "Network '\(network.name)' has no external access; floating IPs need an egress network")
+                }
+                let pool = try await current.$pool.get(on: db)
+                guard network.$site.id == pool.$site.id else {
+                    throw Abort(
+                        .conflict,
+                        reason: "Pool '\(pool.name)' is pinned to a different site than network '\(network.name)'")
+                }
+                guard let site = try await Site.find(network.$site.id, on: db) else {
+                    throw Abort(.conflict, reason: "Load balancer's network site no longer exists")
+                }
+                if let refusal = SiteNetworkAuthority.refusal(
+                    try await SiteNetworkAuthority.resolve(
+                        forSite: site, offlineGrace: offlineGrace, on: db),
+                    consequence: "nothing would realize the load balancer's external address")
+                {
+                    throw refusal
+                }
+
+                let existing = try await FloatingIP.query(on: db)
+                    .filter(\.$loadBalancer.$id == loadBalancerID)
+                    .count()
+                guard existing == 0 else {
+                    throw Abort(.conflict, reason: "Load balancer already has a floating IP attached")
+                }
+
+                current.$loadBalancer.id = loadBalancerID
+                try await current.save(on: db)
                 try await DesiredStateGenerationWriter.advanceOrThrow(
                     schema: LogicalNetwork.schema, id: try network.requireID(), resource: "Network", on: db)
+                let loaded = try await loadedLoadBalancer(of: current, on: db)
+                return (try FloatingIPResponse(from: current, loadBalancer: loaded), true)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "Load balancer already has a floating IP attached")
         }
 
-        await req.application.agentService.syncDesiredStateToFleet()
-        let loaded = try await loadedLoadBalancer(of: floatingIP, on: req.db)
-        return try FloatingIPResponse(from: floatingIP, loadBalancer: loaded)
+        let (response, changed) = committed
+        if changed { await req.application.agentService.syncDesiredStateToFleet() }
+        return response
+    }
+
+    /// Authorize with the request snapshot, but serialize all attachment
+    /// decisions on a fresh row inside the transaction. Take project network
+    /// admission first, matching network updates and load-balancer deletion,
+    /// so a concurrent egress change cannot slip between check and save.
+    private static func lockedFloatingIP(_ id: UUID, projectID: UUID, on db: any Database) async throws -> FloatingIP {
+        try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: projectID, on: db)
+        guard let sql = db as? any SQLDatabase else {
+            throw Abort(.internalServerError, reason: "Floating IP mutation requires PostgreSQL")
+        }
+        try await sql.raw("SELECT id FROM \(ident: FloatingIP.schema) WHERE id = \(bind: id) FOR UPDATE").run()
+        guard let current = try await FloatingIP.find(id, on: db) else {
+            throw Abort(.notFound, reason: "Floating IP not found")
+        }
+        return current
     }
 
     /// Whether a pool's owning scope contains a project (same containment rule

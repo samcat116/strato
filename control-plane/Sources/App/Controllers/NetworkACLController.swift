@@ -6,10 +6,7 @@ import Vapor
 /// explicitly creates one.
 struct NetworkACLController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
-        let acl =
-            routes
-            .grouped("api", "networks", ":networkId", "acl")
-            .grouped(User.guardMiddleware())
+        let acl = routes.grouped("api", "networks", ":networkId", "acl")
         acl.get(use: getACL)
         acl.post(use: createACL)
         acl.delete(use: deleteACL)
@@ -204,7 +201,7 @@ struct NetworkACLController: RouteCollection {
     /// authorization check at that boundary avoids a parallel ACL resource
     /// tree and prevents an opaque ACL id from becoming a cross-project probe.
     private func authorizedNetwork(req: Request, action: String) async throws -> LogicalNetwork {
-        _ = try req.auth.require(User.self)
+        _ = try req.requireActingPrincipal()
         let networkID = try req.requireUUIDParameter("networkId", reason: "Invalid network ID")
         return try await req.authorizedResource(
             networkID, as: LogicalNetwork.self, nodeType: .network, action: action, notFoundReason: "Network not found")

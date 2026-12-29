@@ -25,7 +25,6 @@ struct ProjectsAPIService: APIProtocol {
 
     func listProjects(_ input: Operations.ListProjects.Input) async throws -> Operations.ListProjects.Output {
         let req = try OpenAPIRequestContext.require()
-        try Self.requireAuthenticated(req)
 
         // The candidates come from the caller's grants, never from their
         // membership rows: a binding can reach a project in an organization
@@ -44,7 +43,6 @@ struct ProjectsAPIService: APIProtocol {
 
     func getProject(_ input: Operations.GetProject.Input) async throws -> Operations.GetProject.Output {
         let req = try OpenAPIRequestContext.require()
-        try Self.requireAuthenticated(req)
         let projectID = try Self.uuid(input.path.projectID, name: "project ID")
         let project = try await req.requireProject(id: projectID)
 
@@ -60,7 +58,6 @@ struct ProjectsAPIService: APIProtocol {
 
     func updateProject(_ input: Operations.UpdateProject.Input) async throws -> Operations.UpdateProject.Output {
         let req = try OpenAPIRequestContext.require()
-        try Self.requireAuthenticated(req)
         let projectID = try Self.uuid(input.path.projectID, name: "project ID")
         let update =
             switch input.body {
@@ -174,12 +171,13 @@ struct ProjectsAPIService: APIProtocol {
             }
 
             try project.validate()
+            try await LabelChange.attribute(to: req.requireMutationActor(), on: db)
             if let destination {
                 try await Self.moveProject(
                     project, projectID: projectID, to: destination, on: db)
             } else {
                 project.path = try await project.buildPath(on: db)
-                try await project.save(labelsBy: req.requireMutationActor(), on: db)
+                try await project.save(on: db)
             }
         }
 
@@ -189,7 +187,6 @@ struct ProjectsAPIService: APIProtocol {
 
     func deleteProject(_ input: Operations.DeleteProject.Input) async throws -> Operations.DeleteProject.Output {
         let req = try OpenAPIRequestContext.require()
-        try Self.requireAuthenticated(req)
         let projectID = try Self.uuid(input.path.projectID, name: "project ID")
         let project = try await req.requireProject(id: projectID)
 
@@ -311,7 +308,6 @@ struct ProjectsAPIService: APIProtocol {
         _ input: Operations.ListOrganizationProjects.Input
     ) async throws -> Operations.ListOrganizationProjects.Output {
         let req = try OpenAPIRequestContext.require()
-        try Self.requireAuthenticated(req)
         let organizationID = try Self.uuid(input.path.organizationID, name: "organization ID")
 
         try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
@@ -332,7 +328,6 @@ struct ProjectsAPIService: APIProtocol {
         _ input: Operations.CreateOrganizationProject.Input
     ) async throws -> Operations.CreateOrganizationProject.Output {
         let req = try OpenAPIRequestContext.require()
-        try Self.requireAuthenticated(req)
         let organizationID = try Self.uuid(input.path.organizationID, name: "organization ID")
         let create =
             switch input.body {
@@ -370,7 +365,6 @@ struct ProjectsAPIService: APIProtocol {
         _ input: Operations.ListFolderProjects.Input
     ) async throws -> Operations.ListFolderProjects.Output {
         let req = try OpenAPIRequestContext.require()
-        try Self.requireAuthenticated(req)
         let organizationID = try Self.uuid(input.path.organizationID, name: "organization ID")
         let ouID = try Self.uuid(input.path.ouID, name: "folder ID")
 
@@ -397,7 +391,6 @@ struct ProjectsAPIService: APIProtocol {
         _ input: Operations.CreateFolderProject.Input
     ) async throws -> Operations.CreateFolderProject.Output {
         let req = try OpenAPIRequestContext.require()
-        try Self.requireAuthenticated(req)
         let organizationID = try Self.uuid(input.path.organizationID, name: "organization ID")
         let ouID = try Self.uuid(input.path.ouID, name: "folder ID")
         let create =
@@ -446,7 +439,6 @@ struct ProjectsAPIService: APIProtocol {
         _ input: Operations.AddProjectEnvironment.Input
     ) async throws -> Operations.AddProjectEnvironment.Output {
         let req = try OpenAPIRequestContext.require()
-        try Self.requireAuthenticated(req)
         let projectID = try Self.uuid(input.path.projectID, name: "project ID")
         let environment =
             switch input.body {
@@ -467,7 +459,6 @@ struct ProjectsAPIService: APIProtocol {
         _ input: Operations.RemoveProjectEnvironment.Input
     ) async throws -> Operations.RemoveProjectEnvironment.Output {
         let req = try OpenAPIRequestContext.require()
-        try Self.requireAuthenticated(req)
         let projectID = try Self.uuid(input.path.projectID, name: "project ID")
         let environment = input.path.environment
         let project = try await req.requireProject(id: projectID)
@@ -508,7 +499,6 @@ struct ProjectsAPIService: APIProtocol {
         _ input: Operations.GetProjectStats.Input
     ) async throws -> Operations.GetProjectStats.Output {
         let req = try OpenAPIRequestContext.require()
-        try Self.requireAuthenticated(req)
         let projectID = try Self.uuid(input.path.projectID, name: "project ID")
         let project = try await req.requireProject(id: projectID)
 
@@ -523,7 +513,6 @@ struct ProjectsAPIService: APIProtocol {
 
     func getProjectPath(_ input: Operations.GetProjectPath.Input) async throws -> Operations.GetProjectPath.Output {
         let req = try OpenAPIRequestContext.require()
-        try Self.requireAuthenticated(req)
         let projectID = try Self.uuid(input.path.projectID, name: "project ID")
         let project = try await req.requireProject(id: projectID)
 
@@ -566,7 +555,6 @@ struct ProjectsAPIService: APIProtocol {
 
     func transferProject(_ input: Operations.TransferProject.Input) async throws -> Operations.TransferProject.Output {
         let req = try OpenAPIRequestContext.require()
-        try Self.requireAuthenticated(req)
         let projectID = try Self.uuid(input.path.projectID, name: "project ID")
         let transfer =
             switch input.body {
@@ -677,15 +665,6 @@ struct ProjectsAPIService: APIProtocol {
             project.id.map(readable.contains) ?? false
         }
         return try await summaries(for: filtered, on: req.db)
-    }
-
-    /// The authentication middlewares run ahead of every API route, so this only
-    /// fires if one is ever removed — kept so an unauthenticated request answers
-    /// `401` rather than the `403` the authorization helpers would produce.
-    private static func requireAuthenticated(_ req: Request) throws {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
     }
 
     /// Path parameters are `format: uuid` strings on the wire; the spec cannot
@@ -952,22 +931,21 @@ struct ProjectsAPIService: APIProtocol {
         // Persist the project (two saves, for the path) and the creator's
         // explicit admin binding in one transaction, so a member-created project
         // always has an administrator besides org admins.
-        let creatorID = req.actingUserID
+        let creator = try req.requireActingPrincipal()
+        let creatorUserID = req.actingUserID
         try await req.db.transaction { transaction in
             try await project.save(labelsBy: req.requireMutationActor(), on: transaction)
             project.path = try await project.buildPath(on: transaction)
             try await project.save(on: transaction)
-            if let creatorID {
-                try await RoleBindingService.grant(
-                    principalType: .user,
-                    principalID: creatorID,
-                    role: .admin,
-                    nodeType: .project,
-                    nodeID: try project.requireID(),
-                    createdBy: creatorID,
-                    on: transaction
-                )
-            }
+            try await RoleBindingService.grant(
+                principalType: creator.type,
+                principalID: creator.id,
+                role: .admin,
+                nodeType: .project,
+                nodeID: try project.requireID(),
+                createdBy: creatorUserID,
+                on: transaction
+            )
             // Every project carries its mandatory default security group from
             // birth; paths that assume it (VM create) also ensure it
             // defensively.

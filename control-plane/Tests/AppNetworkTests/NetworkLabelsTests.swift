@@ -266,6 +266,25 @@ struct NetworkLabelsTests {
         }
     }
 
+    @Test("Agents aren't woken for a label or annotation, only for what they realize", arguments: Kind.allCases)
+    func labelsRingNoAgent(kind: Kind) async throws {
+        try await withFixture { fixture in
+            let registry = fixture.app.desiredStatePollRegistry
+            // The first update settles what the fixture left out.
+            _ = try await fixture.update(kind, as: fixture.admin, Body())
+            let before = await registry.ringCount
+            let changed = try await fixture.update(
+                kind, as: fixture.admin, Body(labels: ["team": "web"], annotations: ["note": "new"]))
+            #expect(changed.status == .ok)
+            #expect(await registry.ringCount == before)
+
+            if kind == .network {
+                _ = try await fixture.update(kind, as: fixture.admin, Body(name: "renamed"))
+                #expect(await registry.ringCount > before)
+            }
+        }
+    }
+
     // MARK: - Finding
 
     @Test("Every list finds resources by their labels and annotations", arguments: Kind.allCases)

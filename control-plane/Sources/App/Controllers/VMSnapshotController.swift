@@ -38,7 +38,6 @@ extension VMController {
     /// pauses it only for the duration of the save — so no VM desired state
     /// changes here.
     func createSnapshot(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Checkpointing a VM")
         let actor = try req.requireMutationActor()
         let vm = try await authorizedVM(req: req, action: "vm:snapshot")
         let vmID = try vm.requireID()
@@ -181,7 +180,6 @@ extension VMController {
     /// observed report stops listing the artifact, which is what makes a delete
     /// durable across a control-plane restart.
     func deleteSnapshot(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Deleting a VM checkpoint")
         let actor = try req.requireMutationActor()
         let vm = try await authorizedVM(req: req, action: "vm:read")
         let snapshot = try await fetchSnapshot(req: req, vm: vm)
@@ -217,7 +215,6 @@ extension VMController {
     /// same agent. v1 pins restore placement to the agent that took the
     /// checkpoint, because the machine state lives inside disks on that host.
     func restoreSnapshot(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Restoring a VM checkpoint")
         let actor = try req.requireMutationActor()
         let vm = try await authorizedVM(req: req, action: "vm:read")
         let snapshot = try await fetchSnapshot(req: req, vm: vm)

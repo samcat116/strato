@@ -133,7 +133,7 @@ struct GuestExecAttachIntegrationTests {
 
             let vmID = try vm.requireID()
             let sessionID = UUID().uuidString
-            let userID = try user.requireID().uuidString
+            let userID = try user.requireID()
             let manager = app.guestExecSessionManager
 
             switch rejection {
@@ -145,7 +145,7 @@ struct GuestExecAttachIntegrationTests {
                     resourceKind: .virtualMachine,
                     resourceId: vmID.uuidString,
                     agentKey: "spiffe://strato.local/agent/attach-status",
-                    userId: userID,
+                    ownerID: userID,
                     command: ["/usr/bin/id"],
                     env: nil,
                     workingDir: nil,
@@ -160,7 +160,7 @@ struct GuestExecAttachIntegrationTests {
                     resourceKind: .virtualMachine,
                     resourceId: vmID.uuidString,
                     agentKey: "spiffe://strato.local/agent/attach-status",
-                    userId: UUID().uuidString,
+                    ownerID: UUID(),
                     command: ["/usr/bin/id"],
                     env: nil,
                     workingDir: nil,
@@ -173,7 +173,7 @@ struct GuestExecAttachIntegrationTests {
                     resourceKind: .virtualMachine,
                     resourceId: vmID.uuidString,
                     agentKey: "spiffe://strato.local/agent/attach-status",
-                    userId: userID,
+                    ownerID: userID,
                     command: ["/usr/bin/id"],
                     env: nil,
                     workingDir: nil,
@@ -184,7 +184,7 @@ struct GuestExecAttachIntegrationTests {
                     sessionId: sessionID,
                     resourceKind: .virtualMachine,
                     resourceId: vmID.uuidString,
-                    userId: pending.userId,
+                    ownerID: pending.ownerID,
                     websocket: nil)
             }
 

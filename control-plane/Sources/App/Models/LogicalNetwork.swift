@@ -400,11 +400,10 @@ struct CreateNetworkRequest: Content, ValidatedRequestBody {
 }
 
 struct UpdateNetworkRequest: Content, ValidatedRequestBody, Sendable {
-    /// Rejected while any VM interface references the network.
     var name: String?
-    /// Rejected while any VM interface references the network.
+    /// Rejected while an interface or a load balancer is on the network.
     let subnet: String?
-    /// May change anytime, but only affects future allocations.
+    /// Rejected while an interface or a load balancer is on the network.
     let gateway: String?
     /// Adding IPv6 to a v4-only network is allowed anytime (existing NICs stay
     /// v4; future allocations get both). Changing an established subnet6 is
@@ -442,6 +441,11 @@ struct UpdateNetworkRequest: Content, ValidatedRequestBody, Sendable {
     let expectedPrimaryDnsZoneId: UUID?
     var labels: [String: String]? = nil
     var annotations: [String: String]? = nil
+
+    /// Whether the update can move the pool that addresses are taken from.
+    var changesAddressing: Bool {
+        subnet != nil || gateway != nil || subnet6 != nil || gateway6 != nil || ipv6Enabled != nil
+    }
 
     init(
         name: String? = nil, subnet: String? = nil, gateway: String? = nil,

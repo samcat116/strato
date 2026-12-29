@@ -504,6 +504,20 @@ struct NetworkACLReconcilerTests {
         #expect(failures[0].affectedNetworkIds == [networkID])
     }
 
+    @Test("Two switches with one name are reported instead of crashing the pass")
+    func duplicateSwitchNames() async throws {
+        let row = observed(rules: [ObservedNetworkACLRule(uuid: "old", action: "drop")])
+        let actuator = RecordingNetworkACLActuator(observed: [row, row])
+        let failures = try await NetworkACLReconciler.reconcile(
+            networks: [network(policies: [policy(rules: [])])],
+            actuator: actuator,
+            logger: Logger(label: "test"))
+        #expect(await actuator.events == [.observe])
+        #expect(failures.count == 1)
+        #expect(failures[0].message.contains(switchName))
+        #expect(failures[0].affectedNetworkIds == [networkID])
+    }
+
     @Test("Per-policy actuator failures identify the affected network")
     func reconcileReturnsPerNetworkFailures() async throws {
         let createFailure = ActuatorEvent.create(

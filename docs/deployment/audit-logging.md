@@ -59,10 +59,11 @@ Event types:
 ### Guest execution metadata
 
 Guest execution events use `resourceType=vms` or `sandboxes` and the guest's
-canonical UUID as `resourceID`. They name the user and, when one was used, the
-API key, so a coding agent with its own key can be told from the person who owns
-it. `*.exec.requested` names the key that asked for the session, and the later
-two events the key that attached to it. The metadata is small and fixed:
+canonical UUID as `resourceID`. They name the user, or the service account or
+workload, that asked and, when one was used, the API key, so a coding agent with
+its own key can be told from the person who owns it. `*.exec.requested` names
+the key that asked for the session, and the later two events the key that
+attached to it. The metadata is small and fixed:
 
 - `argv` is the command encoded as a JSON array, preserving argument
   boundaries;
@@ -227,7 +228,9 @@ GET /api/organizations/<id>/label-changes?resourceType=virtual_machine&resourceI
 Both return newest-first pages of `{ items, total, limit, offset }`, and filter
 by `resourceType`, `resourceID`, `key`, `from`, and `to`. An added label has no
 `oldValue`, and a removed one no `newValue`. To get the labels a resource had at
-some time, ask for the changes up to then and apply them oldest first.
+some time, ask for the changes up to then and apply them oldest first. Times in
+responses are whole seconds, and a `to` without a fraction includes its whole
+second.
 
 The history is independent of the `AUDIT_*` settings: it is written with the
 change itself, never swept, and kept after the resource is deleted. Labels that

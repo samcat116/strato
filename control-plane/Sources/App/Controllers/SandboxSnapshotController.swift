@@ -30,7 +30,6 @@ extension SandboxController {
     /// the microVM, captures memory + vmstate, copies the rootfs, then
     /// resumes — or stays stopped when `stop` is true (checkpoint-and-stop).
     func createSnapshot(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:snapshot")
         let sandboxID = try sandbox.requireID()
@@ -183,7 +182,6 @@ extension SandboxController {
     /// Query params: limit/offset (optional) — select the page.
     func listSnapshots(req: Request) async throws -> PagedResponse<SandboxSnapshotResponse> {
         let paging = try ListPaging.decode(from: req)
-        _ = try req.auth.require(User.self)
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
         let sandboxID = try sandbox.requireID()
 
@@ -201,7 +199,6 @@ extension SandboxController {
     /// PUT /api/sandboxes/:sandboxID/snapshots/:snapshotID
     /// Body: { "labels"?: object, "annotations"?: object }
     func updateSnapshot(req: Request) async throws -> SandboxSnapshotResponse {
-        _ = try req.auth.require(User.self)
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
         let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
         try await req.authorize(
@@ -219,7 +216,6 @@ extension SandboxController {
     /// observed report stops listing the artifact, and `SandboxSnapshot.reap`
     /// removes the exported copy and the role bindings at that point.
     func deleteSnapshot(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
         let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
@@ -265,7 +261,6 @@ extension SandboxController {
     /// (v1 pins restore placement to the snapshot's agent; the sandbox's
     /// IPAM allocations were never released, so its addresses still hold).
     func restoreSnapshot(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
         let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)

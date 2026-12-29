@@ -53,8 +53,6 @@ struct SSFStreamController: RouteCollection {
 
     func create(req: Request) async throws -> Response {
         let organizationID = try await authorizedOrganizationID("ssf:manage", on: req)
-        _ = try req.requireActingUser("Creating an SSF stream")
-
         let request = try req.content.decodeValidated(CreateSSFStreamRequest.self)
         try SSFValidation.validateTransmitterURL(
             request.transmitterURL, configuration: req.controlPlaneConfiguration)

@@ -9,8 +9,6 @@ import StratoShared
 /// transactional persistence, placement, and asynchronous mutation dispatch.
 enum VMCreationWorkflow {
     static func create(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Creating a VM")
-
         struct CreateVMRequest: Content, ValidatedRequestBody {
             let resourceClass: WorkloadResourceClassReference?
             var name: String
@@ -672,7 +670,8 @@ enum VMCreationWorkflow {
                         // the site; it supplies no managed addresses or OVN policy.
                         guard usesManagedNetworking else { continue }
                         let allocation = try await IPAMService.allocateIP(for: resolved.network, on: db)
-                        let allocation6 = try await IPAMService.allocateIPv6(for: resolved.network, on: db)
+                        let allocation6 = try await IPAMService.allocateIPv6(
+                            for: resolved.network, mtu: resolved.request.mtu, on: db)
 
                         let groupIDs: [UUID]
                         if resolved.securityGroupIDs.isEmpty {
@@ -695,7 +694,7 @@ enum VMCreationWorkflow {
                             family: .ipv4,
                             address: allocation.ipAddress,
                             prefixLength: allocation.prefixLength,
-                            gateway: resolved.network.gateway
+                            gateway: allocation.gateway
                         ).save(on: db)
                         if let allocation6 {
                             try await VMInterfaceAddress(
@@ -704,7 +703,7 @@ enum VMCreationWorkflow {
                                 family: .ipv6,
                                 address: allocation6.ipAddress,
                                 prefixLength: allocation6.prefixLength,
-                                gateway: resolved.network.gateway6
+                                gateway: allocation6.gateway
                             ).save(on: db)
                         }
                     }

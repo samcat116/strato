@@ -9,34 +9,30 @@ struct VolumeController: RouteCollection {
         let volumes = routes.grouped("api", "volumes")
         let volumeSnapshots = routes.grouped("api", "volume-snapshots")
 
-        // All routes require authentication
-        let protected = volumes.grouped(User.guardMiddleware())
-        let protectedSnapshots = volumeSnapshots.grouped(User.guardMiddleware())
-
         // Volume CRUD operations
-        protected.get(use: listVolumes)
-        protected.post(use: createVolume).supportsIdempotency()
-        protected.get(":volumeId", use: getVolume)
-        protected.put(":volumeId", use: updateVolume)
-        protected.delete(":volumeId", use: deleteVolume).supportsIdempotency()
+        volumes.get(use: listVolumes)
+        volumes.post(use: createVolume).supportsIdempotency()
+        volumes.get(":volumeId", use: getVolume)
+        volumes.put(":volumeId", use: updateVolume)
+        volumes.delete(":volumeId", use: deleteVolume).supportsIdempotency()
 
         // Volume actions
-        protected.post(":volumeId", "attach", use: attachVolume).supportsIdempotency()
-        protected.post(":volumeId", "detach", use: detachVolume).supportsIdempotency()
-        protected.post(":volumeId", "resize", use: resizeVolume).supportsIdempotency()
-        protected.post(":volumeId", "io-limits", use: setIOLimits).supportsIdempotency()
-        protected.post(":volumeId", "snapshot", use: createSnapshot).supportsIdempotency()
-        protected.post(":volumeId", "clone", use: cloneVolume).supportsIdempotency()
+        volumes.post(":volumeId", "attach", use: attachVolume).supportsIdempotency()
+        volumes.post(":volumeId", "detach", use: detachVolume).supportsIdempotency()
+        volumes.post(":volumeId", "resize", use: resizeVolume).supportsIdempotency()
+        volumes.post(":volumeId", "io-limits", use: setIOLimits).supportsIdempotency()
+        volumes.post(":volumeId", "snapshot", use: createSnapshot).supportsIdempotency()
+        volumes.post(":volumeId", "clone", use: cloneVolume).supportsIdempotency()
 
         // Snapshot operations
-        protected.get(":volumeId", "snapshots", use: listSnapshots)
-        protected.put(":volumeId", "snapshots", ":snapshotId", use: updateSnapshot)
-        protected.delete(":volumeId", "snapshots", ":snapshotId", use: deleteSnapshot).supportsIdempotency()
-        protected.post(":volumeId", "snapshots", ":snapshotId", "restore", use: restoreSnapshot)
+        volumes.get(":volumeId", "snapshots", use: listSnapshots)
+        volumes.put(":volumeId", "snapshots", ":snapshotId", use: updateSnapshot)
+        volumes.delete(":volumeId", "snapshots", ":snapshotId", use: deleteSnapshot).supportsIdempotency()
+        volumes.post(":volumeId", "snapshots", ":snapshotId", "restore", use: restoreSnapshot)
             .supportsIdempotency()
-        protected.post(":volumeId", "snapshots", ":snapshotId", "export", use: exportSnapshot)
+        volumes.post(":volumeId", "snapshots", ":snapshotId", "export", use: exportSnapshot)
             .supportsIdempotency()
-        protectedSnapshots.get(use: listProjectSnapshots)
+        volumeSnapshots.get(use: listProjectSnapshots)
     }
 
     // MARK: - List Volumes
@@ -48,8 +44,6 @@ struct VolumeController: RouteCollection {
     @Sendable
     func listVolumes(req: Request) async throws -> PagedResponse<VolumeResponse> {
         let paging = try ListPaging.decode(from: req)
-        _ = try req.auth.require(User.self)
-
         // Build query
         var query = try Volume.query(on: req.db).filter(req.metadataFilters())
 
@@ -123,7 +117,6 @@ struct VolumeController: RouteCollection {
     /// POST /api/volumes
     @Sendable
     func createVolume(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let request = try req.content.decodeValidated(CreateVolumeRequest.self)
 
@@ -569,7 +562,6 @@ struct VolumeController: RouteCollection {
     /// DELETE /api/volumes/:volumeId
     @Sendable
     func deleteVolume(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:delete")
 
@@ -738,7 +730,6 @@ struct VolumeController: RouteCollection {
     /// Body: { "vmId": UUID, "deviceName"?: string, "bootOrder"?: int, "readonly"?: bool }
     @Sendable
     func attachVolume(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:attach")
         let request = try req.content.decode(AttachVolumeRequest.self)
@@ -956,7 +947,6 @@ struct VolumeController: RouteCollection {
     /// POST /api/volumes/:volumeId/detach
     @Sendable
     func detachVolume(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:detach")
 
@@ -1016,7 +1006,6 @@ struct VolumeController: RouteCollection {
     /// Body: { "sizeGB": int }
     @Sendable
     func resizeVolume(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:update")
         let request = try req.content.decode(ResizeVolumeRequest.self)
@@ -1142,7 +1131,6 @@ struct VolumeController: RouteCollection {
     /// from libvirt.
     @Sendable
     func setIOLimits(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:update")
         let request = try req.content.decode(SetVolumeIOLimitsRequest.self)
@@ -1280,7 +1268,6 @@ struct VolumeController: RouteCollection {
     /// and nothing has to be restored afterwards on a failure path.
     @Sendable
     func createSnapshot(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:snapshot")
         let request = try req.content.decodeValidated(CreateSnapshotRequest.self)
@@ -1378,7 +1365,6 @@ struct VolumeController: RouteCollection {
     ///         "labels"?: object, "annotations"?: object }
     @Sendable
     func cloneVolume(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let sourceVolume = try await fetchVolumeWithAction(req: req, action: "volume:clone")
         let request = try req.content.decodeValidated(CloneVolumeRequest.self)
@@ -1599,7 +1585,6 @@ struct VolumeController: RouteCollection {
     /// observed report stops listing the artifact (STR-150).
     @Sendable
     func deleteSnapshot(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:read")
 
@@ -1637,7 +1622,6 @@ struct VolumeController: RouteCollection {
     /// Body: { "labels"?: object, "annotations"?: object }
     @Sendable
     func updateSnapshot(req: Request) async throws -> SnapshotResponse {
-        _ = try req.auth.require(User.self)
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:read")
         let snapshot = try await fetchSnapshot(req: req, of: volume)
         try await req.authorize(
@@ -1656,7 +1640,6 @@ struct VolumeController: RouteCollection {
     /// on the snapshot, which only supplies it.
     @Sendable
     func restoreSnapshot(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:restore")
         let snapshot = try await fetchSnapshot(req: req, of: volume)
@@ -1762,7 +1745,6 @@ struct VolumeController: RouteCollection {
     /// charged to its project and leaves its host.
     @Sendable
     func exportSnapshot(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:export")
         let snapshot = try await fetchSnapshot(req: req, of: volume)

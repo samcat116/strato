@@ -96,6 +96,7 @@ struct CurrentSchemaBaselineTests {
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
+            try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
             try await AddProjectToVMCommandExecutions().revert(on: app.db)
@@ -210,6 +211,7 @@ struct CurrentSchemaBaselineTests {
             try await AddProjectToVMCommandExecutions().prepare(on: app.db)
             try await AddAgentNetworkDatabaseSite().prepare(on: app.db)
             try await AddLabelsAndAnnotations().prepare(on: app.db)
+            try await AllowMachineGuestSessions().prepare(on: app.db)
             try await AddLabelsToStorageResources().prepare(on: app.db)
             try await AddLabelsToNetworkResources().prepare(on: app.db)
             try await RecordLabelChanges().prepare(on: app.db)
@@ -271,12 +273,15 @@ struct CurrentSchemaBaselineTests {
             // The site of a host's OVN database adds one agents column.
             // STR-465 adds labels to vms, and labels and annotations to
             // organizations, organizational_units and projects, each with an index.
+            // #2001 adds the caller's kind, a column and its check, to exec sessions
+            // and fleet runs.
             // The history of labels adds one table (12 columns, a key, a check, two
             // indexes), its append-only trigger, two triggers on each of the 19
-            // tables with labels, and three functions.
+            // tables with labels (deferred, so each is a constraint too), and three
+            // functions.
             #expect(upgradedCounts.tables == 95)
-            #expect(upgradedCounts.columns == 1304)
-            #expect(upgradedCounts.constraints == 444)
+            #expect(upgradedCounts.columns == 1306)
+            #expect(upgradedCounts.constraints == 484)
             #expect(upgradedCounts.indexes == 343)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 46)
@@ -328,6 +333,7 @@ struct CurrentSchemaBaselineTests {
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
+            try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
             try await AddProjectToVMCommandExecutions().revert(on: app.db)
@@ -418,6 +424,7 @@ struct CurrentSchemaBaselineTests {
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
+            try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
             try await AddProjectToVMCommandExecutions().revert(on: app.db)
