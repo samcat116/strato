@@ -333,8 +333,8 @@ actor Agent {
     var resolverBinaryPath: String?
     // Owns the host's single CoreDNS, which serves every resolver-enabled
     // network this host has a local NIC on. Held here as well as inside the
-    // network service so shutdown can stop it: a draining host must not keep
-    // answering for networks it no longer serves.
+    // network service so shutdown can stop it or explicitly hand it off for
+    // a self-update. A drained host must not keep answering old names.
     var resolverSupervisor: ResolverSupervisor?
     // Writes FRR's config at a BGP site (STR-435). Nil when the operator manages
     // FRR, and on hosts without OVN networking.

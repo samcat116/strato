@@ -1482,9 +1482,37 @@ A record edit costs no restart: files are written atomically, the `file` plugin
 watches them, and the Corefile carries `reload`. Adding or removing a *network*
 does not either, for the same reason — the server blocks live in the watched
 Corefile. A restarted agent **adopts** a CoreDNS its predecessor started rather
-than replacing it, verified by pid liveness plus a `/proc/<pid>/cmdline` check,
-because killing it would cost every network on the host its resolver for a
-process start for nothing.
+than replacing it, verified by the recorded PID, process owner, executable,
+exact command arguments and working directory, because killing it would cost
+every network on the host its resolver for a process start for nothing.
+
+A confirmed agent self-update may leave that process for the replacement to
+adopt. This requires a successfully written, current nonempty desired resolver
+set and a matching live PID record; a skipped network pass, failed config write,
+or unowned process cannot authorize handoff. The installed systemd unit
+uses `KillMode=process`, so it does not kill the resolver along with the agent.
+A normal stop (including the indistinguishable SIGTERM of `systemctl restart`)
+still stops the resolver; an explicitly empty desired resolver set stops it
+even if the OVN/OVS connection is down. No restart retry remains armed in a
+departing supervisor.
+
+This is an availability handoff, not independent supervision: if the replacement
+never starts, or cannot reach desired state, CoreDNS can retain the last
+configuration, as after an abrupt crash. There is no bounded offline revocation
+guarantee. Recover the agent or isolate the affected host if a failed update
+must not continue answering; verify that a drained host no longer answers
+before removal. A normal stop by a replacement that reached resolver setup can
+reap the recorded process even before its first desired-state sync. General
+service restarts and permanent removal following a failed replacement still
+need a distinct, fenced lifecycle contract (#1963).
+
+The opt-in Linux `ResolverUpdateLifecycleTests` exercises a CoreDNS process
+with real TXT queries during `Agent.stop()` and successor adoption, then an
+explicit disconnected-network drain. Run only in a disposable Linux container
+or isolated network namespace with CoreDNS and `dig` installed; it binds
+loopback port 53. Set `STRATO_TEST_COREDNS_BINARY` to the absolute CoreDNS path
+and run `swift test --package-path agent --filter ResolverUpdateLifecycleTests`.
+This fixture is not a VM dataplane or a systemd service restart test.
 
 The host reports whether it can run one at all as
 `AgentRegisterMessage.resolverCapable`, and the control plane folds that across

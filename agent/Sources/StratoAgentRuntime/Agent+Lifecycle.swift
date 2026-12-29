@@ -679,12 +679,10 @@ extension Agent {
         reconnectState.finishLoop()
         dependencyManager = nil
 
-        // Stop the per-network resolvers (STR-40). A draining host must not keep
-        // a CoreDNS answering for networks whose guests have moved elsewhere:
-        // the localport is instantiated on every chassis, so a stale process
-        // here would answer a query from a guest that is still local — with
-        // zone data this agent stopped converging.
-        await resolverSupervisor?.shutdown()
+        // Preserve a verified resolver only for a confirmed agent self-update.
+        // The installed systemd unit signals only the agent (KillMode=process).
+        // An unqualified stop or drain must still stop the resolver.
+        await resolverSupervisor?.shutdown(preservingForUpdate: updateRestartPending)
         resolverSupervisor = nil
 
         // Fail any in-flight registration wait so a caller parked on it (and its

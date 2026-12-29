@@ -328,6 +328,72 @@ struct ResolverSupervisorTests {
         #expect(host.spawned() == 1)
     }
 
+    @Test("A confirmed update hands off a verified resolver; the successor's empty desired state stops it")
+    func updateHandoffAndDrain() async {
+        let host = FakeResolverHost()
+        let clock = TestClock()
+        let original = supervisor(host: host, clock: clock)
+        await original.reconcile(request([a]))
+        host.setAdoptable(AdoptableResolver(pid: 1001))
+        await original.shutdown(preservingForUpdate: true)
+        #expect(host.terminatedHandles() == 0)
+        #expect(host.removed() == 0)
+        await original.reconcile(request([b]))
+        #expect(host.spawned() == 1)
+        let successor = supervisor(host: host)
+        await successor.reconcile(request([a]))
+        #expect(host.spawned() == 1)
+        #expect(await successor.isServing())
+        await successor.reconcile(request([]))
+        #expect(host.terminatedPIDs() == [1001])
+        #expect(host.removed() == 1)
+        #expect(await !successor.isServing())
+    }
+
+    @Test("An update cannot hand off a resolver without a matching ownership record")
+    func updateWithoutOwnershipStops() async {
+        let host = FakeResolverHost()
+        let original = supervisor(host: host)
+        await original.reconcile(request([a]))
+        await original.shutdown(preservingForUpdate: true)
+        #expect(host.terminatedHandles() == 1)
+        #expect(host.removed() == 1)
+    }
+
+    @Test("A skipped network pass disallows a handoff of obsolete configuration")
+    func skippedNetworkPassStops() async {
+        let host = FakeResolverHost()
+        let original = supervisor(host: host)
+        await original.reconcile(request([a]))
+        host.setAdoptable(AdoptableResolver(pid: 1001))
+        await original.invalidateUpdateHandoff()
+        await original.shutdown(preservingForUpdate: true)
+        #expect(host.terminatedHandles() == 1)
+        #expect(host.removed() == 1)
+    }
+
+    @Test("A replacement stopped before its first sync stops the recorded resolver")
+    func stopBeforeFirstSync() async {
+        let host = FakeResolverHost()
+        host.setAdoptable(AdoptableResolver(pid: 4242))
+        let successor = supervisor(host: host)
+        await successor.shutdown()
+        #expect(host.terminatedPIDs() == [4242])
+        #expect(host.removed() == 1)
+    }
+
+    @Test("An update after drain does not start or hand off a resolver")
+    func drainedUpdateStops() async {
+        let host = FakeResolverHost()
+        let original = supervisor(host: host)
+        await original.reconcile(request([a]))
+        await original.reconcile(request([]))
+        await original.shutdown(preservingForUpdate: true)
+        #expect(host.terminatedHandles() == 1)
+        #expect(host.removed() == 1)
+        #expect(host.spawned() == 1)
+    }
+
     // MARK: - Adoption
 
     @Test("A resolver a previous agent left running is adopted, not duplicated")
@@ -645,7 +711,7 @@ private final class FakeResolverHost: ResolverHosting, Sendable {
 
     func adoptable(root: String) -> AdoptableResolver? { state.withLock { $0.adoptableResolver } }
 
-    func isAlive(pid: Int32) -> Bool { state.withLock { !$0.deadPIDs.contains(pid) } }
+    func isAlive(pid: Int32, root: String) -> Bool { state.withLock { !$0.deadPIDs.contains(pid) } }
 
-    func terminate(pid: Int32) async { state.withLock { $0.terminatedByPID.append(pid) } }
+    func terminate(pid: Int32, root: String) async { state.withLock { $0.terminatedByPID.append(pid) } }
 }

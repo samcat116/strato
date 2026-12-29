@@ -49,11 +49,11 @@ public protocol ResolverHosting: Sendable {
     ) throws -> any ResolverHandle
     /// A resolver a previous agent process left running, recovered from the pid
     /// file under `root`. Returned only when the pid is alive *and* is this
-    /// agent's CoreDNS; otherwise the directory is swept.
+    /// agent's CoreDNS; otherwise the reconcile must not signal that PID.
     func adoptable(root: String) -> AdoptableResolver?
-    func isAlive(pid: Int32) -> Bool
+    func isAlive(pid: Int32, root: String) -> Bool
     /// Signal a process this agent did not fork, and so holds no handle for.
-    func terminate(pid: Int32) async
+    func terminate(pid: Int32, root: String) async
 }
 
 /// Schedules one resolver restart and returns a cancellation action.
@@ -124,6 +124,8 @@ public actor ResolverSupervisor {
 
     private var state = ResolverState()
     private var adopted = false
+    private var shutDown = false
+    private var desiredStateConfirmed = false
     private var scheduledRestart: (deadline: Date, cancel: ResolverRestartScheduler.Cancellation)?
     /// An exit callback for this child is expected because the supervisor is
     /// deliberately terminating it, not because CoreDNS failed.
@@ -210,6 +212,8 @@ public actor ResolverSupervisor {
     /// a minute (STR-581). The failures still count until a run lasts, so if
     /// something else is wrong the delay goes on growing.
     public func reconcile(_ request: ResolverRenderRequest?, addressesAppeared: Bool = false) async {
+        guard !shutDown else { return }
+        desiredStateConfirmed = request != nil
         guard let request else { return }
         if !adopted {
             adoptFromDisk()
@@ -246,12 +250,45 @@ public actor ResolverSupervisor {
         _ = await applyActions(for: desired)
     }
 
-    /// Stops the resolver, for agent shutdown. A draining host must not keep
-    /// answering for networks it no longer converges.
-    public func shutdown() async { await stop() }
+    /// Called when a network pass could not reach its resolver reconcile.
+    /// Retain normal last-known availability, but do not extend that stale
+    /// state into an intentional update handoff.
+    public func invalidateUpdateHandoff() {
+        desiredStateConfirmed = false
+    }
+
+    /// End supervision. Only a confirmed self-update, with an owned, running
+    /// resolver and a known non-empty, successfully written configuration, may
+    /// leave the process and its PID record for the replacement to adopt.
+    /// An ordinary stop is not distinguishable from a systemd restart here.
+    public func shutdown(preservingForUpdate: Bool = false) async {
+        guard !shutDown else { return }
+        shutDown = true
+        cancelScheduledRestart()
+        if !adopted {
+            adoptFromDisk()
+            adopted = true
+        }
+        if preservingForUpdate, desiredStateConfirmed,
+            let desired = state.rendering, !desired.servesNothing,
+            state.configurationDigest == desired.configurationDigest,
+            state.configurationFailure == nil,
+            let pid = state.handle?.processIdentifier ?? state.adoptedPID,
+            isServing(), host.adoptable(root: root)?.pid == pid
+        {
+            logger.info(
+                "Leaving the host resolver for agent update",
+                metadata: ["pid": .stringConvertible(pid)])
+            // Invalidate callbacks from the departing process. The replacement
+            // owns reconciliation and retries, not this supervisor.
+            state = ResolverState()
+            return
+        }
+        await stop()
+    }
 
     /// Whether this host is serving. For tests and the agent's diagnostics.
-    public func isServing() -> Bool { state.isRunning(isAlive: host.isAlive) }
+    public func isServing() -> Bool { state.isRunning { host.isAlive(pid: $0, root: root) } }
 
     /// Consecutive failures recorded. Exposed so the escalation this counter
     /// drives is assertable — it was not, and a bug that made the whole backoff
@@ -273,7 +310,7 @@ public actor ResolverSupervisor {
     private func observedState() -> ObservedResolver {
         ObservedResolver(
             pid: state.handle?.processIdentifier ?? state.adoptedPID,
-            running: state.isRunning(isAlive: host.isAlive),
+            running: state.isRunning(isAlive: { host.isAlive(pid: $0, root: root) }),
             configurationDigest: state.configurationDigest,
             consecutiveFailures: state.consecutiveFailures)
     }
@@ -331,7 +368,7 @@ public actor ResolverSupervisor {
         // A scheduled retry and an ordinary desired-state reconcile can become
         // runnable together. Actor isolation serializes them, and this liveness
         // check makes the second arrival a no-op rather than a second CoreDNS.
-        guard !state.isRunning(isAlive: host.isAlive) else {
+        guard !state.isRunning(isAlive: { host.isAlive(pid: $0, root: root) }) else {
             cancelScheduledRestart()
             return
         }
@@ -379,6 +416,7 @@ public actor ResolverSupervisor {
     private func recordExit(childID: UUID? = nil) {
         // The callback may arrive after a newer child was started. Only the
         // child that still owns state is allowed to advance the failure budget.
+        guard !shutDown else { return }
         if let childID, state.childID != childID { return }
         // `terminate` suspends while the process exits, so its callback can
         // re-enter this actor before `stop` resumes. That is an intentional exit,
@@ -417,8 +455,8 @@ public actor ResolverSupervisor {
         }
         if let handle = state.handle {
             await handle.terminate()
-        } else if let pid = state.adoptedPID, host.isAlive(pid: pid) {
-            await host.terminate(pid: pid)
+        } else if let pid = state.adoptedPID, host.isAlive(pid: pid, root: root) {
+            await host.terminate(pid: pid, root: root)
         }
         let current = state.handle?.processIdentifier ?? state.adoptedPID
         guard current == stopping else { return }
@@ -457,7 +495,7 @@ public actor ResolverSupervisor {
     /// token and the supervision policy remains the authority for whether a
     /// start is still wanted.
     private func restartIfNeeded(at deadline: Date) async {
-        guard scheduledRestart?.deadline == deadline,
+        guard !shutDown, scheduledRestart?.deadline == deadline,
             state.nextStartAllowedAt == deadline
         else { return }
         scheduledRestart = nil
