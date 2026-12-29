@@ -5877,8 +5877,8 @@ paths:
       summary: Update a project
       description: >-
         Requires project admin. Removing an environment that VMs or sandboxes
-        still use is rejected with `409`. Moving to another organization
-        on update applies the same IAM checks as the transfer endpoint.
+        still use is rejected with `409`. Changing the parent on update applies
+        the same IAM checks as the transfer endpoint.
       tags: [Projects]
       requestBody:
         required: true
@@ -5959,7 +5959,9 @@ paths:
       operationId: transferProject
       summary: Move a project to another organization or folder
       description: >-
-        Requires admin on the project and on the destination organization.
+        Requires `project:transfer` on the project and on every folder it
+        leaves, plus admin on the destination organization. A move refused
+        because the hierarchy changed concurrently returns `409`.
         Exactly one destination must resolve: `organizationalUnitId` (a folder)
         or `organizationId`. Project-wide network quotas on the destination
         hierarchy are enforced before the move commits. A cross-organization
