@@ -101,15 +101,6 @@ struct SecurityGroupController: RouteCollection {
             throw Abort(.conflict, reason: "'\(SecurityGroup.defaultGroupName)' is reserved for the default group")
         }
 
-        let existingCount = try await SecurityGroup.query(on: req.db)
-            .filter(\.$project.$id == projectId)
-            .count()
-        guard existingCount < SecurityGroup.maxGroupsPerProject else {
-            throw Abort(
-                .forbidden,
-                reason: "Security group limit reached: \(SecurityGroup.maxGroupsPerProject) groups per project")
-        }
-
         let group = SecurityGroup(
             projectID: projectId,
             name: name,
@@ -117,7 +108,23 @@ struct SecurityGroupController: RouteCollection {
             createdByID: req.actingUserID
         )
         do {
-            try await group.save(on: req.db)
+            try await req.db.transaction { db in
+                try await AdvisoryLock.acquireTransactionLock(.object(.securityGroupAdmission, id: projectId), on: db)
+                // One slot belongs to the undeletable default group, which
+                // may be created lazily by a workload on a legacy project.
+                // Count only custom groups so successful admissions leave
+                // room for independent default creation.
+                let existingCount = try await SecurityGroup.query(on: db)
+                    .filter(\.$project.$id == projectId)
+                    .filter(\.$isDefault == false)
+                    .count()
+                guard existingCount < SecurityGroup.maxGroupsPerProject - 1 else {
+                    throw Abort(
+                        .forbidden,
+                        reason: "Security group limit reached: \(SecurityGroup.maxGroupsPerProject) groups per project")
+                }
+                try await group.save(on: db)
+            }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A security group named '\(name)' already exists in this project")
         }
@@ -241,15 +248,6 @@ struct SecurityGroupController: RouteCollection {
         let protocolName = try await SecurityGroupService.validateRule(
             request, groupProjectID: group.$project.id, on: req.db)
 
-        let ruleCount = try await SecurityGroupRule.query(on: req.db)
-            .filter(\.$securityGroup.$id == groupId)
-            .count()
-        guard ruleCount < SecurityGroup.maxRulesPerGroup else {
-            throw Abort(
-                .forbidden,
-                reason: "Rule limit reached: \(SecurityGroup.maxRulesPerGroup) rules per security group")
-        }
-
         let rule = SecurityGroupRule(
             securityGroupID: groupId,
             direction: request.direction,
@@ -263,6 +261,18 @@ struct SecurityGroupController: RouteCollection {
             description: request.description
         )
         try await req.db.transaction { db in
+            // The transaction-scoped lock serializes admission across
+            // replicas. Count after acquiring it on the same DB handle as
+            // the insert, so only one request can consume the last slot.
+            try await AdvisoryLock.acquireTransactionLock(.object(.securityGroupAdmission, id: groupId), on: db)
+            let ruleCount = try await SecurityGroupRule.query(on: db)
+                .filter(\.$securityGroup.$id == groupId)
+                .count()
+            guard ruleCount < SecurityGroup.maxRulesPerGroup else {
+                throw Abort(
+                    .forbidden,
+                    reason: "Rule limit reached: \(SecurityGroup.maxRulesPerGroup) rules per security group")
+            }
             try await rule.save(on: db)
             try await Self.bumpGeneration(of: groupId, on: db)
         }
