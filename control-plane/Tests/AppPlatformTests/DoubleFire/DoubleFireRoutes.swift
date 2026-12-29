@@ -355,7 +355,7 @@ extension DoubleFireRequest {
         .init(
             "POST /api/organizations/{org}/groups/{group}/machines",
             #"{"machines":[{"type":"virtual_machine","id":"{runningVM}"}]}"#),
-        .init("DELETE /api/organizations/{org}/groups/{group}/machines/service_account/{serviceAccount}"),
+        .init("DELETE /api/organizations/{org}/groups/{spareGroup}/machines/service_account/{serviceAccount}"),
         .init("POST /api/hierarchy/repair", #"{"repairAll":true}"#),
         .init("PUT /api/projects/{project}", #"{"description":"changed"}"#),
         .init("DELETE /api/projects/{emptyProject}"),
