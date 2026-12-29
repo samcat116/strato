@@ -110,6 +110,44 @@ final class HierarchyPathVisibilityTests {
         return try #require(decoded)
     }
 
+    // MARK: - The tree
+
+    @Test("The tree shows a folder's labels only to a caller who may read the folder")
+    func connectingFoldersHaveNoLabels() async throws {
+        try await withApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let fixture = try await makeFixture(builder)
+            fixture.folder.labels = ["customer": "secret"]
+            fixture.folder.annotations = ["owner": "Kim"]
+            try await fixture.folder.save(on: app.db)
+            let (user, token) = try await bareMember(
+                app, builder: builder, organization: fixture.organization, username: "tree-labels")
+
+            func folder() async throws -> OrganizationalUnitNode {
+                var decoded: OrganizationHierarchyResponse?
+                try await app.test(.GET, "/api/organizations/\(fixture.organization.id!)/hierarchy") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .ok, "\(res.status): \(res.body.string)")
+                    decoded = try res.content.decode(OrganizationHierarchyResponse.self)
+                }
+                return try #require(
+                    decoded?.organization.organizationalUnits.first { $0.id == fixture.folder.id })
+            }
+
+            try await grantViewer(app, to: user, on: IAMNode(type: .project, id: fixture.nestedProject.requireID()))
+            let connecting = try await folder()
+            #expect(connecting.labels == nil)
+            #expect(connecting.annotations == nil)
+
+            try await grantViewer(
+                app, to: user, on: IAMNode(type: .organizationalUnit, id: fixture.folder.requireID()))
+            let readable = try await folder()
+            #expect(readable.labels == ["customer": "secret"])
+            #expect(readable.annotations == ["owner": "Kim"])
+        }
+    }
+
     // MARK: - Breadcrumb paths
 
     @Test("A breadcrumb names nothing a bare member may not read")

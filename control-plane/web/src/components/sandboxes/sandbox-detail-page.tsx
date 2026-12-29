@@ -23,6 +23,7 @@ import {
   Pencil,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { MetadataCard, metadataTargets } from "@/components/metadata";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   DetailGrid,
@@ -381,6 +382,8 @@ export function SandboxDetailPage({ id }: { id: string }) {
               </div>
             </CardContent>
           </Card>
+
+          <MetadataCard target={metadataTargets.sandbox(sandbox)} />
         </TabsContent>
 
         <TabsContent value="terminal" className="mt-6">

@@ -1,5 +1,6 @@
 "use client";
 
+import { LabelBadges, metadataTargets, useLabelSelection } from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { formatDate } from "@/lib/format-time";
 
@@ -13,6 +14,8 @@ import type { ActionCheckItem, Image } from "@/types/api";
 
 interface ImageTableProps {
   images: Image[];
+  /** The whole filtered list, when `images` is one page of it. */
+  allItems?: Image[];
   projectId: string;
   isLoading?: boolean;
   onRefresh?: () => void;
@@ -20,6 +23,7 @@ interface ImageTableProps {
 
 export function ImageTable({
   images,
+  allItems,
   projectId,
   isLoading,
   onRefresh,
@@ -29,8 +33,11 @@ export function ImageTable({
     { key: `${image.id}:delete`, action: "image:delete", node: { type: "image", id: image.id } },
   ] : []));
 
+  const selection = useLabelSelection(images, metadataTargets.image(projectId), allItems);
+
   return (
     <ResourceTable
+      selection={selection.table}
       columns={[
         "Name",
         "Status",
@@ -46,6 +53,7 @@ export function ImageTable({
     >
       {images.map((image) => (
         <TableRow key={image.id}>
+          {selection.cell(image)}
           <TableCell>
             <Link href={`/images/${projectId}/${image.id}`} className="font-medium text-foreground hover:text-info">{image.name}</Link>
             {image.description && (
@@ -58,6 +66,7 @@ export function ImageTable({
                 {image.filename}
               </p>
             )}
+            <LabelBadges labels={image.labels} />
           </TableCell>
           <TableCell>
             <ImageStatusBadge

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRightLeft, Folder, FolderPlus, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { LabelBadges, metadataTargets, useLabelSelection } from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
@@ -24,6 +25,7 @@ export interface FolderPermissions {
 export function FolderTable({
   organizationId,
   rows,
+  allRows,
   isLoading,
   isSearching,
   permissionsFor,
@@ -33,6 +35,8 @@ export function FolderTable({
 }: {
   organizationId: string;
   rows: FolderRow[];
+  /** The whole filtered list, when `rows` is one page of it. */
+  allRows?: FolderRow[];
   isLoading: boolean;
   /** Search results are not a tree, so they show paths instead of indents. */
   isSearching: boolean;
@@ -67,8 +71,15 @@ export function FolderTable({
     Object.values(permissionsFor(row)).some(Boolean)
   );
 
+  const selection = useLabelSelection(
+    rows,
+    ({ folder }) => metadataTargets.folder(organizationId)(folder),
+    allRows
+  );
+
   return (
     <ResourceTable
+      selection={selection.table}
       columns={["Folder", "Contents"]}
       isLoading={isLoading}
       isEmpty={rows.length === 0}
@@ -86,6 +97,7 @@ export function FolderTable({
         const contents = folderContents(folder);
         return (
           <TableRow key={folder.id}>
+            {selection.cell(row)}
             <TableCell>
               <div
                 className="flex items-start gap-2"
@@ -111,6 +123,7 @@ export function FolderTable({
                       {folder.description}
                     </div>
                   )}
+                  <LabelBadges labels={folder.labels} />
                 </div>
               </div>
             </TableCell>

@@ -24,7 +24,7 @@ import { ProjectRequiredState } from "@/components/ui/project-required-state";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import {
   ResourceListControls,
-  useResourceList,
+  useLabeledResourceList,
 } from "@/components/ui/resource-list-controls";
 import type { FloatingIP, FloatingIPPool } from "@/lib/api/platform-services";
 import {
@@ -101,7 +101,7 @@ export default function FloatingIPsPage() {
       }`,
     [projectVMs, loadBalancersQuery.data]
   );
-  const list = useResourceList(floatingIPs, searchText);
+  const list = useLabeledResourceList(floatingIPs, searchText);
   const close = () => setDialog(null);
   const refresh = () => void invalidate();
 
@@ -152,6 +152,7 @@ export default function FloatingIPsPage() {
               <ResourceListControls label="floating IPs" {...list.controls} />
               <FloatingIPTable
                 floatingIPs={list.pageItems}
+                allItems={list.filteredItems}
                 pools={pools}
                 vms={projectVMs}
                 loadBalancers={loadBalancers}

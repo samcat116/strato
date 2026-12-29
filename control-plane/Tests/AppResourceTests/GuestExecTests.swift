@@ -628,6 +628,63 @@ final class GuestExecTests {
         }
     }
 
+    @Test("VMs that the caller can't read don't count toward a fleet run's limit")
+    func fleetLimitIgnoresHiddenVMs() async throws {
+        try await withSandboxTestApp { app, _, project, _, _ in
+            let builder = TestDataBuilder(db: app.db)
+            let person = try await builder.createUser(username: "fleet-narrow", email: "fleet-narrow@example.com")
+            let role = IAMRoleDefinition(
+                id: UUID(), name: "project-reader", ownerType: .project, ownerID: try project.requireID(),
+                cedarText: "", actions: ["project:read"], managed: false)
+            let roleID = try role.requireID()
+            role.cedarText = RoleDescriptor.canonicalPermitText(id: roleID, actions: ["project:read"])
+            try await role.save(on: app.db)
+            try await PolicySetVersionService.bump(reason: "test project reader role", on: app.db)
+            await app.announcePolicySetChange()
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: person.requireID(), roleID: roleID,
+                nodeType: .project, nodeID: project.requireID(), createdBy: nil, on: app.db)
+            for index in 0...VMFleetRunController.maxTargets {
+                _ = try await builder.createVM(name: "hidden-\(index)", project: project)
+            }
+            // Sorts behind the hidden ones, so it isn't on the first page.
+            let vm = VM(
+                name: "shared", description: "", image: "test-image", projectID: try project.requireID(),
+                environment: "development", cpu: 1, memory: 1 << 30, disk: 1 << 30)
+            vm.id = UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")
+            try await vm.create(on: app.db)
+            let token = try await person.generateAPIKey(on: app.db)
+
+            func prepare() async throws -> (HTTPStatus, String) {
+                var result = (HTTPStatus.internalServerError, "")
+                try await app.test(.POST, "/api/vm-fleet-runs") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(
+                        VMFleetPrepareRequest(selector: "project=\(project.requireID())", command: ["/usr/bin/id"]))
+                } afterResponse: {
+                    result = ($0.status, $0.body.string)
+                }
+                return result
+            }
+            let hidden = try await prepare()
+            #expect(hidden.0 == .badRequest)
+            #expect(hidden.1.contains("matched no visible VMs"))
+
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: person.requireID(), role: .viewer,
+                nodeType: .virtualMachine, nodeID: vm.requireID(), createdBy: nil, on: app.db)
+            let shared = try await prepare()
+            #expect(shared.0 == .ok, "\(shared.1)")
+            let preview = try JSONDecoder().decode(Targets.self, from: Data(shared.1.utf8))
+            #expect(preview.entries.map(\.vmID) == [vm.id])
+        }
+    }
+
+    private struct Targets: Decodable {
+        struct Entry: Decodable { let vmID: UUID }
+        let entries: [Entry]
+    }
+
     @Test("Expired fleet preview and inaccessible explicit IDs never create commands")
     func fleetExpiredAndOpaqueTargets() async throws {
         try await withSandboxTestApp { app, _, project, _, token in

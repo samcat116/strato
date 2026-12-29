@@ -4,6 +4,7 @@ import type { VM } from "@/types/api";
 import { VMDetailPage } from "./vm-detail-page";
 
 const mocks = vi.hoisted(() => ({ vm: {} as VM }));
+vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: {} }) }));
 vi.mock("@/lib/hooks", () => ({
   useVM: () => ({ data: mocks.vm, isLoading: false, error: null, refetch: vi.fn() }),
   useInvalidateVMs: () => vi.fn(),

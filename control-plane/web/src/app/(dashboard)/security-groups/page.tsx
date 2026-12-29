@@ -5,7 +5,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
+import { ResourceListControls, useLabeledResourceList } from "@/components/ui/resource-list-controls";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import {
@@ -33,7 +33,7 @@ export default function SecurityGroupsPage() {
   } = useSecurityGroups(currentProject?.id);
   const invalidateSecurityGroups = useInvalidateSecurityGroups();
   const { permissions } = usePermissions(currentProject ? [{ key: "create", action: "securitygroup:create", node: { type: "project", id: currentProject.id } }] : []);
-  const list = useResourceList(groups, (group) => `${group.name} ${group.description ?? ""}`);
+  const list = useLabeledResourceList(groups, (group) => `${group.name} ${group.description ?? ""}`);
 
   const rulesGroup = groups.find((group) => group.id === rulesGroupId) ?? null;
 
@@ -67,6 +67,7 @@ export default function SecurityGroupsPage() {
               <ResourceListControls label="security groups" {...list.controls} />
               <SecurityGroupTable
                 groups={list.pageItems}
+                allItems={list.filteredItems}
                 isLoading={isLoading || projectsLoading}
                 onRefresh={invalidateSecurityGroups}
                 onEdit={setEditing}

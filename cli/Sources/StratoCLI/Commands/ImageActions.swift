@@ -29,6 +29,7 @@ extension ImageCommand {
         static let configuration = CommandConfiguration(
             abstract: "Create an image from a file or URL. Omit both to create an empty image for typed artifacts.")
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var metadataOptions: NewMetadataOptions
         @OptionGroup var metadata: Metadata
         @Option(name: .long, help: "Project id (defaults to the context's project).") var project: String?
         @Argument(help: "Image name.") var name: String
@@ -49,7 +50,8 @@ extension ImageCommand {
                 let env = try CLIEnvironment.resolve(global)
                 let projectID = try resolveProject(project, environment: env)
                 let request = Components.Schemas.CreateImageRequest(
-                    name: name, description: metadata.description, sourceURL: url, architecture: metadata.architecture,
+                    name: name, description: metadata.description, labels: try metadataOptions.labels,
+                    annotations: try metadataOptions.annotations, sourceURL: url, architecture: metadata.architecture,
                     checksum: checksum, defaultCpu: metadata.defaultCpu, defaultMemory: metadata.defaultMemory,
                     defaultDisk: metadata.defaultDisk, defaultCmdline: metadata.defaultCmdline)
                 let image: Components.Schemas.Image

@@ -1,5 +1,6 @@
 "use client";
 
+import { useMetadataDraft } from "@/components/metadata";
 import { errorMessage } from "@/lib/errors";
 
 import { confirmAction } from "@/providers/confirmation-provider";
@@ -14,7 +15,7 @@ import { UplinkDialog } from "@/components/sites/uplink-dialog";
 import { UplinkAddressesDialog } from "@/components/sites/uplink-addresses-dialog";
 import { Button } from "@/components/ui/button";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import { useResourceList } from "@/components/ui/resource-list-controls";
+import { useLabeledResourceList } from "@/components/ui/resource-list-controls";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { sitesApi } from "@/lib/api/sites";
@@ -79,7 +80,7 @@ export default function SitesPage() {
           ),
     [agents, agentsKnown, sites, statusFilter]
   );
-  const list = useResourceList(
+  const list = useLabeledResourceList(
     filteredByStatus,
     (site) =>
       `${site.name} ${site.description ?? ""} ${site.regionCode ?? ""} ${
@@ -93,6 +94,7 @@ export default function SitesPage() {
   const [uplinkSite, setUplinkSite] = useState<Site | null>(null);
   const [uplinkAddressesSite, setUplinkAddressesSite] = useState<Site | null>(null);
   const [form, setForm] = useState<SiteFormState>(EMPTY_FORM);
+  const metadata = useMetadataDraft();
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["sites"] });
 
@@ -105,11 +107,13 @@ export default function SitesPage() {
   const openCreate = () => {
     setEditingSite(null);
     setForm(EMPTY_FORM);
+    metadata.reset();
     setDialogOpen(true);
   };
 
   const openEdit = (site: Site) => {
     setEditingSite(site);
+    metadata.reset(site);
     setForm({
       burstablePolicy: site.resourceClasses?.find((policy) => policy.kind === "burstable") ?? EMPTY_FORM.burstablePolicy,
       name: site.name,
@@ -119,10 +123,6 @@ export default function SitesPage() {
       locationLabel: site.locationLabel ?? "",
       latitude: site.latitude?.toString() ?? "",
       longitude: site.longitude?.toString() ?? "",
-      annotations: Object.entries(site.annotations ?? {}).map(([key, value]) => ({
-        key,
-        value,
-      })),
       networkControllerAgentId: site.networkControllerAgentId ?? "",
     });
     setDialogOpen(true);
@@ -198,21 +198,8 @@ export default function SitesPage() {
       return;
     }
 
-    const populated = form.annotations.filter(
-      ({ key, value }) => key !== "" || value !== ""
-    );
-    if (populated.some(({ key }) => key === "")) {
-      toast.error("Every annotation value needs a key");
-      return;
-    }
-    const annotationKeys = populated.map(({ key }) => key);
-    if (new Set(annotationKeys).size !== annotationKeys.length) {
-      toast.error("Annotation keys must be unique");
-      return;
-    }
-    const annotations = Object.fromEntries(
-      populated.map(({ key, value }) => [key, value])
-    );
+    const changes = metadata.checkedChanges();
+    if (!changes) return;
     const details = {
       description: form.description.trim() || undefined,
       status: form.status,
@@ -220,7 +207,7 @@ export default function SitesPage() {
       locationLabel: form.locationLabel.trim() || undefined,
       latitude,
       longitude,
-      annotations,
+      ...changes,
     };
 
     if (editingSite) {
@@ -230,7 +217,9 @@ export default function SitesPage() {
           ...details,
           // A control plane that doesn't know annotations yet clears the labels
           // it isn't sent.
-          labels: editingSite.annotations ? undefined : editingSite.labels,
+          labels:
+            changes.labels ??
+            (editingSite.annotations ? undefined : editingSite.labels),
           burstableResourcePolicy: form.burstablePolicy,
           networkControllerAgentId:
             form.networkControllerAgentId || editingSite.networkControllerAgentId,
@@ -449,7 +438,9 @@ export default function SitesPage() {
         onOpen={() => setDialogOpen(true)}
         onClose={closeDialog}
         editingSite={editingSite}
+        organizationId={currentOrg?.id}
         organizationName={currentOrg?.name}
+        metadata={metadata}
         form={form}
         setForm={setForm}
         mutationPending={mutationPending}

@@ -152,6 +152,17 @@ Conventions that keep pages looking like one application:
   so it can't undo someone else's change to another field. Hide actions the user lacks
   permission for; disable an action the resource's state rules out, and let its
   `title` say what to do first.
+- **Labels and annotations.** Everything that can be labeled uses
+  `components/metadata/`: `MetadataCard` on a detail page, `MetadataRowAction`
+  where a list has no detail page, `MetadataFields` with `useMetadataDraft` in a
+  create or edit form, and `LabelBadges` under a name. `useLabeledResourceList`
+  adds the filter to a list, and `useLabelSelection` labels several rows at
+  once. `metadataTargets` says how each kind is updated and
+  authorized: add a new kind there. Labels come first, and each group says in its info icon
+  what it is for. Without `label:manage` labels are read-only. The keys and values
+  that a label field suggests come from
+  `GET /api/{organizations,projects}/{id}/label-keys`, which also says which keys
+  are locked and which ones access rules read. `LabelLocksCard` locks and unlocks them.
 - **Dialog layout.** A dialog should fit a 1280×720 window without scrolling.
   Give a form with more than about six fields a wider dialog (`size="lg"` or
   `"xl"` on `FormDialog` or `DialogContent`) and lay its fields out in columns

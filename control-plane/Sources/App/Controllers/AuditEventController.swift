@@ -100,21 +100,19 @@ struct AuditEventController: RouteCollection {
         )
     }
 
-    /// Accept ISO8601 (with or without fractional seconds) or epoch seconds.
+    /// A malformed bound matching nothing would silently hide events;
+    /// distant past/future keeps the filter permissive instead.
     private func parseTimestamp(_ value: String, parameter: String) -> Date {
+        Self.timestamp(value) ?? (parameter == "from" ? Date.distantPast : Date.distantFuture)
+    }
+
+    /// Accept ISO8601 (with or without fractional seconds) or epoch seconds.
+    static func timestamp(_ value: String) -> Date? {
         // ISO8601DateFormatter truncates a microsecond query bound to milliseconds.
         if let date = try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) {
             return date
         }
-        if let date = ISO8601DateFormatter().date(from: value) {
-            return date
-        }
-        if let epoch = Double(value) {
-            return Date(timeIntervalSince1970: epoch)
-        }
-        // A malformed bound matching nothing would silently hide events;
-        // distant past/future keeps the filter permissive instead.
-        return parameter == "from" ? Date.distantPast : Date.distantFuture
+        return ISO8601DateFormatter().date(from: value) ?? Double(value).map(Date.init(timeIntervalSince1970:))
     }
 }
 

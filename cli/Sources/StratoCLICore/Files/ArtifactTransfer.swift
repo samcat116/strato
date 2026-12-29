@@ -69,6 +69,15 @@ public func uploadNewImage(
         serverURL: serverURL, transport: ArtifactTransport(credentials: credentials, download: nil))
     var parts: [Components.Schemas.ImageUploadForm] = [.name(.init(payload: .init(body: HTTPBody(request.name))))]
     if let value = request.description { parts.append(.description(.init(payload: .init(body: HTTPBody(value))))) }
+    // A form field holds text, so the maps travel as JSON.
+    if let value = request.labels {
+        parts.append(
+            .labels(.init(payload: .init(body: HTTPBody(try JSONEncoder().encode(value.additionalProperties))))))
+    }
+    if let value = request.annotations {
+        parts.append(
+            .annotations(.init(payload: .init(body: HTTPBody(try JSONEncoder().encode(value.additionalProperties))))))
+    }
     if let value = request.architecture {
         parts.append(.architecture(.init(payload: .init(body: HTTPBody(value.rawValue)))))
     }

@@ -56,6 +56,13 @@ enum CedarSchemaBuilder {
         return decls
     }
 
+    // MARK: - Labels
+
+    /// The types that carry labels, which a policy reads with `hasTag` and `getTag`.
+    static let labeledTypes = CedarEntityType.nodeTypes.filter { $0 != .user && $0 != .platform }
+
+    static let newLabelsType = "NewLabels"
+
     // MARK: - appliesTo
 
     /// The container chain every project-scoped resource sits beneath.
@@ -109,7 +116,7 @@ enum CedarSchemaBuilder {
         // check, so no container type belongs here.
         case "user": return [.user]
         // Labels sit on the same nodes that policy does (STR-465).
-        case "label": return CedarEntityType.nodeTypes.filter { $0 != .user && $0 != .platform }
+        case "label": return labeledTypes
         // Policy is written *on* tree nodes. `User` is excluded: it is a node
         // type only so `user:*` has somewhere to land, and it inherits
         // nothing, so a binding or guardrail attached to a user record could
@@ -180,9 +187,14 @@ enum CedarSchemaBuilder {
         lines.append("    \(CedarText.stringLiteral("mfa"))?: Bool,")
         lines.append("    \(CedarText.stringLiteral("sourceIP"))?: ipaddr,")
         lines.append("    \(CedarText.stringLiteral("credentialRestricted"))?: Bool,")
+        // Only while something is created or its labels change.
+        lines.append("    \(CedarText.stringLiteral("newLabels"))?: \(newLabelsType),")
         lines.append("};")
         lines.append("")
 
+        // The labels a request asks for (#1842). They can't be the tags of the
+        // resource: when something is created, that is the place it goes in.
+        lines.append("entity \(newLabelsType) tags Set<String>;")
         lines.append("entity Group;")
         // `User` is declared once, here, even though it is also a node type
         // (the target of the `user:*` identity-plane actions): the node loop
@@ -228,7 +240,10 @@ enum CedarSchemaBuilder {
             for attr in attrs {
                 lines.append("    \(attr),")
             }
-            lines.append("};")
+            // Labels, so that a new key needs no new schema (#1842). A set,
+            // because a person can get several values for one key from groups; a
+            // resource has one. Annotations are never here.
+            lines.append(labeledTypes.contains(entity) ? "} tags Set<String>;" : "};")
         }
         lines.append("")
 

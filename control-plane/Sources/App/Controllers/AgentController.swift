@@ -654,15 +654,16 @@ struct AgentController: RouteCollection {
     /// limit/offset (optional) — select the page.
     func listAgents(req: Request) async throws -> PagedResponse<AgentResponse> {
         let paging = try ListPaging.decode(from: req)
-        let agents = try await visibleAgents(req: req)
+        let agents = try await visibleAgents(req: req, matching: req.metadataFilters())
         return paging.page(agents)
     }
 
     /// Every agent the caller may read, newest first, ready for slicing.
-    func visibleAgents(req: Request) async throws -> [AgentResponse] {
+    func visibleAgents(req: Request, matching filters: [MetadataFilter] = []) async throws -> [AgentResponse] {
         let orgFilter = try await OrganizationAccessService.organizationListFilter(on: req)
 
-        var query = Agent.query(on: req.db)
+        var query = try Agent.query(on: req.db)
+            .filter(filters)
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
         if let orgFilter {
@@ -1612,7 +1613,7 @@ struct AgentController: RouteCollection {
 
         let patch = try req.content.decodeValidated(AgentPatchRequest.self)
         let instant = try await ClusterClock.read(on: req.db)
-        try await req.applyLabels(
+        let labels = try await req.authorizedMetadataChange(
             patch.labels, annotations: patch.annotations, to: agent, at: IAMNode(type: .agent, id: agentId))
 
         if let autoUpdate = patch.autoUpdate, autoUpdate != agent.autoUpdate {
@@ -1637,7 +1638,7 @@ struct AgentController: RouteCollection {
                 // withdrawing from the fleet rollout must not cancel it.
                 agent.clearUpdateAssignment()
             }
-            try await agent.save(on: req.db)
+            try await agent.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
             req.logger.info(
                 "Agent auto-update toggled",
                 metadata: [
@@ -1649,7 +1650,7 @@ struct AgentController: RouteCollection {
             // update now rather than on the next periodic backstop.
             await req.agentService.syncDesiredState(agentId: agentId.uuidString)
         } else if patch.labels != nil || patch.annotations != nil {
-            try await agent.save(on: req.db)
+            try await agent.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
         }
 
         return try AgentResponse(

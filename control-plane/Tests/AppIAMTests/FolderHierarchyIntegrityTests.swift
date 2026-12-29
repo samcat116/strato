@@ -262,7 +262,7 @@ final class FolderHierarchyIntegrityTests {
             await #expect(throws: FolderChainCorruption.self) {
                 try await FolderTreeService.create(
                     name: "Under", description: "d", organizationID: fixture.organization.id!, parentID: b.id,
-                    on: app.db)
+                    actor: .system, on: app.db)
             }
 
             // The validator names both folders and how to fix them.

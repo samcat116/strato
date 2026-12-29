@@ -1,0 +1,171 @@
+import Fluent
+import SQLKit
+import Vapor
+
+/// The labels a place uses, for suggesting them where one is typed, so that
+/// `team` doesn't also become `Team` (issue #1841):
+///
+/// - `GET /api/organizations/:organizationID/label-keys`
+/// - `GET /api/projects/:projectID/label-keys`
+///
+/// The first takes `folder_id`, for something in that folder.
+///
+/// Each key says whether it is locked for something there and whether a rule
+/// reads it (issue #1842), so that such a label doesn't end up as an annotation,
+/// which no rule ever sees.
+///
+/// Both take `label:manage` there. Values can say things about resources the
+/// caller can't read, and only somebody who may set labels has a use for them.
+/// Somebody who may set them in the whole organization is told all of its labels
+/// for a project too: a new project should start with the words others use.
+struct LabelKeyController: RouteCollection {
+    func boot(routes: RoutesBuilder) throws {
+        routes.grouped("api", "organizations", ":organizationID", "label-keys").get(use: listForOrganization)
+        routes.grouped("api", "projects", ":projectID", "label-keys").get(use: listForProject)
+        routes.grouped("api", "iam", "label-coverage").get(use: coverage)
+    }
+
+    /// The most key and value pairs that are returned, the most used first.
+    static let maxPairs = 1000
+
+    func listForOrganization(req: Request) async throws -> LabelKeyListResponse {
+        let id = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
+        let organization = IAMNode(type: .organization, id: id)
+        guard let folderID: UUID = try req.query.get(UUID?.self, at: "folder_id") else {
+            try await req.authorize(IAMRoleRegistry.labelAction, on: organization)
+            return try await Self.keys(organizationID: id, projectID: nil, for: organization, on: req)
+        }
+        let folder = IAMNode(type: .organizationalUnit, id: folderID)
+        try await req.authorize(IAMRoleRegistry.labelAction, on: folder)
+        guard try await IAMResourceTree.resolve(folder, cache: req.iamCache, on: req.db).chain.contains(organization)
+        else { throw Abort(.notFound, reason: "Folder not found") }
+        // The history knows the projects of its labels but not their folders, so
+        // somebody who manages just a folder is told only about locks and rules.
+        guard try await req.can(IAMRoleRegistry.labelAction, on: organization) else {
+            return LabelKeyListResponse(items: try await Self.marked([], for: folder, on: req))
+        }
+        return try await Self.keys(organizationID: id, projectID: nil, for: folder, on: req)
+    }
+
+    func listForProject(req: Request) async throws -> LabelKeyListResponse {
+        let id = try req.requireUUIDParameter("projectID", reason: "Invalid project ID")
+        try await req.authorize(IAMRoleRegistry.labelAction, on: IAMNode(type: .project, id: id))
+        guard let project = try await Project.find(id, on: req.db) else {
+            throw Abort(.notFound, reason: "Project not found")
+        }
+        guard let organizationID = try await project.getRootOrganizationId(on: req.db) else {
+            throw Abort(.notFound, reason: "Project has no organization")
+        }
+        let managesOrganization = try await req.can(
+            IAMRoleRegistry.labelAction, on: IAMNode(type: .organization, id: organizationID))
+        return try await Self.keys(
+            organizationID: organizationID, projectID: managesOrganization ? nil : id,
+            for: IAMNode(type: .project, id: id), on: req)
+    }
+
+    /// `GET /api/iam/label-coverage?nodeType=&nodeId=&key=`: how many resources in
+    /// a place lack a label, for whoever writes a rule that depends on it.
+    func coverage(req: Request) async throws -> LabelCoverageResponse {
+        struct Query: Content {
+            let nodeType: String
+            let nodeId: String
+            let key: String
+        }
+        let query = try req.query.decode(Query.self)
+        let place = try IAMNode(resourceType: query.nodeType, resourceId: query.nodeId)
+        guard place.type == .organization || place.type == .organizationalUnit || place.type == .project else {
+            throw Abort(.badRequest, reason: "Name an organization, a folder or a project")
+        }
+        try Validate.labels([query.key: ""], "key")
+        if try await !req.can(IAMRoleRegistry.labelAction, on: place) {
+            try await req.authorize("iam:readPolicy", on: place)
+        }
+        return LabelCoverageResponse(
+            key: query.key, items: try await LabeledRows.coverage(of: query.key, in: place, on: req.db))
+    }
+
+    /// Read from the history of labels, which has every type in one table: the
+    /// last value each resource had. That includes resources deleted since.
+    private static func keys(
+        organizationID: UUID, projectID: UUID?, for place: IAMNode, on req: Request
+    ) async throws -> LabelKeyListResponse {
+        struct Row: Decodable {
+            let key: String
+            let value: String
+        }
+        guard let sql = req.db as? any SQLDatabase else { preconditionFailure("SQL required") }
+        var scope: SQLQueryString = "organization_id = \(bind: organizationID)"
+        if let projectID { scope = "\(scope) AND project_id = \(bind: projectID)" }
+        let rows = try await sql.raw(
+            """
+            SELECT key, new_value AS value FROM (
+                SELECT DISTINCT ON (resource_type, resource_id, key) key, new_value FROM label_changes
+                WHERE \(scope) ORDER BY resource_type, resource_id, key, created_at DESC
+            ) latest
+            WHERE new_value IS NOT NULL
+            GROUP BY key, new_value ORDER BY count(*) DESC, key, new_value LIMIT \(bind: maxPairs)
+            """
+        ).all(decoding: Row.self)
+
+        var items: [LabelKeyResponse] = []
+        for row in rows {
+            if let index = items.firstIndex(where: { $0.key == row.key }) {
+                items[index].values.append(row.value)
+            } else {
+                items.append(LabelKeyResponse(key: row.key, values: [row.value]))
+            }
+        }
+        return LabelKeyListResponse(items: try await marked(items, for: place, on: req))
+    }
+
+    /// Adds what applies to something in `place`: the locks, and the keys that
+    /// rules read. Those come first, used or not.
+    private static func marked(
+        _ items: [LabelKeyResponse], for place: IAMNode, on req: Request
+    ) async throws -> [LabelKeyResponse] {
+        let chain = try await IAMResourceTree.resolve(place, cache: req.iamCache, on: req.db).chain
+        let locks = try await LabelLockResponse.make(try await LabelKeyLocks.along(chain, on: req.db), for: req)
+        let read = try await LabelRules.keys(along: chain, on: req.db)
+
+        var items = items
+        for key in Set(locks.map(\.key)).union(read).subtracting(items.map(\.key)).sorted() {
+            items.append(LabelKeyResponse(key: key, values: []))
+        }
+        for index in items.indices {
+            let key = items[index].key
+            items[index].locks = locks.filter { $0.key == key }
+            items[index].usedInRules = read.contains(key)
+        }
+        return items.filter(\.isMarked) + items.filter { !$0.isMarked }
+    }
+}
+
+struct LabelKeyListResponse: Content {
+    /// Locked keys and keys that rules read first, then the most used ones.
+    let items: [LabelKeyResponse]
+}
+
+struct LabelKeyResponse: Content {
+    let key: String
+    /// The most used value first.
+    var values: [String]
+    /// The locks on it that apply to something in the place asked about. The
+    /// label can be changed there by whoever can manage all of them.
+    var locks: [LabelLockResponse] = []
+    /// Whether a policy or guardrail that applies there reads the label.
+    var usedInRules = false
+
+    fileprivate var isMarked: Bool { usedInRules || !locks.isEmpty }
+}
+
+struct LabelCoverageResponse: Content {
+    struct Item: Content {
+        let resourceType: IAMNodeType
+        let total: Int
+        let missing: Int
+    }
+
+    let key: String
+    /// The types that the place has any resources of.
+    let items: [Item]
+}

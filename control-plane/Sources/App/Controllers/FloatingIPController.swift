@@ -338,7 +338,8 @@ struct FloatingIPController: RouteCollection {
     func visibleFloatingIPs(req: Request) async throws -> [FloatingIPResponse] {
         let requestedProjectId = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
 
-        var query = FloatingIP.query(on: req.db)
+        var query = try FloatingIP.query(on: req.db)
+            .filter(req.metadataFilters())
             .with(\.$interface) { $0.with(\.$addresses) }
             .with(\.$loadBalancer) { $0.with(\.$logicalNetwork) }
             .sort(\.$createdAt, .descending)
@@ -400,7 +401,7 @@ struct FloatingIPController: RouteCollection {
         }
 
         let labels = try await req.authorizedInitialLabels(
-            request.labels, in: IAMNode(type: .project, id: projectId))
+            request.labels, in: IAMNode(type: .project, id: projectId), creatingWith: "floatingip:create")
 
         let actor = try req.requireMutationActor()
         let creatorID = req.actingUserID
@@ -415,9 +416,8 @@ struct FloatingIPController: RouteCollection {
                     address: address,
                     projectID: projectId,
                     createdByID: creatorID)
-                row.labels = labels
                 row.annotations = request.annotations ?? [:]
-                try await row.save(on: db)
+                try await row.save(labelsBy: actor, authorized: labels, on: db)
                 try await IdempotencyService.completeSynchronousResponse(
                     idempotency, actor: actor, resourceKind: .floatingIP, resourceID: row.requireID(),
                     responseStatus: .ok, on: db)
@@ -457,10 +457,10 @@ struct FloatingIPController: RouteCollection {
     func updateFloatingIP(req: Request) async throws -> FloatingIPResponse {
         let floatingIP = try await fetchFloatingIPWithAction(req: req, action: "floatingip:update")
         let request = try req.content.decodeValidated(UpdateFloatingIPRequest.self)
-        try await req.applyLabels(
+        let labels = try await req.authorizedMetadataChange(
             request.labels, annotations: request.annotations, to: floatingIP,
             at: IAMNode(type: .floatingIP, id: floatingIP.requireID()))
-        try await floatingIP.save(on: req.db)
+        try await floatingIP.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
         return try FloatingIPResponse(
             from: floatingIP, interface: try await Self.loadedInterface(of: floatingIP, on: req.db),
             loadBalancer: try await Self.loadedLoadBalancer(of: floatingIP, on: req.db))

@@ -18,6 +18,7 @@ import { NoOrganizationSelected, PageLoading } from "@/components/ui/page-states
 import { organizationsApi } from "@/lib/api/organizations";
 import { usePermissions } from "@/lib/hooks";
 import { OrgIntegrationAccess } from "@/components/layout/org-integration-access";
+import { LabelLocksCard, MetadataCard, metadataTargets } from "@/components/metadata";
 import { DeleteOrganizationCard } from "@/components/organizations/delete-organization-card";
 import { PlaceAccess } from "@/components/policies";
 import { SCIMTokensSection } from "@/components/scim-tokens";
@@ -216,6 +217,8 @@ function OrganizationSettingsContent() {
               </form>
             </CardContent>
           </Card>
+          {org && <MetadataCard target={metadataTargets.organization(org)} />}
+          <LabelLocksCard key={id} organizationId={id} />
           {org && permissions.delete_org && (
             <DeleteOrganizationCard organization={org} />
           )}

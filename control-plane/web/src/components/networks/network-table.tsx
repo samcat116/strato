@@ -2,6 +2,12 @@
 
 import { AccessAction } from "@/components/policies";
 import { RowAction } from "@/components/ui/row-action";
+import {
+  LabelBadges,
+  MetadataRowAction,
+  metadataTargets,
+  useLabelSelection,
+} from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { errorMessage } from "@/lib/errors";
 
@@ -18,6 +24,8 @@ import type { ActionCheckItem, Network } from "@/types/api";
 
 interface NetworkTableProps {
   networks: Network[];
+  /** The whole filtered list, when `networks` is one page of it. */
+  allItems?: Network[];
   isLoading?: boolean;
   onRefresh?: () => void;
   onEdit?: (network: Network) => void;
@@ -26,6 +34,7 @@ interface NetworkTableProps {
 
 export function NetworkTable({
   networks,
+  allItems,
   isLoading,
   onRefresh,
   onEdit,
@@ -99,8 +108,11 @@ export function NetworkTable({
     }
   };
 
+  const selection = useLabelSelection(networks, metadataTargets.network, allItems);
+
   return (
     <ResourceTable
+      selection={selection.table}
       columns={[
         "Name",
         "Subnet",
@@ -119,6 +131,7 @@ export function NetworkTable({
         const canManageACL = Boolean(permissions[`update:${network.id}`]);
         return (
           <TableRow key={network.id}>
+            {selection.cell(network)}
             <TableCell>
               <span className="font-medium text-foreground">
                 {network.name}
@@ -141,6 +154,7 @@ export function NetworkTable({
                   Announced
                 </Badge>
               )}
+              <LabelBadges labels={network.labels} />
             </TableCell>
             <TableCell className="text-foreground/80 font-mono text-sm">
               <div>{network.subnet}</div>
@@ -222,6 +236,7 @@ export function NetworkTable({
               {network.attachedInterfaceCount}
             </TableCell>
             <TableCell className="text-right">
+              <MetadataRowAction target={metadataTargets.network(network)} />
               <AccessAction type="network" id={network.id} name={network.name} />
               {permissions[`read:${network.id}`] && (
                 <RowAction
