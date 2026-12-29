@@ -307,6 +307,25 @@ extension NetworkServiceLinux {
         }
     }
 
+    /// A fresh answer from the router on the peering LAN is required before
+    /// this host takes another host's gateway. Failure to observe or probe it
+    /// supplies no evidence that this host can take traffic.
+    func peeredUpstreamAnswers(networkController: String) async -> Bool {
+        guard let site = siteUplink, site.uplinkType == .peered,
+            let configuredAddress = hostUplink?.peeredGatewayWitness
+        else { return false }
+        do {
+            guard
+                let witness = PeeredGatewayWitness(
+                    site: site, networkController: networkController, host: try await observeRouting(guestDevices: []),
+                    configuredAddress: configuredAddress)
+            else { return false }
+            return try await OVNUplinkPath.upstreamAnswers(witness)
+        } catch {
+            return false
+        }
+    }
+
     private func observeRouting(guestDevices: Set<String>) async throws -> HostRouting {
         let devices = try FileManager.default.contentsOfDirectory(atPath: "/sys/class/net")
         let hasIPv6 = FileManager.default.fileExists(atPath: "/proc/sys/net/ipv6")
