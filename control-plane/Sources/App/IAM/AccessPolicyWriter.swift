@@ -9,6 +9,9 @@ import Vapor
 /// checked inside it, so what was asked about is what gets changed.
 struct AccessPolicyWriter {
     let req: Request
+    /// The set of files that is being applied, which may change its own policies
+    /// and marks what it saves (#2040). Nil for the form and the API.
+    var set: String?
 
     /// What an edit starts from.
     struct Current: Sendable {
@@ -86,12 +89,13 @@ struct AccessPolicyWriter {
     )
 
     /// What `save` checks after its write, asked before it, for a preview.
-    func requireAdministrator(after checked: Checked, replacing current: Current) async throws {
-        let organizationID = checked.organizationID
-        guard try await OrganizationAdmins.hasLasting(organizationID, on: req.db),
-            try await !OrganizationAdmins.hasLasting(organizationID, withoutPolicy: current.id, on: req.db),
-            try await !OrganizationAdmins.wouldLast(checked.draft, of: organizationID, on: req.db)
+    func requireAdministrator(after changes: [Change], in organizationID: UUID) async throws {
+        let replaced = changes.compactMap { $0.replaced?.id }
+        guard !replaced.isEmpty, try await OrganizationAdmins.hasLasting(organizationID, on: req.db),
+            try await !OrganizationAdmins.hasLasting(organizationID, withoutPolicies: replaced, on: req.db)
         else { return }
+        for draft in changes.compactMap({ $0.checked?.draft })
+        where try await OrganizationAdmins.wouldLast(draft, of: organizationID, on: req.db) { return }
         throw Self.noAdministratorLeft
     }
 
@@ -104,9 +108,12 @@ struct AccessPolicyWriter {
                 .conflict,
                 reason: "Sign-in made this policy and keeps it up to date. Change the provider's role mapping instead")
         case .files:
+            if let set, current.policy.originRef == set { break }
             throw Abort(
                 .conflict,
-                reason: "This policy comes from the files '\(current.policy.originRef ?? "")'. Change it there")
+                reason:
+                    "This policy comes from the files '\(current.policy.originRef ?? "")'. Change it there, or stop managing it from files"
+            )
         case .manual, .invitation: break
         }
         let held = try await req.ruleAdministration(of: current.names.places, write: true)
@@ -262,77 +269,92 @@ struct AccessPolicyWriter {
 
     // MARK: - Writes
 
-    func create(_ draft: AccessPolicyDraft) async throws -> UUID {
-        let checked = try await check(draft)
-        let author = req.actingUserID
-        let engine = req.application.cedarEngine
-        let id = UUID()
-        try await save(checked, replacing: nil) { db in
-            let draft = checked.draft
-            let policy = AccessPolicy(
-                id: id, organizationID: checked.organizationID, name: draft.name, description: draft.description,
-                effect: draft.effect, permissions: draft.permissions, everyone: draft.everyone,
-                condition: draft.condition, endsAt: draft.endsAt, createdBy: author)
-            try await Self.namingConflicts(draft.name) { try await policy.create(on: db) }
-            try await AccessPolicyStore.insertNames(
-                of: policy, who: draft.names.who, except: draft.names.except, places: draft.names.places, on: db)
-            if policy.effect == .block {
-                try await PolicyBlockMirror.write(policy, names: draft.names, engine: engine, on: db)
+    /// One write of a policy that passed its checks.
+    enum Change: Sendable {
+        case create(UUID, Checked)
+        case update(Current, Checked)
+        case delete(Current)
+
+        fileprivate var isCompiled: Bool {
+            // An older server compiles every block. This one compiles only conditions.
+            switch self {
+            case .create(_, let checked): checked.draft.isCompiled
+            case .update(let current, let checked):
+                checked.draft.isCompiled || AccessPolicyDraft(current.policy, names: current.names).isCompiled
+            case .delete(let current): AccessPolicyDraft(current.policy, names: current.names).isCompiled
             }
         }
+
+        fileprivate var checked: Checked? {
+            switch self {
+            case .create(_, let checked), .update(_, let checked): checked
+            case .delete: nil
+            }
+        }
+
+        fileprivate var replaced: Current? {
+            switch self {
+            case .update(let current, _), .delete(let current): current
+            case .create: nil
+            }
+        }
+    }
+
+    func create(_ draft: AccessPolicyDraft) async throws -> UUID {
+        let checked = try await check(draft)
+        let id = UUID()
+        try await save(
+            [.create(id, checked)], in: checked.organizationID, reason: "policy saved: \(checked.draft.name)")
         return id
     }
 
     func update(_ current: Current, to draft: AccessPolicyDraft) async throws {
         let checked = try await check(draft, replacing: current)
-        let engine = req.application.cedarEngine
-        let (id, revision) = (current.id, current.revision)
-        try await save(checked, replacing: current) { db in
-            let draft = checked.draft
-            let policy = try await Self.locked(id, revision: revision, on: db)
-            policy.name = draft.name
-            policy.description = draft.description
-            policy.permissions = draft.permissions
-            policy.customRoleID = draft.customRoleID
-            policy.everyone = draft.everyone
-            policy.condition = draft.condition
-            policy.endsAt = draft.endsAt
-            policy.revision += 1
-            try await Self.namingConflicts(draft.name) { try await policy.save(on: db) }
-            try await AccessPolicyStore.replaceNames(of: policy, with: draft.names, on: db)
-            if policy.effect == .block {
-                try await PolicyBlockMirror.write(policy, names: draft.names, engine: engine, on: db)
-            }
-        }
-        await recordRemovedOutsiders(current, keeping: checked.draft.names, organizationID: checked.organizationID)
+        try await save(
+            [.update(current, checked)], in: checked.organizationID, reason: "policy saved: \(checked.draft.name)")
     }
 
     func delete(_ current: Current) async throws {
         try await requireControl(of: current)
-        let (id, revision) = (current.id, current.revision)
-        let checked = Checked(
-            draft: AccessPolicyDraft(current.policy, names: current.names),
-            organizationID: current.policy.organizationID, chains: [], external: [])
-        try await save(checked, replacing: current, verb: "deleted") { db in
-            _ = try await Self.locked(id, revision: revision, on: db)
-            try await AccessPolicy.query(on: db).filter(\.$id == id).delete()
-        }
-        await recordRemovedOutsiders(current, keeping: .init(), organizationID: checked.organizationID)
+        try await save(
+            [.delete(current)], in: current.policy.organizationID, reason: "policy deleted: \(current.policy.name)")
     }
 
-    /// Runs the write with the organization and its projects held still, so that
-    /// the last administrator can't be removed twice at once and no project moves
-    /// away in between.
-    private func save(
-        _ checked: Checked, replacing current: Current?, verb: String = "saved",
-        _ write: @Sendable @escaping (any Database) async throws -> Void
+    /// Makes a policy from files one that people change directly.
+    func detach(_ current: Current) async throws {
+        guard current.policy.origin == .files, let set = current.policy.originRef else {
+            throw Abort(.conflict, reason: "This policy doesn't come from files")
+        }
+        try await AccessPolicyWriter(req: req, set: set).requireControl(of: current)
+        let (id, revision) = (current.id, current.revision)
+        try await req.db.transaction { db in
+            let policy = try await Self.locked(id, revision: revision, on: db)
+            policy.origin = .manual
+            policy.originRef = nil
+            policy.revision += 1
+            try await policy.save(on: db)
+        }
+    }
+
+    /// Makes all of these changes, or none. Each has passed its checks.
+    ///
+    /// Runs with the organization and its projects held still, so that the last
+    /// administrator can't be removed twice at once and no project moves away in
+    /// between.
+    ///
+    /// - Parameter precondition: what else must still be true once they are held.
+    func save(
+        _ changes: [Change], in organizationID: UUID, reason: String,
+        precondition: @Sendable @escaping (any Database) async throws -> Void = { _ in }
     ) async throws {
-        let organizationID = checked.organizationID
-        let chains = checked.chains.sorted { ($0.first?.id.uuidString ?? "") < ($1.first?.id.uuidString ?? "") }
-        // An older server compiles every block. This one compiles only conditions.
-        let compiled =
-            checked.draft.effect == .block || checked.draft.condition != nil || current?.policy.condition != nil
+        let chains = Set(changes.flatMap { $0.checked?.chains ?? [] })
+            .sorted { ($0.first?.id.uuidString ?? "") < ($1.first?.id.uuidString ?? "") }
+        let isCompiled = changes.contains(where: \.isCompiled)
         let author = req.actingUserID
+        let (engine, set) = (req.application.cedarEngine, set)
+        // A new policy may take the name of one that goes.
+        let deletions = changes.filter { if case .delete = $0 { true } else { false } }
+        let writes = changes.filter { if case .delete = $0 { false } else { true } }
         try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
             guard let sql = db as? any SQLDatabase else {
                 throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
@@ -343,21 +365,72 @@ struct AccessPolicyWriter {
                 "SELECT id FROM organizations WHERE id = \(bind: organizationID) FOR NO KEY UPDATE"
             ).run()
             for chain in chains { try await ProjectTransferIAM.lockForWrite(chain: chain, on: db) }
+            try await precondition(db)
             let hadAdmin = try await OrganizationAdmins.hasLasting(organizationID, on: db)
-            try await write(db)
+            for change in deletions + writes {
+                try await Self.write(change, set: set, author: author, engine: engine, on: db)
+            }
             if hadAdmin, try await !OrganizationAdmins.hasLasting(organizationID, on: db) {
                 throw Self.noAdministratorLeft
             }
-            if compiled {
-                try await PolicySetVersionService.bump(
-                    reason: "policy \(verb): \(checked.draft.name)", changedBy: author, on: db)
+            if isCompiled {
+                try await PolicySetVersionService.bump(reason: reason, changedBy: author, on: db)
             }
         }
-        if compiled { await req.application.announcePolicySetChange() }
-        for pair in checked.external {
-            await CrossOrgBindingGate.recordCrossOrgEvent(
-                .crossOrgGrant, principalType: pair.principal.type, principalID: pair.principal.id,
-                role: checked.draft.permissions.joined(separator: ", "), node: pair.place, req: req)
+        if isCompiled { await req.application.announcePolicySetChange() }
+        for change in changes {
+            for pair in change.checked?.external ?? [] {
+                await CrossOrgBindingGate.recordCrossOrgEvent(
+                    .crossOrgGrant, principalType: pair.principal.type, principalID: pair.principal.id,
+                    role: change.checked?.draft.permissions.joined(separator: ", ") ?? "", node: pair.place, req: req)
+            }
+            if let replaced = change.replaced {
+                await recordRemovedOutsiders(
+                    replaced, keeping: change.checked?.draft.names ?? .init(), organizationID: organizationID)
+            }
+        }
+    }
+
+    private static func write(
+        _ change: Change, set: String?, author: UUID?, engine: any CedarEngine, on db: any Database
+    ) async throws {
+        let policy: AccessPolicy
+        let draft: AccessPolicyDraft
+        switch change {
+        case .delete(let current):
+            _ = try await locked(current.id, revision: current.revision, on: db)
+            try await AccessPolicy.query(on: db).filter(\.$id == current.id).delete()
+            return
+        case .create(let id, let checked):
+            draft = checked.draft
+            policy = AccessPolicy(
+                id: id, organizationID: checked.organizationID, name: draft.name, description: draft.description,
+                effect: draft.effect, permissions: draft.permissions, everyone: draft.everyone,
+                condition: draft.condition, endsAt: draft.endsAt, origin: set == nil ? .manual : .files,
+                originRef: set, createdBy: author)
+            try await namingConflicts(draft.name) { try await policy.create(on: db) }
+            try await AccessPolicyStore.insertNames(
+                of: policy, who: draft.names.who, except: draft.names.except, places: draft.names.places, on: db)
+        case .update(let current, let checked):
+            draft = checked.draft
+            policy = try await locked(current.id, revision: current.revision, on: db)
+            policy.name = draft.name
+            policy.description = draft.description
+            policy.permissions = draft.permissions
+            policy.customRoleID = draft.customRoleID
+            policy.everyone = draft.everyone
+            policy.condition = draft.condition
+            policy.endsAt = draft.endsAt
+            policy.revision += 1
+            if let set {
+                policy.origin = .files
+                policy.originRef = set
+            }
+            try await namingConflicts(draft.name) { try await policy.save(on: db) }
+            try await AccessPolicyStore.replaceNames(of: policy, with: draft.names, on: db)
+        }
+        if policy.effect == .block {
+            try await PolicyBlockMirror.write(policy, names: draft.names, engine: engine, on: db)
         }
     }
 

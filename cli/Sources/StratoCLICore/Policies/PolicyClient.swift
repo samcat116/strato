@@ -69,4 +69,44 @@ public struct PolicyClient: Sendable {
         }
         return policy
     }
+
+    // MARK: - Files
+
+    public func plan(
+        _ request: Components.Schemas.AccessPolicyPlanRequest
+    ) async throws -> Components.Schemas.AccessPolicyPlan {
+        try await client.planAccessPolicies(body: .json(request)).ok.body.json
+    }
+
+    public enum Outcome: Sendable {
+        case applied(Components.Schemas.AccessPolicyPlan)
+        /// Something changed in between. Nothing was applied, and this is what
+        /// applying would do now.
+        case outdated(Components.Schemas.AccessPolicyPlan)
+    }
+
+    public static let outdated = CLIError.config(
+        "The policies or the files changed since the plan was made. Nothing was applied. This is the plan now.")
+
+    /// Carries out a plan that somebody agreed to.
+    public func apply(
+        _ plan: Components.Schemas.AccessPolicyPlan, of request: Components.Schemas.AccessPolicyPlanRequest
+    ) async throws -> Outcome {
+        do {
+            return .applied(
+                try await client.applyAccessPolicies(
+                    body: .json(
+                        .init(
+                            organizationId: request.organizationId, set: request.set, policies: request.policies,
+                            fingerprint: plan.fingerprint))
+                ).ok.body.json)
+        } catch {
+            guard case .api(status: 409, _) = CLIError.from(error) else { throw error }
+            // Other reasons for a 409, such as the last administrator, stay as
+            // they are and refuse the new plan too.
+            let now = try await self.plan(request)
+            guard now.fingerprint != plan.fingerprint else { throw error }
+            return .outdated(now)
+        }
+    }
 }

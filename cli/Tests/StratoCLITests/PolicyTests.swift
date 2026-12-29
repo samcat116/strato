@@ -16,7 +16,7 @@ struct PolicyTests {
             "effect": "allow", "permissions": ["viewer", "vm:restart"], "everyone": false,
             "who": [["type": "virtual_machine", "id": web, "name": "web-1", "project": "billing"]], "except": [],
             "where": [["type": "project", "id": billing, "name": "billing"]], "hiddenPlaces": 0, "ended": false,
-            "origin": "manual", "canChange": true, "revision": 1,
+            "origin": "manual", "canChange": true, "canDetach": false, "revision": 1,
         ]
         for (key, value) in changes { fields[key] = value }
         let decoder = JSONDecoder()

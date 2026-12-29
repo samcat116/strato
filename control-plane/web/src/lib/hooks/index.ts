@@ -205,5 +205,6 @@ export {
   useAccessPolicyPreview,
   useCreateAccessPolicy,
   useDeleteAccessPolicy,
+  useDetachAccessPolicy,
   useUpdateAccessPolicy,
 } from "./use-access-policies";

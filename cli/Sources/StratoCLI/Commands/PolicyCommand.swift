@@ -13,7 +13,10 @@ struct PolicyCommand: AsyncParsableCommand {
 
             Custom policies written in Cedar moved to 'strato custom-policy'.
             """,
-        subcommands: [List.self, Get.self, Create.self, Update.self, Delete.self])
+        subcommands: [
+            List.self, Get.self, Create.self, Update.self, Delete.self, Plan.self, Apply.self, Export.self,
+            Detach.self,
+        ])
 
     struct Scope: ParsableArguments {
         @OptionGroup var global: GlobalOptions

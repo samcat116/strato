@@ -12,6 +12,7 @@ const search = vi.hoisted(() => ({ value: "" }));
 const mayShare = vi.hoisted(() => ({ value: true }));
 const api = vi.hoisted(() => ({
   list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), preview: vi.fn(), lookUp: vi.fn(),
+  detach: vi.fn(),
 }));
 const explain = vi.hoisted(() => vi.fn());
 const billing = vi.hoisted(() => ({ type: "project" as const, id: "p-1", name: "billing" }));
@@ -60,7 +61,7 @@ vi.mock("./use-policy-options", () => ({
 const policy = (over: Partial<AccessPolicy> = {}): AccessPolicy => ({
   id: "1", organizationId: "org", name: "billing-viewers", effect: "allow", permissions: ["viewer"],
   everyone: false, who: [web], except: [], where: [billing], hiddenPlaces: 0, ended: false, origin: "manual",
-  canChange: true, revision: 3, ...over,
+  canChange: true, canDetach: false, revision: 3, ...over,
 });
 
 function show(page: React.ReactNode) {
@@ -188,11 +189,11 @@ describe("the policy editor", () => {
     expect(screen.getByText(/1 more that you can't see/)).toBeInTheDocument();
   });
 
-  it("is read-only for a policy that comes from files, and says so", () => {
+  it("is read-only for a policy that comes from files, and says so", async () => {
     show(
       <PolicyEditor
         organizationId="org"
-        policy={policy({ canChange: false, origin: "files", originRef: "infra/policies" })}
+        policy={policy({ canChange: false, canDetach: true, origin: "files", originRef: "infra/policies" })}
       />
     );
     expect(screen.getByText(/From files in infra\/policies/)).toBeInTheDocument();
@@ -200,6 +201,10 @@ describe("the policy editor", () => {
     expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
     expect(file()).toHaveAttribute("readonly");
     expect(screen.getByLabelText("Name")).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop Managing from Files" }));
+    await waitFor(() => expect(api.detach).toHaveBeenCalledWith("1"));
+    expect(confirmAction).toHaveBeenCalled();
   });
 });
 

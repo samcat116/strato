@@ -23,6 +23,12 @@ export default function PolicyPage() {
     );
   }
   return (
-    <PolicyEditor key={policy.id} organizationId={policy.organizationId} policy={policy} />
+    // The editor keeps the policy that it opened with, so it starts over when
+    // the policy no longer comes from files.
+    <PolicyEditor
+      key={`${policy.id}/${policy.canDetach}`}
+      organizationId={policy.organizationId}
+      policy={policy}
+    />
   );
 }

@@ -116,6 +116,40 @@ strato policy create no-deletes --block vm:delete --who everyone \
 
 `strato policy update` changes only what you pass. A list you pass replaces the whole list. It refuses if someone else changed the policy since it was read.
 
+### Keep policies in Git
+
+A folder holds one YAML file for each policy. The web interface shows the same text under "File".
+
+```yaml
+# policies/billing-viewers.yaml
+name: billing-viewers
+allow:
+  - viewer
+  - vm:restart
+who:
+  - vm: billing/web-1
+  - group: payments
+where:
+  - project: billing
+until: 2027-01-31
+```
+
+```bash
+strato policy export policies          # write the policies you have as files
+strato policy plan policies            # show what applying the folder would change
+strato policy apply policies           # ask, then make all of the changes or none
+```
+
+A plan lists each policy that changes, and who gains or loses which permissions. It exits with 0 when nothing would change, 2 when something would, and 1 when the files can't be applied, so a pipeline can tell them apart. In a pipeline, pass the fingerprint of the plan that was reviewed: `strato policy apply policies --expect FINGERPRINT` refuses if the plan changed since. `--yes` applies whatever the plan is now.
+
+Removing a file removes its policy with the next apply. Policies that weren't made from these files are left alone. The folder's name says which policies belong together, so give two repositories different names with `--set`.
+
+A policy from files can't be changed in the web interface or with `strato policy update`. To change that, run `strato policy detach NAME` and remove its file.
+
+In a file, a day in `until` counts in full in UTC, so that it means the same on every computer.
+
+### Custom policies
+
 Policies written in Cedar are under `strato custom-policy`. Before this release that command was `strato policy`, so update scripts that call `strato policy validate` or `strato policy create --file`.
 
 ## Find and change settings

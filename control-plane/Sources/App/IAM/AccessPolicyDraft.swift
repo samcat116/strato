@@ -123,6 +123,9 @@ struct AccessPolicyDraft: Sendable {
     }
 
     var entries: [PolicyPermission] { permissions.map(PolicyPermission.init) }
+
+    /// Whether saving it changes the compiled policy set of any server.
+    var isCompiled: Bool { effect == .block || condition != nil }
 }
 
 extension PolicyPermission {
