@@ -337,6 +337,12 @@ struct RoleController: RouteCollection {
 
         let name = role.name
         try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
+            guard try await IAMRoleDefinition.lockRow(id, on: db) else {
+                throw Abort(.notFound, reason: "Role not found")
+            }
+            // Again under the lock, which a grant of the role waits for.
+            let bindings = try await RoleStore.activeBindingCount(roleID: id, on: db)
+            guard bindings == 0 else { throw RoleError.roleInUse(name, bindings) }
             try await IAMRoleDefinition.query(on: db).filter(\.$id == id).delete()
             try await PolicySetVersionService.bump(
                 reason: "role deleted: \(name)", changedBy: user.id, on: db)

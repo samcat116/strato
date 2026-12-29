@@ -343,6 +343,15 @@ struct VMController: RouteCollection {
             else {
                 throw Abort(.notFound, reason: "Network interface no longer exists")
             }
+            // A retry answers the failure it was sent for. An identical request
+            // may have answered it already.
+            guard
+                requestedKind != nil
+                    || (interface.attachGeneration == initial.attachGeneration
+                        && interface.detachGeneration == initial.detachGeneration)
+            else {
+                throw Abort(.conflict, reason: "This network interface has no failed mutation to retry")
+            }
             if kind == .attach {
                 guard interface.detachGeneration == nil else {
                     throw Abort(.conflict, reason: "A detaching interface cannot be retried as an attach")

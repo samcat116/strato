@@ -377,6 +377,13 @@ struct OrganizationController: RouteCollection {
             // away — the org node, its folders, its projects, and everything
             // each project carries (STR-137) — so it cannot run after them.
             try await ResourceBindingCleanup.revokeBindings(forDeletedOrganization: organizationID, on: db)
+            // A rule may name a security group as its remote, the way every
+            // project's default group names itself, and that reference refuses
+            // the cascade.
+            let securityGroupIDs = try await SecurityGroup.query(on: db)
+                .filter(\.$project.$id ~~ cascadedProjectIDs).all(\.$id)
+            try await SecurityGroupRule.query(on: db)
+                .filter(\.$securityGroup.$id ~~ securityGroupIDs).delete()
             // Projects cascade away with the organization, and VM rows used to
             // cascade away with them — hard-deleted by the database, with no
             // `.absent`, no operation, and no audit, leaving running guests
@@ -389,9 +396,9 @@ struct OrganizationController: RouteCollection {
             } catch let error as any DatabaseError where error.isConstraintFailure {
                 throw Abort(
                     .conflict,
-                    reason: "Cannot delete organization: its projects still contain VMs, sandboxes, "
-                        + "or external Ceph storage access. Delete or move the workloads and revoke "
-                        + "Ceph project access first.")
+                    reason: "Cannot delete organization: it still has sites, or its projects still contain "
+                        + "VMs, sandboxes, or external Ceph storage access. Delete the sites, delete or move "
+                        + "the workloads and revoke Ceph project access first.")
             }
             var removedRoles = try await RoleStore.deleteOwned(
                 by: .organization, ownerID: organizationID, on: db)

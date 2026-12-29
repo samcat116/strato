@@ -19,7 +19,9 @@ enum RoleBindingService {
         authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
-        try await withMembershipNodeLocked(node, authorization: authorization, on: db) { transaction in
+        try await withMembershipNodeLocked(
+            node, granting: roleID, to: (principalType, principalID), authorization: authorization, on: db
+        ) { transaction in
             let existing = try await activeBindings(
                 principalType: principalType, principalID: principalID,
                 nodeType: node.type, nodeID: node.id, on: transaction)
@@ -43,7 +45,9 @@ enum RoleBindingService {
         authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
-        try await withMembershipNodeLocked(node, authorization: authorization, on: db) { transaction in
+        try await withMembershipNodeLocked(
+            node, granting: roleID, to: (principalType, principalID), authorization: authorization, on: db
+        ) { transaction in
             let existing = try await activeBindings(
                 principalType: principalType, principalID: principalID,
                 nodeType: node.type, nodeID: node.id, on: transaction)
@@ -71,7 +75,10 @@ enum RoleBindingService {
         authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
-        try await withMembershipNodeLocked(node, authorization: authorization, on: db) { transaction in
+        try await withMembershipNodeLocked(
+            node, granting: roleID, to: roleID == nil ? nil : (principalType, principalID),
+            authorization: authorization, on: db
+        ) { transaction in
             try await revoke(
                 principalType: principalType, principalID: principalID, roleID: nil,
                 nodeType: node.type, nodeID: node.id, on: transaction)
@@ -109,8 +116,13 @@ enum RoleBindingService {
     /// Serialize a membership mutation on its organization, folder, or project
     /// row. Organization callers also use this boundary to make last-admin
     /// checks atomic with the membership and binding writes.
+    ///
+    /// A grant also names its role and principal, which then can't be deleted
+    /// before the grant commits.
     static func withMembershipNodeLocked<T: Sendable>(
         _ node: IAMNode,
+        granting roleID: UUID? = nil,
+        to principal: (type: IAMPrincipalType, id: UUID)? = nil,
         authorization: IAMRequestCache? = nil,
         on db: Database,
         _ body: @Sendable @escaping (any Database) async throws -> T
@@ -129,6 +141,7 @@ enum RoleBindingService {
             guard let sql = transaction as? any SQLDatabase else {
                 throw Abort(.internalServerError, reason: "Membership grant writes require a SQL database")
             }
+            if let principal { try await keep(principal, on: transaction) }
             let rows = try await sql.raw(
                 "SELECT id FROM \(ident: table) WHERE id = \(bind: node.id) FOR UPDATE"
             ).all()
@@ -136,8 +149,24 @@ enum RoleBindingService {
             if let authorization {
                 try await ProjectTransferIAM.lockAuthorizedProject(node, cache: authorization, on: transaction)
             }
+            if let roleID, try await !IAMRoleDefinition.keepRow(roleID, on: transaction) {
+                throw Abort(.notFound, reason: "Role not found")
+            }
             return try await body(transaction)
         }
+    }
+
+    /// Keeps the principal of a grant until the transaction ends. Bindings have
+    /// no foreign key, so a delete at the same time would leave one behind.
+    static func keep(_ principal: (type: IAMPrincipalType, id: UUID), on db: any Database) async throws {
+        let kept =
+            switch principal.type {
+            case .user: try await User.keepRow(principal.id, on: db)
+            case .group: try await Group.keepRow(principal.id, on: db)
+            case .serviceAccount: try await ServiceAccount.keepRow(principal.id, on: db)
+            case .workload: try await WorkloadRegistration.keepRow(principal.id, on: db)
+            }
+        guard kept else { throw Abort(.notFound, reason: "The principal of this grant no longer exists") }
     }
 
     private static func nodeLabel(_ type: IAMNodeType) -> String {
@@ -206,24 +235,19 @@ enum RoleBindingService {
             try await refresh(existing)
             return
         }
-        do {
-            try await RoleBinding(
-                principalType: principalType,
-                principalID: principalID,
-                roleID: roleID,
-                nodeType: nodeType,
-                nodeID: nodeID,
-                expiresAt: expiresAt,
-                createdBy: createdBy
-            ).save(on: db)
-        } catch {
-            guard let dbError = error as? any DatabaseError, dbError.isConstraintFailure else { throw error }
-            // A concurrent writer won the insert race on the uniqueness key. Outside a
-            // transaction this is recoverable: adopt the winner's row and
-            // apply our expiry. Inside an already-aborted Postgres transaction
-            // the re-read below fails and propagates, which is the correct
-            // outcome — the whole transaction retries or errors as a unit.
-            guard let existing = try await find() else { throw error }
+        let binding = RoleBinding(
+            principalType: principalType,
+            principalID: principalID,
+            roleID: roleID,
+            nodeType: nodeType,
+            nodeID: nodeID,
+            expiresAt: expiresAt,
+            createdBy: createdBy
+        )
+        binding.createdAt = Date()
+        // A concurrent writer may win the insert race on the uniqueness key.
+        // Adopt the winner's row then, and apply our expiry.
+        if try await !binding.insertUnlessPresent(on: db), let existing = try await find() {
             try await refresh(existing)
         }
     }

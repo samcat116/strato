@@ -101,15 +101,6 @@ struct SecurityGroupController: RouteCollection {
             throw Abort(.conflict, reason: "'\(SecurityGroup.defaultGroupName)' is reserved for the default group")
         }
 
-        let existingCount = try await SecurityGroup.query(on: req.db)
-            .filter(\.$project.$id == projectId)
-            .count()
-        guard existingCount < SecurityGroup.maxGroupsPerProject else {
-            throw Abort(
-                .forbidden,
-                reason: "Security group limit reached: \(SecurityGroup.maxGroupsPerProject) groups per project")
-        }
-
         let group = SecurityGroup(
             projectID: projectId,
             name: name,
@@ -117,7 +108,19 @@ struct SecurityGroupController: RouteCollection {
             createdByID: try user.requireID()
         )
         do {
-            try await group.save(on: req.db)
+            try await req.db.transaction { db in
+                // Two requests can't both see room for one more group.
+                try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: projectId, on: db)
+                let existingCount = try await SecurityGroup.query(on: db)
+                    .filter(\.$project.$id == projectId)
+                    .count()
+                guard existingCount < SecurityGroup.maxGroupsPerProject else {
+                    throw Abort(
+                        .forbidden,
+                        reason: "Security group limit reached: \(SecurityGroup.maxGroupsPerProject) groups per project")
+                }
+                try await group.save(on: db)
+            }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A security group named '\(name)' already exists in this project")
         }
@@ -241,15 +244,6 @@ struct SecurityGroupController: RouteCollection {
         let protocolName = try await SecurityGroupService.validateRule(
             request, groupProjectID: group.$project.id, on: req.db)
 
-        let ruleCount = try await SecurityGroupRule.query(on: req.db)
-            .filter(\.$securityGroup.$id == groupId)
-            .count()
-        guard ruleCount < SecurityGroup.maxRulesPerGroup else {
-            throw Abort(
-                .forbidden,
-                reason: "Rule limit reached: \(SecurityGroup.maxRulesPerGroup) rules per security group")
-        }
-
         let rule = SecurityGroupRule(
             securityGroupID: groupId,
             direction: request.direction,
@@ -263,6 +257,22 @@ struct SecurityGroupController: RouteCollection {
             description: request.description
         )
         try await req.db.transaction { db in
+            // Two requests can't both see room for one more rule, or both add
+            // the same rule, while the group is locked.
+            guard try await SecurityGroup.lockRow(groupId, on: db) else {
+                throw Abort(.notFound, reason: "Security group not found")
+            }
+            let existing = try await SecurityGroupRule.query(on: db)
+                .filter(\.$securityGroup.$id == groupId)
+                .all()
+            guard existing.count < SecurityGroup.maxRulesPerGroup else {
+                throw Abort(
+                    .forbidden,
+                    reason: "Rule limit reached: \(SecurityGroup.maxRulesPerGroup) rules per security group")
+            }
+            guard !existing.contains(where: { $0.isSameRule(as: rule) }) else {
+                throw Abort(.conflict, reason: "This security group already has this rule")
+            }
             try await rule.save(on: db)
             try await Self.bumpGeneration(of: groupId, on: db)
         }
@@ -288,6 +298,9 @@ struct SecurityGroupController: RouteCollection {
         }
 
         try await req.db.transaction { db in
+            guard try await SecurityGroupRule.lockRow(ruleId, on: db) else {
+                throw Abort(.notFound, reason: "Rule not found in this security group")
+            }
             try await rule.delete(on: db)
             try await Self.bumpGeneration(of: groupId, on: db)
         }

@@ -188,6 +188,10 @@ struct ServiceAccountController: RouteCollection {
         try await req.authorize("serviceaccount:delete", on: IAMNode(type: .serviceAccount, id: accountID))
 
         try await req.db.transaction { db in
+            // A grant to the account at the same time has to end first.
+            guard try await ServiceAccount.lockRow(accountID, on: db) else {
+                throw Abort(.notFound, reason: "Service account not found")
+            }
             // Registrations cascade with the row; the bindings need explicit
             // cleanup on both sides — those attached *to* the account (it is
             // a node) and those *held by* it (it is a principal). Leaving the
@@ -231,6 +235,7 @@ struct ServiceAccountController: RouteCollection {
         try await req.db.transaction { db in
             try await ProjectTransferIAM.lockAuthorizedProject(
                 IAMNode(type: .project, id: projectID), cache: req.iamCache, on: db)
+            try await RoleBindingService.keep((.serviceAccount, accountID), on: db)
             // Replace, not accumulate: one project role per account, the same
             // shape the member endpoints keep for users.
             try await RoleBindingService.revoke(

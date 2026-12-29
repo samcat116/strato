@@ -397,7 +397,8 @@ extension Application {
 
     /// This replica's compiled Cedar policy set.
     var cedarPolicySet: CedarPolicySetCache {
-        lazyService(CedarPolicySetCacheKey.self) { CedarPolicySetCache(logger: logger) }
+        get { lazyService(CedarPolicySetCacheKey.self) { CedarPolicySetCache(logger: logger) } }
+        set { setService(CedarPolicySetCacheKey.self, to: newValue) }
     }
 
     /// Hang the compiled-set rebuild off the policy-set version watch. Call

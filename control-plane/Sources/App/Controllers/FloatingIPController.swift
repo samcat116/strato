@@ -451,13 +451,14 @@ struct FloatingIPController: RouteCollection {
     @Sendable
     func releaseFloatingIP(req: Request) async throws -> HTTPStatus {
         let floatingIP = try await fetchFloatingIPWithAction(req: req, action: "floatingip:release")
-        guard floatingIP.$interface.id == nil, floatingIP.$loadBalancer.id == nil else {
-            throw Abort(.conflict, reason: "Floating IP is attached; detach it first")
-        }
         let floatingIpId = try floatingIP.requireID()
 
-        try await req.db.transaction { db in
-            try await floatingIP.delete(on: db)
+        try await DatabaseTransactionRetry.run(on: req.db) { db in
+            let current = try await Self.locked(floatingIpId, on: db)
+            guard current.$interface.id == nil, current.$loadBalancer.id == nil else {
+                throw Abort(.conflict, reason: "Floating IP is attached; detach it first")
+            }
+            try await current.delete(on: db)
             try await RoleBindingService.revokeAll(nodeType: .floatingIP, nodeID: floatingIpId, on: db)
         }
         return .noContent
@@ -570,13 +571,11 @@ struct FloatingIPController: RouteCollection {
             throw Abort(.conflict, reason: "Interface already has a floating IP attached")
         }
 
-        floatingIP.$interface.id = interfaceId
+        let committed: FloatingIP
         do {
-            try await req.db.transaction { db in
-                try await floatingIP.save(on: db)
-                try await DesiredStateGenerationWriter.advanceOrThrow(
-                    schema: LogicalNetwork.schema, id: try network.requireID(), resource: "Network", on: db)
-            }
+            committed = try await Self.attach(
+                floatingIP.requireID(), networkID: network.requireID(), target: \.$interface.$id, to: interfaceId,
+                on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "Interface already has a floating IP attached")
         }
@@ -593,37 +592,32 @@ struct FloatingIPController: RouteCollection {
                 "strato.vm.id": .string(vmID.uuidString),
                 "interfaceId": .string(interfaceId.uuidString),
             ])
-        return try FloatingIPResponse(from: floatingIP, interface: interface)
+        return try FloatingIPResponse(from: committed, interface: interface)
     }
 
     /// POST /api/floating-ips/:floatingIpId/detach
     @Sendable
     func detachFloatingIP(req: Request) async throws -> FloatingIPResponse {
         let floatingIP = try await fetchFloatingIPWithAction(req: req, action: "floatingip:detach")
-        guard floatingIP.$interface.id != nil || floatingIP.$loadBalancer.id != nil else {
-            return try FloatingIPResponse(from: floatingIP)
-        }
-        let interface = try await loadedInterface(of: floatingIP, on: req.db)
-        let loadBalancer = try await loadedLoadBalancer(of: floatingIP, on: req.db)
-
-        floatingIP.$interface.id = nil
-        floatingIP.$loadBalancer.id = nil
-        // Bump the (former) network's generation for the same replay-safety
-        // reason as attach; the NAT rule drops out of the desired state and
-        // the agent tears it down.
-        let network: LogicalNetwork?
-        if let networkID = interface?.$logicalNetwork.id ?? loadBalancer?.$logicalNetwork.id {
-            network = try await LogicalNetwork.find(networkID, on: req.db)
-        } else {
-            network = nil
-        }
-        try await req.db.transaction { db in
-            try await floatingIP.save(on: db)
-            if let network {
+        let floatingIpId = try floatingIP.requireID()
+        let (committed, detached) = try await DatabaseTransactionRetry.run(on: req.db) { db -> (FloatingIP, Bool) in
+            let current = try await Self.locked(floatingIpId, on: db)
+            guard current.$interface.id != nil || current.$loadBalancer.id != nil else { return (current, false) }
+            let interface = try await loadedInterface(of: current, on: db)
+            let loadBalancer = try await loadedLoadBalancer(of: current, on: db)
+            current.$interface.id = nil
+            current.$loadBalancer.id = nil
+            try await current.save(on: db)
+            // Bump the (former) network's generation for the same replay-safety
+            // reason as attach; the NAT rule drops out of the desired state and
+            // the agent tears it down.
+            if let networkID = interface?.$logicalNetwork.id ?? loadBalancer?.$logicalNetwork.id {
                 try await DesiredStateGenerationWriter.advanceOrThrow(
-                    schema: LogicalNetwork.schema, id: try network.requireID(), resource: "Network", on: db)
+                    schema: LogicalNetwork.schema, id: networkID, resource: "Network", on: db)
             }
+            return (current, true)
         }
+        guard detached else { return try FloatingIPResponse(from: committed) }
 
         await req.application.agentService.syncDesiredStateToFleet()
 
@@ -633,10 +627,48 @@ struct FloatingIPController: RouteCollection {
                 "floatingIpId": .string(floatingIP.id!.uuidString),
                 "address": .string(floatingIP.address),
             ])
-        return try FloatingIPResponse(from: floatingIP)
+        return try FloatingIPResponse(from: committed)
     }
 
     // MARK: - Helpers
+
+    /// The address as it is now, locked until the transaction ends. Attach,
+    /// detach and release all decide on this row, never on the one that the
+    /// request loaded first.
+    private static func locked(_ id: UUID, on db: any Database) async throws -> FloatingIP {
+        guard try await FloatingIP.lockRow(id, on: db), let current = try await FloatingIP.find(id, on: db) else {
+            throw Abort(.notFound, reason: "Floating IP not found")
+        }
+        return current
+    }
+
+    /// Attaches the address to one target and advances the network that will
+    /// answer for it. Repeating an attachment that stands changes nothing.
+    private static func attach(
+        _ id: UUID, networkID: UUID, target: KeyPath<FloatingIP, OptionalFieldProperty<FloatingIP, UUID>> & Sendable,
+        to targetID: UUID, on db: any Database
+    ) async throws -> FloatingIP {
+        try await DatabaseTransactionRetry.run(on: db) { db in
+            let current = try await locked(id, on: db)
+            if current[keyPath: target].wrappedValue == targetID { return current }
+            guard current.$interface.id == nil, current.$loadBalancer.id == nil else {
+                throw Abort(.conflict, reason: "Floating IP is already attached; detach it first")
+            }
+            guard try await LogicalNetwork.lockRow(networkID, on: db),
+                let network = try await LogicalNetwork.find(networkID, on: db)
+            else { throw Abort(.conflict, reason: "The target's network no longer exists") }
+            guard network.externalAccess else {
+                throw Abort(
+                    .conflict,
+                    reason: "Network '\(network.name)' has no external access; floating IPs need an egress network")
+            }
+            current[keyPath: target].wrappedValue = targetID
+            try await current.save(on: db)
+            try await DesiredStateGenerationWriter.advanceOrThrow(
+                schema: LogicalNetwork.schema, id: networkID, resource: "Network", on: db)
+            return current
+        }
+    }
 
     private func attach(
         floatingIP: FloatingIP,
@@ -697,20 +729,18 @@ struct FloatingIPController: RouteCollection {
             throw Abort(.conflict, reason: "Load balancer already has a floating IP attached")
         }
 
-        floatingIP.$loadBalancer.id = loadBalancerID
+        let committed: FloatingIP
         do {
-            try await req.db.transaction { db in
-                try await floatingIP.save(on: db)
-                try await DesiredStateGenerationWriter.advanceOrThrow(
-                    schema: LogicalNetwork.schema, id: try network.requireID(), resource: "Network", on: db)
-            }
+            committed = try await Self.attach(
+                floatingIP.requireID(), networkID: network.requireID(), target: \.$loadBalancer.$id,
+                to: loadBalancerID, on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "Load balancer already has a floating IP attached")
         }
 
         await req.application.agentService.syncDesiredStateToFleet()
-        let loaded = try await loadedLoadBalancer(of: floatingIP, on: req.db)
-        return try FloatingIPResponse(from: floatingIP, loadBalancer: loaded)
+        let loaded = try await loadedLoadBalancer(of: committed, on: req.db)
+        return try FloatingIPResponse(from: committed, loadBalancer: loaded)
     }
 
     /// Whether a pool's owning scope contains a project (same containment rule
