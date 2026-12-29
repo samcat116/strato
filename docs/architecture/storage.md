@@ -655,20 +655,44 @@ stops if a pool row has any other mode or backing; resolve such rows by hand.
 
 A site can have one S3 gateway: a Ceph Object Gateway that an operator
 [registered](../deployment/object-storage.md) (`object_storage_gateways`). Strato doesn't create
-buckets on it yet.
+buckets on it yet, only the accounts that will own them.
 
 One agent of the site manages the gateway, over HTTP alone, so it needs no Ceph software.
-`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v1`. Only this
-agent's desired state carries the administrator's key. It looks at the gateway every minute, and
+`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v2`. The number
+goes up whenever agents are asked for more, because one that doesn't know of it would say nothing.
+Only this agent's desired state carries the administrator's key. It looks at the gateway every minute, and
 its report becomes the gateway's `health`, which is `unknown` once the last look is 15 minutes old.
 
 The gateway can't tell an agent with old orders from one with new ones, so two must never work on
 it at the same time:
 
 - The choice is kept while the agent is online. Another one takes over only after the control plane
-  has not heard from it for five minutes.
+  has not heard from it for five minutes. An agent that is forced offline or removed gets no shorter
+  time; `managed_until` keeps it for one whose row is gone.
 - An agent stops working on the gateway four minutes after the last sync, or the last poll that
-  brought nothing new.
+  brought nothing new. It checks this before each change.
+
+### Accounts
+
+A project that reserves space at a site gets one RGW account there (`object_storage_accounts`), in
+the Ceph tenant of its organization (`object_storage_tenants`). Strato generates the account's number
+and the tenant's name, and neither ever changes.
+
+- **Desired state.** Each account has a generation, which every change of its size and its deletion
+  raise. The agent makes, resizes or deletes the account and reports the generation it reached. The
+  control plane ignores a report about an earlier generation.
+- **Drift.** An account that is as wanted is checked again every ten minutes.
+- **Deletion.** The row stays until the agent reports the account gone. Only then is the quota
+  released.
+- **Foreign accounts.** The agent only touches an account whose name and tenant are the ones Strato
+  gave it.
+- **The right cluster.** The first report records the Ceph cluster's ID, and the agent makes no account
+  before the control plane has sent that ID back. It leaves the gateway's accounts alone if the address
+  ever leads to another cluster.
+- **Quota.** `ResourceQuota` counts the reserved size, not what is stored, and only in quotas without
+  an environment. The gateway enforces the size for each account. A size that shrank counts in full
+  (`allowed_bytes`) until the agent reports the smaller one as done.
+- **Lock order.** The projects' network locks, the gateway's row, then the quotas.
 
 ## Subprocess budgets
 

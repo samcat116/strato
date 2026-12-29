@@ -23,6 +23,10 @@ data:
         default_x509_svid_ttl = "{{ .Values.spire.svidTTL }}"
         default_jwt_svid_ttl = "{{ .Values.spire.jwtSvidTTL }}"
 
+        # Services that take workloads' tokens find the keys from the issuer.
+        # A Ceph Object Gateway takes RSA only.
+        jwt_issuer = "{{ include "strato-control-plane.jwtIssuer" . }}"
+        jwt_key_type = "rsa-2048"
     }
 
     plugins {

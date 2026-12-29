@@ -65,6 +65,17 @@ JWT path.
 The metadata endpoint requests five minutes and never serves a token that lives
 longer than fifteen.
 
+Tokens name an issuer, `<Strato>/api/public/identity`, where the control plane
+serves an OpenID Connect discovery document and SPIRE's public keys
+(`IdentityTokenIssuer`), so that
+[other services](../deployment/guest-identity.md#let-other-services-take-a-vm-s-token)
+can check them. It asks SPIRE for the keys at most once a minute, and goes on with
+the last ones while SPIRE can't be reached. All organizations share the trust
+domain and thus the issuer; a service tells their VMs apart by the subject. If
+organizations ever get trust domains of their own, each needs an issuer of its own
+below this path. SPIRE signs with RSA, because a Ceph Object Gateway takes nothing
+else.
+
 ## Certificates
 
 Certificates are off for every guest until someone turns them on. Creating a VM
