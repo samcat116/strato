@@ -443,7 +443,9 @@ resource. A label key can therefore be locked at an organization or a folder
 anything below, setting that label, changing it, or removing it also takes
 `label:manage` where it is locked. The refusal names the lock.
 
-- It holds for new resources, updates, and copies. A copy keeps a locked label.
+- It holds for new resources, updates, and copies. A copy keeps a locked label,
+  except into another project where the key is locked: bringing it along or
+  leaving it out both take the permission at that lock.
 - Moving a project or folder in takes the same permission if something in it has
   the label.
 - Locking and unlocking take `label:manage` at that place. A lock takes nothing

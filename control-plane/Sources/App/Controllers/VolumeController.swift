@@ -288,7 +288,8 @@ struct VolumeController: RouteCollection {
         let labels: [String: String]
         if let sourceSnapshot {
             labels = try await req.authorizedCopyLabels(
-                request.labels, of: sourceSnapshot, in: container, creatingWith: "volume:create")
+                request.labels, of: sourceSnapshot, from: sourceSnapshot.$project.id, in: container,
+                creatingWith: "volume:create")
         } else {
             labels = try await req.authorizedInitialLabels(request.labels, in: container, creatingWith: "volume:create")
         }
@@ -1308,8 +1309,8 @@ struct VolumeController: RouteCollection {
             in: pool, for: "a new snapshot", on: req.db, logger: req.logger)
 
         let labels = try await req.authorizedCopyLabels(
-            request.labels, of: volume, in: IAMNode(type: .project, id: volume.$project.id),
-            creatingWith: "volume:snapshot",
+            request.labels, of: volume, from: volume.$project.id,
+            in: IAMNode(type: .project, id: volume.$project.id), creatingWith: "volume:snapshot",
             on: IAMNode(type: .volume, id: volume.requireID()))
 
         let snapshot = VolumeSnapshot(
@@ -1410,8 +1411,8 @@ struct VolumeController: RouteCollection {
             in: sourcePool, for: "a new clone", on: req.db, logger: req.logger)
 
         let labels = try await req.authorizedCopyLabels(
-            request.labels, of: sourceVolume, in: IAMNode(type: .project, id: sourceVolume.$project.id),
-            creatingWith: "volume:clone",
+            request.labels, of: sourceVolume, from: sourceVolume.$project.id,
+            in: IAMNode(type: .project, id: sourceVolume.$project.id), creatingWith: "volume:clone",
             on: IAMNode(type: .volume, id: sourceVolume.requireID()))
 
         // The clone is materialized on the source's agent — a clone reads the

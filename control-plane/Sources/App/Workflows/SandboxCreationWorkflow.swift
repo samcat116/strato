@@ -156,7 +156,8 @@ enum SandboxCreationWorkflow {
             sandbox.startAsCopy(
                 of: forkSource.snapshot,
                 labels: try await req.authorizedCopyLabels(
-                    createRequest.labels, of: forkSource.snapshot, in: container, creatingWith: "sandbox:create"),
+                    createRequest.labels, of: forkSource.snapshot, from: forkSource.snapshot.$project.id, in: container,
+                    creatingWith: "sandbox:create"),
                 annotations: createRequest.annotations)
         } else {
             let cpus = createRequest.cpus ?? 1

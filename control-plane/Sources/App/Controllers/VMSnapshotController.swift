@@ -87,7 +87,8 @@ extension VMController {
             ? trimmedName! : "checkpoint-\(Int(Date().timeIntervalSince1970))"
 
         let labels = try await req.authorizedCopyLabels(
-            request.labels, of: vm, in: IAMNode(type: .project, id: vm.$project.id), creatingWith: "vm:snapshot",
+            request.labels, of: vm, from: vm.$project.id, in: IAMNode(type: .project, id: vm.$project.id),
+            creatingWith: "vm:snapshot",
             on: IAMNode(type: .virtualMachine, id: vm.requireID()))
 
         let snapshot = VMSnapshot(

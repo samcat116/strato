@@ -200,8 +200,8 @@ extension SandboxCreationWorkflow {
             securityGroupIDs: request.securityGroupIds, on: req.db)
 
         let labels = try await req.authorizedCopyLabels(
-            request.labels, of: source.snapshot, in: IAMNode(type: .project, id: projectID),
-            creatingWith: "sandbox:create")
+            request.labels, of: source.snapshot, from: source.snapshot.$project.id,
+            in: IAMNode(type: .project, id: projectID), creatingWith: "sandbox:create")
         let forks = request.requestedForks
         let sandboxes = try zip(forks, request.names(sourceName: source.sandbox.name)).map { fork, name in
             let sandbox = try source.makeSandbox(

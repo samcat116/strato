@@ -192,6 +192,18 @@ extension Request {
         }
     }
 
+    /// Refuses to copy something with the labels `keys` to a place that locks one
+    /// of them, for the same reason as `requireLabelLocksAllowMove`. A lock that
+    /// holds at the source too is no obstacle: it held when the label was set.
+    func requireLabelLocksAllowCopy(of keys: Set<String>, from: IAMNode, to: IAMNode) async throws {
+        guard from != to, !keys.isEmpty else { return }
+        let chains = try await IAMResourceTree.resolve([from, to], cache: iamCache, on: db)
+        let old = chains[from]?.chain ?? []
+        let new = (chains[to]?.chain ?? []).filter { !old.contains($0) }
+        try await requireLabelLocksAllow(
+            try await LabelKeyLocks.along(new, keys: keys, on: db), "Copying something with it in")
+    }
+
     /// Refuses to move a project or folder to a place that locks a label key
     /// which something in it carries. The value was set where the key wasn't
     /// locked, so moving it in would be a way around the lock.

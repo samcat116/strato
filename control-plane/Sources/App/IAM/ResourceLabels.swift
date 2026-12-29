@@ -153,13 +153,19 @@ extension Request {
     /// no permission, or the ones requested. Adding, changing or removing one
     /// takes the label action on `container`, because the copy doesn't exist yet.
     ///
+    /// So does taking one along from another project, `sourceProjectID`, to where
+    /// its key is locked: who set it there needed no permission at the lock.
+    ///
     /// Asks for `action` again like `authorizedInitialLabels` does, on `node`
     /// where that isn't the container but the source.
     func authorizedCopyLabels(
-        _ requested: [String: String]?, of source: some LabeledResource, in container: IAMNode,
-        creatingWith action: String, on node: IAMNode? = nil
+        _ requested: [String: String]?, of source: some LabeledResource, from sourceProjectID: UUID,
+        in container: IAMNode, creatingWith action: String, on node: IAMNode? = nil
     ) async throws -> [String: String] {
         let labels = requested ?? source.labels
+        let kept = Set(labels.keys).filter { labels[$0] == source.labels[$0] }
+        try await requireLabelLocksAllowCopy(
+            of: kept, from: IAMNode(type: .project, id: sourceProjectID), to: container)
         if labels != source.labels { try await requireLabelChange(from: source.labels, to: labels, on: container) }
         try await requireCreation(action, on: node ?? container, labels: labels)
         return labels
