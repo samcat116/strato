@@ -10,6 +10,13 @@ describe("metadata filters", () => {
     }
   );
 
+  it("keeps an equals sign or a backslash that belongs to the key", () => {
+    const filter = { kind: "annotation" as const, key: "a=b\\c", value: "1=1" };
+    expect(formatMetadataFilter(filter)).toBe(String.raw`annotation:a\=b\\c=1=1`);
+    expect(parseMetadataFilter(formatMetadataFilter(filter))).toEqual(filter);
+    expect(parseMetadataFilter(String.raw`!label:a\=b`)).toEqual({ kind: "label", key: "a=b", missing: true });
+  });
+
   it.each(["", "team=web", "tag:team=web", "label:", "label:=web", "!label:team=web"])(
     "refuses %j, as the API does",
     (text) => expect(parseMetadataFilter(text)).toBeNull()

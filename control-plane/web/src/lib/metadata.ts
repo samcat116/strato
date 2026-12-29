@@ -24,18 +24,20 @@ export interface MetadataFilter {
 }
 
 export function formatMetadataFilter({ kind, key, value, missing }: MetadataFilter): string {
-  return `${missing ? "!" : ""}${kind}:${key}${value === undefined ? "" : `=${value}`}`;
+  // The first `=` ends the key, so one in the key is escaped.
+  const escaped = key.replace(/[\\=]/g, "\\$&");
+  return `${missing ? "!" : ""}${kind}:${escaped}${value === undefined ? "" : `=${value}`}`;
 }
 
 /** Null for text that isn't one of the forms the API takes. */
 export function parseMetadataFilter(text: string): MetadataFilter | null {
-  const match = /^(!?)(label|annotation):([^=]+)(?:=([\s\S]*))?$/.exec(text);
+  const match = /^(!?)(label|annotation):((?:\\[\\=]|[^=])+)(?:=([\s\S]*))?$/.exec(text);
   if (!match) return null;
   const [, not, kind, key, value] = match;
   if (not && value !== undefined) return null;
   return {
     kind: kind as MetadataFilter["kind"],
-    key,
+    key: key.replace(/\\([\\=])/g, "$1"),
     ...(value !== undefined && { value }),
     ...(not && { missing: true }),
   };
