@@ -254,7 +254,7 @@ struct PolicyUsageTests {
                 actions: ["vm:read", "vm:start"])
             let roleID = UUID()
             role.id = roleID
-            role.cedarText = RoleDescriptor.canonicalPermitText(id: roleID, actions: role.actions ?? [])
+            role.cedarText = RoleDescriptor.canonicalPermitText(id: roleID, actions: role.actions)
             try await role.create(on: fixture.app.db)
             try await sql.raw("UPDATE policies SET custom_role_id = \(bind: roleID) WHERE id = \(bind: id)").run()
             let extended = try await usage(id)
