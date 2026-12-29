@@ -62,6 +62,7 @@ struct PolicyCommand: AsyncParsableCommand {
 
         func run() async throws {
             try await runHandlingCLIErrors {
+                try requireListSlice(limit: paging.limit, offset: paging.offset)
                 let policies = try scope.client()
                 let names = try await policies.names(
                     who: who.map { [$0] } ?? [], except: [], places: place.map { [$0] } ?? [])
