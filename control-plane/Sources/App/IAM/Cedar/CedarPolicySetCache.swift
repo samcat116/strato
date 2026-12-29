@@ -136,7 +136,7 @@ actor CedarPolicySetCache {
         /// The policies whose condition this build can decide (#2002). A policy
         /// with a condition that isn't here can't be evaluated: see
         /// `CedarPolicyMatches`.
-        let conditionalPolicyIDs: Set<UUID>
+        let conditionalPolicies: [UUID: ConditionalPolicyDescriptor]
         let artifact: any CedarCompiledPolicySet
         let builtAt: Date
     }
@@ -331,7 +331,7 @@ actor CedarPolicySetCache {
                 skippedRolePolicies: skippedRolePolicies,
                 authoredPolicyCount: authoredSources.count,
                 skippedAuthoredPolicies: skippedAuthoredPolicies,
-                conditionalPolicyIDs: Set(conditionalPolicies.map(\.id)),
+                conditionalPolicies: Dictionary(uniqueKeysWithValues: conditionalPolicies.map { ($0.id, $0) }),
                 artifact: artifact,
                 builtAt: Date()
             )

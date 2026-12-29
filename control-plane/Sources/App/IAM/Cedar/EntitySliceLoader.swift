@@ -96,23 +96,22 @@ struct IAMBindingFact: Equatable, Sendable {
 struct IAMPolicyFact: Equatable, Sendable {
     let id: UUID
     let permissions: [PolicyPermission]
-    /// Whether a Cedar condition must hold too. The condition itself is in the
-    /// compiled set.
-    let conditional: Bool
+    /// The Cedar condition that must hold too. The compiled set decides it.
+    let condition: String?
     /// Whether a custom role decides the permissions.
     let usesCustomRole: Bool
 
-    init(id: UUID, permissions: [PolicyPermission], conditional: Bool = false, usesCustomRole: Bool = false) {
+    init(id: UUID, permissions: [PolicyPermission], condition: String? = nil, usesCustomRole: Bool = false) {
         self.id = id
         self.permissions = permissions
-        self.conditional = conditional
+        self.condition = condition
         self.usesCustomRole = usesCustomRole
     }
 
     init(_ policy: AccessPolicy) throws {
         self.init(
             id: try policy.requireID(), permissions: policy.permissions.map(PolicyPermission.init),
-            conditional: policy.condition != nil, usesCustomRole: policy.customRoleID != nil)
+            condition: policy.condition, usesCustomRole: policy.customRoleID != nil)
     }
 }
 
