@@ -309,7 +309,7 @@ struct AccessPolicyController: RouteCollection {
         let unused: [String]
         /// Its permissions without the unused ones. Nil when nothing would change or
         /// nothing would be left, and for a block.
-        let withoutUnused: [String]?
+        var withoutUnused: [String]?
     }
 
     struct Preview: Content {
@@ -437,11 +437,13 @@ struct AccessPolicyController: RouteCollection {
         let unused = actions.map(\.action).filter { action in
             !used.contains(action) && !used.contains { PolicyPermission.action(action).covers($0) }
         }
-        let isLess = !reduced.isEmpty && Set(reduced) != Set(policy.permissions)
-        let canSave = try await isLess && AccessPolicyWriter(req: req).canReduce(current, to: reduced)
-        return Usage(
-            since: start, enoughHistory: true, actions: actions, unused: unused,
-            withoutUnused: canSave ? reduced : nil)
+        var usage = Usage(since: start, enoughHistory: true, actions: actions, unused: unused, withoutUnused: nil)
+        if !reduced.isEmpty, Set(reduced) != Set(policy.permissions),
+            try await AccessPolicyWriter(req: req).canReduce(current, to: reduced)
+        {
+            usage.withoutUnused = reduced
+        }
+        return usage
     }
 
     /// POST /api/policies
