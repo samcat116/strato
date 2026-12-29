@@ -93,7 +93,7 @@ actor ImageFetchService: ImageFetchServiceProtocol {
             metadata: [
                 "artifact_id": .string(artifactId.uuidString),
                 "kind": .string(claim.kind.protocolValue),
-                "source_url": .string(claim.sourceURL),
+                "source_url": .string(ImageArtifact.publicSourceURL(claim.sourceURL)),
                 "attempt": .stringConvertible(claim.attempt),
             ])
         try await recomputeImageStatus(imageId: claim.imageID, db: db)

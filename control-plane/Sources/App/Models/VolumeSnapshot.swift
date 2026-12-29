@@ -38,6 +38,14 @@ final class VolumeSnapshot: Model, @unchecked Sendable {
     @Field(key: "description")
     var description: String
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     // Parent volume
     @Parent(key: "volume_id")
     var volume: Volume
@@ -167,6 +175,8 @@ final class VolumeSnapshot: Model, @unchecked Sendable {
         self.generation = 1
         self.observedGeneration = 0
         self.finalizers = []
+        self.labels = [:]
+        self.annotations = [:]
         self.exportDesired = false
         self.expiresAt = expiresAt
         self.$createdBy.id = createdByID
@@ -313,9 +323,13 @@ struct CreateSnapshotRequest: Content, ValidatedRequestBody {
     /// default (`SNAPSHOT_DEFAULT_TTL_SECONDS`, unset by default); `0` keeps it
     /// until someone deletes it, overriding that default.
     let ttlSeconds: Int?
+    /// Omitted takes those of what the snapshot is of.
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     mutating func validate() throws {
         name = try Validate.name(name)
+        try Validate.labels(labels, annotations: annotations)
         try Validate.text(description)
     }
 }
@@ -324,6 +338,8 @@ struct SnapshotResponse: Content {
     let id: UUID?
     let name: String
     let description: String
+    let labels: [String: String]
+    let annotations: [String: String]
     let volumeId: UUID?
     let projectId: UUID?
     /// The project environment this snapshot's bytes are charged to (STR-181).
@@ -355,6 +371,8 @@ struct SnapshotResponse: Content {
     init(from snapshot: VolumeSnapshot) {
         self.id = snapshot.id
         self.name = snapshot.name
+        self.labels = snapshot.labels
+        self.annotations = snapshot.annotations
         self.description = snapshot.description
         self.volumeId = snapshot.$volume.id
         self.projectId = snapshot.$project.id

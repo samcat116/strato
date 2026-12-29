@@ -7,7 +7,7 @@ import Vapor
 ///   rejected with 403 and the session is destroyed, regardless of whether the
 ///   request authenticated via session or API key.
 /// - **Session revocation** (`User.sessionEpoch`): each session records the
-///   user's epoch at login (see `Request.stampSessionEpoch`). Bumping the
+///   user's epoch at login (see `Request.beginSession`). Bumping the
 ///   user's epoch invalidates all existing sessions: a mismatch destroys the
 ///   session and rejects the request with 401. Sessions created before the
 ///   epoch existed carry no stamp and count as epoch 0.
@@ -83,13 +83,29 @@ struct UserSecurityMiddleware: AsyncMiddleware {
 }
 
 extension Request {
-    /// Record the user's current session epoch in the session. Call after
-    /// every `auth.login` that establishes a browser session; sessions whose
-    /// stamp no longer matches the user's epoch are destroyed by
-    /// `UserSecurityMiddleware`.
-    func stampSessionEpoch(for user: User) {
+    /// Sign the user in to the browser, in a new session.
+    ///
+    /// The session records the user's current epoch; sessions whose stamp no
+    /// longer matches are destroyed by `UserSecurityMiddleware`.
+    func beginSession(for user: User) async throws {
+        try await renewSession()
+        auth.login(user)
         storage[DeviceSessionMiddleware.InteractiveLogin.self] = true
         session.data[UserSecurityMiddleware.sessionEpochKey] = String(user.sessionEpoch)
+    }
+
+    /// Give this browser an empty session with a new ID, and end the one it had.
+    ///
+    /// Whoever knew the old ID, because they planted it in the browser or read
+    /// it before anyone had signed in, must not share what comes next (#1950).
+    /// `SessionsMiddleware` creates a session without an ID in the store and
+    /// sends its cookie with the response.
+    func renewSession() async throws {
+        if hasSession, let old = session.id {
+            try await application.sessions.driver.deleteSession(old, for: self).get()
+        }
+        session.id = nil
+        session.data = SessionData()
     }
 }
 

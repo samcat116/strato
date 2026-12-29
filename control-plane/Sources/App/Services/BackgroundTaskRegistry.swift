@@ -14,21 +14,48 @@ import Vapor
 /// `BackgroundTaskLifecycle` drain it — bounded by a timeout — before Fluent
 /// tears down.
 final class BackgroundTaskRegistry: Sendable {
-    private let tasks = NIOLockedValueBox<[UUID: Task<Void, Never>]>([:])
+    private struct State {
+        var tasks: [UUID: Task<Void, Never>] = [:]
+        /// Those of `tasks` that end only when they are cancelled.
+        var watches: Set<UUID> = []
+        var isDraining = false
+    }
+
+    private let state = NIOLockedValueBox(State())
 
     /// Start `operation` as a tracked background task. The entry removes
     /// itself on completion; insertion holds the lock while the task is
     /// created, so the removal (which needs the same lock) cannot lose the
     /// race against it.
     func spawn(_ operation: @escaping @Sendable () async -> Void) {
+        state.withLockedValue { _ = track(operation, in: &$0) }
+    }
+
+    private func track(
+        _ operation: @escaping @Sendable () async -> Void, in state: inout State
+    ) -> (id: UUID, task: Task<Void, Never>) {
         let id = UUID()
-        tasks.withLockedValue { dict in
-            let task = Task {
-                await operation()
-                self.tasks.withLockedValue { $0[id] = nil }
+        let task = Task {
+            await operation()
+            self.state.withLockedValue {
+                $0.tasks[id] = nil
+                $0.watches.remove(id)
             }
-            dict[id] = task
         }
+        state.tasks[id] = task
+        return (id, task)
+    }
+
+    /// Start `operation` as a tracked task that goes on until it is cancelled,
+    /// by the returned closure or by shutdown. There is no result to wait for,
+    /// so shutdown cancels it first instead of giving it time to finish.
+    func watch(_ operation: @escaping @Sendable () async -> Void) -> @Sendable () -> Void {
+        let task = state.withLockedValue { state in
+            let (id, task) = track(operation, in: &state)
+            if state.isDraining { task.cancel() } else { state.watches.insert(id) }
+            return task
+        }
+        return { task.cancel() }
     }
 
     /// Wait for tracked tasks to finish, giving up after `timeout` (a task
@@ -52,8 +79,12 @@ final class BackgroundTaskRegistry: Sendable {
         timeout: Duration = .seconds(2),
         cancellationGrace: Duration = .seconds(1)
     ) async {
+        state.withLockedValue { state in
+            state.isDraining = true
+            for id in state.watches { state.tasks[id]?.cancel() }
+        }
         if await pollUntilEmpty(for: timeout) { return }
-        for task in tasks.withLockedValue({ Array($0.values) }) {
+        for task in state.withLockedValue({ Array($0.tasks.values) }) {
             task.cancel()
         }
         _ = await pollUntilEmpty(for: cancellationGrace)
@@ -63,10 +94,10 @@ final class BackgroundTaskRegistry: Sendable {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
-            if tasks.withLockedValue({ $0.isEmpty }) { return true }
+            if state.withLockedValue({ $0.tasks.isEmpty }) { return true }
             try? await Task.sleep(for: .milliseconds(5))
         }
-        return tasks.withLockedValue { $0.isEmpty }
+        return state.withLockedValue { $0.tasks.isEmpty }
     }
 }
 

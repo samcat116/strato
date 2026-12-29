@@ -26,6 +26,7 @@ struct VolumeController: RouteCollection {
 
         // Snapshot operations
         volumes.get(":volumeId", "snapshots", use: listSnapshots)
+        volumes.put(":volumeId", "snapshots", ":snapshotId", use: updateSnapshot)
         volumes.delete(":volumeId", "snapshots", ":snapshotId", use: deleteSnapshot).supportsIdempotency()
         volumes.post(":volumeId", "snapshots", ":snapshotId", "restore", use: restoreSnapshot)
             .supportsIdempotency()
@@ -242,7 +243,8 @@ struct VolumeController: RouteCollection {
         let requestsIOLimits = request.iopsTotal != nil || request.bpsTotal != nil
         if sourceSnapshot != nil {
             // An older agent would not know what to make the volume from.
-            let agents = try await Self.eligibleAgents(fromExport: true, on: req.db, app: req.application)
+            let agents = try await Self.eligibleAgents(
+                for: projectId, fromExport: true, on: req.db, app: req.application)
             let instant = try await ClusterClock.read(on: req.db)
             let capable =
                 switch pool.mode {
@@ -260,7 +262,8 @@ struct VolumeController: RouteCollection {
                     reason: "No online agent of this storage pool can create volumes from exported snapshots yet")
             }
         } else if requestsIOLimits {
-            let agents = await req.application.agentService.getAgentList()
+            let agents = try await Self.eligibleAgents(
+                for: projectId, fromExport: false, on: req.db, app: req.application)
             let instant = try await ClusterClock.read(on: req.db)
             let capable: Agent?
             switch pool.mode {
@@ -279,6 +282,14 @@ struct VolumeController: RouteCollection {
                         "No eligible QEMU agent explicitly supports per-volume I/O limits for this storage pool."
                 )
             }
+        }
+
+        let container = IAMNode(type: .project, id: projectId)
+        let labels: [String: String]
+        if let sourceSnapshot {
+            labels = try await req.authorizedCopyLabels(request.labels, of: sourceSnapshot, in: container)
+        } else {
+            labels = try await req.authorizedInitialLabels(request.labels, in: container)
         }
 
         // Create volume record
@@ -304,6 +315,8 @@ struct VolumeController: RouteCollection {
         volume.bpsTotal = request.bpsTotal
         volume.createArtifactID = sourceImage?.usableDiskArtifact?.id
         volume.sourceSnapshotID = sourceSnapshot?.id
+        volume.labels = labels
+        volume.annotations = request.annotations ?? sourceSnapshot?.annotations ?? [:]
 
         let app = req.application
         // Bind to a `let` so the `@Sendable` dispatch closure captures an
@@ -314,7 +327,7 @@ struct VolumeController: RouteCollection {
         let isFromExport = sourceSnapshotID != nil
         let localPlacementAgents =
             pool.mode == .local
-            ? try await Self.eligibleAgents(fromExport: isFromExport, on: req.db, app: app) : []
+            ? try await Self.eligibleAgents(for: projectId, fromExport: isFromExport, on: req.db, app: app) : []
 
         volume.setDesiredStatus(.present)
         volume.generation = 1
@@ -420,7 +433,8 @@ struct VolumeController: RouteCollection {
             .create, resourceType: Volume.self, resourceID: volumeId,
             targetGeneration: accepted.targetGeneration, agentIDs: [],
             strategy: .placement { @Sendable db in
-                let agents = try await Self.eligibleAgents(fromExport: isFromExport, on: db, app: app)
+                let agents = try await Self.eligibleAgents(
+                    for: projectId, fromExport: isFromExport, on: db, app: app)
                 let instant = try await ClusterClock.read(on: db)
                 guard let currentPool = try await StoragePool.find(poolID, on: db) else {
                     throw ResourceMutation.WorkError("The selected storage pool no longer exists")
@@ -451,7 +465,7 @@ struct VolumeController: RouteCollection {
                     {
                         throw ResourceMutation.WorkError(
                             "No agent is available to host this volume: it needs an online, "
-                                + "QEMU-capable agent in the volume's local pool.")
+                                + "QEMU-capable agent in the volume's local pool that serves its organization.")
                     } catch {
                         throw ResourceMutation.WorkError(error.localizedDescription)
                     }
@@ -522,6 +536,12 @@ struct VolumeController: RouteCollection {
         if let description = request.description {
             volume.description = description
         }
+        if let labels = try await req.authorizedLabelChange(
+            request.labels, of: volume, at: IAMNode(type: .volume, id: volume.requireID()))
+        {
+            volume.labels = labels
+        }
+        if let annotations = request.annotations { volume.annotations = annotations }
 
         do {
             try await volume.save(on: req.db)
@@ -1241,7 +1261,8 @@ struct VolumeController: RouteCollection {
 
     /// Create a snapshot of a volume
     /// POST /api/volumes/:volumeId/snapshot
-    /// Body: { "name": string, "description"?: string, "ttlSeconds"?: int }
+    /// Body: { "name": string, "description"?: string, "ttlSeconds"?: int,
+    ///         "labels"?: object, "annotations"?: object }
     ///
     /// Declarative since ADR 0001 stage 8 (STR-150): `202`, and the client
     /// polls the snapshot's own `conditions`. The volume itself no longer moves
@@ -1283,6 +1304,9 @@ struct VolumeController: RouteCollection {
         try await CephCapacityAdmission.requireHeadroom(
             in: pool, for: "a new snapshot", on: req.db, logger: req.logger)
 
+        let labels = try await req.authorizedCopyLabels(
+            request.labels, of: volume, in: IAMNode(type: .project, id: volume.$project.id))
+
         let snapshot = VolumeSnapshot(
             name: request.name,
             description: request.description ?? "",
@@ -1294,6 +1318,7 @@ struct VolumeController: RouteCollection {
             expiresAt: nil,
             createdByID: req.actingUserID
         )
+        snapshot.startAsCopy(of: volume, labels: labels, annotations: request.annotations)
 
         let project = try await volume.project(on: req.db)
 
@@ -1339,7 +1364,8 @@ struct VolumeController: RouteCollection {
 
     /// Clone a volume
     /// POST /api/volumes/:volumeId/clone
-    /// Body: { "name": string, "description"?: string }
+    /// Body: { "name": string, "description"?: string,
+    ///         "labels"?: object, "annotations"?: object }
     @Sendable
     func cloneVolume(req: Request) async throws -> Response {
         let actor = try req.requireMutationActor()
@@ -1370,6 +1396,9 @@ struct VolumeController: RouteCollection {
         try await CephCapacityAdmission.requireHeadroom(
             in: sourcePool, for: "a new clone", on: req.db, logger: req.logger)
 
+        let labels = try await req.authorizedCopyLabels(
+            request.labels, of: sourceVolume, in: IAMNode(type: .project, id: sourceVolume.$project.id))
+
         // The clone is materialized on the source's agent — a clone reads the
         // source's file, so the two must be co-located — and therefore lives in
         // the source's pool and is placed at create time rather than scheduled.
@@ -1391,6 +1420,7 @@ struct VolumeController: RouteCollection {
             sourceVolumeID: sourceVolume.id,
             blockMode: sourceVolume.blockMode
         )
+        newVolume.startAsCopy(of: sourceVolume, labels: labels, annotations: request.annotations)
         newVolume.setDesiredStatus(.present)
         newVolume.generation = 1
         if sourceIsCeph {
@@ -1587,6 +1617,20 @@ struct VolumeController: RouteCollection {
         return try AcceptedMutation(SnapshotResponse(from: snapshot), accepted).acceptedResponse()
     }
 
+    // MARK: - Update Snapshot
+
+    /// PUT /api/volumes/:volumeId/snapshots/:snapshotId
+    /// Body: { "labels"?: object, "annotations"?: object }
+    @Sendable
+    func updateSnapshot(req: Request) async throws -> SnapshotResponse {
+        let volume = try await fetchVolumeWithAction(req: req, action: "volume:read")
+        let snapshot = try await fetchSnapshot(req: req, of: volume)
+        try await req.authorize(
+            "volume:snapshot", on: IAMNode(type: .volumeSnapshot, id: snapshot.requireID()))
+        try await req.updateLabels(of: snapshot)
+        return SnapshotResponse(from: snapshot)
+    }
+
     // MARK: - Restore Snapshot
 
     /// Put a volume's data back to one of its snapshots
@@ -1772,11 +1816,11 @@ struct VolumeController: RouteCollection {
         return snapshot
     }
 
-    /// The agents that a new volume may be placed on.
+    /// The agents that a new volume of this project may be placed on.
     private static func eligibleAgents(
-        fromExport: Bool, on db: any Database, app: Application
+        for projectID: UUID, fromExport: Bool, on db: any Database, app: Application
     ) async throws -> [Agent] {
-        let agents = await app.agentService.getAgentList()
+        let agents = try await app.agentService.getAgentList().serving(projectID: projectID, on: db)
         guard fromExport else { return agents }
         let capable = try await VolumeService.agents(
             offering: AgentProtocolCompatibility.volumeSnapshotExport, on: db)
