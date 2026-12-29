@@ -24336,6 +24336,12 @@ components:
         createdBy: { type: string, format: uuid }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        lockedLabelKeys:
+          type: array
+          description: >-
+            The label keys that this write locked where the policy applies. Left out
+            when it locked none, and when nothing was written.
+          items: { type: string }
 
     AccessPolicyUsage:
       type: object
@@ -24509,7 +24515,9 @@ components:
           enum: [add, change, take_over, remove]
         fields:
           type: array
-          description: The fields that differ.
+          description: >-
+            The fields that differ. `locked labels` lists the label keys that this
+            locks where the policy applies, because a block depends on them.
           items:
             type: object
             required: [field, before, after]
@@ -24665,6 +24673,17 @@ components:
           description: >-
             A Cedar expression that must also hold, such as
             `resource has environment && resource.environment == "production"`.
+        lockLabelKeys:
+          type: array
+          maxItems: 64
+          description: >-
+            The label keys to lock at every organization and folder in `where`, so
+            that nobody below can change the label to get around the policy. Left
+            out, a block locks the keys that `when` newly reads or that newly narrow
+            the place, and so does an allow for what only a system administrator can
+            allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at
+            those places. Keys can't be locked at a project or a single resource.
+          items: { type: string }
 
     AccessPolicyPreviewRequest:
       type: object
@@ -24732,6 +24751,17 @@ components:
           description: >-
             A Cedar expression that must also hold, such as
             `resource has environment && resource.environment == "production"`.
+        lockLabelKeys:
+          type: array
+          maxItems: 64
+          description: >-
+            The label keys to lock at every organization and folder in `where`, so
+            that nobody below can change the label to get around the policy. Left
+            out, a block locks the keys that `when` newly reads or that newly narrow
+            the place, and so does an allow for what only a system administrator can
+            allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at
+            those places. Keys can't be locked at a project or a single resource.
+          items: { type: string }
 
     AccessPolicyUpdateRequest:
       type: object
@@ -24804,6 +24834,17 @@ components:
             A Cedar expression that must also hold, such as
             `resource has environment && resource.environment == "production"`.
           nullable: true
+        lockLabelKeys:
+          type: array
+          maxItems: 64
+          description: >-
+            The label keys to lock at every organization and folder in `where`, so
+            that nobody below can change the label to get around the policy. Left
+            out, a block locks the keys that `when` newly reads or that newly narrow
+            the place, and so does an allow for what only a system administrator can
+            allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at
+            those places. Keys can't be locked at a project or a single resource.
+          items: { type: string }
 
     AccessPolicyPreview:
       type: object
@@ -24832,6 +24873,10 @@ components:
         hiddenAffected:
           type: integer
           description: How many more there are where the caller can't read policies.
+        lockedLabelKeys:
+          type: array
+          description: The label keys that saving would lock where the policy applies.
+          items: { type: string }
 
     AccessPolicyPreviewAffected:
       type: object

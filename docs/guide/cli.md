@@ -194,7 +194,7 @@ strato policy plan policies            # show what applying the folder would cha
 strato policy apply policies           # ask, then make all of the changes or none
 ```
 
-A plan lists each policy that changes, and who gains or loses which permissions. It exits with 0 when nothing would change, 2 when something would, and 1 when the files can't be applied, so a pipeline can tell them apart. In a pipeline, pass the fingerprint of the plan that was reviewed: `strato policy apply policies --expect FINGERPRINT` refuses if the plan changed since. `--yes` applies whatever the plan is now.
+A plan lists each policy that changes, and who gains or loses which permissions. It exits with 0 when nothing would change, 2 when something would, and 1 when the files can't be applied, so a pipeline can tell them apart. In a pipeline, pass the fingerprint of the plan that was reviewed: `strato policy apply policies --expect FINGERPRINT` refuses if the plan changed since. `--yes` applies whatever the plan is now. A policy that blocks and reads labels in `when` or narrows a place by them also locks those labels there, which the plan shows as `locked labels`.
 
 Removing a file removes its policy with the next apply. Policies that weren't made from these files are left alone. The folder's name says which policies belong together, so give two repositories different names with `--set`.
 

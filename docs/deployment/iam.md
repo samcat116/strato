@@ -382,9 +382,9 @@ curl -fsS "$STRATO_URL/api/iam/label-coverage?nodeType=organization&nodeId=$ORG&
 ```
 
 Project admins may change labels in their project, which would let them get around
-such a policy. Lock the key at the organization or a folder to prevent that: from
-then on, only people with `label:manage` at that place can set, change or remove
-it. Find the locks under
+such a policy. When you save one that blocks at an organization or folder, Strato
+therefore locks the label keys that it depends on: from then on, only people with
+`label:manage` at that place can set, change or remove them. Find the locks under
 **Locked Labels** in the organization's settings and on each folder's page. See
 [labels in rules](../architecture/iam.md#labels-in-rules) for the details.
 

@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CheckboxField } from "@/components/ui/checkbox-field";
+import { ApiError } from "@/lib/api/client";
 import { errorMessage } from "@/lib/errors";
 import { useAccessPolicyPreview } from "@/lib/hooks";
 import type { AccessPolicyPreviewRequest } from "@/types/api";
@@ -24,10 +26,15 @@ const count = (number: number, one: string, many = `${one}s`) =>
 export function PolicySummary({
   draft,
   replaces,
+  locksLabels,
+  onLocksLabelsChange,
   missing,
 }: {
   draft: PolicyDraft;
   replaces?: string;
+  /** Whether saving also locks the labels that the policy depends on. */
+  locksLabels: boolean;
+  onLocksLabelsChange: (locks: boolean) => void;
   /** Why there is nothing to show yet. */
   missing: string | null;
 }) {
@@ -38,6 +45,7 @@ export function PolicySummary({
           // The answer doesn't depend on the name, which may not be there yet.
           ...createRequest({ ...draft, name: draft.name || "unnamed-policy", description: "" }),
           ...(replaces && { replaces }),
+          ...(!locksLabels && { lockLabelKeys: [] }),
         }
   );
   const [asked, setAsked] = useState(request);
@@ -52,6 +60,17 @@ export function PolicySummary({
   const narrowed = draft.where.filter(isNarrowed).length;
   const unlabeled = unlabeledOf(draft);
   const same = [...new Set(draft.where.flatMap(({ sameLabels = [] }) => sameLabels))];
+  const lockedKeys = data?.lockedLabelKeys ?? [];
+  // Who may not lock them gets a refusal, and has to be able to say no.
+  const asksAboutLocks =
+    !missing &&
+    (!locksLabels ||
+      (error
+        ? blocks &&
+          error instanceof ApiError &&
+          error.status === 403 &&
+          (narrowed > 0 || !!draft.when?.trim())
+        : lockedKeys.length > 0));
 
   return (
     <Card>
@@ -132,6 +151,16 @@ export function PolicySummary({
               </div>
             )}
           </>
+        )}
+        {asksAboutLocks && (
+          <CheckboxField
+            id="lock-labels"
+            label="Lock the labels it depends on"
+            hint={locksLabels && !error ? lockedKeys.join(", ") : undefined}
+            info="Only people who may change labels at the policy's organizations and folders can then change these. Without the lock, a project's admin could relabel something to get around the policy."
+            checked={locksLabels}
+            onCheckedChange={onLocksLabelsChange}
+          />
         )}
       </CardContent>
     </Card>

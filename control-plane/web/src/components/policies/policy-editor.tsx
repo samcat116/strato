@@ -123,6 +123,8 @@ export function PolicyEditor({
     : { href: "/admin/users", label: "Back to Users" };
   const [draft, setDraft] = useState(initial);
   const [error, setError] = useState<string | null>(null);
+  // Only a wish for this save, so it is neither in the draft nor in the file.
+  const [locksLabels, setLocksLabels] = useState(true);
   const readOnly = !!policy && !policy.canChange;
   const options = useOptions(organizationId, draft);
   const file = usePolicyFile(organizationId, draft, setDraft, options, policy?.effect);
@@ -144,13 +146,14 @@ export function PolicyEditor({
 
   const save = async () => {
     setError(null);
+    const locks = locksLabels ? {} : { lockLabelKeys: [] };
     try {
       if (policy) {
         const data = updateRequest(policy, initial, draft);
-        if (data) await update.mutateAsync({ id: policy.id, data });
+        if (data) await update.mutateAsync({ id: policy.id, data: { ...data, ...locks } });
         toast.success(`Saved ${draft.name}`);
       } else {
-        await create.mutateAsync(createRequest(draft));
+        await create.mutateAsync({ ...createRequest(draft), ...locks });
         toast.success(`Created ${draft.name}`);
       }
       router.push(back.href);
@@ -298,6 +301,8 @@ export function PolicyEditor({
             <PolicySummary
               draft={draft}
               replaces={policy?.id}
+              locksLabels={locksLabels}
+              onLocksLabelsChange={setLocksLabels}
               missing={
                 keepsRole
                   ? "A policy with a custom role has no preview."
