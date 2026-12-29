@@ -62,7 +62,7 @@ extension ImageObjectStore {
     /// hex SHA-256 are those of the bytes stored, whatever the sender says. A
     /// body that is empty, too long or cut short leaves no object.
     func receive(
-        _ body: Request.Body, key: String, maximumBytes: Int64
+        _ body: RequestBodyChunks, key: String, maximumBytes: Int64
     ) async throws -> (size: Int64, sha256: String) {
         let writer = try await openWriter(key: key)
         var hasher = SHA256()

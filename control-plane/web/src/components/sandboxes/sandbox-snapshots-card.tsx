@@ -102,6 +102,12 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
       action: "sandbox:snapshot",
       node: { type: "sandbox", id: sandbox.id },
     },
+    // Restoring needs the permission on the sandbox and on the snapshot.
+    {
+      key: "restore",
+      action: "sandbox:restore",
+      node: { type: "sandbox", id: sandbox.id },
+    },
     ...(snapshots ?? []).flatMap((snapshot) => [
       {
         key: `restore:${snapshot.id}`,
@@ -439,7 +445,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                         Fork
                       </Button>
                     )}
-                    {permissions[`restore:${snapshot.id}`] && (
+                    {permissions.restore && permissions[`restore:${snapshot.id}`] && (
                       <Button
                         size="sm"
                         variant="outline"

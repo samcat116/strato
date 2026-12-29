@@ -83,7 +83,7 @@ differently from what was requested. In filter order:
 | Online | Its status is `online` and it serves the project | `noAvailableAgents` |
 | Site pinning | It is in the site that one of the VM's networks is pinned to. Linux workloads also need that site's OVN fabric; native Apple workloads use NAT and keep only the same-site constraint | `siteUnsatisfied` |
 | Hypervisor | It reported the workload's hypervisor backend as available at registration | `unsupportedHypervisor`, or `noUsableHypervisors` when no online agent reports any backend |
-| Sandbox runtime | Sandboxes only: it advertised the sandbox runtime (Firecracker and KVM usable, sandbox guest base image installed). Firecracker support alone does not qualify | `sandboxRuntimeUnsatisfied` |
+| Sandbox runtime | Sandboxes only: it advertised the sandbox runtime (Firecracker and KVM usable, sandbox guest base image installed for the host's CPU). Firecracker support alone does not qualify | `sandboxRuntimeUnsatisfied` |
 | Sandbox networking | Sandboxes with a NIC only: it advertised sandbox networking (OVN, the jailer the NIC's namespace belongs to, and a guest image that configures the interface) | `sandboxNetworkingUnsatisfied` |
 | Sandbox disk size | Sandboxes that request a root disk size only: it supports one | `sandboxDiskSizeUnsatisfied` |
 | vTPM | VMs that request a TPM only: it has a usable swtpm | `vtpmUnsatisfied` |
