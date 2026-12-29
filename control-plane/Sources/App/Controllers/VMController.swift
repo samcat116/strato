@@ -140,7 +140,7 @@ struct VMController: RouteCollection {
             vm.get("exec-sessions", use: liveExecSessions)
             vm.post("exec-sessions", ":sessionID", "terminate", use: terminateExecSession)
             vm.group("actions") { actions in
-                actions.post("run", use: runCommand)
+                actions.post("run", use: runCommand).supportsIdempotency()
             }
             vm.get("interfaces", use: listInterfaces)
             vm.post("interfaces", use: attachInterface).supportsIdempotency()
@@ -1460,7 +1460,8 @@ struct VMController: RouteCollection {
         let vmID = try vm.requireID()
         let run = try req.content.decodeValidated(VMRunCommandRequest.self)
         let executionID = UUID()
-        let execution = try await acceptRunCommand(req: req, vm: vm, run: run, executionID: executionID, on: req.db)
+        let execution = try await acceptRunCommand(
+            req: req, vm: vm, run: run, executionID: executionID, idempotency: req.idempotencyContext, on: req.db)
         do {
             try await req.application.replicaBridge.deliver(
                 GuestExecStartMessage(
@@ -1499,7 +1500,7 @@ struct VMController: RouteCollection {
     /// has checked `vm:runCommand` on `vm`.
     func acceptRunCommand(
         req: Request, vm: VM, run: VMRunCommandRequest, executionID: UUID = UUID(),
-        on db: any Database, recordAudit: Bool = true
+        idempotency: IdempotencyRequestContext? = nil, on db: any Database, recordAudit: Bool = true
     ) async throws -> VMCommandExecution {
         let actor = try req.requireActingPrincipal()
         let vmID = try vm.requireID()
@@ -1533,6 +1534,8 @@ struct VMController: RouteCollection {
             argv: run.command,
             on: req)
         let execution = try await db.transaction { db in
+            // First, so that a repeat uses up no slot of the limits.
+            try await IdempotencyService.reserve(idempotency, actor: MutationActor(principal: actor), on: db)
             try await VMExecSessionLimits.admitRun(projectID: vm.$project.id, vmID: vmID, on: db)
             let acceptedAt = try await ClusterClock.read(on: db)
             let execution = VMCommandExecution(
@@ -1549,6 +1552,15 @@ struct VMController: RouteCollection {
                 sourceIP: auditContext.sourceIP,
                 adminBypass: auditContext.adminBypass)
             try await execution.create(command: run.command, on: db)
+            if let idempotency {
+                // Kept from the start, because a later answer can hold output,
+                // which may not outlive the command's own record.
+                let body = Response(status: .accepted)
+                try body.content.encode(try execution.operationResponse(payload: nil), as: .json)
+                try await IdempotencyService.completeSynchronousResponse(
+                    idempotency, actor: MutationActor(principal: actor), resourceKind: .vmCommand,
+                    resourceID: executionID, responseStatus: .accepted, responseBody: body.body.data, on: db)
+            }
             return execution
         }
         if recordAudit {

@@ -21,7 +21,7 @@ struct FloatingIPController: RouteCollection {
 
         let floatingIPs = routes.grouped("api", "floating-ips")
         floatingIPs.get(use: listFloatingIPs)
-        floatingIPs.post(use: allocateFloatingIP)
+        floatingIPs.post(use: allocateFloatingIP).supportsIdempotency()
         floatingIPs.get(":floatingIpId", use: getFloatingIP)
         floatingIPs.delete(":floatingIpId", use: releaseFloatingIP)
         floatingIPs.put(":floatingIpId", use: updateFloatingIP)
@@ -410,10 +410,13 @@ struct FloatingIPController: RouteCollection {
         let labels = try await req.authorizedInitialLabels(
             request.labels, in: IAMNode(type: .project, id: projectId), creatingWith: "floatingip:create")
 
+        let actor = try req.requireMutationActor()
         let creatorID = req.actingUserID
+        let idempotency = req.idempotencyContext
         let floatingIP: FloatingIP
         do {
             floatingIP = try await req.db.transaction { db -> FloatingIP in
+                try await IdempotencyService.reserve(idempotency, actor: actor, on: db)
                 let address = try await IPAMService.allocateFloatingIP(for: pool, on: db)
                 let row = FloatingIP(
                     poolID: try pool.requireID(),
@@ -422,7 +425,10 @@ struct FloatingIPController: RouteCollection {
                     createdByID: creatorID)
                 row.labels = labels
                 row.annotations = request.annotations ?? [:]
-                try await row.save(labelsBy: req.requireMutationActor(), on: db)
+                try await row.save(labelsBy: actor, on: db)
+                try await IdempotencyService.completeSynchronousResponse(
+                    idempotency, actor: actor, resourceKind: .floatingIP, resourceID: row.requireID(),
+                    responseStatus: .ok, on: db)
                 return row
             }
         } catch let error as IPAMService.IPAMError {
@@ -443,8 +449,12 @@ struct FloatingIPController: RouteCollection {
     @Sendable
     func getFloatingIP(req: Request) async throws -> FloatingIPResponse {
         let floatingIP = try await fetchFloatingIPWithAction(req: req, action: "floatingip:read")
-        let interface = try await loadedInterface(of: floatingIP, on: req.db)
-        let loadBalancer = try await loadedLoadBalancer(of: floatingIP, on: req.db)
+        return try await Self.detailResponse(for: floatingIP, on: req.db)
+    }
+
+    static func detailResponse(for floatingIP: FloatingIP, on db: any Database) async throws -> FloatingIPResponse {
+        let interface = try await loadedInterface(of: floatingIP, on: db)
+        let loadBalancer = try await loadedLoadBalancer(of: floatingIP, on: db)
         return try FloatingIPResponse(
             from: floatingIP, interface: interface, loadBalancer: loadBalancer)
     }
@@ -634,8 +644,8 @@ struct FloatingIPController: RouteCollection {
             guard current.$interface.id != nil || current.$loadBalancer.id != nil else {
                 return (try FloatingIPResponse(from: current), false)
             }
-            let interface = try await loadedInterface(of: current, on: db)
-            let loadBalancer = try await loadedLoadBalancer(of: current, on: db)
+            let interface = try await Self.loadedInterface(of: current, on: db)
+            let loadBalancer = try await Self.loadedLoadBalancer(of: current, on: db)
 
             current.$interface.id = nil
             current.$loadBalancer.id = nil
@@ -696,7 +706,7 @@ struct FloatingIPController: RouteCollection {
                     guard currentID == loadBalancerID else {
                         throw Abort(.conflict, reason: "Floating IP is already attached; detach it first")
                     }
-                    let loaded = try await loadedLoadBalancer(of: current, on: db)
+                    let loaded = try await Self.loadedLoadBalancer(of: current, on: db)
                     return (try FloatingIPResponse(from: current, loadBalancer: loaded), false)
                 }
 
@@ -741,7 +751,7 @@ struct FloatingIPController: RouteCollection {
                 try await current.save(on: db)
                 try await DesiredStateGenerationWriter.advanceOrThrow(
                     schema: LogicalNetwork.schema, id: try network.requireID(), resource: "Network", on: db)
-                let loaded = try await loadedLoadBalancer(of: current, on: db)
+                let loaded = try await Self.loadedLoadBalancer(of: current, on: db)
                 return (try FloatingIPResponse(from: current, loadBalancer: loaded), true)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
@@ -876,7 +886,8 @@ struct FloatingIPController: RouteCollection {
 
     /// The floating IP's attached interface with addresses eager-loaded, nil
     /// while unattached.
-    private func loadedInterface(of floatingIP: FloatingIP, on db: Database) async throws -> VMNetworkInterface? {
+    private static func loadedInterface(of floatingIP: FloatingIP, on db: Database) async throws -> VMNetworkInterface?
+    {
         guard let interfaceId = floatingIP.$interface.id else { return nil }
         return try await VMNetworkInterface.query(on: db)
             .filter(\.$id == interfaceId)
@@ -888,7 +899,7 @@ struct FloatingIPController: RouteCollection {
 
     /// The floating IP's attached load balancer with its display network, nil
     /// while the address is not attached to an LB.
-    private func loadedLoadBalancer(of floatingIP: FloatingIP, on db: Database) async throws -> LoadBalancer? {
+    private static func loadedLoadBalancer(of floatingIP: FloatingIP, on db: Database) async throws -> LoadBalancer? {
         guard let loadBalancerID = floatingIP.$loadBalancer.id else { return nil }
         return try await LoadBalancer.query(on: db)
             .filter(\.$id == loadBalancerID)
