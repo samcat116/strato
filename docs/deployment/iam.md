@@ -124,9 +124,10 @@ accepts one with
 ## System admins
 
 A system admin can do everything on the installation, in every organization. The
-first account is one. Under **Users**, system admins can add others and remove
-them. Each has a policy, which can end on a day you choose, for example when
-someone only helps with an upgrade.
+first account is one. Under **Access > Users**, system admins can make others system
+admin. Each has a policy, which can end on a day you choose, for example when
+someone only helps with an upgrade. The **System Admin** badge next to a person
+opens that policy, where you can change or delete it.
 
 One system admin must stay without an end date and with an account that can sign
 in. Strato refuses to remove the last one. If nobody can sign in as system admin

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ConfirmationProvider } from "@/providers/confirmation-provider";
-import type { User } from "@/types/api";
+import type { AccessPolicy, User } from "@/types/api";
 import { UserTable } from "./user-table";
 
 const deleteUser = vi.hoisted(() => ({
@@ -30,7 +30,7 @@ const user = {
 function renderTable() {
   render(
     <ConfirmationProvider>
-      <UserTable users={[user]} currentUserId="user-1" />
+      <UserTable users={[user]} adminPolicies={[]} currentUserId="user-1" />
     </ConfirmationProvider>
   );
   fireEvent.click(screen.getByRole("button", { name: "Delete sam" }));
@@ -53,12 +53,47 @@ describe("UserTable", () => {
 
   it("offers to make someone system admin who isn't yet", () => {
     const other = { ...user, id: "user-2", username: "ana", isSystemAdmin: false };
-    render(<UserTable users={[user, other]} />);
+    render(<UserTable users={[user, other]} adminPolicies={[]} />);
     expect(screen.queryByRole("button", { name: "Make sam system admin" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Make ana system admin" }));
     expect(router.push).toHaveBeenCalledWith(
       "/access/policies/new?where=platform/00000000-0000-0000-0000-0000000000ff&who=user/user-2"
     );
+  });
+
+  it("links a system admin to the policies behind it, and says when they end", () => {
+    const helper = { ...user, id: "user-2", username: "ana" };
+    const former = { ...user, id: "user-3", username: "lee", isSystemAdmin: false };
+    const policy = (id: string, person: User, end = {}) =>
+      ({ id, name: id, who: [{ type: "user", id: person.id }], ended: false, ...end }) as AccessPolicy;
+    render(
+      <UserTable
+        users={[user, helper, former]}
+        adminPolicies={[
+          policy("lasting", user),
+          policy("upgrade", helper, { until: "2027-02-02T00:00:00Z" }),
+          policy("past", former, { until: "2026-02-02T00:00:00Z", ended: true }),
+        ]}
+      />
+    );
+
+    const links = screen.getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/access/policies/lasting",
+      "/access/policies/upgrade",
+      "/access/policies/past",
+    ]);
+    expect(links[0]).toHaveTextContent(/^System Admin$/);
+    expect(links[1]).toHaveTextContent(/^System Admin until /);
+    expect(links[2]).toHaveTextContent(/^System Admin ended /);
+    expect(screen.getAllByText("User")).toHaveLength(1);
+  });
+
+  it("still marks a system admin whose policy hasn't loaded", () => {
+    render(<UserTable users={[user]} adminPolicies={[]} />);
+
+    expect(screen.getByText("System Admin")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("keeps the user when the confirmation is canceled", async () => {

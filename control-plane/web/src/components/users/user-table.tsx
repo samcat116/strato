@@ -5,16 +5,17 @@ import { ResourceTable } from "@/components/ui/resource-table";
 import { formatDate } from "@/lib/format-time";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Pencil, ShieldPlus, Trash2 } from "lucide-react";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { INSTALLATION, lastDay } from "@/components/policies/policy-model";
 import { EditUserDialog } from "./edit-user-dialog";
-import { newSystemAdminHref } from "./system-admins";
 import { useDeleteUser, userErrorMessage } from "@/lib/hooks/use-users";
 import { confirmAction } from "@/providers/confirmation-provider";
 import { toast } from "sonner";
-import type { User, UserSource } from "@/types/api";
+import type { AccessPolicy, User, UserSource } from "@/types/api";
 
 // How the account was provisioned. `local` accounts are created in Strato
 // (admin-added or self-registered); `scim`/`oidc` are owned by an external IdP.
@@ -29,13 +30,47 @@ function SourceBadge({ source }: { source: UserSource }) {
   return <Badge className={`${className} border-transparent`}>{label}</Badge>;
 }
 
+/** A person's role, linked to the policies that make or made them system admin. */
+function RoleBadges({ user, policies }: { user: User; policies: AccessPolicy[] }) {
+  // The list of policies can lag behind the list of users, or fail to load.
+  const isCovered = policies.some((policy) => !policy.ended);
+  return (
+    <div className="flex flex-wrap gap-1">
+      {user.isSystemAdmin && !isCovered && (
+        <Badge className="bg-highlight/20 text-highlight border-transparent">System Admin</Badge>
+      )}
+      {!user.isSystemAdmin && !isCovered && (
+        <Badge className="bg-muted text-foreground/80 border-transparent">User</Badge>
+      )}
+      {policies.map((policy) => (
+        <Badge
+          key={policy.id}
+          asChild
+          className={
+            policy.ended
+              ? "bg-muted text-muted-foreground border-transparent hover:underline"
+              : "bg-highlight/20 text-highlight border-transparent hover:underline"
+          }
+        >
+          <Link href={`/access/policies/${policy.id}`} title={`Open the policy ${policy.name}`}>
+            System Admin
+            {policy.until && ` ${policy.ended ? "ended" : "until"} ${lastDay(policy.until)}`}
+          </Link>
+        </Badge>
+      ))}
+    </div>
+  );
+}
+
 interface UserTableProps {
   users: User[];
+  /** The policies that make people system admins. */
+  adminPolicies: AccessPolicy[];
   isLoading?: boolean;
   currentUserId?: string;
 }
 
-export function UserTable({ users, isLoading, currentUserId }: UserTableProps) {
+export function UserTable({ users, adminPolicies, isLoading, currentUserId }: UserTableProps) {
   const router = useRouter();
   const deleteUser = useDeleteUser();
   const [editTarget, setEditTarget] = useState<User | null>(null);
@@ -95,15 +130,12 @@ export function UserTable({ users, isLoading, currentUserId }: UserTableProps) {
             </TableCell>
             <TableCell className="text-foreground/80">{user.email}</TableCell>
             <TableCell>
-              {user.isSystemAdmin ? (
-                <Badge className="bg-highlight/20 text-highlight border-transparent">
-                  System Admin
-                </Badge>
-              ) : (
-                <Badge className="bg-muted text-foreground/80 border-transparent">
-                  User
-                </Badge>
-              )}
+              <RoleBadges
+                user={user}
+                policies={adminPolicies.filter((policy) =>
+                  policy.who.some(({ id }) => id.toLowerCase() === user.id.toLowerCase())
+                )}
+              />
             </TableCell>
             <TableCell>
               <SourceBadge source={user.source} />
@@ -120,7 +152,11 @@ export function UserTable({ users, isLoading, currentUserId }: UserTableProps) {
                     icon={ShieldPlus}
                     label={`Make ${user.username} system admin`}
                     title="Make system admin"
-                    onClick={() => router.push(newSystemAdminHref(user.id))}
+                    onClick={() =>
+                      router.push(
+                        `/access/policies/new?where=${INSTALLATION.type}/${INSTALLATION.id}&who=user/${user.id}`
+                      )
+                    }
                   />
                 )}
                 <RowAction
