@@ -43,8 +43,7 @@ struct PolicyTests {
 
     @Test("An end is a length of time, a day that still counts, or a time")
     func ends() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+        let newYork = try #require(TimeZone(identifier: "America/New_York"))
         let now = try Date("2026-12-29T12:00:00Z", strategy: .iso8601)
         for (text, end) in [
             ("12h", "2026-12-30T00:00:00Z"), ("30d", "2027-01-28T12:00:00Z"), ("2w", "2027-01-12T12:00:00Z"),
@@ -52,7 +51,7 @@ struct PolicyTests {
             ("2027-01-31", "2027-02-01T05:00:00Z"), ("2027-01-31T18:00:00Z", "2027-01-31T18:00:00Z"),
         ] {
             #expect(
-                try PolicyEnd.parse(text, now: now, calendar: calendar) == Date(end, strategy: .iso8601), "\(text)")
+                try PolicyEnd.parse(text, now: now, timeZone: newYork) == Date(end, strategy: .iso8601), "\(text)")
         }
     }
 

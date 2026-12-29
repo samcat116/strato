@@ -4,7 +4,10 @@ import Foundation
 public enum PolicyEnd {
     /// A length of time from now (`12h`, `30d`, `2w`), a day (`2027-01-31`, which
     /// the policy still covers) or an ISO 8601 timestamp.
-    public static func parse(_ text: String, now: Date = Date(), calendar: Calendar = .current) throws -> Date {
+    public static func parse(_ text: String, now: Date = Date(), timeZone: TimeZone = .current) throws -> Date {
+        // Not the person's own calendar, which may count years differently.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
         let units: [Character: Calendar.Component] = ["h": .hour, "d": .day, "w": .weekOfYear]
         if let unit = text.last.flatMap({ units[$0] }) {
             guard let count = Int(text.dropLast()), count > 0,
