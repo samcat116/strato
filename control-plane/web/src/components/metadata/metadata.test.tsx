@@ -368,7 +368,9 @@ describe("labels of something new", () => {
     click("Create");
     return save.mock.lastCall?.[0];
   };
-  const own = (key: string, values: string[], usedInPolicies = true) => ({ key, values, usedInPolicies });
+  const own = (key: string, values: string[], usedInPolicies = true) => ({
+    key, values, usedInPolicies, prefill: usedInPolicies && values.length === 1,
+  });
 
   it("fills in the user's own label that a policy goes by, which they can take out", () => {
     mocks.denied.add("label:manage");
@@ -417,6 +419,14 @@ describe("labels of something new", () => {
       expect(created()).toEqual({ labels: { team: "search" } });
       cleanup();
     }
+  });
+
+  it("asks when a policy blocks the labels together", () => {
+    mocks.own = [own("team", ["payments"]), own("env", ["prod"])].map((label) => ({ ...label, prefill: false }));
+    show(<Form />);
+    expect(created()).toEqual({});
+    fireEvent.change(screen.getByLabelText("env"), { target: { value: "0" } });
+    expect(created()).toEqual({ labels: { env: "prod" } });
   });
 
   it("keeps what somebody typed who may set any label", () => {
