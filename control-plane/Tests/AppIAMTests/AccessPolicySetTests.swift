@@ -152,7 +152,7 @@ struct AccessPolicySetTests {
                 [
                     "effect": "block", "permissions": ["vm:delete"], "everyone": true, "who": NSNull(),
                     "except": [["type": "user", "id": try await fixture.user("petra").uuidString]],
-                    "where": [["type": "virtual_machine", "id": web]], "when": "context.mfa == false",
+                    "where": [["type": "virtual_machine", "id": web]], "when": "!(context has mfa && context.mfa)",
                 ])
             _ = try await fixture.add("over", ["until": "2099-01-01T00:00:00Z"])
             try await AccessPolicy.query(on: fixture.app.db).filter(\.$name == "over")
