@@ -49,13 +49,17 @@ struct PolicyTests {
             ("12h", "2026-12-30T00:00:00Z"), ("30d", "2027-01-28T12:00:00Z"), ("2w", "2027-01-12T12:00:00Z"),
             // The whole day counts where the command runs.
             ("2027-01-31", "2027-02-01T05:00:00Z"), ("2027-01-31T18:00:00Z", "2027-01-31T18:00:00Z"),
+            ("2027-01-31T18:00:00+02:00", "2027-01-31T16:00:00Z"),
         ] {
             #expect(
                 try PolicyEnd.parse(text, now: now, timeZone: newYork) == Date(end, strategy: .iso8601), "\(text)")
         }
     }
 
-    @Test("Text that is no end is refused", arguments: ["", "d", "0d", "-3d", "soon", "2027-02-30", "2027-1-31", "3m"])
+    @Test(
+        "Text that is no end is refused",
+        arguments: ["", "d", "0d", "-3d", "soon", "2027-02-30", "2027-1-31", "3m"]
+            + ["2027-02-30T18:00:00Z", "2027-01-31T18:00:00Zjunk", "2027-01-31T25:00:00Z", "2027-01-31T18:00"])
     func invalidEnds(text: String) {
         #expect(throws: CLIError.self) { try PolicyEnd.parse(text) }
     }
