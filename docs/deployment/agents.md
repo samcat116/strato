@@ -33,9 +33,12 @@ distribution, install and configure the packages above yourself and pass
 To look up the dependency contract shipped with a particular agent version,
 run `strato-agent host-software`. The command prints versioned JSON of the
 package sets, release pins, checksum sources, supported platforms, version
-requirements and health-check descriptions. It does not probe or change this
-host and does not require root or enrollment. Actual health remains the
-agent's preflight and dependency observations.
+requirements and health-check descriptions. Agent-release archive patterns
+identify their release kind and architecture; sandbox guest assets require a
+version-tagged release, not an agent-only main prerelease. Check publication
+and the listed checksum before using an asset. The command does not probe or
+change this host and does not require root or enrollment. Actual health remains
+the agent's preflight and dependency observations.
 
 Firecracker hosts also need Linux kernel 5.3 or newer: process supervision uses
 `pidfd_open` and `pidfd_send_signal`, and a custom service sandbox must allow

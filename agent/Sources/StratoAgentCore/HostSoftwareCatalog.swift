@@ -71,6 +71,30 @@ public enum HostSoftwareCatalog {
         }
     }
 
+    enum AgentReleaseKind: String, Encodable, Sendable {
+        /// Version-tagged releases, published by the v* release workflows.
+        case versionTag
+        /// Agent-only main-<sha> prereleases, with a distinct archive name.
+        case mainPrerelease
+    }
+
+    /// A release-relative archive pattern and adjacent verification asset,
+    /// tied to the workflow that publishes it. The pattern is not a guarantee
+    /// that publication has completed for a particular tag.
+    struct AgentReleaseAsset: Encodable, Sendable {
+        let name: String
+        let releaseKind: AgentReleaseKind
+        let architectures: [Architecture]
+        let checksum: Checksum
+
+        init(_ name: String, releaseKind: AgentReleaseKind, architectures: [Architecture] = Architecture.allCases) {
+            self.name = name
+            self.releaseKind = releaseKind
+            self.architectures = architectures
+            checksum = .file(name + ".sha256")
+        }
+    }
+
     struct Setting: Encodable, Sendable {
         let file: String
         let key: String
@@ -87,11 +111,13 @@ public enum HostSoftwareCatalog {
         let release: Release?
         /// Release-relative pattern where the operator-selected agent release,
         /// not a separate software pin, determines the artifact.
-        let agentReleaseAssets: [String]
-        let agentReleaseChecksumSuffix: String?
+        let agentReleaseAssets: [AgentReleaseAsset]
         let binaries: [String]
         let services: [String]
+        /// Absolute host paths with a known location.
         let configuration: [String]
+        /// Agent configuration keys selecting externally supplied paths.
+        let configurationKeys: [String]
         let settings: [Setting]
         let functionalCheck: String
         let versionPolicy: DependencyVersionPolicy
@@ -101,8 +127,9 @@ public enum HostSoftwareCatalog {
         init(
             _ id: String, software: String, platforms: [String] = ["linux"],
             installWhen: InstallWhen, provisioning: Provisioning, ownership: Ownership,
-            packages: [Package] = [], release: Release? = nil, agentReleaseAssets: [String] = [],
-            binaries: [String] = [], services: [String] = [], configuration: [String] = [], settings: [Setting] = [],
+            packages: [Package] = [], release: Release? = nil, agentReleaseAssets: [AgentReleaseAsset] = [],
+            binaries: [String] = [], services: [String] = [], configuration: [String] = [],
+            configurationKeys: [String] = [], settings: [Setting] = [],
             check: String, minimum: SoftwareVersion? = nil,
             knownProblems: [DependencyVersionPolicy.KnownProblem] = [],
             featureMinimums: [String: SoftwareVersion] = [:], notes: String? = nil
@@ -115,10 +142,10 @@ public enum HostSoftwareCatalog {
             self.packages = packages
             self.release = release
             self.agentReleaseAssets = agentReleaseAssets
-            agentReleaseChecksumSuffix = agentReleaseAssets.isEmpty ? nil : ".sha256"
             self.binaries = binaries
             self.services = services
             self.configuration = configuration
+            self.configurationKeys = configurationKeys
             self.settings = settings
             functionalCheck = check
             versionPolicy = DependencyVersionPolicy(software: software, minimum: minimum, knownProblems: knownProblems)
@@ -207,7 +234,8 @@ public enum HostSoftwareCatalog {
 
     static let firecracker = Entry(
         "firecracker", software: "Firecracker", installWhen: .external, provisioning: .external, ownership: .sharedHost,
-        binaries: ["firecracker", "jailer"], configuration: ["firecracker_binary_path", "sandbox_jailer_binary_path"],
+        binaries: ["firecracker", "jailer"],
+        configurationKeys: ["firecracker_binary_path", "sandbox_jailer_binary_path"],
         check:
             "FirecrackerDependencyModule and HostPreflight: binary, /dev/kvm, socket directory, kernel pidfd and jailer support",
         minimum: version(FirecrackerSnapshotFeatures.networkOverridesMinimumVersion),
@@ -307,7 +335,10 @@ public enum HostSoftwareCatalog {
         .init(
             "strato-agent", software: "Strato agent", installWhen: .base, provisioning: .agentRelease,
             ownership: .strato,
-            agentReleaseAssets: ["strato-linux-{arch}.tar.gz", "strato-agent-linux-{arch}.tar.gz"],
+            agentReleaseAssets: [
+                .init("strato-linux-{arch}.tar.gz", releaseKind: .versionTag),
+                .init("strato-agent-linux-{arch}.tar.gz", releaseKind: .mainPrerelease),
+            ],
             binaries: ["/usr/local/bin/strato-agent"], services: ["strato-agent.service"],
             configuration: ["/etc/strato/config.toml", "/var/lib/strato", "/etc/systemd/system/strato-agent.service"],
             settings: [
@@ -342,9 +373,9 @@ public enum HostSoftwareCatalog {
         .init(
             "ceph-client", software: "Ceph client", installWhen: .base, provisioning: .apt, ownership: .sharedHost,
             packages: [.init("ceph-common")], binaries: ["rbd"],
-            configuration: ["ceph.conf and keyring per configured backend"],
             check:
-                "CephClientNodeDependencyModule: rbd executable; QEMU namespaced RBD feature floor; scoped operations prove pool access"
+                "CephClientNodeDependencyModule: rbd executable; QEMU namespaced RBD feature floor; scoped operations prove pool access",
+            notes: "ceph.conf and keyring locations depend on the configured backend."
         ),
         .init(
             "ceph-cluster", software: "Managed Ceph host tooling", installWhen: .cephCluster, provisioning: .apt,
@@ -385,12 +416,15 @@ public enum HostSoftwareCatalog {
         .init(
             "sandbox-guest", software: "Sandbox guest kernel and image", installWhen: .sandboxGuest,
             provisioning: .agentRelease, ownership: .strato,
-            agentReleaseAssets: ["sandbox-guest-x86_64.tar.gz", "sandbox-guest-aarch64.tar.gz"],
+            agentReleaseAssets: [
+                .init("sandbox-guest-x86_64.tar.gz", releaseKind: .versionTag, architectures: [.x86_64]),
+                .init("sandbox-guest-aarch64.tar.gz", releaseKind: .versionTag, architectures: [.arm64]),
+            ],
             configuration: ["/var/lib/strato/sandbox/guest"],
             check:
                 "SandboxGuestImageDependencyModule: guest image directory presence; runtime validates required artifacts",
             notes:
-                "Guest asset follows selected agent release; adjacent .sha256 required. Requires externally supplied Firecracker and KVM."
+                "Guest assets are published only for version-tagged releases, not main prereleases. Requires externally supplied Firecracker and KVM."
         ),
         .init(
             "linux-kernel", software: "Linux virtualization kernel interfaces", installWhen: .external,
@@ -409,19 +443,6 @@ public enum HostSoftwareCatalog {
                 "No managed Linux installer on macOS. Native agent operation needs an external identity source; this catalog is not proof of capability."
         ),
     ])
-
-    /// The apt request set for the installer options, without probing the
-    /// current host or implying that any of these components are needed there.
-    public static func aptPackages(
-        architecture: Architecture, ovn: Bool, cephCluster: Bool, telemetry: Bool
-    ) -> [String] {
-        var enabled: Set<InstallWhen> = [.base]
-        if ovn { enabled.insert(.ovn) }
-        if cephCluster { enabled.insert(.cephCluster) }
-        if telemetry { enabled.insert(.telemetry) }
-        return document.software.filter { $0.provisioning == .apt && enabled.contains($0.installWhen) }
-            .flatMap(\.packages).filter { $0.architectures.contains(architecture) }.map(\.name).sorted()
-    }
 
     /// Stable, versioned JSON. The caller need not read configuration, have
     /// root, run systemd or connect to the control plane to obtain it.

@@ -40,7 +40,13 @@ as such, not represented as a reviewed in-tree digest. Where no manifest is
 published, a reviewed digest for the exact asset and version is required for
 managed setup. Missing or unrecognized checksums must fail closed in future
 managed setup; choosing a different pin is not permission to run an unverified
-binary. This foundation does not change the bootstrap's existing behavior.
+binary. Agent-release archive patterns identify the publishing release kind
+(version tag or agent-only main prerelease), the matching architectures and
+the adjacent checksum filename. Sandbox guest archives are version-tagged
+release assets only; this static contract does not prove an upload completed.
+Configuration paths are absolute known host locations; agent configuration
+keys that select external paths are listed separately. This foundation does
+not change the bootstrap's existing behavior.
 
 **Managed and external are distinct modes.** Managed setup may install and
 reconcile Strato-owned software and explicitly selected host configuration,

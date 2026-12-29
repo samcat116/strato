@@ -108,8 +108,16 @@ struct HostSoftwareCatalogTests {
                         let expected =
                             base + (ovn ? lists[2] + lists[3] : [])
                             + (ceph ? lists[4] : []) + (telemetry ? lists[5] : [])
-                        let actual = HostSoftwareCatalog.aptPackages(
-                            architecture: architecture, ovn: ovn, cephCluster: ceph, telemetry: telemetry)
+                        // Project the manifest's package data only in the test.
+                        // The installer handoff will own production selection.
+                        var enabled: Set<HostSoftwareCatalog.InstallWhen> = [.base]
+                        if ovn { enabled.insert(.ovn) }
+                        if ceph { enabled.insert(.cephCluster) }
+                        if telemetry { enabled.insert(.telemetry) }
+                        let actual = HostSoftwareCatalog.document.software
+                            .filter { $0.provisioning == .apt && enabled.contains($0.installWhen) }
+                            .flatMap(\.packages).filter { $0.architectures.contains(architecture) }
+                            .map(\.name).sorted()
                         #expect(actual == expected.sorted())
                     }
                 }
@@ -119,6 +127,38 @@ struct HostSoftwareCatalogTests {
             .filter(\.noInstallRecommends).map(\.name)
         #expect(noRecommends == ["cephadm"])
         #expect(script.contains("--no-install-recommends cephadm"))
+    }
+
+    @Test("Agent release archive patterns encode the installer's release-type and architecture restrictions")
+    func agentReleaseParity() throws {
+        let script = try installer()
+        let agent = try #require(HostSoftwareCatalog.document.software.first { $0.id == "strato-agent" })
+        let guest = try #require(HostSoftwareCatalog.document.software.first { $0.id == "sandbox-guest" })
+        #expect(script.contains("ASSET=\"strato-${OS}-${ARCH}.tar.gz\""))
+        #expect(script.contains("ASSET=\"strato-agent-${OS}-${ARCH}.tar.gz\""))
+        #expect(script.contains("--sandbox-guest is unavailable for agent-only main prereleases"))
+        for arch in HostSoftwareCatalog.Architecture.allCases {
+            let taggedAgent = try #require(
+                agent.agentReleaseAssets.first {
+                    $0.releaseKind == .versionTag && $0.architectures.contains(arch)
+                })
+            let mainAgent = try #require(
+                agent.agentReleaseAssets.first {
+                    $0.releaseKind == .mainPrerelease && $0.architectures.contains(arch)
+                })
+            #expect(taggedAgent.name == "strato-linux-{arch}.tar.gz")
+            #expect(mainAgent.name == "strato-agent-linux-{arch}.tar.gz")
+            let taggedGuest = try #require(
+                guest.agentReleaseAssets.first {
+                    $0.releaseKind == .versionTag && $0.architectures.contains(arch)
+                })
+            #expect(
+                taggedGuest.name == (arch == .arm64 ? "sandbox-guest-aarch64.tar.gz" : "sandbox-guest-x86_64.tar.gz"))
+            #expect(!guest.agentReleaseAssets.contains { $0.releaseKind == .mainPrerelease })
+            for asset in [taggedAgent, mainAgent, taggedGuest] {
+                #expect(asset.checksum.file == asset.name + ".sha256")
+            }
+        }
     }
 
     @Test("The installer and agent's actual version gates consume the catalog's floors")
@@ -159,7 +199,19 @@ struct HostSoftwareCatalogTests {
         #expect(apple["platforms"] as? [String] == ["macos"])
         #expect(apple["installWhen"] as? String == "external")
         let sandbox = try #require(entries.first { $0["id"] as? String == "sandbox-guest" })
-        #expect(sandbox["agentReleaseChecksumSuffix"] as? String == ".sha256")
+        let assets = try #require(sandbox["agentReleaseAssets"] as? [[String: Any]])
+        #expect(assets.count == 2)
+        #expect(assets.allSatisfy { $0["releaseKind"] as? String == "versionTag" })
+        for asset in assets {
+            let name = try #require(asset["name"] as? String)
+            let checksum = try #require(asset["checksum"] as? [String: Any])
+            #expect(checksum["kind"] as? String == "releaseSHA256File")
+            #expect(checksum["file"] as? String == name + ".sha256")
+        }
+        let firecracker = try #require(entries.first { $0["id"] as? String == "firecracker" })
+        #expect(
+            firecracker["configurationKeys"] as? [String] == ["firecracker_binary_path", "sandbox_jailer_binary_path"])
+        #expect(entries.allSatisfy { ($0["configuration"] as? [String] ?? []).allSatisfy { $0.hasPrefix("/") } })
         let libvirt = try #require(entries.first { $0["id"] as? String == "libvirt" })
         let policy = try #require(libvirt["versionPolicy"] as? [String: Any])
         #expect(policy["minimum"] as? String == "11.5.0")
