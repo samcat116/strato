@@ -9,7 +9,7 @@ import { SandboxSnapshotsCard } from "./sandbox-snapshots-card";
 const push = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/hooks/use-label-keys", () => ({
   useLabelKeys: () => [],
-  useOwnLabels: () => undefined,
+  useOwnLabels: () => ({ isLoading: false, isError: false }),
 }));
 vi.mock("@/providers", () => ({ useProjectContext: () => ({ projects: [{id:"dst", name:"Destination", environments:["qa"]}] }) }));
 vi.mock("@/lib/hooks/use-networks", () => ({ useNetworks: () => ({}) }));

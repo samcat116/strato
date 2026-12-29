@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
   marked: [] as LabelKey[],
   own: [] as OwnLabel[],
+  ownState: "loaded" as "loading" | "failed" | "loaded",
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: mocks.toastError } }));
 vi.mock("@/lib/hooks/use-permissions", () => ({
@@ -41,7 +42,11 @@ vi.mock("@/lib/hooks/use-permissions", () => ({
 vi.mock("@/lib/hooks/use-label-keys", () => ({
   useLabelKeys: (place?: { id: string }) =>
     place ? [...mocks.marked, { key: "team", values: ["db", "web"] }] : [],
-  useOwnLabels: (project?: string) => (project ? mocks.own : undefined),
+  useOwnLabels: (project?: string) => ({
+    labels: project && mocks.ownState === "loaded" ? mocks.own : undefined,
+    isLoading: !!project && mocks.ownState === "loading",
+    isError: !!project && mocks.ownState === "failed",
+  }),
 }));
 
 function target(id: string, metadata: Metadata) {
@@ -72,6 +77,7 @@ beforeEach(() => {
   mocks.denied = new Set();
   mocks.marked = [];
   mocks.own = [];
+  mocks.ownState = "loaded";
   window.history.replaceState(null, "", "/volumes");
 });
 afterEach(() => {
@@ -407,6 +413,35 @@ describe("labels of something new", () => {
     click("Switch");
     click("Switch");
     expect(created()).toEqual({ labels: { env: "prod" } });
+  });
+
+  it("isn't sent before the user's own labels have arrived", () => {
+    mocks.own = [own("team", ["payments"])];
+    mocks.ownState = "loading";
+    function Checked() {
+      const draft = useMetadataDraft();
+      return (
+        <>
+          <MetadataFields draft={draft} node={projectNode("p-1")} />
+          <button onClick={() => save(draft.checkedChanges())}>Create</button>
+        </>
+      );
+    }
+    const { rerender } = render(<Checked />);
+    expect(created()).toBeUndefined();
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "The labels of your groups are still loading. Try again in a moment."
+    );
+    mocks.ownState = "loaded";
+    rerender(<Checked />);
+    expect(created()).toEqual({ labels: { team: "payments" } });
+  });
+
+  it("can still be sent when the user's own labels can't be loaded, and says so", () => {
+    mocks.ownState = "failed";
+    show(<Form />);
+    expect(screen.getByText(/The labels of your groups couldn't be loaded/)).toBeInTheDocument();
+    expect(created()).toEqual({});
   });
 
   it("asks which one when the user has several", () => {

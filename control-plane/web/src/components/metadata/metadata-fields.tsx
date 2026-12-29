@@ -368,8 +368,17 @@ export function MetadataFields({
 
   // Something new, which has no labels yet, and not a copy, which has its source's.
   const isNew = labels === undefined && place?.type === "project";
-  const own = useOwnLabels(isNew ? place.id : undefined, node);
-  const { fillLabels, resets } = draft;
+  const {
+    labels: own,
+    isLoading: ownLoading,
+    isError: ownFailed,
+  } = useOwnLabels(isNew ? place.id : undefined, node);
+  const { fillLabels, setAwaitsLabels, resets } = draft;
+  // Without them, the new resource could be out of its creator's reach.
+  useEffect(() => {
+    setAwaitsLabels(ownLoading);
+    return () => setAwaitsLabels(false);
+  }, [ownLoading, setAwaitsLabels]);
   useEffect(() => {
     if (!own) return;
     const clear = own.filter(({ prefill }) => prefill);
@@ -411,6 +420,12 @@ export function MetadataFields({
           <MetadataPairs kind="labels" pairs={labels} note={labelsNote} empty={refusal || undefined} />
           {hasLabels && refusal && <p className="text-xs text-muted-foreground">{refusal}</p>}
         </div>
+      )}
+      {ownFailed && (
+        <p className="text-xs text-muted-foreground sm:col-span-full">
+          The labels of your groups couldn&apos;t be loaded, so none are filled in. If policies here go by
+          labels, you may not have access to what you create.
+        </p>
       )}
       {mayAnnotate ? (
         <MetadataEntriesEditor

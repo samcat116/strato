@@ -45,7 +45,7 @@ vi.mock("@/lib/hooks", async (original) => ({
 }));
 vi.mock("@/lib/hooks/use-label-keys", () => ({
   useLabelKeys: () => [],
-  useOwnLabels: () => undefined,
+  useOwnLabels: () => ({ isLoading: false, isError: false }),
 }));
 vi.mock("@/providers/confirmation-provider", () => ({ confirmAction: vi.fn() }));
 vi.mock("@/components/layout/org-access-page", () => ({
