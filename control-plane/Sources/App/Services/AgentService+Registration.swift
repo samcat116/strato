@@ -108,6 +108,14 @@ extension AgentService {
                     }
                     await self.activateRegistrationSession(session, for: agentKey)
                     continuation.resume(returning: result)
+                } catch
+                    where DatabaseTransactionFailure.uniqueConstraint(error)
+                    == "uq:agents.trust_domain+agents.name"
+                {
+                    // The first registration of a new agent, which it sent to
+                    // another replica at the same time, won.
+                    continuation.resume(
+                        throwing: Abort(.conflict, reason: "The agent has just registered on another connection"))
                 } catch {
                     continuation.resume(throwing: error)
                 }

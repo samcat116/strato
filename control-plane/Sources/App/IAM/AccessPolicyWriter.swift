@@ -346,16 +346,21 @@ struct AccessPolicyWriter {
         let compiled =
             checked.draft.effect == .block || checked.draft.condition != nil || current?.policy.condition != nil
         let author = req.actingUserID
+        let (old, new) = (current?.names ?? .init(), checked.draft.names)
+        let newPrincipals = new.who.union(new.except).subtracting(old.who.union(old.except))
+        let newPlaces = new.places.subtracting(old.places)
         try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
             guard let sql = db as? any SQLDatabase else {
                 throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
             }
+            try await AccessPolicyStore.keep(newPrincipals, on: db)
             // Not FOR UPDATE: a role grant elsewhere holds a folder or project and
             // then refers to the organization, which would be a deadlock.
             try await sql.raw(
                 "SELECT id FROM organizations WHERE id = \(bind: organizationID) FOR NO KEY UPDATE"
             ).run()
             for chain in chains { try await ProjectTransferIAM.lockForWrite(chain: chain, on: db) }
+            try await AccessPolicyStore.keep(newPlaces, on: db)
             let hadAdmin = try await OrganizationAdmins.hasLasting(organizationID, on: db)
             try await write(db)
             if hadAdmin, try await !OrganizationAdmins.hasLasting(organizationID, on: db) {
