@@ -265,13 +265,16 @@ struct SecurityGroupController: RouteCollection {
             // replicas. Count after acquiring it on the same DB handle as
             // the insert, so only one request can consume the last slot.
             try await AdvisoryLock.acquireTransactionLock(.object(.securityGroupAdmission, id: groupId), on: db)
-            let ruleCount = try await SecurityGroupRule.query(on: db)
+            let existing = try await SecurityGroupRule.query(on: db)
                 .filter(\.$securityGroup.$id == groupId)
-                .count()
-            guard ruleCount < SecurityGroup.maxRulesPerGroup else {
+                .all()
+            guard existing.count < SecurityGroup.maxRulesPerGroup else {
                 throw Abort(
                     .forbidden,
                     reason: "Rule limit reached: \(SecurityGroup.maxRulesPerGroup) rules per security group")
+            }
+            guard !existing.contains(where: { $0.isSameRule(as: rule) }) else {
+                throw Abort(.conflict, reason: "This security group already has this rule")
             }
             try await rule.save(on: db)
             try await Self.bumpGeneration(of: groupId, on: db)
