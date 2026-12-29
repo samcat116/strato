@@ -71,6 +71,11 @@ extension Application {
         // created it, and removes those grants when asked (STR-582).
         asyncCommands.use(CreatorGrantsCommand(), as: "creator-grants")
 
+        // `App machine-access`: lists every role a service account, VM or
+        // sandbox holds and what it allows since machines may use the whole
+        // API (#2001). Read-only, for admins to look at before they upgrade.
+        asyncCommands.use(MachineAccessCommand(), as: "machine-access")
+
         // `App reparent-folder`: moves a folder whose stored chain loops,
         // which the authorized move route refuses for everyone (STR-372).
         asyncCommands.use(ReparentFolderCommand(), as: "reparent-folder")

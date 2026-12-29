@@ -44,11 +44,11 @@ struct GuestExecSessionRenewalTests {
         count: Int, on sql: any SQLDatabase, now: Date = Date()
     ) async throws -> [VMExecSessionLimits.Renewal] {
         let leases = (0..<count).map { _ in
-            VMExecSessionLimits.Renewal(id: UUID(), vmID: UUID(), userID: UUID(), lastActivity: now)
+            VMExecSessionLimits.Renewal(id: UUID(), vmID: UUID(), ownerID: UUID(), lastActivity: now)
         }
         let values = SQLList(
             leases.map { lease -> SQLQueryString in
-                "(\(bind: lease.id)::uuid, \(bind: lease.vmID)::uuid, \(bind: lease.userID)::uuid, \(bind: now)::timestamptz, clock_timestamp(), clock_timestamp() + interval '30 seconds')"
+                "(\(bind: lease.id)::uuid, \(bind: lease.vmID)::uuid, \(bind: lease.ownerID)::uuid, \(bind: now)::timestamptz, clock_timestamp(), clock_timestamp() + interval '30 seconds')"
             })
         try await sql.raw(
             "INSERT INTO vm_exec_sessions (id, vm_id, user_id, last_activity_at, attached_at, expires_at) VALUES \(values)"
@@ -63,11 +63,11 @@ struct GuestExecSessionRenewalTests {
         let sessionID = lowercaseID ? lease.id.uuidString.lowercased() : lease.id.uuidString
         _ = manager.createPendingSession(
             sessionId: sessionID, resourceKind: .virtualMachine, resourceId: lease.vmID.uuidString,
-            agentKey: "renewal-fixture", userId: lease.userID.uuidString, command: ["/bin/sh"], env: nil,
+            agentKey: "renewal-fixture", ownerID: lease.ownerID, command: ["/bin/sh"], env: nil,
             workingDir: nil, tty: false, rows: nil, cols: nil, now: now)
         _ = try manager.attachSession(
             sessionId: sessionID, resourceKind: .virtualMachine, resourceId: lease.vmID.uuidString,
-            userId: lease.userID.uuidString, websocket: nil, now: now)
+            ownerID: lease.ownerID, websocket: nil, now: now)
         return sessionID
     }
 

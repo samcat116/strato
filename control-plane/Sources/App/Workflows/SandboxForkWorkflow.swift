@@ -169,7 +169,6 @@ extension SandboxCreationWorkflow {
 
     /// Forks one snapshot into several sandboxes, all or none (STR-321).
     static func forkBatch(from snapshot: SandboxSnapshot, req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Forking a sandbox snapshot")
         let request = try req.content.decodeValidated(ForkSandboxSnapshotRequest.self)
         let source = try await resolveForkSource(
             snapshotID: snapshot.requireID(),

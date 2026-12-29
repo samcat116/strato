@@ -12,11 +12,13 @@ import Vapor
 //    health, the agent mTLS surfaces, the SCIM data plane. Everything the
 //    phase-5 pre-cutover audit (docs/architecture/iam.md) identified as
 //    deliberately session-free.
-//  - **loginOnly**: authenticated, but outside the IAM resource tree —
-//    identity-plane surfaces whose authorization is row scoping by
-//    construction (my API keys, my user record, my OAuth sessions, the
-//    operation-initiator fallback, the can-i/who-can query endpoints which
-//    gate per resource internally).
+//  - **personOnly**: about the signed-in person (my API keys, my passkeys, my
+//    OAuth sessions). Authorization is row scoping to their own user record,
+//    which a service account or workload doesn't have, so those get a 403.
+//  - **loginOnly**: open to any authenticated caller, but outside the IAM
+//    resource tree: row scoping by construction (the operation-initiator
+//    fallback, my fleet runs) or endpoints which gate per resource internally
+//    (can-i/who-can).
 //  - **handlerChecked**: authenticated here, authorized in the handler
 //    through the evaluator. The handler alone knows the exact permission and
 //    resource, so it holds the only check (#1999). The middleware asserts after
@@ -34,22 +36,30 @@ struct AuthorizationMiddleware: AsyncMiddleware {
 
     enum RouteClass: Equatable {
         case isPublic
+        case personOnly
         case loginOnly
         case handlerChecked
     }
 
-    /// Identity-plane prefixes: login required, authorization is row scoping
-    /// in the handler, deliberately outside the IAM tree (see the pre-cutover
-    /// audit in docs/architecture/iam.md for why each is here).
-    private static let loginOnlyPrefixes = [
+    /// The caller's own identity plane. "You" has no meaning there for a
+    /// machine. These, and the handlers that call `requireActingUser`, are the
+    /// only routes that need a person; on any other, roles decide.
+    private static let personOnlyPrefixes = [
         "/api/api-keys",  // self-scoped by construction; others' keys are 404
         // The caller's own passkeys. Self-scoped by construction — the path
         // says `me`, so there is no other user's record to reach — and matched
         // before the `/api/users` handler-checked prefix below.
         "/api/users/me",
+        "/api/oauth",  // the caller's own device approvals and CLI sessions
+    ]
+
+    /// Login required, authorization is row scoping in the handler,
+    /// deliberately outside the IAM tree (see the pre-cutover audit in
+    /// docs/architecture/iam.md for why each is here). A machine is scoped to
+    /// what it started, as a person is.
+    private static let loginOnlyPrefixes = [
         "/api/vm-fleet-runs",  // initiator and exact credential scoped; per-VM checks at confirmation
         "/api/operations",  // initiator-may-read fallback; non-initiators 404
-        "/api/oauth",  // the caller's own device approvals and CLI sessions
         "/api/authorization",  // can-i / who-can gate per queried resource internally
         "/api/sandbox-previews",  // how this deployment serves previews; names no resource
     ]
@@ -169,6 +179,9 @@ struct AuthorizationMiddleware: AsyncMiddleware {
             return .isPublic
         }
 
+        if personOnlyPrefixes.contains(where: { path.hasPrefix($0) }) {
+            return .personOnly
+        }
         if loginOnlyPrefixes.contains(where: { path.hasPrefix($0) }) {
             return .loginOnly
         }
@@ -230,16 +243,13 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         switch routeClass {
         case .isPublic:
             fatalError("unreachable: handled above")
-        case .loginOnly:
-            // These are the self-scoped identity-plane routes: "my API keys",
-            // "my passkeys", "my OAuth sessions". Their authorization *is* the
-            // row scoping to the caller's own user record, which a machine
-            // principal has none of — so there is nothing here to scope to, and
-            // letting one through would fall into handlers that assume a user.
+        case .personOnly:
             if request.auth.get(User.self) == nil {
                 throw Abort(.forbidden, reason: Self.userPrincipalRequiredReason)
             }
             return try await next.respond(to: request)
+        case .loginOnly:
+            return try await Self.respondToPrincipal(request, chainingTo: next)
         case .handlerChecked:
             let response = try await Self.respondToPrincipal(request, chainingTo: next)
             try Self.assertHandlerEvaluated(request: request, response: response)
@@ -250,12 +260,12 @@ struct AuthorizationMiddleware: AsyncMiddleware {
     /// Runs the handler, answering `403` where it answers `401` to a workload
     /// credential (STR-410).
     ///
-    /// Many handlers open with `req.auth.require(User.self)`, or reach a helper
-    /// that does, and a missing user there is a `401`. For a request that
+    /// A handler about a person may open with `req.auth.require(User.self)`,
+    /// or reach a helper that does, and a missing user there is a `401`. For a request that
     /// presented a verified JWT-SVID that is the wrong answer: the credential
     /// was accepted, so a client that reacts to `401` by fetching a fresh token
     /// retries forever. What is true is that the endpoint needs a user, which
-    /// is a `403`, the same answer the `.loginOnly` class gives.
+    /// is a `403`, the same answer the `.personOnly` class gives.
     ///
     /// Decided here rather than at each handler so that a new handler cannot
     /// bring the `401` back.

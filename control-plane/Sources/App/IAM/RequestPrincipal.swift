@@ -61,9 +61,9 @@ extension Request {
     }
 
     /// Reject a machine principal on a surface that structurally needs a human
-    /// user record — the self-scoped identity plane (your API keys, your
-    /// passkeys, your OAuth sessions), where "you" has no meaning for a service
-    /// account.
+    /// user record: starting an organization, inviting somebody to one, making
+    /// a credential a person answers for. Say why at each call. Everywhere
+    /// else a machine may do what its roles allow.
     ///
     /// A 403 with a reason, not the bare 401 an `auth.require(User.self)` would
     /// produce: the credential authenticated fine, it just cannot act here.

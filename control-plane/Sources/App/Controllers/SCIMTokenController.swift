@@ -35,6 +35,8 @@ struct SCIMTokenController: RouteCollection {
     @Sendable
     func createToken(req: Request) async throws -> CreateSCIMTokenResponse {
         let organizationID = try await authorizedOrganizationID("scim:manage", on: req)
+        // A person only: a token is a credential somebody answers for, so an
+        // account that made one can't be deleted while it exists.
         let user = try req.requireActingUser("Creating a SCIM token")
 
         let request = try req.content.decodeValidated(CreateSCIMTokenRequest.self)

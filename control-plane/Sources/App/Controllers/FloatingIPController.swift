@@ -12,14 +12,14 @@ import Vapor
 /// site pin); allocations are project resources (scoped like networks).
 struct FloatingIPController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
-        let pools = routes.grouped("api", "floating-ip-pools").grouped(User.guardMiddleware())
+        let pools = routes.grouped("api", "floating-ip-pools")
         pools.get(use: listPools)
         pools.post(use: createPool)
         pools.get(":poolId", use: getPool)
         pools.put(":poolId", use: updatePool)
         pools.delete(":poolId", use: deletePool)
 
-        let floatingIPs = routes.grouped("api", "floating-ips").grouped(User.guardMiddleware())
+        let floatingIPs = routes.grouped("api", "floating-ips")
         floatingIPs.get(use: listFloatingIPs)
         floatingIPs.post(use: allocateFloatingIP)
         floatingIPs.get(":floatingIpId", use: getFloatingIP)
@@ -104,7 +104,6 @@ struct FloatingIPController: RouteCollection {
 
     /// Every pool the caller may read, by name, ready for slicing.
     func visiblePools(req: Request) async throws -> [FloatingIPPoolResponse] {
-        _ = try req.auth.require(User.self)
         let pools = try await FloatingIPPool.query(on: req.db).sort(\.$name).sort(\.$id).all()
         guard !pools.isEmpty else {
             // Nothing to decide, which the evaluator's batch path records.
@@ -341,7 +340,6 @@ struct FloatingIPController: RouteCollection {
 
     /// Every floating IP the caller may read, newest first, ready for slicing.
     func visibleFloatingIPs(req: Request) async throws -> [FloatingIPResponse] {
-        _ = try req.auth.require(User.self)
         let requestedProjectId = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
 
         var query = FloatingIP.query(on: req.db)
@@ -388,7 +386,6 @@ struct FloatingIPController: RouteCollection {
     /// POST /api/floating-ips — allocate the lowest free address in a pool.
     @Sendable
     func allocateFloatingIP(req: Request) async throws -> FloatingIPResponse {
-        _ = try req.auth.require(User.self)
         let request = try req.content.decode(CreateFloatingIPRequest.self)
 
         let project = try await req.authorizedProjectForCreate(
