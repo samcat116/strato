@@ -57,7 +57,7 @@ describe("UserTable", () => {
     expect(screen.queryByRole("button", { name: "Make sam system admin" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Make ana system admin" }));
     expect(router.push).toHaveBeenCalledWith(
-      "/access/policies/new?where=platform/00000000-0000-0000-0000-000000000000&who=user/user-2"
+      "/access/policies/new?where=platform/00000000-0000-0000-0000-0000000000ff&who=user/user-2"
     );
   });
 
