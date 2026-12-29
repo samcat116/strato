@@ -304,7 +304,6 @@ struct CurrentSchemaBaselineTests {
             // a key, a foreign key, two uniques; 13 columns, a key, two foreign
             // keys, two uniques, a check, another index), two columns to the first and
             // two resource_quotas columns.
-            // uniques) and replaces a check.
             // #2039 adds one table (three columns, primary key, foreign key) and
             // one policies column.
             // #2007 adds one table (five columns, primary key, three foreign keys, a
