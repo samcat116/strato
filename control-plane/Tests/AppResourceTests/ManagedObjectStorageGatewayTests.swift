@@ -49,7 +49,7 @@ struct ManagedObjectStorageGatewayTests {
         /// Has the storage controller tell about the gateway that it is to run, or one
         /// with other settings.
         func report(
-            isRunning: Bool, hostnames: [String] = [], lastError: String? = nil, revision: Int64? = nil
+            isRunning: Bool, hostnames: [String] = [], lastError: String? = nil, revision: String? = nil
         ) async throws {
             var known = revision
             if known == nil { known = try await wanted()?.revision }
@@ -234,6 +234,24 @@ struct ManagedObjectStorageGatewayTests {
             #expect(try await cluster.fixture.send(.PUT, cluster.path, body: external).status == .ok)
             #expect(try await cluster.current().managed == nil)
             #expect(try reason(try await cluster.put(request(certificate))).contains("Somebody else's"))
+        }
+    }
+
+    @Test("A late report about a removed gateway says nothing about the next one")
+    func lateReport() async throws {
+        let certificate = try TestCertificate(for: ["s3.example.com"])
+        try await withCluster { cluster in
+            _ = try await cluster.put(request(certificate))
+            let removed = try #require(try await cluster.wanted()).revision
+            try await cluster.report(isRunning: true, hostnames: ["a"])
+            #expect(try await cluster.fixture.send(.DELETE, cluster.path).status == .noContent)
+
+            _ = try await cluster.put(request(certificate))
+            try await cluster.report(isRunning: true, hostnames: ["a"], revision: removed)
+            #expect(try await !cluster.managed().isRunning)
+            #expect(try await cluster.managed().deployedAt == nil)
+            try await cluster.report(isRunning: true, hostnames: ["a"])
+            #expect(try await cluster.managed().isRunning)
         }
     }
 

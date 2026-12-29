@@ -420,7 +420,7 @@ enum ManagedCephCluster {
             },
             // One about earlier settings says nothing about these.
             objectGateway: controller.optionalObjectGateway.flatMap {
-                $0.revision == cluster.plan?.objectGateway?.revision ? $0 : nil
+                $0.revision == cluster.plan?.objectGateway?.reportedRevision ? $0 : nil
             }.map {
                 CephClusterContents.ObjectGateway(
                     isRunning: $0.isRunning, hostnames: $0.hostnames.values, lastError: $0.optionalLastError)

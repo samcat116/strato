@@ -2371,7 +2371,7 @@ extension Strato_Agent_V1_DesiredCephObjectGateway {
         }
     }
     /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
-    public var optionalRevision: Int64? {
+    public var optionalRevision: String? {
         get { hasRevision ? revision : nil }
         set {
             if let newValue { revision = newValue } else { clearRevision() }
@@ -2702,7 +2702,7 @@ extension Strato_Agent_V1_ObservedCephObjectGateway {
         }
     }
     /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
-    public var optionalRevision: Int64? {
+    public var optionalRevision: String? {
         get { hasRevision ? revision : nil }
         set {
             if let newValue { revision = newValue } else { clearRevision() }

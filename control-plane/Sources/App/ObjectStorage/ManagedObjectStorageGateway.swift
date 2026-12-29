@@ -295,10 +295,14 @@ enum ManagedObjectStorageGateway {
             let secretKey = try await StoredSecret.find(gateway.$secretKey.id, on: db)
         else { throw Abort(.internalServerError, reason: "The cluster's S3 gateway is incomplete") }
         return DesiredCephObjectGateway(
-            revision: gateway.generation, hostname: hostname, port: Int64(gateway.port), virtualAddress: address,
+            revision: try revision(of: gateway), hostname: hostname, port: Int64(gateway.port), virtualAddress: address,
             certificateAndKey: certificate + (try secrets.decrypt(certificateKey.encryptedValue)),
             accessKey: gateway.accessKey, secretKey: try secrets.decrypt(secretKey.encryptedValue),
             erasureCode: gateway.dataLayout?.erasureCode)
+    }
+
+    private static func revision(of gateway: ObjectStorageGateway) throws -> String {
+        CephClusterPlan.ObjectGateway(id: try gateway.requireID(), revision: gateway.generation).reportedRevision
     }
 
     private static func address(of gateway: ObjectStorageGateway) -> ObjectStorageGatewayAddress {
@@ -311,8 +315,8 @@ enum ManagedObjectStorageGateway {
         _ report: ObservedCephObjectGateway, of cluster: CephCluster, at instant: ClusterInstant, on db: any Database
     ) async throws -> Bool {
         guard report.isRunning, let known = try await gateway(of: cluster, on: db),
-            // One with other settings says nothing about these.
-            report.revision == known.generation,
+            // One about other settings, or an earlier gateway, says nothing about this.
+            report.revision == (try revision(of: known)),
             known.deployedAt == nil || known.deployedSettings != address(of: known),
             let gateway = try await ObjectStorageAuthority.locked(known.requireID(), on: db)
         else { return false }
