@@ -3978,7 +3978,7 @@ export interface paths {
         get: operations["getProject"];
         /**
          * Update a project
-         * @description Requires project admin. Removing an environment that VMs or sandboxes still use is rejected with `409`. Moving to another organization on update applies the same IAM checks as the transfer endpoint.
+         * @description Requires project admin. Removing an environment that VMs or sandboxes still use is rejected with `409`. Changing the parent on update applies the same IAM checks as the transfer endpoint.
          */
         put: operations["updateProject"];
         post?: never;
@@ -4052,7 +4052,7 @@ export interface paths {
         put?: never;
         /**
          * Move a project to another organization or folder
-         * @description Requires admin on the project and on the destination organization. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits. A cross-organization move returns `409` while the project or its resources have active role bindings, the project owns policies, roles or guardrails, or the source organization's policies, roles or guardrails reference the subtree.
+         * @description Requires `project:transfer` on the project and on every folder it leaves, plus admin on the destination organization. A move refused because the hierarchy changed concurrently returns `409`. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits. A cross-organization move returns `409` while the project or its resources have active role bindings, the project owns policies, roles or guardrails, or the source organization's policies, roles or guardrails reference the subtree.
          */
         post: operations["transferProject"];
         delete?: never;

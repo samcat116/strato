@@ -523,6 +523,14 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
 
 ### Project transfers
 
+A transfer (including a parent change in an ordinary project update) requires
+`project:transfer` on the project and every ancestor folder it leaves. Folders
+that remain ancestors need no additional transfer grant. This prevents a
+project-scoped administrator from moving the project out from under an inherited
+ceiling. The existing destination organization admin requirement still applies.
+The transfer refuses stale source or destination ancestry with `409` and pins
+both folder trees against concurrent folder moves through the parent write.
+
 Both the transfer endpoint and project edits return `409` for a move to
 another organization while any of the following remain:
 
