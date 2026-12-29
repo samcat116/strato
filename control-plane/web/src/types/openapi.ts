@@ -10051,7 +10051,7 @@ export interface components {
              * @description Who added them: somebody by hand, SCIM, or a sign-in. Absent when that wasn't written down, as for members from before this field and not named by the provider since.
              * @enum {string}
              */
-            source?: "manual" | "scim" | "sign_in";
+            source?: "manual" | "scim" | "sign_in" | "scim_and_sign_in";
             /** @description Whether an identity provider decides about this member, who then can't be removed by hand. */
             managed?: boolean;
             /** Format: date-time */

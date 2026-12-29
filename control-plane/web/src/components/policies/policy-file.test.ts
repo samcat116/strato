@@ -72,7 +72,7 @@ describe("policy files", () => {
       who: [team, web],
       except: [labelPrincipal({ key: "on=call" })],
       where: [
-        { ...production, labels: [{ key: "class", value: "restricted" }], sameLabels: ["team"] },
+        { ...production, labels: [{ key: "class", value: "restricted" }], sameLabels: ["team", "on=call", "a\\b"] },
         { ...production, labels: [{ key: "class", value: "secret" }, { key: "audited" }] },
         billing,
       ],
@@ -81,7 +81,7 @@ describe("policy files", () => {
     const text = policyFile(labeled);
     expect(text).toContain("who:\n  - label: team=payments\n  - vm: billing/web-1\nexcept:\n");
     expect(text).toContain(
-      "  - folder: production\n    label: class=restricted\n    same-label: team\n" +
+      "  - folder: production\n    label: class=restricted\n    same-label:\n      - team\n      - on=call\n      - a\\b\n" +
         "  - folder: production\n    label:\n      - class=secret\n      - audited\n" +
         "  - project: billing\nunlabeled: allow\n"
     );

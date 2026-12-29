@@ -52,6 +52,8 @@ export function useMetadataDraft(initial: Metadata = {}) {
   const [opened, setOpened] = useState(() => mapsOf(initial));
   const [entries, setEntries] = useState(() => rowsOf(initial));
   const [resets, setResets] = useState(0);
+  // Labels that the user took out, so that they aren't filled in again.
+  const [refused, setRefused] = useState<string[]>([]);
 
   /**
    * Starts a new resource with these labels, in place of the ones filled in
@@ -62,11 +64,11 @@ export function useMetadataDraft(initial: Metadata = {}) {
       setEntries((current) => {
         const typed = current.labels.filter(({ filled }) => !filled);
         const added = sortedEntries(labels)
-          .filter(([key]) => !typed.some((entry) => entry.key === key))
+          .filter(([key]) => !refused.includes(key) && !typed.some((entry) => entry.key === key))
           .map(([key, value]) => ({ ...draftEntry(key, value), filled: true }));
         return { ...current, labels: [...added, ...typed] };
       }),
-    []
+    [refused]
   );
 
   /**
@@ -84,8 +86,12 @@ export function useMetadataDraft(initial: Metadata = {}) {
 
   return {
     entries,
-    setEntries: (kind: MetadataKind, next: DraftEntry[]) =>
-      setEntries((current) => ({ ...current, [kind]: next })),
+    setEntries(kind: MetadataKind, next: DraftEntry[]) {
+      setEntries((current) => ({ ...current, [kind]: next }));
+      if (kind !== "labels") return;
+      const gone = entries.labels.filter(({ key }) => key && !next.some((entry) => entry.key === key));
+      if (gone.length > 0) setRefused((keys) => [...keys, ...gone.map(({ key }) => key)]);
+    },
     fillLabels,
     /** How often it started over. */
     resets,
@@ -103,6 +109,7 @@ export function useMetadataDraft(initial: Metadata = {}) {
     reset(next: Metadata = {}) {
       setOpened(mapsOf(next));
       setEntries(rowsOf(next));
+      setRefused([]);
       setResets((count) => count + 1);
     },
   };

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,8 @@ import {
   LabelBadges,
   MetadataCard,
   MetadataFields,
+  MetadataRowAction,
+  metadataTargets,
   projectNode,
   useLabelSelection,
   useMetadataDraft,
@@ -75,6 +77,33 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+});
+
+describe("MetadataRowAction", () => {
+  it.each([
+    { denied: [], editable: ["Label", "Annotation"] },
+    { denied: ["group:manage"], editable: ["Label"] },
+    { denied: ["label:manage"], editable: ["Annotation"] },
+    { denied: ["group:manage", "label:manage"], editable: [] },
+  ])("edits what the user may of a group without $denied", ({ denied, editable }) => {
+    denied.forEach((action) => mocks.denied.add(action));
+    const group = metadataTargets.group({
+      id: "g-1",
+      name: "Payments",
+      description: "",
+      organizationId: "o-1",
+      memberCount: 0,
+      labels: { team: "payments" },
+      annotations: { owner: "Kim" },
+    });
+    show(<MetadataRowAction target={group} />);
+    click("Labels and annotations of Payments");
+    for (const kind of ["Label", "Annotation"]) {
+      const add = screen.queryByRole("button", { name: `Add ${kind}` });
+      expect(add !== null, kind).toBe(editable.includes(kind));
+    }
+    expect(screen.queryAllByText("owner")).toHaveLength(editable.includes("Annotation") ? 0 : 1);
+  });
 });
 
 describe("MetadataCard", () => {
@@ -355,6 +384,27 @@ describe("labels of something new", () => {
 
     click("Start Over");
     expect(created()).toEqual({ labels: { team: "payments" } });
+  });
+
+  it("doesn't fill in again what the user took out, after a look at another tab", () => {
+    mocks.own = [own("team", ["payments"]), own("env", ["prod"])];
+    function Tabs() {
+      const draft = useMetadataDraft();
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <button onClick={() => setOpen(!open)}>Switch</button>
+          {open && <MetadataFields draft={draft} node={projectNode("p-1")} />}
+          <button onClick={() => save(draft.changes())}>Create</button>
+        </>
+      );
+    }
+    show(<Tabs />);
+    expect(created()).toEqual({ labels: { env: "prod", team: "payments" } });
+    click("Remove label 2");
+    click("Switch");
+    click("Switch");
+    expect(created()).toEqual({ labels: { env: "prod" } });
   });
 
   it("asks which one when the user has several", () => {

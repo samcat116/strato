@@ -178,7 +178,8 @@ function references(value: unknown, key: string): Reference[] {
       return { type: longType(type), path: String(path) };
     }
     const labels = texts(label, "label").map(readLabel);
-    const sameLabels = texts(sameLabel, "same-label").map((text) => readLabel(text).key);
+    // Keys as they are, without an equals sign that means something.
+    const sameLabels = texts(sameLabel, "same-label");
     return {
       type: longType(type),
       path: String(path),

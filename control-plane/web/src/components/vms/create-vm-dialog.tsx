@@ -22,6 +22,7 @@ import { WorkloadResourceClassField } from "@/components/ui/workload-resource-cl
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
 import { NativeSelect } from "@/components/ui/native-select";
+import { cn } from "@/lib/utils";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { VMHardwareFields } from "@/components/vms/create-vm-hardware-fields";
 import {
@@ -904,7 +905,12 @@ export function CreateVMDialog({
               />
             </TabsContent>
 
-            <TabsContent value="labels" className={TAB_PANEL}>
+            {/* Always there, because it fills in the user's own labels. */}
+            <TabsContent
+              value="labels"
+              forceMount
+              className={cn(TAB_PANEL, "data-[state=inactive]:hidden")}
+            >
               <MetadataFields
                 draft={metadata}
                 node={projectNode(projectId)}
