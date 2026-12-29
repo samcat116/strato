@@ -378,12 +378,12 @@ final class CredentialRestrictionEnforcementTests {
                 username: "helper-admin", email: "helper-admin@example.com", isSystemAdmin: true)
 
             /// The refusal's status and reason, or nil when the gate let it through.
-            func refusal(_ action: String, _ restriction: CredentialRestriction) async throws -> Abort? {
+            func refusal(_ action: String, _ restriction: CredentialRestriction) async throws -> (any AbortError)? {
                 do {
                     try await request(app, method: .GET, user: admin, restriction: restriction)
                         .requirePlatformAction(action)
                     return nil
-                } catch let error as Abort {
+                } catch let error as any AbortError {
                     return error
                 }
             }
@@ -392,7 +392,7 @@ final class CredentialRestrictionEnforcementTests {
             #expect(try await refusal("platform:readAuditEvents", .readOnly) == nil)
             let mutation = try #require(try await refusal("platform:repairHierarchy", .readOnly))
             #expect(mutation.status == .forbidden)
-            #expect(mutation.reason.contains("restricted"))
+            #expect(mutation.reason.contains("your API key doesn't cover that"))
 
             // One action is one action, on reads too: before STR-410 a
             // `vm:read` key reached every admin read.

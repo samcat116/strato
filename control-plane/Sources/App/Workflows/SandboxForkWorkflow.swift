@@ -72,14 +72,10 @@ extension SandboxCreationWorkflow {
     static func resolveForkSource(
         snapshotID: UUID, namesNetwork: Bool, req: Request
     ) async throws -> ForkSource {
-        let canForkSnapshot = try await req.can(
-            "sandbox:export", on: IAMNode(type: .sandboxSnapshot, id: snapshotID))
-        guard canForkSnapshot else {
-            throw Abort(
-                .forbidden,
-                reason: "You don't have permission to fork this snapshot. It takes sandbox:export, because "
-                    + "a fork holds everything the source had in memory and on disk")
-        }
+        try await req.authorize(
+            "sandbox:export", on: IAMNode(type: .sandboxSnapshot, id: snapshotID),
+            "You don't have permission to fork this snapshot",
+            hint: "A fork holds everything the source had in memory and on disk.")
         guard let snapshot = try await SandboxSnapshot.find(snapshotID, on: req.db) else {
             throw Abort(.notFound, reason: "Restore snapshot not found")
         }

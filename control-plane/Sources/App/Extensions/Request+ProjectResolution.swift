@@ -18,11 +18,9 @@ extension Request {
             )
         }
 
-        let allowed = try await can(action, on: IAMNode(type: .project, id: projectId))
-        guard allowed else {
-            throw Abort(
-                .forbidden, reason: "You don't have permission to \(verb) \(resourceKind) in this project")
-        }
+        try await authorize(
+            action, on: IAMNode(type: .project, id: projectId),
+            "You don't have permission to \(verb) \(resourceKind) in this project")
 
         guard let project = try await Project.find(projectId, on: db) else {
             throw Abort(.badRequest, reason: "Project \(projectId) does not exist")

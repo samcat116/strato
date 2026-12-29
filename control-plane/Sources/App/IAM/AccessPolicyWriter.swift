@@ -48,10 +48,10 @@ struct AccessPolicyWriter {
             try await Self.requireWhole(current, on: req.db)
         }
         let allowed = try await req.canFilter("iam:setPolicy", on: Array(added))
-        guard allowed.count == added.count else {
-            throw Abort(
-                .forbidden,
-                reason: "You can't set policies at \(describe(added.subtracting(allowed)))")
+        if let missing = added.subtracting(allowed).first {
+            throw try await req.refusal(
+                of: "iam:setPolicy", on: missing,
+                "You can't set policies at \(describe(added.subtracting(allowed)))")
         }
 
         // One organization, which owns the policy.
@@ -143,7 +143,7 @@ struct AccessPolicyWriter {
             IAMRoleRegistry.allActions.filter(entries.covers).flatMap(CedarSchemaBuilder.resourceTypes(for:)))
         for type in Set(draft.names.places.map(\.type)).sorted(by: { $0.rawValue < $1.rawValue })
         where types.isDisjoint(with: CedarSchemaBuilder.descendantTypes(of: type.cedarEntityType)) {
-            throw Abort(.badRequest, reason: "None of these permissions means anything on a \(Self.label(type))")
+            throw Abort(.badRequest, reason: "None of these permissions means anything on a \(type.label)")
         }
     }
 
@@ -174,12 +174,12 @@ struct AccessPolicyWriter {
             }
         }
         let places = Set(pairs.map(\.place))
-        guard try await req.canFilter("iam:grantExternal", on: Array(places)).count == places.count else {
-            throw Abort(
-                .forbidden,
-                reason:
-                    "This policy names someone from outside the organization, which takes the iam:grantExternal permission at every place"
-            )
+        let allowed = try await req.canFilter("iam:grantExternal", on: Array(places))
+        if let missing = places.subtracting(allowed).first {
+            throw try await req.refusal(
+                of: "iam:grantExternal", on: missing,
+                "This policy names someone from outside the organization, which takes the iam:grantExternal permission at every place",
+                hint: "The policy names someone from outside the organization.")
         }
 
         let new = named.subtracting(known)
@@ -487,10 +487,6 @@ struct AccessPolicyWriter {
     // MARK: - Words
 
     private func describe(_ nodes: Set<IAMNode>) -> String {
-        nodes.count == 1 ? "this \(Self.label(nodes.first!.type))" : "\(nodes.count) of these places"
-    }
-
-    static func label(_ type: IAMNodeType) -> String {
-        type == .organizationalUnit ? "folder" : type.rawValue.replacingOccurrences(of: "_", with: " ")
+        nodes.count == 1 ? "this \(nodes.first!.type.label)" : "\(nodes.count) of these places"
     }
 }
