@@ -80,16 +80,22 @@ struct LoadBalancerController: RouteCollection {
             projectID: projectID,
             on: req.db)
 
+        let networkID = try network.requireID()
         let creatorID = req.actingUserID
         let loadBalancer: LoadBalancer
         do {
             loadBalancer = try await DatabaseTransactionRetry.run(on: req.db) { db in
                 try await QuotaEnforcementService.reserveLoadBalancer(for: project, on: db)
-                let allocation = try await IPAMService.allocateIP(for: network, on: db)
+                // Admission holds the project lock shared with network
+                // deletion. The request's pre-lock network may be gone.
+                guard let currentNetwork = try await LogicalNetwork.find(networkID, on: db) else {
+                    throw Abort(.notFound, reason: "Network no longer exists")
+                }
+                let allocation = try await IPAMService.allocateIP(for: currentNetwork, on: db)
                 let row = LoadBalancer(
                     name: name,
                     projectID: projectID,
-                    logicalNetworkID: try network.requireID(),
+                    logicalNetworkID: networkID,
                     vip: allocation.ipAddress,
                     protocolName: request.protocol,
                     healthCheck: healthCheck,
