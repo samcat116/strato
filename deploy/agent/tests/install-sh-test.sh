@@ -741,15 +741,18 @@ echo "companion binaries: only one where the unit runs it counts, and only a ver
 COMPANION_DIR="$WORK_DIR/companions"
 ELSEWHERE="$WORK_DIR/elsewhere"
 mkdir -p "$COMPANION_DIR" "$ELSEWHERE"
+# The pins of the installer itself, so that a new version needs no change here.
+pin() { sed -n "s/^$1=\"\(.*\)\"$/\1/p" "$INSTALL_SH"; }
 # shellcheck disable=SC2034  # read by functions sourced from install.sh
 {
-  SPIRE_VERSION=1.16.1 ALLOY_VERSION=v1.17.1 SPIFFE_HELPER_VERSION=v0.11.0 COREDNS_VERSION=1.12.0
+  SPIRE_VERSION="$(pin SPIRE_VERSION)" ALLOY_VERSION="$(pin ALLOY_VERSION)"
+  SPIFFE_HELPER_VERSION="$(pin SPIFFE_HELPER_VERSION)" COREDNS_VERSION="$(pin COREDNS_VERSION)"
   GOARCH=amd64 ARCH=x86_64 BIN_DIR="$COMPANION_DIR" ALLOY_BIN="$COMPANION_DIR/alloy"
 }
-printf '#!/bin/sh\necho 1.16.1\n' > "$ELSEWHERE/spire-agent"
-printf '#!/bin/sh\necho "alloy, version v1.17.1 (branch: HEAD)"\n' > "$ELSEWHERE/alloy"
-printf '#!/bin/sh\necho "0.11.0"\n' > "$ELSEWHERE/spiffe-helper"
-printf '#!/bin/sh\necho "CoreDNS-1.12.0"\n' > "$ELSEWHERE/coredns"
+printf '#!/bin/sh\necho %s\n' "$SPIRE_VERSION" > "$ELSEWHERE/spire-agent"
+printf '#!/bin/sh\necho "alloy, version %s (branch: HEAD)"\n' "$ALLOY_VERSION" > "$ELSEWHERE/alloy"
+printf '#!/bin/sh\necho "%s"\n' "${SPIFFE_HELPER_VERSION#v}" > "$ELSEWHERE/spiffe-helper"
+printf '#!/bin/sh\necho "CoreDNS-%s"\n' "$COREDNS_VERSION" > "$ELSEWHERE/coredns"
 printf '#!/bin/sh\nexit 0\n' > "$ELSEWHERE/unzip"
 chmod +x "$ELSEWHERE"/*
 # companion <install function> <file that can't be downloaded>: the error, or
@@ -776,14 +779,14 @@ check "a missing Alloy checksum is an error that says so" 1 \
 check "and a missing CoreDNS checksum too" 1 \
   "$(companion install_coredns .sha256 | grep -c '^download failed: .*tgz.sha256 (coredns checksum)$')"
 check "a changed spiffe-helper is refused" \
-  "checksum verification failed for spiffe-helper_v0.11.0_Linux-x86_64.tar.gz" \
+  "checksum verification failed for spiffe-helper_${SPIFFE_HELPER_VERSION}_Linux-x86_64.tar.gz" \
   "$(companion install_spiffe_helper nothing | grep "^checksum")"
 cp "$ELSEWHERE"/{spire-agent,alloy,spiffe-helper,coredns} "$COMPANION_DIR/"
 for name in spire_agent alloy spiffe_helper coredns; do
   check "an installed $name isn't downloaded again" installed "$(companion "install_$name" "")"
 done
 check "the pinned spiffe-helper has a checksum for both architectures" 2 \
-  "$(grep -cE "^    $(sed -n 's/^SPIFFE_HELPER_VERSION="\(.*\)"$/\1/p' "$INSTALL_SH")/(x86_64|arm64)\) +expected=[0-9a-f]{64} ;;$" "$INSTALL_SH")"
+  "$(grep -cE "^    ${SPIFFE_HELPER_VERSION}/(x86_64|arm64)\) +expected=[0-9a-f]{64} ;;$" "$INSTALL_SH")"
 
 # --- move_old_alloy ----------------------------------------------------------
 

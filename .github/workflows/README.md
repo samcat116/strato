@@ -18,6 +18,7 @@ runners. PR and main-branch workflows cancel superseded runs through
 | Probe Agent Artifacts | `agent-artifact-probes.yaml` | Called by `main-build.yaml` and `main-tests.yaml` |
 | Agent Installer Integration | `agent-installer-integration.yaml` | Installer and fixture inputs on PRs; manual |
 | Swift Build Cache | `swift-build-cache.yaml` | Daily; manual |
+| Host Software Updates | `host-software-updates.yaml` | Daily; manual |
 | Deploy VitePress Docs | `deploy-docs.yml` | Pushes to `main` touching `docs/**`; manual |
 | Claude Code | `claude.yml` | `@claude` mentions in issues and PRs |
 
@@ -152,6 +153,28 @@ their test targets on a GitHub-hosted runner and replaces the assets of the
 `scripts/ci/swift-build-cache.sh` to skip the cold build. It is not a check, and
 nothing depends on it.
 
+### Host Software Updates (`host-software-updates.yaml`)
+
+Daily and on demand, on `main` only. Dependabot can't read the versions that
+`deploy/agent/install.sh` pins, so this looks for new releases of Alloy,
+spiffe-helper and CoreDNS and opens a pull request for each. The pull request
+says what to check before merging.
+
+- [`deploy/agent/update-host-software.py`](../../deploy/agent/update-host-software.py)
+  changes the version and checksums in `install.sh` and in the agent's
+  `HostSoftwareCatalog`, after it has verified the downloads for both
+  architectures. It also runs locally.
+- The SPIRE agent follows the server's version in Compose and Helm, and never
+  gets ahead of it.
+- Closing a pull request declines that version. A newer version replaces a pull
+  request that is still open.
+- It needs **Allow GitHub Actions to create and approve pull requests** in the
+  repository's Actions settings. Without it, the job fails after pushing the
+  branch and tries again the next day.
+- GitHub starts no workflows for a pull request that a workflow opened. The job
+  runs the installer's shell tests itself and starts Agent Installer Integration
+  on the new branch. Close and reopen the pull request to run the others.
+
 ### Docs Deployment (`deploy-docs.yml`)
 
 Builds the VitePress site (`npm run docs:build` in `docs/`) and deploys it to
@@ -177,6 +200,8 @@ Dependabot is configured in [`.github/dependabot.yaml`](../dependabot.yaml).
   `open-pull-requests-limit: 0`, which disables routine version PRs but not
   security PRs. Keep Dependabot security updates enabled in the repository
   settings.
+- **Software on hypervisor hosts**: not Dependabot, but
+  [Host Software Updates](#host-software-updates-host-software-updatesyaml).
 
 ## Runners
 

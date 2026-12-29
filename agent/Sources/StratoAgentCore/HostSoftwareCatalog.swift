@@ -272,11 +272,11 @@ public enum HostSoftwareCatalog {
                     message: "Strato's SPIRE server supports 1.15 and later. "
                         + "Run the agent's installer with --upgrade-spire-agent")
             ],
-            notes: "Keep managed SPIRE aligned with the server at 1.16.1. External identity sources remain external.")
+            notes: "Keep managed SPIRE at the server's version. External identity sources remain external.")
     }()
 
     static let alloy: Entry = {
-        let selected = "v1.17.1"
+        let selected = "v1.23.0"
         let release = Release(repository: "https://github.com/grafana/alloy", version: selected, tag: selected) {
             ("alloy-linux-\($0.go).zip", .manifest("SHA256SUMS"))
         }
@@ -294,14 +294,14 @@ public enum HostSoftwareCatalog {
     }()
 
     static let spiffeHelper: Entry = {
-        let selected = "v0.11.0"
+        let selected = "v0.12.4"
         let release = Release(repository: "https://github.com/spiffe/spiffe-helper", version: selected, tag: selected) {
             architecture in
             // These are the installer-reviewed hashes, not fetched at runtime.
             let digest =
                 architecture == .x86_64
-                ? "7fba909574320d6a656e2e7d7f0657890fefad08a2abecd86c7bafe62d6d9134"
-                : "0386fd6113c4a4fcdd13cbf1663cdc29441d65f25c12a3662c6c9b01505bf329"
+                ? "51cf32dc28e604fbf88fe6d3b5719009d867d33f94a1bca68d3d7937afb0b4fe"
+                : "498e9cd7a0c20bf05095d37e54dc843cd1563b03c85f346bf2eb99e4b56b308c"
             return ("spiffe-helper_\(selected)_Linux-\(architecture.rawValue).tar.gz", .pinned(digest))
         }
         return Entry(
@@ -315,7 +315,7 @@ public enum HostSoftwareCatalog {
     }()
 
     static let coredns: Entry = {
-        let selected = "1.12.0"
+        let selected = "1.15.0"
         let release = Release(repository: "https://github.com/coredns/coredns", version: selected, tag: "v\(selected)")
         {
             architecture in
@@ -327,7 +327,7 @@ public enum HostSoftwareCatalog {
             release: release, binaries: ["/usr/local/bin/coredns"], configuration: ["/var/lib/strato/resolver"],
             check: "CoreDNSDependencyModule: resolver binary, rendered configuration and serving/restart state",
             notes:
-                "Agent-supervised process, not a systemd unit. Zone reload behavior is verified for this pin in CoreDNSZoneRenderer."
+                "Agent-supervised process, not a systemd unit. A new pin must pass ResolverUpdateLifecycleTests, which cover zone reload."
         )
     }()
 

@@ -1,0 +1,88 @@
+name: Host Software Updates
+
+# Opens a pull request when software that install.sh pins for hypervisor hosts
+# has a new version. Dependabot can't read those pins. One pull request per
+# program and version, so each can be checked, merged or declined by itself.
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: host-software-updates
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: ${{ matrix.software }}
+    if: github.repository == 'samcat116/strato' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write # start the installer test on the new branch
+    strategy:
+      fail-fast: false
+      matrix:
+        software: [spire-agent, alloy, spiffe-helper, coredns]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOFTWARE: ${{ matrix.software }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Look for a new version
+        id: update
+        run: python3 deploy/agent/update-host-software.py "$SOFTWARE" --body "$RUNNER_TEMP/body.md"
+
+      # A closed pull request counts too: that version was declined.
+      - name: Look for an earlier pull request
+        id: earlier
+        if: steps.update.outputs.version != ''
+        env:
+          VERSION: ${{ steps.update.outputs.version }}
+        run: |
+          set -euo pipefail
+          branch="host-software/$SOFTWARE-$VERSION"
+          count="$(gh pr list --state all --head "$branch" --json number --jq length)"
+          echo "$branch: $count pull request(s)"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+      # Pull requests opened with this workflow's token start no other
+      # workflows, so the checks for install.sh run here or are started below.
+      - name: Test the installer
+        if: steps.earlier.outputs.count == '0'
+        run: bash deploy/agent/tests/install-sh-test.sh
+
+      - name: Open a pull request
+        if: steps.earlier.outputs.count == '0'
+        env:
+          BRANCH: ${{ steps.earlier.outputs.branch }}
+          PREVIOUS: ${{ steps.update.outputs.previous }}
+          VERSION: ${{ steps.update.outputs.version }}
+        run: |
+          set -euo pipefail
+          title="deps: Update $SOFTWARE on hosts from $PREVIOUS to $VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -am "$title"
+          # Forced, because a run that failed below can have left the branch.
+          git push --force origin "$BRANCH"
+          url="$(gh pr create --base main --head "$BRANCH" --title "$title" \
+            --body-file "$RUNNER_TEMP/body.md" --label dependencies)"
+          echo "Opened $url"
+
+          gh pr list --state open --limit 100 --json number,headRefName |
+            jq -r --arg prefix "host-software/$SOFTWARE-" --arg branch "$BRANCH" \
+              '.[] | select(.headRefName != $branch and (.headRefName | startswith($prefix))) | .number' |
+            while read -r number; do
+              gh pr close "$number" --comment "Replaced by $url."
+            done
+
+          gh workflow run agent-installer-integration.yaml --ref "$BRANCH"

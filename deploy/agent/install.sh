@@ -162,9 +162,10 @@ LIBVIRT_QEMU_CONF=/etc/libvirt/qemu.conf
 LIBVIRT_APPARMOR_DIR=/etc/apparmor.d
 
 # SPIRE / telemetry. Versions are pinned for reproducible installs: SPIRE
-# matches the SPIRE server's version (deploy/compose/docker-compose.yml);
-# bump Alloy/spiffe-helper deliberately, checking their release notes. A new
-# spiffe-helper also needs its checksums in install_spiffe_helper.
+# matches the SPIRE server's version (deploy/compose/docker-compose.yml). A
+# scheduled job proposes new versions with deploy/agent/update-host-software.py,
+# which also changes the agent's HostSoftwareCatalog and the checksums in
+# install_spiffe_helper. Read the release notes before merging.
 JOIN_TOKEN=""
 SPIRE_SERVER_ADDRESS=""
 TRUST_DOMAIN="strato.local"
@@ -173,10 +174,15 @@ CONTROL_PLANE_SPIFFE_ID=""
 ENABLE_GUEST_IDENTITY=0
 INSTALL_TELEMETRY=1
 INGEST_URL=""
+# The comments keep the pins apart, so that two pull requests that each change
+# one of them don't conflict.
 SPIRE_VERSION="1.16.1"
-ALLOY_VERSION="v1.17.1"
-SPIFFE_HELPER_VERSION="v0.11.0"
-COREDNS_VERSION="1.12.0"
+# Grafana Alloy
+ALLOY_VERSION="v1.23.0"
+# spiffe-helper
+SPIFFE_HELPER_VERSION="v0.12.4"
+# CoreDNS
+COREDNS_VERSION="1.15.0"
 
 STRATO_CONF_DIR=/etc/strato
 STRATO_STATE_DIR=/var/lib/strato
@@ -927,7 +933,7 @@ install_spiffe_helper() {
   fi
   # spiffe-helper release assets use uname-style arch (x86_64/arm64) — matches
   # $ARCH, not $GOARCH. No checksum file is published for it, so the checksums
-  # of the pinned version are kept here (downloaded and hashed 2026-12-28).
+  # of the pinned version are kept here (downloaded and hashed when it was pinned).
   local tarball="spiffe-helper_${SPIFFE_HELPER_VERSION}_Linux-${ARCH}.tar.gz"
   local base="https://github.com/spiffe/spiffe-helper/releases/download/${SPIFFE_HELPER_VERSION}"
   local tmp
@@ -938,8 +944,8 @@ install_spiffe_helper() {
   fetch "${base}/${tarball}" "${tmp}/${tarball}" "spiffe-helper"
   local expected=""
   case "${SPIFFE_HELPER_VERSION}/${ARCH}" in
-    v0.11.0/x86_64) expected=7fba909574320d6a656e2e7d7f0657890fefad08a2abecd86c7bafe62d6d9134 ;;
-    v0.11.0/arm64)  expected=0386fd6113c4a4fcdd13cbf1663cdc29441d65f25c12a3662c6c9b01505bf329 ;;
+    v0.12.4/x86_64) expected=51cf32dc28e604fbf88fe6d3b5719009d867d33f94a1bca68d3d7937afb0b4fe ;;
+    v0.12.4/arm64)  expected=498e9cd7a0c20bf05095d37e54dc843cd1563b03c85f346bf2eb99e4b56b308c ;;
   esac
   if [ -n "$expected" ]; then
     (cd "$tmp" && echo "$expected  $tarball" | sha256sum -c - >/dev/null) \
