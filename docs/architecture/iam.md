@@ -458,7 +458,8 @@ organization set.
 
 **Labels and annotations.** Organizations, folders, projects, VMs, sandboxes,
 images, volumes, all snapshots, networks, floating IPs, load balancers, security
-groups, DNS zones and records, service accounts, sites, and agents each carry
+groups, DNS zones and records, service accounts, sites, agents, and
+[groups](#groups) each carry
 both, as string maps with at most 64 entries. Neither is inherited. An agent
 enrolls without any, and gets them through `PATCH /api/agents/:id`.
 
@@ -786,6 +787,14 @@ allow or block, exceptions, guardrails and custom policies written in Cedar.
   provider. `user_groups.source` says who added a person: `manual`, `scim` or
   `sign_in`, and null when nobody wrote it down. The rule ends when the provider
   can't act any more: no working SCIM token, or a provider that is off.
+- **Everyone and everything in a group carries its labels** (`GroupMembers.labels`),
+  and nobody has labels of their own. Someone in two teams has both values. A VM's
+  labels are the ones its policies are decided on, and give it nothing. They
+  count in the group's organization only.
+- **Changing a group's labels takes `label:manage` on the organization.** That is
+  enough for a request that changes nothing else. A synced group can be labeled
+  too, and a sync never touches its labels. The history records them with the
+  type `group`.
 - **Changing the machines takes `group:manage`**, like changing the people. The
   API is `/api/organizations/{id}/groups/{id}/machines`.
 - **Servers from before this don't count machines in groups.** Until all of them

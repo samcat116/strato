@@ -7,6 +7,7 @@ import type { Metadata } from "@/lib/metadata";
 import type {
   Agent,
   FolderNode,
+  Group,
   IAMNode,
   Image,
   Network,
@@ -30,9 +31,11 @@ export interface MetadataTarget {
   node: IAMNode;
   /** Whose labels to suggest: its project, or its organization if it has none. */
   place?: LabelPlace;
-  /** What changing annotations takes. Labels take `label:manage` as well. */
+  /** What opens the editor. Labels take `label:manage` as well. */
   action: string;
   metadata: Metadata;
+  /** Shown with the labels, when they do more than usual. */
+  labelsNote?: string;
   /** Shown with the annotations, when something besides people reads them. */
   annotationsNote?: string;
   /** The queries that show it. */
@@ -190,6 +193,18 @@ export const metadataTargets = {
       action: "securitygroup:update",
       path: `/api/security-groups/${group.id}`,
       queryKeys: ["security-groups"],
+    }),
+  group: (group: Group) =>
+    target(group, {
+      name: group.name,
+      noun: "group",
+      place: organization(group.organizationId),
+      // Groups aren't places of their own, so its organization decides.
+      node: { type: "organization", id: group.organizationId },
+      action: "label:manage",
+      path: `/api/organizations/${group.organizationId}/groups/${group.id}`,
+      labelsNote: "Everyone and everything in the group carries these, and policies can match on them.",
+      queryKeys: ["organization-groups", "organization-members"],
     }),
   dnsZone: (zone: DNSZone) =>
     target(zone, {

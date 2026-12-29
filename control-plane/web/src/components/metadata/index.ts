@@ -1,3 +1,4 @@
+export { CarriedLabels } from "./carried-labels";
 export { LabelBadges } from "./label-badges";
 export { LabelLocksCard } from "./label-locks-card";
 export { MetadataCard } from "./metadata-card";

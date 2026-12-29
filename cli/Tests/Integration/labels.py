@@ -56,6 +56,8 @@ RESOURCES = [
      dict(description="", path="/p", defaultEnvironment="dev", environments=["dev"])),
     ("folder", [PARENT, ID], f"/api/organizations/{PARENT}/ous/{ID}", "PUT",
      dict(description="", organizationId=PARENT, path="/f", depth=0)),
+    ("group", [PARENT, ID], f"/api/organizations/{PARENT}/groups/{ID}", "PUT",
+     dict(description="", organizationId=PARENT)),
     ("org", [ID], f"/api/organizations/{ID}", "PUT", dict(description="")),
     ("agent", [ID], f"/api/agents/{ID}", "PATCH",
      dict(hostname="h", version="1", status="online", administrativelyOffline=False, hypervisors=[],
@@ -76,9 +78,10 @@ LISTS = [
     "network list", "load-balancer list", "floating-ip list", "security-group list", "dns zone list",
     f"dns record list {ID}", f"service-account list {ID}", "project list", f"org projects {ID}",
     f"folder projects {ID} {ID}", f"folder list {ID}", f"folder children {ID} {ID}", "org list", "org list-all",
+    f"group list {ID}",
     "agent list", "site list",
 ]
-PLAIN_LISTS = ("service-accounts", "projects", "ous", "organizations", "all")
+PLAIN_LISTS = ("service-accounts", "groups", "projects", "ous", "organizations", "all")
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

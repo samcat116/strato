@@ -47,7 +47,11 @@ export function MetadataDialog({
           <DialogTitle>Labels and Annotations</DialogTitle>
           <DialogDescription>{target.name}</DialogDescription>
         </DialogHeader>
-        <MetadataPairs kind="labels" pairs={target.metadata.labels} />
+        <MetadataPairs
+          kind="labels"
+          pairs={target.metadata.labels}
+          note={target.labelsNote}
+        />
         <MetadataPairs
           kind="annotations"
           pairs={target.metadata.annotations}
@@ -97,6 +101,7 @@ function EditMetadataDialog({
         node={target.node}
         place={target.place}
         labels={opened.labels}
+        labelsNote={target.labelsNote}
         note={target.annotationsNote}
       />
     </FormDialog>

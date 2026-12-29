@@ -49,6 +49,7 @@ extension DNSRecord: LabeledResource {}
 extension ServiceAccount: LabeledResource {}
 extension Site: LabeledResource {}
 extension Agent: LabeledResource {}
+extension Group: LabeledResource {}
 
 /// The labels that a request may store, decided before it took any lock.
 protocol AuthorizedLabels: Sendable {

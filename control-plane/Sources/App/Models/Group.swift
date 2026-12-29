@@ -23,6 +23,13 @@ final class Group: Model, @unchecked Sendable {
     @Field(key: "scim_provisioned")
     var scimProvisioned: Bool
 
+    /// Everyone and everything in the group carries these (`GroupMembers`).
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -40,13 +47,16 @@ final class Group: Model, @unchecked Sendable {
         name: String,
         description: String,
         organizationID: UUID,
-        scimProvisioned: Bool = false
+        scimProvisioned: Bool = false,
+        annotations: [String: String] = [:]
     ) {
         self.id = id
         self.name = name
         self.description = description
         self.$organization.id = organizationID
         self.scimProvisioned = scimProvisioned
+        self.labels = [:]
+        self.annotations = annotations
     }
 }
 
@@ -114,20 +124,26 @@ extension UserGroup: Content {}
 struct CreateGroupRequest: Content, ValidatedRequestBody {
     var name: String
     let description: String
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     mutating func validate() throws {
         name = try Validate.name(name)
         try Validate.text(description)
+        try Validate.labels(labels, annotations: annotations)
     }
 }
 
 struct UpdateGroupRequest: Content, ValidatedRequestBody {
     var name: String?
     let description: String?
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     mutating func validate() throws {
         name = try Validate.name(name)
         try Validate.text(description)
+        try Validate.labels(labels, annotations: annotations)
     }
 }
 
@@ -136,6 +152,8 @@ struct GroupResponse: Content {
     let name: String
     let description: String
     let organizationId: UUID
+    let labels: [String: String]
+    let annotations: [String: String]
     let memberCount: Int?
     /// Service accounts, VMs, sandboxes and other workloads.
     let machineCount: Int?
@@ -151,6 +169,8 @@ struct GroupResponse: Content {
         self.name = group.name
         self.description = group.description
         self.organizationId = group.$organization.id
+        self.labels = group.labels
+        self.annotations = group.annotations
         self.memberCount = memberCount
         self.machineCount = machineCount
         self.createdAt = group.createdAt

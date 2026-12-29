@@ -370,5 +370,7 @@ extension Application {
         migrations.add(CreateGroupMachines())
         migrations.add(RecordGroupMemberSource())
         migrations.add(MoveSystemAdminsToPolicies())
+        // After the history that it adds to.
+        migrations.add(AddLabelsToGroups())
     }
 }

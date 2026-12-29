@@ -35,6 +35,7 @@ struct GroupController: RouteCollection {
         // Get all groups in the organization
         let groups = try await Group.query(on: req.db)
             .filter(\.$organization.$id, .equal, organizationID)
+            .filter(req.metadataFilters())
             .sort(\.$name)
             .all()
 
@@ -75,14 +76,16 @@ struct GroupController: RouteCollection {
             throw Abort(.conflict, reason: "Group name already exists in this organization")
         }
 
-        // Create group
+        let labels = try await req.authorizedInitialLabels(
+            createRequest.labels, in: IAMNode(type: .organization, id: organizationID), creatingWith: "group:manage")
         let group = Group(
             name: createRequest.name,
             description: createRequest.description,
-            organizationID: organizationID
+            organizationID: organizationID,
+            annotations: createRequest.annotations ?? [:]
         )
 
-        try await group.save(on: req.db)
+        try await group.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
 
         return GroupResponse(from: group, memberCount: 0, machineCount: 0)
     }
@@ -93,7 +96,12 @@ struct GroupController: RouteCollection {
 
         let updateRequest = try req.content.decodeValidated(UpdateGroupRequest.self)
 
-        try await Self.requireGroupAction("group:manage", organizationID: organizationID, on: req)
+        // Whoever manages labels doesn't have to manage groups to change just those.
+        let onlyLabels =
+            updateRequest.labels != nil && updateRequest.name == nil && updateRequest.description == nil
+            && updateRequest.annotations == nil
+        try await Self.requireGroupAction(
+            onlyLabels ? IAMRoleRegistry.labelAction : "group:manage", organizationID: organizationID, on: req)
 
         guard let group = try await Group.find(groupID, on: req.db) else {
             throw Abort(.notFound, reason: "Group not found")
@@ -124,7 +132,11 @@ struct GroupController: RouteCollection {
             group.description = description
         }
 
-        try await group.save(on: req.db)
+        // A sync may rename the group, but never touches its labels.
+        let labels = try await req.authorizedMetadataChange(
+            updateRequest.labels, annotations: updateRequest.annotations, to: group,
+            at: IAMNode(type: .organization, id: organizationID))
+        try await group.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
 
         return try await Self.response(group, on: req.db)
     }

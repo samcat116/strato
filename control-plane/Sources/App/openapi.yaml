@@ -5684,6 +5684,8 @@ paths:
         Requires `group:read` on the organization. Returns every group, sorted
         by name, with member counts.
       tags: [Groups]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The organization's groups.
@@ -5741,7 +5743,10 @@ paths:
     put:
       operationId: updateGroup
       summary: Update a group
-      description: Requires `group:manage` on the organization. Only `name` and `description` are mutable.
+      description: >-
+        Requires `group:manage` on the organization, and `label:manage` there to change labels:
+        everyone and everything in the group carries them, and policies can match on them. A request
+        with nothing but `labels` takes only the latter. A sync never changes labels.
       tags: [Groups]
       requestBody:
         required: true
@@ -12336,7 +12341,7 @@ components:
       name: resourceType
       in: query
       required: false
-      description: Return only changes on this type of resource (for example, `virtual_machine`).
+      description: Return only changes on this type of resource (for example, `virtual_machine`), or on groups (`group`).
       schema:
         type: string
     LabelChangeResourceIdQuery:
@@ -17514,6 +17519,32 @@ components:
         joinedAt:
           type: string
           format: date-time
+        labels:
+          type: array
+          description: >-
+            The labels this person carries from groups of the organization. Absent without
+            `group:read` there.
+          items:
+            $ref: "#/components/schemas/CarriedLabel"
+
+    CarriedLabel:
+      type: object
+      description: >-
+        A label that somebody or something has through its groups. One key can have several values,
+        from different groups.
+      required: [key, value, groups]
+      properties:
+        key: { type: string }
+        value: { type: string }
+        groups:
+          type: array
+          description: The groups it comes from.
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
 
     AddOrganizationMemberRequest:
       type: object
@@ -17794,6 +17825,10 @@ components:
         organizationId:
           type: string
           format: uuid
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         memberCount:
           type: integer
           nullable: true
@@ -17816,6 +17851,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
 
     UpdateGroupRequest:
       type: object
@@ -17825,6 +17864,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
 
     GroupManager:
       type: object

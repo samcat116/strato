@@ -114,6 +114,25 @@ struct SecurityGroupMetadataTarget: MetadataTarget {
     }
 }
 
+/// Everyone and everything in a group carries its labels.
+struct GroupMetadataTarget: MetadataTarget {
+    static let description = "a group"
+    @Argument(help: "Org id.") var org: String
+    @Argument(help: "Group id.") var id: String
+
+    func read(_ client: any APIProtocol, _ environment: CLIEnvironment) async throws -> ResourceMetadata? {
+        let resource = try await client.getGroup(path: .init(organizationID: org, groupID: id)).ok.body.json
+        return ResourceMetadata(resource.labels, resource.annotations)
+    }
+
+    func write(_ update: MetadataUpdate, _ client: any APIProtocol, _ environment: CLIEnvironment) async throws {
+        _ = try await client.updateGroup(
+            path: .init(organizationID: org, groupID: id),
+            body: .json(.init(labels: update.labels, annotations: update.annotations))
+        ).ok
+    }
+}
+
 struct DNSZoneMetadataTarget: MetadataTarget {
     static let description = "a DNS zone"
     @Argument(help: "Zone id.") var id: String

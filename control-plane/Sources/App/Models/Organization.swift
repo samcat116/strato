@@ -177,6 +177,9 @@ struct OrganizationMemberResponse: Content {
     /// The role's human-readable name, or nil for bare membership.
     let roleDisplayName: String?
     let joinedAt: Date?
+    /// The labels they carry from groups of this organization. Nil when the caller
+    /// may not read its groups.
+    let labels: [CarriedLabel]?
 }
 
 // MARK: - Helper Methods

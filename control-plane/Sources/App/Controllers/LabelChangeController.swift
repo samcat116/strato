@@ -43,7 +43,7 @@ struct LabelChangeController: RouteCollection {
         let matching = LabelChange.query(on: req.db)
         if let organizationID { matching.filter(\.$organizationID == organizationID) }
         if let type = query.resourceType {
-            guard IAMNodeType(rawValue: type) != nil else {
+            guard type == AddLabelsToGroups.historyType || IAMNodeType(rawValue: type) != nil else {
                 throw Abort(.badRequest, reason: "Unknown resourceType '\(type)'")
             }
             matching.filter(\.$resourceType == type)

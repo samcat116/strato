@@ -1,5 +1,6 @@
 "use client";
 
+import { LabelBadges, MetadataRowAction, metadataTargets } from "@/components/metadata";
 import { PoliciesAction } from "@/components/policies";
 import { Badge } from "@/components/ui/badge";
 import { RowAction } from "@/components/ui/row-action";
@@ -72,6 +73,7 @@ export function GroupsTable({
                   {managerLabel(group.managedBy)}
                 </Badge>
               )}
+              <LabelBadges labels={group.labels} />
             </TableCell>
             <TableCell className="text-muted-foreground text-sm">
               {group.description || "—"}
@@ -84,6 +86,7 @@ export function GroupsTable({
             </TableCell>
             <TableCell className="text-right">
               <div className="flex items-center justify-end gap-1">
+                <MetadataRowAction target={metadataTargets.group(group)} />
                 <PoliciesAction type="group" id={group.id} name={group.name} />
                 <RowAction
                   icon={Users}

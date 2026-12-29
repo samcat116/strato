@@ -137,30 +137,39 @@ struct RecordLabelChanges: AsyncMigration {
                 FROM \(ident: table.name) r WHERE r.labels <> '{}'::jsonb
                 """
             ).run()
-            try await sql.raw(
-                """
-                CREATE CONSTRAINT TRIGGER record_new_labels AFTER INSERT ON \(ident: table.name)
-                DEFERRABLE INITIALLY DEFERRED
-                FOR EACH ROW WHEN (NEW.labels <> '{}'::jsonb)
-                EXECUTE FUNCTION record_label_changes(\(literal: table.type.rawValue))
-                """
-            ).run()
-            try await sql.raw(
-                """
-                CREATE CONSTRAINT TRIGGER record_changed_labels AFTER UPDATE OF labels ON \(ident: table.name)
-                DEFERRABLE INITIALLY DEFERRED
-                FOR EACH ROW WHEN (NEW.labels IS DISTINCT FROM OLD.labels)
-                EXECUTE FUNCTION record_label_changes(\(literal: table.type.rawValue))
-                """
-            ).run()
+            try await Self.record(table.name, as: table.type.rawValue, on: sql)
         }
+    }
+
+    /// Writes down each change of the labels in a table from now on.
+    static func record(_ table: String, as type: String, on sql: any SQLDatabase) async throws {
+        try await sql.raw(
+            """
+            CREATE CONSTRAINT TRIGGER record_new_labels AFTER INSERT ON \(ident: table)
+            DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW WHEN (NEW.labels <> '{}'::jsonb)
+            EXECUTE FUNCTION record_label_changes(\(literal: type))
+            """
+        ).run()
+        try await sql.raw(
+            """
+            CREATE CONSTRAINT TRIGGER record_changed_labels AFTER UPDATE OF labels ON \(ident: table)
+            DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW WHEN (NEW.labels IS DISTINCT FROM OLD.labels)
+            EXECUTE FUNCTION record_label_changes(\(literal: type))
+            """
+        ).run()
+    }
+
+    static func stopRecording(_ table: String, on sql: any SQLDatabase) async throws {
+        try await sql.raw("DROP TRIGGER record_changed_labels ON \(ident: table)").run()
+        try await sql.raw("DROP TRIGGER record_new_labels ON \(ident: table)").run()
     }
 
     func revert(on database: any Database) async throws {
         guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
         for table in Self.tables {
-            try await sql.raw("DROP TRIGGER record_changed_labels ON \(ident: table.name)").run()
-            try await sql.raw("DROP TRIGGER record_new_labels ON \(ident: table.name)").run()
+            try await Self.stopRecording(table.name, on: sql)
         }
         try await sql.raw("DROP FUNCTION record_label_changes()").run()
         try await sql.raw("DROP FUNCTION insert_label_changes(text, jsonb, jsonb)").run()

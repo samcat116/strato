@@ -36,7 +36,7 @@ export function MetadataHeading({
   action,
 }: {
   kind: MetadataKind;
-  /** Something about this resource's annotations in particular. */
+  /** Something about this resource's labels or annotations in particular. */
   note?: string;
   action?: ReactNode;
 }) {
@@ -272,6 +272,7 @@ export function MetadataFields({
   node,
   place = node,
   labels,
+  labelsNote,
   note,
   mayLabel = false,
   columns = false,
@@ -283,6 +284,8 @@ export function MetadataFields({
   place?: LabelPlace;
   /** The labels it has now. */
   labels?: Record<string, string>;
+  labelsNote?: string;
+  /** The same for the annotations. */
   note?: string;
   /** For what nobody grants permission on yet, such as a new organization. */
   mayLabel?: boolean;
@@ -306,10 +309,11 @@ export function MetadataFields({
           onChange={(entries) => draft.setEntries("labels", entries)}
           suggestions={suggestions}
           current={labels}
+          note={labelsNote}
         />
       ) : (
         <div className="space-y-1">
-          <MetadataPairs kind="labels" pairs={labels} empty={refusal || undefined} />
+          <MetadataPairs kind="labels" pairs={labels} note={labelsNote} empty={refusal || undefined} />
           {hasLabels && refusal && <p className="text-xs text-muted-foreground">{refusal}</p>}
         </div>
       )}

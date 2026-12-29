@@ -9,14 +9,17 @@ struct GroupCommand: AsyncParsableCommand {
         subcommands: [
             List.self, Create.self, Get.self, Update.self, Delete.self, Members.self, MembersAdd.self,
             MembersRemove.self, MemberRemove.self, Machines.self, MachinesAdd.self, MachineRemove.self,
+            LabelsCommand<GroupMetadataTarget>.self,
         ])
 
     struct List: APIResultCommand {
         static let configuration = CommandConfiguration(commandName: "list", abstract: "List groups.")
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @Argument(help: "Org id.") var org: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.listGroups(path: .init(organizationID: org)).ok.body.json
+            try await client.listGroups(path: .init(organizationID: org), query: .init(filter: filters.query)).ok.body
+                .json
         }
     }
 
