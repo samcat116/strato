@@ -309,6 +309,21 @@ struct ObjectStorageBucketTests {
         }
     }
 
+    @Test("A policy can name a bucket by its name")
+    func lookupByName() async throws {
+        try await withSpace { space in
+            let made = try await space.made()
+            let organization = try #require(space.fixture.project.$organization.id)
+            let response = try await space.send(
+                .POST, "/api/policies/lookup",
+                #"{"organizationId":"\#(organization)","who":[],"where":["bucket/assets"]}"#)
+            #expect(response.status == .ok, "\(response.body.string)")
+            let found = try response.content.decode(AccessPolicyController.LookupResponse.self).where
+            #expect(found.map(\.id) == [made.id])
+            #expect(found.first?.project == space.fixture.project.name)
+        }
+    }
+
     @Test("Space with buckets can't be given up, unless the gateway is")
     func accountStays() async throws {
         try await withSpace { space in
