@@ -14,6 +14,9 @@ struct AccessPolicyDraft: Sendable {
     var names: AccessPolicyStore.Names
     var condition: String?
     var endsAt: Date?
+    /// The label keys to lock where the policy applies, or nil for the ones that it
+    /// newly reads. Not part of what is saved.
+    var lockLabelKeys: [String]?
 
     static let maximumPermissions = 256
     /// The pairs of who and where that one policy may have. Each is a row.
@@ -127,6 +130,20 @@ struct AccessPolicyDraft: Sendable {
     }
 
     var entries: [PolicyPermission] { permissions.map(PolicyPermission.init) }
+
+    /// The label keys that saving it locks unless its author decides otherwise: the
+    /// ones it depends on, if whoever may change such a label could get around the
+    /// policy.
+    ///
+    /// That goes for a block, which a label can take a resource out of. An admin
+    /// below who lets something into an allow could allow the same there, except
+    /// for what only a system administrator can allow.
+    var labelKeysToLock: Set<String> {
+        guard let condition,
+            effect == .block || IAMRoleRegistry.systemAdminOnlyActions.contains(where: entries.covers)
+        else { return [] }
+        return (try? CedarAuthoredPolicyInspector.labelKeys(condition: condition)) ?? []
+    }
 }
 
 extension PolicyPermission {
