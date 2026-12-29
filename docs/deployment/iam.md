@@ -61,6 +61,10 @@ authorization model:
 | `roleMappings` | `{claimValue, roleID}` pairs that grant other org roles, including custom ones, from IdP claims. |
 | `defaultRoleID` | Role for just-in-time provisioned users when no claim matches. Unset means bare organization membership. |
 
+Setting any of the last four, and every later change to a provider that has one,
+takes `iam:setPolicy` on the organization on top of `org:update`. The built-in
+`admin` role has both.
+
 ### Linking existing accounts
 
 A provider can link an existing account only when all of these hold:
@@ -91,6 +95,8 @@ grants; review those separately.
 
 From the organization's Members page, invite an existing account by email.
 
+- The dialog names the account that uses the address. Check that it is the person
+  you mean: people enter their own email address, and Strato doesn't verify it.
 - The invitee accepts or declines in **Profile** or during onboarding.
 - Admins can withdraw pending invitations on the Members page.
 - Invitations expire after seven days; periodic maintenance removes expired
@@ -101,7 +107,11 @@ From the organization's Members page, invite an existing account by email.
 ![A pending organization invitation in Profile with Accept and Decline actions](./organization-invitation.png)
 
 API clients should treat a `201` from
-`POST /api/organizations/{organizationID}/members` as a pending invitation. The
+`POST /api/organizations/{organizationID}/members` as a pending invitation. Send
+the confirmed `accountID` and `username` along with `userEmail`. The UUID
+prevents the invitation from going to another account even if the username and
+email have both been reused;
+`GET /api/organizations/{organizationID}/invitations/account?email=` looks it up. The
 invitee lists their invitations with `GET /api/organizations/invitations` and
 accepts one with
 `POST /api/organizations/{organizationID}/invitations/{invitationID}/accept`.
@@ -190,7 +200,8 @@ updated yet keep reading and writing roles.
 restriction. A restriction limits the key to a set of actions (for example
 `vm:read`, `vm:*`, or `read` for every read action) and optionally to one
 project, folder, organization, or resource. See
-[Credential restrictions](../architecture/iam.md#credential-restrictions).
+[Credential restrictions](../architecture/iam.md#credential-restrictions). A key
+created with an expiring key expires no later than that key.
 
 **SCIM tokens.** Listing them needs `scim:read` and managing them
 `scim:manage`; the `admin` role carries both.

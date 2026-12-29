@@ -3242,6 +3242,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{organizationID}/invitations/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Find the account an invitation would reach (admins only)
+         * @description People enter their own email address and Strato doesn't check who owns it. Before inviting, check that the username is the person you mean.
+         */
+        get: operations["getInvitableAccount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{organizationID}/invitations/{invitationID}/accept": {
         parameters: {
             query?: never;
@@ -3361,7 +3384,7 @@ export interface paths {
         put?: never;
         /**
          * Invite an existing account to an organization
-         * @description Organization admins only. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members and pending invitations return 409. The response previews the guardrail ceilings on the proposed role.
+         * @description Requires `org:update` on the organization, and `iam:setPolicy` when a role is given. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members, pending invitations, and an address that belongs to another account than `accountID` or `username` return 409. The response previews the guardrail ceilings on the proposed role.
          */
         post: operations["addOrganizationMember"];
         delete?: never;
@@ -3387,14 +3410,14 @@ export interface paths {
         post?: never;
         /**
          * Remove a member from an organization
-         * @description Organization admins only. Removing the last remaining admin is rejected with 400.
+         * @description Requires `org:update` and `iam:setPolicy` on the organization, because the member loses every role they hold in it. Removing the last remaining admin is rejected with 400.
          */
         delete: operations["removeOrganizationMember"];
         options?: never;
         head?: never;
         /**
          * Change a member's organization role
-         * @description Organization admins only. Demoting the last remaining admin is rejected with 400. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
+         * @description Requires `org:update` and `iam:setPolicy` on the organization. Demoting the last remaining admin is rejected with 400. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
          */
         patch: operations["updateOrganizationMemberRole"];
         trace?: never;
@@ -4433,13 +4456,13 @@ export interface paths {
         get: operations["getResourceQuota"];
         /**
          * Update a resource quota
-         * @description Requires admin at the quota's scope. A new limit below the quota's current reservation or count is rejected with `400`.
+         * @description Requires `quota:manage` at the quota's scope, and for a folder's quota on the organization too. A new limit below the quota's current reservation or count is rejected with `400`.
          */
         put: operations["updateResourceQuota"];
         post?: never;
         /**
          * Delete a resource quota
-         * @description Requires admin at the quota's scope. Rejected with `409` while the quota holds any reservation or resource count.
+         * @description Requires `quota:manage` at the quota's scope, and for a folder's quota on the organization too. Rejected with `409` while the quota holds any reservation or resource count.
          */
         delete: operations["deleteResourceQuota"];
         options?: never;
@@ -4485,7 +4508,7 @@ export interface paths {
         put?: never;
         /**
          * Create a resource quota on an organization
-         * @description Requires organization admin.
+         * @description Requires `quota:manage` on the organization.
          */
         post: operations["createOrganizationQuota"];
         delete?: never;
@@ -4511,7 +4534,7 @@ export interface paths {
         put?: never;
         /**
          * Create a resource quota on a folder
-         * @description Requires admin on the folder's organization.
+         * @description Requires `quota:manage` on the folder and on its organization.
          */
         post: operations["createFolderQuota"];
         delete?: never;
@@ -5995,7 +6018,7 @@ export interface paths {
         put?: never;
         /**
          * Create an OIDC provider
-         * @description Requires organization admin. Either `discoveryURL` or all of `authorizationEndpoint`, `tokenEndpoint` and `jwksURI` must be supplied. When a discovery URL is given its metadata is fetched and stored; a failed fetch is logged, not fatal.
+         * @description Requires organization admin. A provider that maps claims to groups or roles, or has a default role, also requires `iam:setPolicy` on the organization. Either `discoveryURL` or all of `authorizationEndpoint`, `tokenEndpoint` and `jwksURI` must be supplied. When a discovery URL is given its metadata is fetched and stored; a failed fetch is logged, not fatal.
          */
         post: operations["createOIDCProvider"];
         delete?: never;
@@ -6023,7 +6046,7 @@ export interface paths {
         get: operations["getOIDCProvider"];
         /**
          * Update an OIDC provider
-         * @description Requires organization admin. Omitted URL fields keep their stored value; an empty string clears them. Resubmitting a discovery URL refreshes the stored endpoints from its metadata document.
+         * @description Requires organization admin, and `iam:setPolicy` on the organization if the provider hands out groups or roles before or after the change. Omitted URL fields keep their stored value; an empty string clears them. Resubmitting a discovery URL refreshes the stored endpoints from its metadata document.
          */
         put: operations["updateOIDCProvider"];
         post?: never;
@@ -7630,9 +7653,12 @@ export interface components {
             disk?: number;
             entrypoint?: string[];
             cmd?: string[];
+            /** @description Values are empty for callers without `sandbox:exec` on the sandbox. */
             env: {
                 [key: string]: string;
             };
+            /** @description Whether values were left out of `env`. */
+            envValuesHidden: boolean;
             workingDir?: string;
             /** @description Idle budget in seconds since the last admitted activity. */
             ttlSeconds?: number;
@@ -8013,6 +8039,7 @@ export interface components {
             architecture: components["schemas"]["CPUArchitecture"];
             checksum?: string;
             status: components["schemas"]["ImageStatus"];
+            /** @description Without user info, query and fragment, which may grant access to the file. */
             sourceURL?: string;
             downloadProgress?: number;
             errorMessage?: string;
@@ -8042,6 +8069,7 @@ export interface components {
             size: number;
             checksum: string;
             status: components["schemas"]["ArtifactStatus"];
+            /** @description Without user info, query and fragment, which may grant access to the file. */
             sourceURL?: string;
             downloadProgress?: number;
             errorMessage?: string;
@@ -9128,7 +9156,7 @@ export interface components {
         CreateAPIKeyRequest: {
             name: string;
             restriction?: components["schemas"]["CredentialRestriction"];
-            /** @description Optional lifetime in days (1–365). Omit for a non-expiring key. */
+            /** @description Optional lifetime in days (1–365). Omit for a non-expiring key. A key created with an expiring API key never outlives that key. */
             expiresInDays?: number;
         };
         /** @description The created key. `key` is the full secret and is returned only here. */
@@ -9268,12 +9296,23 @@ export interface components {
             labels?: components["schemas"]["ResourceLabels"];
             annotations?: components["schemas"]["ResourceAnnotations"];
         };
+        InvitableAccount: {
+            /**
+             * Format: uuid
+             * @description Immutable identity to send when confirming the account.
+             */
+            accountID: string;
+            username: string;
+            displayName: string;
+        };
         OrganizationInvitation: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             organizationID: string;
             organizationName: string;
+            /** @description The invited account. Its email address isn't verified. */
+            username: string;
             userEmail: string;
             roleDisplayName?: string;
             /** Format: date-time */
@@ -9298,6 +9337,13 @@ export interface components {
         AddOrganizationMemberRequest: {
             /** @description Email address of an existing user to invite. */
             userEmail: string;
+            /**
+             * Format: uuid
+             * @description Immutable account identity from the lookup. Require this match to avoid recycled usernames and addresses.
+             */
+            accountID?: string;
+            /** @description The username you expect the address to belong to. Strato doesn't check who owns an address, so confirm the returned accountID as well. */
+            username?: string;
             role: components["schemas"]["OrganizationMemberRole"];
         };
         /**
@@ -18834,6 +18880,35 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getInvitableAccount: {
+        parameters: {
+            query: {
+                email: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account with this email address. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitableAccount"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     acceptOrganizationInvitation: {

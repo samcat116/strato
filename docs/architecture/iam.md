@@ -283,6 +283,11 @@ to no organization.
 - **Write surfaces.** Org grants go through the org members API, project
   grants through the project members and groups APIs, and folder grants
   through `/api/organizations/{orgID}/ous/{ouID}/members` and `…/groups`.
+  Each asks `iam:setPolicy` on the node. The org members API also asks
+  `org:update`, which is enough to invite someone without a role. Removing a
+  member takes both, because every role they hold in the organization goes with
+  the membership. An OIDC provider that hands out roles or groups takes both as
+  well, for every change to it.
   Nothing writes a binding on a single resource today: there is no endpoint to
   author or revoke one, though the evaluator honors one.
 - **`expires_at` is enforced at read time** by
@@ -344,6 +349,11 @@ provisioned and revoked. Registry pull secrets decide `registrycredential:read`
 (`viewer`; only host and username are returned) and
 `registrycredential:manage` (`admin`) on the project. None of these is implied
 by `org:read`, `org:update`, or `iam:setPolicy`.
+
+**Quotas.** Changing a quota takes `quota:manage` (`admin`) on what it limits: an
+organization, a folder or a project. A folder's quota takes it on the
+organization as well, so an admin of the folder alone cannot raise the limit the
+organization set.
 
 **Labels and annotations.** Organizations, folders, projects, VMs, sandboxes,
 images, volumes, and all snapshots each carry both, as string maps with at most
@@ -418,7 +428,9 @@ ceiling covers them.
 
 Sandboxes have a single `sandbox:exec` (in `operator`): a sandbox is ephemeral
 compute that exists to be executed in. `sandbox:exec` also covers connecting to
-a port inside the sandbox.
+a port inside the sandbox, and seeing the values of its environment variables,
+which often hold secrets. With `sandbox:read` alone a response has the names,
+empty values, and `envValuesHidden: true`.
 
 **Interactive routes are GETs.** The console, the display and the exec attach
 are WebSocket upgrades, so their method says nothing about what they allow. Each
@@ -600,6 +612,16 @@ establishes *who*; what they may do is looked up in the stores.
 - Sessions are revoked by session epoch, and the
   [SSF/CAEP receiver](../deployment/shared-signals.md) makes revocation
   effective on the next request.
+- **Signing in starts a new session** (`Request.beginSession`). The ID the
+  browser had before is deleted, so an ID planted there is worth nothing.
+- **What stays open is checked again.** A shell, a VM console or a connection to
+  a sandbox port can last for hours after its request was allowed. Every 15
+  seconds `RequestSignIn` asks the database again whether the user, the session
+  or credential it was opened with, and the permission still exist, and closes it
+  if not. `req.can` can't do this: it remembers its first answer. A browser's
+  session-store read error closes the connection at that check, consistent with
+  fail-closed session storage. Other check errors (for example a database restart)
+  get three consecutive retries; the fourth in a row closes the connection.
 - SCIM- and OIDC-claim-driven group and role sync is **provisioning**: claims
   mutate persistent membership and bindings at login, and requests are
   evaluated from the store. The token is never a standing grant.
@@ -1295,8 +1317,8 @@ Only `platform-system-admin` permits anything on this node:
   grant it on the organization's own hosts.
 - **`agent:renewCredentials`** — giving a registered node a new SPIRE
   identity. Whoever redeems the result can act as the node and read the
-  configuration of every workload placed on it, which can include projects a
-  folder admin with `agent:manage` cannot access.
+  configuration of every workload placed on it, which can include projects that
+  someone with `agent:manage` cannot access.
 - **`network:announce`** — announcing a network's private subnets outside its
   site. The outside has one routing table for all projects, so the first to
   announce a range keeps others from it.
