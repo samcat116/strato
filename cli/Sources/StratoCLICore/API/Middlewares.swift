@@ -85,21 +85,24 @@ struct ExplicitNullMiddleware: ClientMiddleware {
         _ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String,
         next: @concurrent @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
     ) async throws -> (HTTPResponse, HTTPBody?) {
-        let field: String
+        let nullable: [String]
         switch operationID {
-        case "addOrganizationMember", "updateOrganizationMemberRole": field = "role"
-        case "moveFolder": field = "newParentOuId"
-        case "updateVM": field = "balloonTarget"
+        case "addOrganizationMember", "updateOrganizationMemberRole": nullable = ["role"]
+        case "moveFolder": nullable = ["newParentOuId"]
+        case "updateVM": nullable = ["balloonTarget"]
+        case "updateAccessPolicy": nullable = ["description", "until", "when"]
         default: return try await next(request, body, baseURL)
         }
-        guard fields.contains(field), let body else { return try await next(request, body, baseURL) }
+        let requested = nullable.filter(fields.contains)
+        guard !requested.isEmpty, let body else { return try await next(request, body, baseURL) }
         let bytes = try await Data(collecting: body, upTo: URLSessionClientTransport.maxBodyBytes)
         guard var document = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else {
             throw CLIError.config("Expected a JSON object for \(operationID).")
         }
         // Keep a non-nil user value intact when the command also permits null.
-        if document[field] != nil { return try await next(request, HTTPBody(bytes), baseURL) }
-        document[field] = NSNull()
+        let missing = requested.filter { document[$0] == nil }
+        guard !missing.isEmpty else { return try await next(request, HTTPBody(bytes), baseURL) }
+        for field in missing { document[field] = NSNull() }
         let data = try JSONSerialization.data(withJSONObject: document, options: .sortedKeys)
         var updated = request
         updated.headerFields[.contentLength] = String(data.count)
