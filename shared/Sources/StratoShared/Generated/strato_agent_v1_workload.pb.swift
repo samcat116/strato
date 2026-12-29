@@ -8447,10 +8447,11 @@ public nonisolated struct Strato_Agent_V1_DesiredCephObjectGateway: Sendable {
   /// Clears the value of `erasureCode`. Subsequent reads from it will return its default value.
   public mutating func clearErasureCode() {self._erasureCode = nil}
 
-  /// Goes up with every change to these settings.
+  /// Stands for these settings of this gateway. It never comes back, also not for
+  /// another gateway on the same cluster. Only the control plane reads it.
   /// Required:
-  public var revision: Int64 {
-    get {_revision ?? 0}
+  public var revision: String {
+    get {_revision ?? String()}
     set {_revision = newValue}
   }
   /// Returns true if `revision` has been explicitly set.
@@ -8469,7 +8470,7 @@ public nonisolated struct Strato_Agent_V1_DesiredCephObjectGateway: Sendable {
   fileprivate var _accessKey: String? = nil
   fileprivate var _secretKey: String? = nil
   fileprivate var _erasureCode: Strato_Agent_V1_DesiredCephErasureCode? = nil
-  fileprivate var _revision: Int64? = nil
+  fileprivate var _revision: String? = nil
 }
 
 /// Splits each object into parts on different hosts. Any `data_parts` of them are
@@ -9154,8 +9155,8 @@ public nonisolated struct Strato_Agent_V1_ObservedCephObjectGateway: Sendable {
 
   /// The `DesiredCephObjectGateway.revision` that this is about.
   /// Required:
-  public var revision: Int64 {
-    get {_revision ?? 0}
+  public var revision: String {
+    get {_revision ?? String()}
     set {_revision = newValue}
   }
   /// Returns true if `revision` has been explicitly set.
@@ -9170,7 +9171,7 @@ public nonisolated struct Strato_Agent_V1_ObservedCephObjectGateway: Sendable {
   fileprivate var _isRunning: Bool? = nil
   fileprivate var _hostnames: Strato_Agent_V1_ObservedCephObjectGatewayHostnamesSection? = nil
   fileprivate var _lastError: String? = nil
-  fileprivate var _revision: Int64? = nil
+  fileprivate var _revision: String? = nil
 }
 
 /// Collection presence is separate from its contents; the enclosing field
@@ -27560,7 +27561,7 @@ nonisolated extension Strato_Agent_V1_DesiredCephObjectGateway: SwiftProtobuf.Me
       case 5: try { try decoder.decodeSingularStringField(value: &self._accessKey) }()
       case 6: try { try decoder.decodeSingularStringField(value: &self._secretKey) }()
       case 7: try { try decoder.decodeSingularMessageField(value: &self._erasureCode) }()
-      case 8: try { try decoder.decodeSingularInt64Field(value: &self._revision) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self._revision) }()
       default: break
       }
     }
@@ -27593,7 +27594,7 @@ nonisolated extension Strato_Agent_V1_DesiredCephObjectGateway: SwiftProtobuf.Me
       try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
     } }()
     try { if let v = self._revision {
-      try visitor.visitSingularInt64Field(value: v, fieldNumber: 8)
+      try visitor.visitSingularStringField(value: v, fieldNumber: 8)
     } }()
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -28287,7 +28288,7 @@ nonisolated extension Strato_Agent_V1_ObservedCephObjectGateway: SwiftProtobuf.M
       case 1: try { try decoder.decodeSingularBoolField(value: &self._isRunning) }()
       case 2: try { try decoder.decodeSingularMessageField(value: &self._hostnames) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self._lastError) }()
-      case 4: try { try decoder.decodeSingularInt64Field(value: &self._revision) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self._revision) }()
       default: break
       }
     }
@@ -28308,7 +28309,7 @@ nonisolated extension Strato_Agent_V1_ObservedCephObjectGateway: SwiftProtobuf.M
       try visitor.visitSingularStringField(value: v, fieldNumber: 3)
     } }()
     try { if let v = self._revision {
-      try visitor.visitSingularInt64Field(value: v, fieldNumber: 4)
+      try visitor.visitSingularStringField(value: v, fieldNumber: 4)
     } }()
     try unknownFields.traverse(visitor: &visitor)
   }

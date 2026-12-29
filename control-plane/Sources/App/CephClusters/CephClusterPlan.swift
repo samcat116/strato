@@ -48,6 +48,10 @@ struct CephClusterPlan: Codable, Equatable, Sendable {
         let id: UUID
         /// The generation of its settings, which the plan leaves out.
         let revision: Int64
+
+        /// What the storage controller's reports repeat. A later gateway starts with
+        /// the same revisions, so it names the gateway too.
+        var reportedRevision: String { "\(id)/\(revision)" }
     }
 
     /// The one pool that holds the volumes of every project, each in a namespace
