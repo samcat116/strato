@@ -35,7 +35,11 @@ public enum PolicyPlanText {
         }
         lines.append("")
         guard !plan.access.isEmpty else {
-            lines.append("Nobody gains or loses a permission.")
+            let isTimed = plan.changes.contains { $0.fields.contains { $0.field == "until" } }
+            lines.append(
+                isTimed
+                    ? "Nobody gains or loses a permission now, but some last for another time."
+                    : "Nobody gains or loses a permission.")
             return lines.joined(separator: "\n")
         }
         lines.append("Who gains or loses access, as far as these files say:")
