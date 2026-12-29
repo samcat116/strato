@@ -24,6 +24,7 @@ struct SandboxForkBatchTests {
         var ttlSeconds: Int?
         var environment: String?
         var securityGroupIds: [UUID]?
+        var projectId: UUID?
     }
 
     private struct Fixture {
@@ -332,6 +333,54 @@ struct SandboxForkBatchTests {
             #expect(!second[0].resource.envValuesHidden)
             #expect(second[1].resource.env == first[1].resource.env.mapValues { _ in "" })
             #expect(second[1].resource.envValuesHidden)
+        }
+    }
+
+    /// The person owns the fork, so forking hands them the source's memory and
+    /// files. Neither way in may ask less than downloading those does.
+    @Test("Someone who can only read the source cannot fork it into their own project")
+    func viewerCannotForkIntoOwnProject() async throws {
+        struct Create: Content {
+            let name: String
+            let projectId: UUID
+            let restoreFrom: UUID
+        }
+        try await withFixture { fixture in
+            let db = fixture.app.db
+            let builder = TestDataBuilder(db: db)
+            let person = try await builder.createUser(username: "fork-taker", email: "fork-taker@example.com")
+            let own = try await builder.createProject(
+                name: "Own", description: "Theirs", organization: fixture.organization)
+            func grant(_ role: IAMRole, on project: Project) async throws {
+                try await RoleBindingService.grant(
+                    principalType: .user, principalID: person.requireID(), role: role,
+                    nodeType: .project, nodeID: project.requireID(), createdBy: nil, on: db)
+            }
+            try await grant(.viewer, on: fixture.project)
+            try await grant(.admin, on: own)
+            let token = try await person.generateAPIKey(on: db)
+            let ownID = try own.requireID()
+
+            func attempts() async throws -> [HTTPStatus] {
+                var statuses: [HTTPStatus] = []
+                try await fixture.app.test(.POST, "/api/sandboxes") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(
+                        Create(name: "taken", projectId: ownID, restoreFrom: fixture.snapshot.requireID()))
+                } afterResponse: {
+                    statuses.append($0.status)
+                }
+                try await statuses.append(
+                    fixture.fork(Body(count: 1, projectId: ownID), token: token).status)
+                return statuses
+            }
+
+            #expect(try await attempts() == [.forbidden, .forbidden])
+            #expect(try await fixture.storedForks().isEmpty)
+
+            try await grant(.editor, on: fixture.project)
+            #expect(try await attempts() == [.accepted, .accepted])
+            #expect(try await fixture.storedForks().allSatisfy { $0.$project.id == ownID })
         }
     }
 

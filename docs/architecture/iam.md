@@ -79,7 +79,7 @@ lives in and who may write it. All tiers use one language and one evaluator.
 | **0 — Structure** | Legal parentage, resource types | Strato (schema) | Write time → `400` |
 | **1 — Platform policy** | Built-in policies such as `platform-system-admin` | Strato | Evaluation; immutable to customers |
 | **2 — Guardrails** | Ceilings on what tier 3 can grant | Org, folder, and project admins | Evaluation; explained at write time |
-| **3 — Grants** | Role bindings and authored policies | Customers | Evaluation |
+| **3 — Grants** | Policies, role bindings and authored policies | Customers | Evaluation |
 
 ## Guardrails (tier 2)
 
@@ -130,9 +130,17 @@ from the fixed vocabulary below **or** a hand-written Cedar `forbid`
   refused. Conditioned ceilings over it ("contractors may not set policy
   here") stay legal. For an authored guardrail the check is structural and
   conservative: it fires on an unconstrained principal, no conditions, and an
-  action scope that could reach `iam:setPolicy`. A guardrail is managed by
-  admins of its attach node *or any container above it*, so a lower one is
-  always removable from above.
+  action scope that could reach `iam:setPolicy`.
+- **A rule is always removable from above.** A conditioned forbid can exempt
+  only its author and so shut everyone else out of the node, admins of the
+  organization and system admins included. Reading, changing and deleting an
+  existing guardrail or authored policy is therefore asked at its node first,
+  then at each container above it, and last as `platform:manageRules` on the
+  platform. A rule reaches no higher than its own node, so it cannot close that
+  way (`Request.requireRuleAdministration`). The admin removes the rule first
+  and then does whatever it forbade. If the rule also hides the project from
+  them, they need the API for this: `GET /api/iam/guardrails` and
+  `GET /api/iam/policies` with the project's ID.
 - **Guardrails can be disabled without being deleted.** The row remains the
   record of what was in force.
 - `GuardrailStore.forbidding` returns *every* ceiling in the way, not the
@@ -202,14 +210,63 @@ Limits:
 
 ## Grants (tier 3)
 
+### Policies
+
+A policy (`policies`) says what is allowed or blocked, for whom, where, and
+until when. It replaces roles, bindings and guardrails step by step. So far it
+is how every binding is stored: giving someone a role makes a policy with that
+one role, person and place. The API for policies that say more follows.
+
+- **Permissions** (`PolicyPermission`) are actions, or the sets `viewer`,
+  `operator`, `editor` and `admin`, or the part of a set for one service
+  (`vm:editor`). Sets are kept as written and read with each request, so they
+  include the actions that later releases add to them. Only a block may use
+  `vm:*` and `*`.
+- **Who and where** are rows. An allow has one `role_bindings` row for each
+  pair of principal and place. A block has one `policy_entries` row for each
+  principal it names (`who`), leaves out (`except`), and each place (`where`),
+  or `everyone` set.
+- **A block wins** over every allow, including those of system administrators,
+  and reaches everything below its places.
+- **`condition`** is a Cedar expression that must hold too.
+- **`ends_at`** is checked with each request, like `expires_at`, which repeats it
+  on the bindings.
+- **`origin`** says what made it: a person (`manual`), a sign-in provider's role
+  mapping (`sign_in`), an `invitation`, or `files`.
+- A trigger deletes a policy when its last pair, its last place, or the last
+  name of a block goes. A block for named people never turns into one for
+  everyone.
+
+**Endpoints that know only roles** (members, workload grants, service account
+roles) change a policy only when it is exactly one role for one principal in one
+place. For any other they answer `409` and name it. A provider's role mapping
+leaves those alone.
+
+**Servers from before policies** can run next to newer ones. They read the
+bindings. A policy that is one whole role is that role to them. Any other row
+carries `RoleBinding.noRoleID` and a `condition`, and they skip it: they allow
+less, never more. `PolicyLinker` gives a policy to each binding that such a
+server wrote, at startup and in the maintenance loop. A block has to be a
+guardrail too for them to honor it (`iam_guardrails.policy_id`). Newer servers
+ignore those rows.
+
+**The last administrator** of an organization can't be removed or demoted.
+`OrganizationAdmins` decides who counts: people named directly in a policy or
+binding that contains `admin`, without a condition or an end date, whose account
+can sign in.
+
 ### Role bindings
 
-`role_bindings` is the sole grant store:
+`role_bindings` holds the pairs of the policies that allow:
 
 ```
 (principal_type, principal_id, role_id, node_type, node_id,
- condition, expires_at, created_by, created_at)
+ policy_id, condition, expires_at, created_by, created_at)
 ```
+
+`policy_id` decides what a row gives. A row without one gives its role. That is
+a row from an older server that isn't linked yet, or one on a node that belongs
+to no organization.
 
 - **Principals** are users, groups, service accounts, and registered
   workloads. Machine principals hold nothing by membership — no groups, no
@@ -226,6 +283,11 @@ Limits:
 - **Write surfaces.** Org grants go through the org members API, project
   grants through the project members and groups APIs, and folder grants
   through `/api/organizations/{orgID}/ous/{ouID}/members` and `…/groups`.
+  Each asks `iam:setPolicy` on the node. The org members API also asks
+  `org:update`, which is enough to invite someone without a role. Removing a
+  member takes both, because every role they hold in the organization goes with
+  the membership. An OIDC provider that hands out roles or groups takes both as
+  well, for every change to it.
   Nothing writes a binding on a single resource today: there is no endpoint to
   author or revoke one, though the evaluator honors one.
 - **`expires_at` is enforced at read time** by
@@ -251,14 +313,8 @@ Limits:
   them against the real `ON DELETE CASCADE` foreign keys, so a new cascading
   child fails the build instead of leaking bindings.
 
-::: warning Binding conditions are not implemented
-The `condition` column exists, but nothing compiles a condition into a Cedar
-`when` clause. The schema refuses a conditioned row
-(`CHECK (condition IS NULL)`), and the entity slice skips and counts any it
-finds rather than flattening it into an unconditional grant. Express
-environment- or MFA-shaped restrictions with a custom role's `cedarText`, or
-fence an environment from above with a guardrail.
-:::
+`condition` on a binding only makes older servers skip the row. The schema
+refuses one without a policy, and the entity slice skips and counts any it finds.
 
 ### Roles are global action groups
 
@@ -293,6 +349,11 @@ provisioned and revoked. Registry pull secrets decide `registrycredential:read`
 (`viewer`; only host and username are returned) and
 `registrycredential:manage` (`admin`) on the project. None of these is implied
 by `org:read`, `org:update`, or `iam:setPolicy`.
+
+**Quotas.** Changing a quota takes `quota:manage` (`admin`) on what it limits: an
+organization, a folder or a project. A folder's quota takes it on the
+organization as well, so an admin of the folder alone cannot raise the limit the
+organization set.
 
 **Labels and annotations.** Organizations, folders, projects, and VMs each carry
 both, as string maps with at most 64 entries. Neither is inherited.
@@ -432,7 +493,9 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
 - **Preserve policy administration.** Authored policies and guardrails reject
   an unconditional `forbid` with an unrestricted principal and an action scope
   that could include `iam:setPolicy`. This structural check does not analyze
-  `when` or `unless` conditions. Enabling a disabled row revalidates its text.
+  `when` or `unless` conditions, so the admins above can
+  [always remove a rule](#the-guardrail-store). Enabling a disabled row
+  revalidates its text.
 - **Use lowercase UUIDs in Cedar entity references.** Cedar compares IDs as
   strings. Policies, guardrails and roles reject uppercase or mixed-case UUIDs
   with a `400`, including inside conditions. Convert UUIDs copied from API
@@ -472,10 +535,19 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
 
 ### Project transfers
 
+A transfer (including a parent change in an ordinary project update) requires
+`project:transfer` on the project and every ancestor folder it leaves. Folders
+that remain ancestors need no additional transfer grant. This prevents a
+project-scoped administrator from moving the project out from under an inherited
+ceiling. The existing destination organization admin requirement still applies.
+The transfer refuses stale source or destination ancestry with `409` and pins
+both folder trees against concurrent folder moves through the parent write.
+
 Both the transfer endpoint and project edits return `409` for a move to
 another organization while any of the following remain:
 
-- Active role bindings on the project or its resources, including `admin` grants
+- Active policies or role bindings on the project or its resources, including
+  policies that block something there, and `admin` grants
   that older releases gave the creators of resources.
 - Policies, custom roles or guardrails attached directly to the project.
 - Source organization policies, custom roles or authored guardrails that
@@ -531,6 +603,16 @@ establishes *who*; what they may do is looked up in the stores.
 - Sessions are revoked by session epoch, and the
   [SSF/CAEP receiver](../deployment/shared-signals.md) makes revocation
   effective on the next request.
+- **Signing in starts a new session** (`Request.beginSession`). The ID the
+  browser had before is deleted, so an ID planted there is worth nothing.
+- **What stays open is checked again.** A shell, a VM console or a connection to
+  a sandbox port can last for hours after its request was allowed. Every 15
+  seconds `RequestSignIn` asks the database again whether the user, the session
+  or credential it was opened with, and the permission still exist, and closes it
+  if not. `req.can` can't do this: it remembers its first answer. A browser's
+  session-store read error closes the connection at that check, consistent with
+  fail-closed session storage. Other check errors (for example a database restart)
+  get three consecutive retries; the fourth in a row closes the connection.
 - SCIM- and OIDC-claim-driven group and role sync is **provisioning**: claims
   mutate persistent membership and bindings at login, and requests are
   evaluated from the store. The token is never a standing grant.
@@ -888,6 +970,17 @@ The schema, static policies, loader, and compiled-set cache are in
 - **Bindings enter as request data, not policies.** The loader flattens the
   principal's active bindings along the ancestor chain into `context.grants`;
   the static role policies test membership in those sets.
+- **Policies are data too** (`CedarPolicyMatches`). The loader finds the ones on
+  the ancestor chain that name the caller, `IAMDecisionEngine` keeps those that
+  cover the action, and `context.policies` lists who they name. Two fixed Cedar
+  policies decide: `policies-allow` and `policies-block`. The number of policies
+  therefore doesn't grow the compiled set, and a change counts with the next
+  request.
+- **Only a policy with a `condition` compiles**, to one permit or forbid with id
+  `policy-<policy id>`, which asks the context whether its row matched and adds
+  the condition. While a replica hasn't compiled it, or can't, the policy gives
+  nothing if it allows, and blocks without its condition if it blocks. A write
+  that touches a condition bumps the policy-set version.
 - **Guardrails compile to `forbid` policies**, one per row, id
   `guardrail-<row id>`. The attach node becomes `resource in <node>` over the
   chain's parent edges. `GuardrailRendering` owns every rendering of a
@@ -929,14 +1022,17 @@ fast path.
 ancestor walk (`IAMResourceTree`) and a group expansion. `IAMDecisionEngine`
 then decides what each candidate can actually do, in a non-recording pass.
 
-- Each answer carries the reason it was included: `binding` (with the role,
-  the node it was granted on, and the group it was inherited through),
+- Each answer carries the reason it was included: `binding` (with the policy,
+  the role if it is one, the node it was granted on, and the group it was
+  inherited through),
   `orgMembership`, or `systemAdmin`. A principal appears once per distinct
   grant.
 - Principals from other orgs are reported, not filtered.
-- **Ceilings are reflected exactly.** A principal that a guardrail or authored
-  forbid neutralises is marked `ceilinged` rather than removed, and a
+- **Ceilings are reflected exactly.** A principal that a guardrail, a policy that
+  blocks or an authored forbid neutralises is marked `ceilinged` rather than removed, and a
   `ceilings` section names what constrains the resource.
+- **A policy with a condition** is listed for everyone it names and marked
+  `conditional`, because the condition is about a request.
 - **Authored permits are best-effort.** A reverse lookup cannot invert an
   authored permit's principal scope or conditions. A `policies` section lists
   every enabled permit whose resource scope is on the queried node's chain and
@@ -954,6 +1050,9 @@ decision lands in `iam_decision_logs`, separate from the mutation
   `credential`, `policy`, `grant`, `default-deny`), the credential the request
   arrived on, the policy-set version, the containing org, and the count of
   conditioned bindings the slice skipped.
+- **The determining ids name policies**, not the two fixed ones: `policy-<id>` for
+  each policy that decided. So a role given through the API shows up with tier
+  `policy`. `grant` means a binding that has no policy yet.
 - **Cedar-side failures are verdicts** (`skipped`, `error`). A replica that
   never compiled its set shows up as `skipped` rows.
 - **Coverage.** Every check `IAMAuthorizer` evaluates is recorded.
@@ -1170,6 +1269,7 @@ behind it. Handlers ask through `req.requirePlatformAction(_:)`.
 | `platform:readWorkloadIdentities`, `platform:manageWorkloadIdentities` | `/api/workload-registrations`, `GET /api/workload-identity`, `GET /api/workload-identity/hosts` |
 | `platform:manageFloatingIPPools` | Changing a floating IP pool that has no organization |
 | `platform:manageInboundDNS` | `PUT /api/dns-zones/{id}/inbound` |
+| `platform:manageRules` | Reading, changing or deleting a guardrail or authored policy that denies it at every node above |
 
 **A row with no organization is decided here too, on its own action**:
 `agent:*` for an agent or enrollment with no organization, `quota:read` and
@@ -1203,15 +1303,21 @@ Only `platform-system-admin` permits anything on this node:
     `platform-agent-foreign-workloads` as the determining policy.
 - **`agent:updateArtifact`** — overriding an agent update's artifact URL. That
   binary is installed and run as the agent on the hypervisor host, a strictly
-  larger power than `agent:manage`.
+  larger power than `agent:manage`. It comes on top of `agent:manage`, so
+  `platform-agent-foreign-workloads` covers it too. An organization's admins can
+  grant it on the organization's own hosts.
 - **`agent:renewCredentials`** — giving a registered node a new SPIRE
   identity. Whoever redeems the result can act as the node and read the
-  configuration of every workload placed on it, which can include projects a
-  folder admin with `agent:manage` cannot access.
+  configuration of every workload placed on it, which can include projects that
+  someone with `agent:manage` cannot access.
 - **`network:announce`** — announcing a network's private subnets outside its
   site. The outside has one routing table for all projects, so the first to
   announce a range keeps others from it.
-  `PUT /api/networks/{id}/announcement` checks it on the network.
+  `PUT /api/networks/{id}/announcement` checks it on the network **and on its
+  site**. The site is the organization's or folder's, so a project's admins,
+  who can write roles and policies for the project, cannot grant it to
+  themselves. A role that carries it is bound on the organization, or on both the
+  site and the project.
 
 No seeded role carries the last three (`IAMRoleRegistry.systemAdminOnlyActions`).
 

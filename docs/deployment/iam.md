@@ -61,6 +61,10 @@ authorization model:
 | `roleMappings` | `{claimValue, roleID}` pairs that grant other org roles, including custom ones, from IdP claims. |
 | `defaultRoleID` | Role for just-in-time provisioned users when no claim matches. Unset means bare organization membership. |
 
+Setting any of the last four, and every later change to a provider that has one,
+takes `iam:setPolicy` on the organization on top of `org:update`. The built-in
+`admin` role has both.
+
 ### Linking existing accounts
 
 A provider can link an existing account only when all of these hold:
@@ -169,6 +173,20 @@ People with the admin role on a folder can do more as well: they rename and
 delete that folder and add folders inside it without a role on the
 organization. Moving a folder takes permission on the folder, on every place it
 leaves, and on the place it goes to.
+
+## After updating: roles become policies
+
+At its first start, the control plane gives every role a policy that says the
+same: this role, for this person or machine, in this place, until the same end.
+Nobody's access changes, and there is nothing to do. If a role can't be turned
+into a policy, it keeps working and the log names it.
+
+Access decisions in the log show the policy (`policy-<id>`, tier `policy`) where
+they showed the role before (`role-<id>`, tier `grant`). Adjust alerts and
+reports that look for those.
+
+You can update one control plane server after another. Servers that aren't
+updated yet keep reading and writing roles.
 
 ## Programmatic credentials
 

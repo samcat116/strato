@@ -106,6 +106,22 @@ struct SandboxPortTests {
         }
     }
 
+    @Test("An open connection ends when its caller loses access")
+    func lostAccess() async throws {
+        try await SandboxStreamFixture.run(servers: [8080: Self.echo]) { fixture in
+            fixture.app.openSessionCheckInterval = .milliseconds(100)
+            let client = try await PortClient.connect(fixture, port: 8080)
+            try await Task.sleep(for: .milliseconds(500))
+            try await client.bytes.write(Data("hi".utf8))
+            #expect(try await client.bytes.read() == Data("hi".utf8))
+
+            fixture.admin.disabledAt = Date()
+            try await fixture.admin.save(on: fixture.app.db)
+            await #expect(throws: PortClient.Refused(reason: .failed)) { try await client.bytes.read() }
+            try await expectEventually { await fixture.app.sandboxStreams.openStreams == 0 }
+        }
+    }
+
     @Test("Losing the agent cuts the connection off instead of ending it normally")
     func agentLeaves() async throws {
         try await SandboxStreamFixture.run(servers: [8080: Self.echo]) { fixture in

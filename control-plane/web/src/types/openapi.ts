@@ -1229,7 +1229,7 @@ export interface paths {
         put?: never;
         /**
          * Fork a sandbox snapshot into one or more new sandboxes
-         * @description Creates up to 32 running sandboxes from one checkpoint, each with its own identity and addresses. All of them are accepted or none are: a quota or address shortage refuses the whole request. They are placed and restored separately after that, so read the `conditions` of each one. Needs `sandbox:read` on the snapshot and `sandbox:create` on the project the forks land in.
+         * @description Creates up to 32 running sandboxes from one checkpoint, each with its own identity and addresses. All of them are accepted or none are: a quota or address shortage refuses the whole request. They are placed and restored separately after that, so read the `conditions` of each one. Needs `sandbox:export` on the snapshot, because a fork holds everything the source had in memory and on disk, and `sandbox:create` on the project the forks land in.
          */
         post: operations["forkSandboxSnapshot"];
         delete?: never;
@@ -1854,7 +1854,7 @@ export interface paths {
         get?: never;
         /**
          * Choose whether a network's private subnets are announced
-         * @description Turns the announcement of the network's private subnets on or off, so that outside clients reach its VMs at their private addresses without a static route. Security groups still apply. Idempotent. Requires `network:announce`, which no built-in role carries, because every project at the site shares the outside's one routing table.
+         * @description Turns the announcement of the network's private subnets on or off, so that outside clients reach its VMs at their private addresses without a static route. Security groups still apply. Idempotent. Requires `network:announce` on the network and on its site. No built-in role carries it, because every project at the site shares the outside's one routing table.
          *
          *     Turning it on is refused with `409` unless the network's site is of type `bgp` and has a range of uplink addresses, the network has external access, and its subnets are private ranges that overlap neither another announced network at the site nor the site's own ranges. While it is on, the network's subnets and external access can't change. A change is recorded as a `network.announcement_enabled` or `network.announcement_disabled` audit event.
          */
@@ -3372,7 +3372,7 @@ export interface paths {
         put?: never;
         /**
          * Invite an existing account to an organization
-         * @description Organization admins only. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members, pending invitations, and an address that belongs to another account than `accountID` or `username` return 409. The response previews the guardrail ceilings on the proposed role.
+         * @description Requires `org:update` on the organization, and `iam:setPolicy` when a role is given. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members, pending invitations, and an address that belongs to another account than `accountID` or `username` return 409. The response previews the guardrail ceilings on the proposed role.
          */
         post: operations["addOrganizationMember"];
         delete?: never;
@@ -3398,14 +3398,14 @@ export interface paths {
         post?: never;
         /**
          * Remove a member from an organization
-         * @description Organization admins only. Removing the last remaining admin is rejected with 400.
+         * @description Requires `org:update` and `iam:setPolicy` on the organization, because the member loses every role they hold in it. Removing the last remaining admin is rejected with 400.
          */
         delete: operations["removeOrganizationMember"];
         options?: never;
         head?: never;
         /**
          * Change a member's organization role
-         * @description Organization admins only. Demoting the last remaining admin is rejected with 400. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
+         * @description Requires `org:update` and `iam:setPolicy` on the organization. Demoting the last remaining admin is rejected with 400. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
          */
         patch: operations["updateOrganizationMemberRole"];
         trace?: never;
@@ -4001,7 +4001,7 @@ export interface paths {
         get: operations["getProject"];
         /**
          * Update a project
-         * @description Requires project admin. Removing an environment that VMs or sandboxes still use is rejected with `409`. Moving to another organization on update applies the same IAM checks as the transfer endpoint.
+         * @description Requires project admin. Removing an environment that VMs or sandboxes still use is rejected with `409`. Changing the parent on update applies the same IAM checks as the transfer endpoint.
          */
         put: operations["updateProject"];
         post?: never;
@@ -4075,7 +4075,7 @@ export interface paths {
         put?: never;
         /**
          * Move a project to another organization or folder
-         * @description Requires admin on the project and on the destination organization. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits. A cross-organization move returns `409` while the project or its resources have active role bindings, the project owns policies, roles or guardrails, or the source organization's policies, roles or guardrails reference the subtree.
+         * @description Requires `project:transfer` on the project and on every folder it leaves, plus admin on the destination organization. A move refused because the hierarchy changed concurrently returns `409`. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits. A cross-organization move returns `409` while the project or its resources have active role bindings, the project owns policies, roles or guardrails, or the source organization's policies, roles or guardrails reference the subtree.
          */
         post: operations["transferProject"];
         delete?: never;
@@ -4444,13 +4444,13 @@ export interface paths {
         get: operations["getResourceQuota"];
         /**
          * Update a resource quota
-         * @description Requires admin at the quota's scope. A new limit below the quota's current reservation or count is rejected with `400`.
+         * @description Requires `quota:manage` at the quota's scope, and for a folder's quota on the organization too. A new limit below the quota's current reservation or count is rejected with `400`.
          */
         put: operations["updateResourceQuota"];
         post?: never;
         /**
          * Delete a resource quota
-         * @description Requires admin at the quota's scope. Rejected with `409` while the quota holds any reservation or resource count.
+         * @description Requires `quota:manage` at the quota's scope, and for a folder's quota on the organization too. Rejected with `409` while the quota holds any reservation or resource count.
          */
         delete: operations["deleteResourceQuota"];
         options?: never;
@@ -4496,7 +4496,7 @@ export interface paths {
         put?: never;
         /**
          * Create a resource quota on an organization
-         * @description Requires organization admin.
+         * @description Requires `quota:manage` on the organization.
          */
         post: operations["createOrganizationQuota"];
         delete?: never;
@@ -4522,7 +4522,7 @@ export interface paths {
         put?: never;
         /**
          * Create a resource quota on a folder
-         * @description Requires admin on the folder's organization.
+         * @description Requires `quota:manage` on the folder and on its organization.
          */
         post: operations["createFolderQuota"];
         delete?: never;
@@ -5649,7 +5649,7 @@ export interface paths {
         };
         /**
          * List guardrails on a node
-         * @description By default the guardrails attached directly to the node. With `effective=true`, every enabled guardrail in force there — the node's own plus everything inherited from above — together with the ancestor chain the set was assembled from. Guardrails intersect: the effective set is the whole list, not the nearest entry. Admin-gated on the node.
+         * @description By default the guardrails attached directly to the node. With `effective=true`, every enabled guardrail in force there — the node's own plus everything inherited from above — together with the ancestor chain the set was assembled from. Guardrails intersect: the effective set is the whole list, not the nearest entry. Admin-gated on the node, or on one above it.
          */
         get: operations["listGuardrails"];
         put?: never;
@@ -5676,7 +5676,7 @@ export interface paths {
         };
         /**
          * Get a guardrail
-         * @description Admin-gated on the node the guardrail attaches to.
+         * @description Admin-gated on the node the guardrail attaches to, or on one above it.
          */
         get: operations["getGuardrail"];
         put?: never;
@@ -5846,7 +5846,7 @@ export interface paths {
         };
         /**
          * Get an authored policy
-         * @description Admin-gated on the policy's owner (`iam:readPolicy`).
+         * @description Admin-gated on the policy's owner, or on a node above it (`iam:readPolicy`).
          */
         get: operations["getPolicy"];
         put?: never;
@@ -6006,7 +6006,7 @@ export interface paths {
         put?: never;
         /**
          * Create an OIDC provider
-         * @description Requires organization admin. Either `discoveryURL` or all of `authorizationEndpoint`, `tokenEndpoint` and `jwksURI` must be supplied. When a discovery URL is given its metadata is fetched and stored; a failed fetch is logged, not fatal.
+         * @description Requires organization admin. A provider that maps claims to groups or roles, or has a default role, also requires `iam:setPolicy` on the organization. Either `discoveryURL` or all of `authorizationEndpoint`, `tokenEndpoint` and `jwksURI` must be supplied. When a discovery URL is given its metadata is fetched and stored; a failed fetch is logged, not fatal.
          */
         post: operations["createOIDCProvider"];
         delete?: never;
@@ -6034,7 +6034,7 @@ export interface paths {
         get: operations["getOIDCProvider"];
         /**
          * Update an OIDC provider
-         * @description Requires organization admin. Omitted URL fields keep their stored value; an empty string clears them. Resubmitting a discovery URL refreshes the stored endpoints from its metadata document.
+         * @description Requires organization admin, and `iam:setPolicy` on the organization if the provider hands out groups or roles before or after the change. Omitted URL fields keep their stored value; an empty string clears them. Resubmitting a discovery URL refreshes the stored endpoints from its metadata document.
          */
         put: operations["updateOIDCProvider"];
         post?: never;
@@ -7469,7 +7469,7 @@ export interface components {
             image?: string;
             /**
              * Format: uuid
-             * @description Snapshot id to fork from. Of the machine and process fields, only `env` can be combined with it. A fork inherits the checkpoint's NIC shape: it takes the source sandbox's network unless `networkId`/`networkName` names one, and is refused if it names a network the checkpoint has no device for. A checkpoint whose guest held an identity credential is refused with `409` and a `Retry-After` header until that credential has expired.
+             * @description Snapshot id to fork from. Needs `sandbox:export` on the snapshot, like the fork endpoint. Of the machine and process fields, only `env` can be combined with it. A fork inherits the checkpoint's NIC shape: it takes the source sandbox's network unless `networkId`/`networkName` names one, and is refused if it names a network the checkpoint has no device for. A checkpoint whose guest held an identity credential is refused with `409` and a `Retry-After` header until that credential has expired.
              */
             restoreFrom?: string;
             /** Format: uuid */
@@ -11622,9 +11622,17 @@ export interface components {
             source: components["schemas"]["IAMWhoCanSource"];
             /**
              * Format: uuid
-             * @description The canonical role id that carries the action; absent for non-binding sources.
+             * @description The canonical role id that carries the action; absent for non-binding sources and for a policy that no single role describes.
              */
             role?: string;
+            /**
+             * Format: uuid
+             * @description The policy behind the binding; absent for the other sources.
+             */
+            policyID?: string;
+            policyName?: string;
+            /** @description The policy has a condition, so it gives the action only to a request that meets it. */
+            conditional?: boolean;
             /** @description The node the binding is attached to — the resource itself when the grant is direct, an ancestor when it is inherited. */
             grantedOn?: components["schemas"]["IAMNode"];
             /** @description The group the user inherited the binding through; absent when the binding names the user directly. */
@@ -11640,14 +11648,14 @@ export interface components {
             /** @description The ceiling policy ids that deny this grant (`guardrail-<id>` / `policy-<id>`), when `ceilinged`. May be empty even when `ceilinged` is true if the denial is structural — a fail-closed on an inconsistent/truncated ancestor chain — rather than a named ceiling. */
             ceilingPolicyIDs?: string[];
         };
-        /** @description A ceiling in force on the queried resource — a guardrail inherited down the tree, or an authored forbid policy scoped to it (#610). Which grants it neutralises is on the entries (`ceilinged`); this is the summary of what constrains the resource. */
+        /** @description A ceiling in force on the queried resource — a guardrail inherited down the tree, a policy that blocks, or an authored forbid policy scoped to it (#610). Which grants it neutralises is on the entries (`ceilinged`); this is the summary of what constrains the resource. */
         IAMWhoCanCeiling: {
             /** @enum {string} */
             kind: "guardrail" | "policy";
             /** Format: uuid */
             id: string;
             name: string;
-            /** @description The container a guardrail hangs on, or the owner of a policy. */
+            /** @description The container a guardrail hangs on, the place a policy blocks, or the owner of an authored policy. */
             node: components["schemas"]["IAMNode"];
         };
         IAMWhoCanResponse: {

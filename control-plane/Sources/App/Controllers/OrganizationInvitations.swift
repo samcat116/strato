@@ -82,16 +82,23 @@ extension OrganizationController {
             else {
                 throw Abort(.notFound, reason: "Invitation not found or expired")
             }
-            // The inviter may have lost authority while the invitation was pending.
+            // The inviter may have lost authority while the invitation was
+            // pending, over members or over the role they offered.
             guard let inviter = try await User.find(invite.invitedBy, on: db),
-                inviter.disabledAt == nil, !inviter.scimProvisioned || inviter.scimActive,
-                try await IAMAuthorizer.authorize(
-                    userID: invite.invitedBy, action: "org:update", node: node,
-                    context: IAMCheckContext(path: req.url.path, method: req.method.rawValue, requestID: req.id),
-                    state: IAMRequestAuthState(), app: req.application, db: db
-                ).allowed
+                inviter.disabledAt == nil, !inviter.scimProvisioned || inviter.scimActive
             else {
                 throw Abort(.forbidden, reason: "Inviter can no longer manage this organization")
+            }
+            for action in invite.roleID == nil ? ["org:update"] : ["org:update", "iam:setPolicy"] {
+                guard
+                    try await IAMAuthorizer.authorize(
+                        userID: invite.invitedBy, action: action, node: node,
+                        context: IAMCheckContext(path: req.url.path, method: req.method.rawValue, requestID: req.id),
+                        state: IAMRequestAuthState(), app: req.application, db: db
+                    ).allowed
+                else {
+                    throw Abort(.forbidden, reason: "Inviter can no longer manage this organization")
+                }
             }
 
             try await Self.requireNonMember(userID, organizationID: orgID, on: db)
@@ -100,7 +107,7 @@ extension OrganizationController {
                 _ = try await MemberRoleResolver.resolve(roleID, scopeNode: node, on: db)
                 try await RoleBindingService.insertExclusiveGrant(
                     principalType: .user, principalID: userID, roleID: roleID,
-                    node: node, createdBy: invite.invitedBy, on: db)
+                    node: node, createdBy: invite.invitedBy, origin: .invitation, on: db)
             }
             try await User.query(on: db)
                 .filter(\.$id == userID)

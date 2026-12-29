@@ -482,6 +482,9 @@ struct OrganizationController: RouteCollection {
         }
 
         let addRequest = try req.content.decode(AddMemberRequest.self)
+        if addRequest.role != nil {
+            try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
+        }
 
         let targetUser = try await Self.account(withEmail: addRequest.userEmail, on: req.db)
         let targetID = try targetUser.requireID()
@@ -543,8 +546,10 @@ struct OrganizationController: RouteCollection {
 
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
 
-        // Org-admin check through the Cedar evaluator.
+        // Org-admin check through the Cedar evaluator. The member also loses
+        // every role they hold anywhere in the organization.
         try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
 
         guard
             try await UserOrganization.query(on: req.db)
@@ -565,9 +570,7 @@ struct OrganizationController: RouteCollection {
             else {
                 throw Abort(.notFound, reason: "User is not a member of this organization")
             }
-            if try await Self.hasAdminBinding(userID: userID, organizationID: organizationID, on: db),
-                try await Self.adminBindingCount(organizationID: organizationID, on: db) <= 1
-            {
+            if try await OrganizationAdmins.isLast(userID, of: organizationID, on: db) {
                 throw Abort(.badRequest, reason: "Cannot remove the last admin from organization")
             }
             try await membership.delete(on: db)
@@ -589,6 +592,7 @@ struct OrganizationController: RouteCollection {
 
         // Org-admin check through the Cedar evaluator.
         try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
 
         struct UpdateRoleRequest: Content {
             let role: UUID?
@@ -639,9 +643,8 @@ struct OrganizationController: RouteCollection {
             // Prevent changing role if this would remove the last admin. The
             // organization-row lock makes the count and write one invariant
             // across concurrent demotions and removals.
-            if try await Self.hasAdminBinding(userID: userID, organizationID: organizationID, on: db),
-                resolved?.id != IAMRole.admin.seededID,
-                try await Self.adminBindingCount(organizationID: organizationID, on: db) <= 1
+            if resolved?.id != IAMRole.admin.seededID,
+                try await OrganizationAdmins.isLast(userID, of: organizationID, on: db)
             {
                 throw Abort(.badRequest, reason: "Cannot change role of the last admin")
             }
@@ -655,28 +658,11 @@ struct OrganizationController: RouteCollection {
         return try await report(for: proposed, req: req).encodeResponse(status: .ok, for: req)
     }
 
-    private static func hasAdminBinding(
-        userID: UUID, organizationID: UUID, on db: any Database
-    ) async throws -> Bool {
-        try await RoleBinding.query(on: db)
-            .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-            .filter(\.$principalID == userID)
-            .filter(\.$roleID == IAMRole.admin.seededID)
-            .filter(\.$nodeType == IAMNodeType.organization.rawValue)
-            .filter(\.$nodeID == organizationID)
-            .active()
-            .first() != nil
-    }
-
-    private static func adminBindingCount(
-        organizationID: UUID, on db: any Database
-    ) async throws -> Int {
-        try await RoleBinding.query(on: db)
-            .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-            .filter(\.$roleID == IAMRole.admin.seededID)
-            .filter(\.$nodeType == IAMNodeType.organization.rawValue)
-            .filter(\.$nodeID == organizationID)
-            .active()
-            .count()
+    /// Granting, changing and removing a role is `iam:setPolicy`, as on every
+    /// other route that writes role bindings. `org:update` alone would let its
+    /// holder make themselves an admin (#1948).
+    private static func requireRoleAdministration(organizationID: UUID, on req: Request) async throws {
+        try await OrganizationAccessService.requireOrganizationAction(
+            "iam:setPolicy", organizationID: organizationID, on: req)
     }
 }

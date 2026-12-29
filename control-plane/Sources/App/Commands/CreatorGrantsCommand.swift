@@ -49,12 +49,16 @@ enum CreatorGrantAudit {
     /// them, so roles held through groups and folders, guardrails and system
     /// administrators count exactly as they do for a request.
     static func report(built: CedarPolicySetCache.Built, on db: any Database) async throws -> Report {
-        let grants = try await RoleBinding.query(on: db)
+        // Creating a resource gave a role and no more, so a policy that says more
+        // is somebody's own.
+        let rows = try await RoleBinding.query(on: db)
             .filter(\.$principalType == IAMPrincipalType.user.rawValue)
             .filter(\.$roleID == IAMRole.admin.seededID)
             .filter(\.$nodeType ~~ nodeTypes.map(\.rawValue))
             .sort(\.$id)
             .all()
+        let shared = try await AccessPolicyStore.shared(among: rows, on: db)
+        let grants = rows.filter { $0.policyID.map { shared[$0] == nil } ?? true }
 
         var findings: [Finding] = []
         for start in stride(from: 0, to: grants.count, by: batchSize) {
@@ -65,7 +69,7 @@ enum CreatorGrantAudit {
                         IAMCheckTarget(principal: .user(grant.principalID), node: IAMNode(type: $0, id: grant.nodeID))
                     }
                 })
-            findings += try await decide(targets, built: built, on: db)
+            findings += try await decide(targets, keeping: Set(shared.keys), built: built, on: db)
         }
         return Report(
             grantIDs: try grants.map { try $0.requireID() },
@@ -74,7 +78,7 @@ enum CreatorGrantAudit {
     }
 
     private static func decide(
-        _ targets: Set<IAMCheckTarget>, built: CedarPolicySetCache.Built, on db: any Database
+        _ targets: Set<IAMCheckTarget>, keeping shared: Set<UUID>, built: CedarPolicySetCache.Built, on db: any Database
     ) async throws -> [Finding] {
         // The first cache holds the bindings as they are. The second starts
         // with the same rows at each resource minus the creator's own grant,
@@ -87,6 +91,7 @@ enum CreatorGrantAudit {
             without.store(
                 bindings: (today.bindings(at: key) ?? []).filter {
                     $0.subject != target.principal || $0.roleID != IAMRole.admin.seededID
+                        || $0.policy.map { shared.contains($0.id) } ?? false
                 }, at: key)
         }
 

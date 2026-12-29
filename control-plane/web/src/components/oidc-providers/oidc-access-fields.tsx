@@ -44,6 +44,16 @@ export function oidcAccessDraft(
   };
 }
 
+/** Whether signing in with the provider gives anyone a role or a group. */
+export function oidcGivesAccess(provider: OIDCProvider): boolean {
+  return Boolean(
+    provider.defaultRoleID ||
+      provider.adminClaimValues?.length ||
+      provider.roleMappings?.length ||
+      provider.groupMappings?.length
+  );
+}
+
 // Claim values are sent exactly as typed. The server compares them with the
 // token's as they are, so one with a space at its end must keep it.
 

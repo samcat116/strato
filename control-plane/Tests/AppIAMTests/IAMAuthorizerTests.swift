@@ -129,8 +129,10 @@ final class IAMAuthorizerTests {
             #expect(entry.action == "vm:read")
             #expect(entry.nodeType == IAMNodeType.virtualMachine.rawValue)
             #expect(entry.nodeID == tree.vm.id)
-            #expect(entry.tier == "grant")
-            #expect(entry.determiningPolicies == [RoleDescriptor.policyID(IAMRole.viewer.seededID)])
+            // Granting a role makes a policy, and the row names that one.
+            let policy = try #require(try await AccessPolicy.query(on: app.db).first())
+            #expect(entry.tier == "policy")
+            #expect(entry.determiningPolicies == [PolicyDescriptor.policyID(try policy.requireID())])
             #expect(entry.policyVersion == version)
             #expect(entry.organizationID == tree.org.id)
             #expect(entry.requestID == "test-request")

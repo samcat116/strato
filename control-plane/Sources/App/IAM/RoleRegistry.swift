@@ -386,12 +386,14 @@ enum IAMRoleRegistry {
     ///
     /// `agent:renewCredentials` issues a credential for the node's identity,
     /// which whoever redeems it can use to read the configuration of every
-    /// workload placed there. Placement ignores folders, so that can include
-    /// projects a folder's `agent:manage` holder has no access to.
+    /// workload placed there. That can include projects that the holder of
+    /// `agent:manage` has no access to.
     ///
     /// `network:announce` puts a project's private subnets into the one routing
     /// table that everything outside a site shares (STR-448). It claims the range
-    /// from other projects, so whoever runs the site hands it out.
+    /// from other projects, so whoever runs the site hands it out: it is also
+    /// asked on the site, where a project's own roles and policies don't reach
+    /// (#1947).
     static let systemAdminOnlyActions: Set<String> = [
         "agent:updateArtifact", "agent:renewCredentials", "network:announce",
     ]
@@ -423,6 +425,9 @@ enum IAMRoleRegistry {
         // Which zones outside clients may resolve. They share one namespace
         // across every organization, so no zone's owner can decide it alone.
         "platform:manageInboundDNS",
+        // Removing a guardrail or authored policy that keeps an organization's
+        // own admins from doing it (`requireRuleAdministration`).
+        "platform:manageRules",
     ])
 
     /// The service of `platformActions`, as a `service:*` pattern names it.
