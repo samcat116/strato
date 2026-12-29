@@ -72,6 +72,9 @@ public protocol CephClusterHosting: Sendable {
     /// Runs one that changes something. It finds `input` in the file at
     /// `CephClusterHost.inputPath`.
     func change(_ command: [String], input: String?, fsid: String) async throws
+    /// Why the cluster's S3 gateway doesn't serve with these settings yet, or nil
+    /// when it does.
+    func problem(serving gateway: DesiredCephObjectGateway) async -> String?
 }
 
 /// What `cephadm bootstrap` needs to know.
