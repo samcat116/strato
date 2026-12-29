@@ -301,6 +301,36 @@ struct AccessPolicyEndpointTests {
         }
     }
 
+    @Test("A policy that takes its permissions from a custom role lists them before it gets a condition")
+    func conditionOnCustomRole() async throws {
+        try await withFixture { fixture in
+            let roleID = UUID()
+            let prepared = try RoleStore.prepare(
+                id: roleID, actions: ["vm:restart"], cedarText: nil,
+                existingRoles: RoleDescriptor.seededDefaults(), engine: fixture.app.cedarEngine)
+            _ = try await RoleStore.create(
+                id: roleID, name: "restarter", description: nil, ownerType: .organization,
+                ownerID: fixture.organization.requireID(), prepared: prepared, createdBy: nil, on: fixture.app.db)
+            let member = IAMPrincipal.user(try fixture.member.user.requireID())
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: member.id, roleID: roleID, nodeType: .project,
+                nodeID: fixture.project.requireID(), createdBy: nil, on: fixture.app.db)
+            let policy = try #require(
+                try await AccessPolicy.query(on: fixture.app.db).filter(\.$customRoleID == roleID).first())
+            var change: [String: Any] = [
+                "revision": 1, "when": "resource has environment && resource.environment == \"development\"",
+            ]
+            let path = "/\(try policy.requireID())"
+            #expect(try await fixture.send(.PATCH, path, change).status == .conflict)
+
+            change["permissions"] = ["vm:restart"]
+            let listed = try await fixture.send(.PATCH, path, change)
+            #expect(listed.status == .ok, "\(listed.body.string)")
+            let vm = IAMNode(type: .virtualMachine, id: try fixture.vm.requireID())
+            #expect(try await fixture.can(member, "vm:restart", vm))
+        }
+    }
+
     // MARK: - What saving refuses
 
     @Test("A policy needs permission at every place, and hides the places its reader can't see")
