@@ -16,26 +16,6 @@ struct FloatingIPMutationRaceTests {
         case attachRelease, differentAttachTargets, sameAttachTarget, detachAttach, attachDisableEgress
     }
 
-    private static func waitForWaiters(_ count: Int, projectID: UUID, on db: any Database) async throws -> Bool {
-        let key = AdvisoryLockKey.object(.projectNetwork, id: projectID)
-        let sql = try #require(db as? any SQLDatabase)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        while ContinuousClock.now < deadline {
-            let waiting = try await sql.raw(
-                """
-                SELECT count(*)::int AS waiting FROM pg_locks
-                WHERE locktype = 'advisory' AND NOT granted AND objsubid = 2
-                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-                  AND classid::bigint = \(bind: Int64(key.namespace.rawValue))
-                  AND objid::bigint = \(bind: Int64(UInt32(bitPattern: key.objectDigest)))
-                """
-            ).first(decodingColumn: "waiting", as: Int.self)
-            if waiting == count { return true }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        return false
-    }
-
     private static func status(
         app: Application, token: String, method: HTTPMethod, path: String,
         body: [String: String]? = nil
@@ -167,18 +147,9 @@ struct FloatingIPMutationRaceTests {
             }
         }
 
-        let (tasks, reachedAdmission) = try await app.db.transaction { held in
-            try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: projectID, on: held)
-            let tasks = [Task { try await first() }, Task { try await second() }]
-            let reached = try await waitForWaiters(2, projectID: projectID, on: app.db)
-            return (tasks, reached)
-        }
-        // Await both handlers even if the lock assertion failed so they cannot
-        // outlive the disposable fixture database.
-        let results = await [tasks[0].result, tasks[1].result]
-        #expect(reachedAdmission, "Both API mutations must join project admission")
-        let firstStatus = try results[0].get()
-        let secondStatus = try results[1].get()
+        let statuses = try await admissionRace(
+            app: app, key: .object(.projectNetwork, id: projectID), first: first, second: second)
+        let (firstStatus, secondStatus) = (statuses[0], statuses[1])
 
         let stored = try await FloatingIP.find(ipID, on: app.db)
         let storedNetwork = try #require(try await LogicalNetwork.find(networkID, on: app.db))

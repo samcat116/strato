@@ -79,36 +79,19 @@ enum IdempotencyService {
         try await deleteExpiredClaim(
             actor: actor, key: context.key, now: now, on: sql)
 
-        let insertedIDs: [UUID]
-        if let principalID = actor.id {
-            insertedIDs = try await sql.raw(
-                """
-                INSERT INTO idempotency_keys
-                  (id, principal_type, principal_id, key, request_digest,
-                   created_at, expires_at)
-                VALUES
-                  (\(bind: UUID()), \(bind: actor.type.rawValue), \(bind: principalID),
-                   \(bind: context.key), \(bind: context.requestDigest),
-                   \(bind: now), \(bind: expiresAt))
-                ON CONFLICT DO NOTHING
-                RETURNING id
-                """
-            ).all(decodingColumn: "id", as: UUID.self)
-        } else {
-            insertedIDs = try await sql.raw(
-                """
-                INSERT INTO idempotency_keys
-                  (id, principal_type, principal_id, key, request_digest,
-                   created_at, expires_at)
-                VALUES
-                  (\(bind: UUID()), \(bind: actor.type.rawValue), NULL,
-                   \(bind: context.key), \(bind: context.requestDigest),
-                   \(bind: now), \(bind: expiresAt))
-                ON CONFLICT DO NOTHING
-                RETURNING id
-                """
-            ).all(decodingColumn: "id", as: UUID.self)
-        }
+        let insertedIDs = try await sql.raw(
+            """
+            INSERT INTO idempotency_keys
+              (id, principal_type, principal_id, key, request_digest,
+               created_at, expires_at)
+            VALUES
+              (\(bind: UUID()), \(bind: actor.type.rawValue), \(bind: actor.id),
+               \(bind: context.key), \(bind: context.requestDigest),
+               \(bind: now), \(bind: expiresAt))
+            ON CONFLICT DO NOTHING
+            RETURNING id
+            """
+        ).all(decodingColumn: "id", as: UUID.self)
 
         guard !insertedIDs.isEmpty else { throw IdempotencyReplayRequired() }
     }
@@ -126,58 +109,9 @@ enum IdempotencyService {
         responseStatus: HTTPStatus = .accepted,
         on database: any Database
     ) async throws {
-        guard let context else { return }
-        guard context.actor == actor else {
-            throw Abort(
-                .internalServerError,
-                reason: "The idempotency principal did not match the mutation actor")
-        }
-        guard let sql = database as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Idempotency requires a SQL database")
-        }
-
-        let completedIDs: [UUID]
-        if let principalID = actor.id {
-            completedIDs = try await sql.raw(
-                """
-                UPDATE idempotency_keys
-                SET resource_kind = \(bind: IdempotencyResourceKind(resourceKind).rawValue),
-                    resource_id = \(bind: resourceID),
-                    mutation_id = \(bind: accepted.mutationID),
-                    target_generation = \(bind: accepted.targetGeneration),
-                    response_status = \(bind: Int(responseStatus.code)),
-                    response_body = \(bind: responseBody)
-                WHERE principal_type = \(bind: actor.type.rawValue)
-                  AND principal_id = \(bind: principalID)
-                  AND key = \(bind: context.key)
-                  AND request_digest = \(bind: context.requestDigest)
-                  AND response_status IS NULL
-                RETURNING id
-                """
-            ).all(decodingColumn: "id", as: UUID.self)
-        } else {
-            completedIDs = try await sql.raw(
-                """
-                UPDATE idempotency_keys
-                SET resource_kind = \(bind: IdempotencyResourceKind(resourceKind).rawValue),
-                    resource_id = \(bind: resourceID),
-                    mutation_id = \(bind: accepted.mutationID),
-                    target_generation = \(bind: accepted.targetGeneration),
-                    response_status = \(bind: Int(responseStatus.code)),
-                    response_body = \(bind: responseBody)
-                WHERE principal_type = \(bind: actor.type.rawValue)
-                  AND principal_id IS NULL
-                  AND key = \(bind: context.key)
-                  AND request_digest = \(bind: context.requestDigest)
-                  AND response_status IS NULL
-                RETURNING id
-                """
-            ).all(decodingColumn: "id", as: UUID.self)
-        }
-
-        guard completedIDs.count == 1 else {
-            throw Abort(.internalServerError, reason: "The idempotency reservation was not completed")
-        }
+        try await complete(
+            context, actor: actor, resourceKind: IdempotencyResourceKind(resourceKind), resourceID: resourceID,
+            accepted: accepted, responseBody: responseBody, responseStatus: responseStatus, on: database)
     }
 
     /// Completes a mutation whose established API contract returns the
@@ -193,6 +127,21 @@ enum IdempotencyService {
         responseBody: Data? = nil,
         on database: any Database
     ) async throws {
+        try await complete(
+            context, actor: actor, resourceKind: resourceKind, resourceID: resourceID, accepted: nil,
+            responseBody: responseBody, responseStatus: responseStatus, on: database)
+    }
+
+    private static func complete(
+        _ context: IdempotencyRequestContext?,
+        actor: MutationActor,
+        resourceKind: IdempotencyResourceKind,
+        resourceID: UUID,
+        accepted: ResourceMutation.Accepted?,
+        responseBody: Data?,
+        responseStatus: HTTPStatus,
+        on database: any Database
+    ) async throws {
         guard let context else { return }
         guard context.actor == actor else {
             throw Abort(
@@ -203,40 +152,21 @@ enum IdempotencyService {
             throw Abort(.internalServerError, reason: "Idempotency requires a SQL database")
         }
 
-        let completedIDs: [UUID]
-        if let principalID = actor.id {
-            completedIDs = try await sql.raw(
-                """
-                UPDATE idempotency_keys
-                SET resource_kind = \(bind: resourceKind.rawValue),
-                    resource_id = \(bind: resourceID),
-                    response_status = \(bind: Int(responseStatus.code)),
-                    response_body = \(bind: responseBody)
-                WHERE principal_type = \(bind: actor.type.rawValue)
-                  AND principal_id = \(bind: principalID)
-                  AND key = \(bind: context.key)
-                  AND request_digest = \(bind: context.requestDigest)
-                  AND response_status IS NULL
-                RETURNING id
-                """
-            ).all(decodingColumn: "id", as: UUID.self)
-        } else {
-            completedIDs = try await sql.raw(
-                """
-                UPDATE idempotency_keys
-                SET resource_kind = \(bind: resourceKind.rawValue),
-                    resource_id = \(bind: resourceID),
-                    response_status = \(bind: Int(responseStatus.code)),
-                    response_body = \(bind: responseBody)
-                WHERE principal_type = \(bind: actor.type.rawValue)
-                  AND principal_id IS NULL
-                  AND key = \(bind: context.key)
-                  AND request_digest = \(bind: context.requestDigest)
-                  AND response_status IS NULL
-                RETURNING id
-                """
-            ).all(decodingColumn: "id", as: UUID.self)
-        }
+        let completedIDs = try await sql.raw(
+            """
+            UPDATE idempotency_keys
+            SET resource_kind = \(bind: resourceKind.rawValue),
+                resource_id = \(bind: resourceID),
+                mutation_id = \(bind: accepted?.mutationID),
+                target_generation = \(bind: accepted?.targetGeneration),
+                response_status = \(bind: Int(responseStatus.code)),
+                response_body = \(bind: responseBody)
+            WHERE \(claim(by: actor, key: context.key))
+              AND request_digest = \(bind: context.requestDigest)
+              AND response_status IS NULL
+            RETURNING id
+            """
+        ).all(decodingColumn: "id", as: UUID.self)
 
         guard completedIDs.count == 1 else {
             throw Abort(.internalServerError, reason: "The idempotency reservation was not completed")
@@ -274,34 +204,16 @@ enum IdempotencyService {
             throw Abort(.internalServerError, reason: "Idempotency requires a SQL database")
         }
 
-        let updatedIDs: [UUID]
-        if let principalID = context.actor.id {
-            updatedIDs = try await sql.raw(
-                """
-                UPDATE idempotency_keys
-                SET response_body = COALESCE(response_body, \(bind: body))
-                WHERE principal_type = \(bind: context.actor.type.rawValue)
-                  AND principal_id = \(bind: principalID)
-                  AND key = \(bind: context.key)
-                  AND request_digest = \(bind: context.requestDigest)
-                  AND response_status IS NOT NULL
-                RETURNING id
-                """
-            ).all(decodingColumn: "id", as: UUID.self)
-        } else {
-            updatedIDs = try await sql.raw(
-                """
-                UPDATE idempotency_keys
-                SET response_body = COALESCE(response_body, \(bind: body))
-                WHERE principal_type = \(bind: context.actor.type.rawValue)
-                  AND principal_id IS NULL
-                  AND key = \(bind: context.key)
-                  AND request_digest = \(bind: context.requestDigest)
-                  AND response_status IS NOT NULL
-                RETURNING id
-                """
-            ).all(decodingColumn: "id", as: UUID.self)
-        }
+        let updatedIDs = try await sql.raw(
+            """
+            UPDATE idempotency_keys
+            SET response_body = COALESCE(response_body, \(bind: body))
+            WHERE \(claim(by: context.actor, key: context.key))
+              AND request_digest = \(bind: context.requestDigest)
+              AND response_status IS NOT NULL
+            RETURNING id
+            """
+        ).all(decodingColumn: "id", as: UUID.self)
 
         return updatedIDs.count == 1
     }
@@ -326,27 +238,16 @@ enum IdempotencyService {
     private static func deleteExpiredClaim(
         actor: MutationActor, key: String, now: Date, on sql: any SQLDatabase
     ) async throws {
-        if let principalID = actor.id {
-            try await sql.raw(
-                """
-                DELETE FROM idempotency_keys
-                WHERE principal_type = \(bind: actor.type.rawValue)
-                  AND principal_id = \(bind: principalID)
-                  AND key = \(bind: key)
-                  AND expires_at <= \(bind: now)
-                """
-            ).run()
-        } else {
-            try await sql.raw(
-                """
-                DELETE FROM idempotency_keys
-                WHERE principal_type = \(bind: actor.type.rawValue)
-                  AND principal_id IS NULL
-                  AND key = \(bind: key)
-                  AND expires_at <= \(bind: now)
-                """
-            ).run()
-        }
+        try await sql.raw(
+            "DELETE FROM idempotency_keys WHERE \(claim(by: actor, key: key)) AND expires_at <= \(bind: now)"
+        ).run()
+    }
+
+    /// Selects the row that holds `key` for `actor`. Written as `IS NULL` for the
+    /// system, whose claims have a partial index of their own.
+    private static func claim(by actor: MutationActor, key: String) -> SQLQueryString {
+        let principal: SQLQueryString = actor.id.map { "principal_id = \(bind: $0)" } ?? "principal_id IS NULL"
+        return "principal_type = \(bind: actor.type.rawValue) AND \(principal) AND key = \(bind: key)"
     }
 }
 

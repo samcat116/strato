@@ -29,47 +29,6 @@ struct NetworkDeletionRaceTests {
         }
     }
 
-    private func waitForWaiters(_ count: Int, key: AdvisoryLockKey, on db: any Database) async throws -> Bool {
-        let sql = try #require(db as? any SQLDatabase)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
-        while ContinuousClock.now < deadline {
-            let waiting = try await sql.raw(
-                """
-                SELECT count(*)::int AS waiting FROM pg_locks
-                WHERE locktype = 'advisory' AND NOT granted AND objsubid = 2
-                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-                  AND classid::bigint = \(bind: Int64(key.namespace.rawValue))
-                  AND objid::bigint = \(bind: Int64(UInt32(bitPattern: key.objectDigest)))
-                """
-            ).first(decodingColumn: "waiting", as: Int.self)
-            if waiting == count { return true }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        return false
-    }
-
-    /// Enqueue actual authenticated requests in a known order behind the
-    /// shared lock. Observe each waiter in PostgreSQL rather than sleep and
-    /// hope their pre-lock reads and transactions overlap.
-    private func race(
-        app: Application, key: AdvisoryLockKey,
-        first: @escaping @Sendable () async throws -> HTTPStatus,
-        second: @escaping @Sendable () async throws -> HTTPStatus
-    ) async throws -> (HTTPStatus, HTTPStatus) {
-        let (tasks, queuedInOrder) = try await app.db.transaction { held in
-            try await AdvisoryLock.acquireTransactionLock(key, on: held)
-            let one = Task { try await first() }
-            let firstWaiting = (try? await waitForWaiters(1, key: key, on: app.db)) ?? false
-            let two = Task { try await second() }
-            let bothWaiting = (try? await waitForWaiters(2, key: key, on: app.db)) ?? false
-            return ([one, two], firstWaiting && bothWaiting)
-        }
-        // Always await the requests, including when waiter observation failed.
-        let completed = await [tasks[0].result, tasks[1].result]
-        #expect(queuedInOrder, "Both handlers must queue in order on the shared admission lock")
-        return (try completed[0].get(), try completed[1].get())
-    }
-
     private func delete(path: String, app: Application, token: String) async throws -> HTTPStatus {
         var status = HTTPStatus.internalServerError
         try await app.test(.DELETE, path) { req in
@@ -106,16 +65,16 @@ struct NetworkDeletionRaceTests {
 
             let key = AdvisoryLockKey.object(.projectNetwork, id: projectID)
             if createFirst {
-                let (createStatus, deleteStatus) = try await race(
-                    app: app, key: key, first: createBalancer, second: deleteNetwork)
-                #expect(createStatus == .ok)
-                #expect(deleteStatus == .conflict)
+                let statuses = try await admissionRace(
+                    app: app, key: key, inOrder: true, first: createBalancer, second: deleteNetwork)
+                #expect(statuses[0] == .ok)
+                #expect(statuses[1] == .conflict)
                 #expect(try await LogicalNetwork.find(networkID, on: app.db) != nil)
             } else {
-                let (deleteStatus, createStatus) = try await race(
-                    app: app, key: key, first: deleteNetwork, second: createBalancer)
-                #expect(deleteStatus == .noContent)
-                #expect(createStatus == .notFound)
+                let statuses = try await admissionRace(
+                    app: app, key: key, inOrder: true, first: deleteNetwork, second: createBalancer)
+                #expect(statuses[0] == .noContent)
+                #expect(statuses[1] == .notFound)
                 #expect(try await LogicalNetwork.find(networkID, on: app.db) == nil)
             }
             #expect(
@@ -138,7 +97,7 @@ struct NetworkDeletionRaceTests {
                 let deletion = Task {
                     try await delete(path: "/api/networks/\(networkID)", app: app, token: token)
                 }
-                let waiting = (try? await waitForWaiters(1, key: key, on: app.db)) ?? false
+                let waiting = await waitForWaiters(1, key: key, on: app.db)
                 // NIC insertion doesn't require the project admission lock.
                 // The fixture commits a NIC after the delete's request-level
                 // read; the API must still return the friendly count conflict.
@@ -182,16 +141,16 @@ struct NetworkDeletionRaceTests {
 
             let key = AdvisoryLockKey.object(.dnsZone, id: zoneID)
             if attachFirst {
-                let (attachStatus, deleteStatus) = try await race(
-                    app: app, key: key, first: attachZone, second: deleteZone)
-                #expect(attachStatus == .ok)
-                #expect(deleteStatus == .conflict)
+                let statuses = try await admissionRace(
+                    app: app, key: key, inOrder: true, first: attachZone, second: deleteZone)
+                #expect(statuses[0] == .ok)
+                #expect(statuses[1] == .conflict)
                 #expect(try await DNSZone.find(zoneID, on: app.db) != nil)
             } else {
-                let (deleteStatus, attachStatus) = try await race(
-                    app: app, key: key, first: deleteZone, second: attachZone)
-                #expect(deleteStatus == .noContent)
-                #expect(attachStatus == .notFound)
+                let statuses = try await admissionRace(
+                    app: app, key: key, inOrder: true, first: deleteZone, second: attachZone)
+                #expect(statuses[0] == .noContent)
+                #expect(statuses[1] == .notFound)
                 #expect(try await DNSZone.find(zoneID, on: app.db) == nil)
             }
             let storedNetwork = try #require(try await LogicalNetwork.find(networkID, on: app.db))

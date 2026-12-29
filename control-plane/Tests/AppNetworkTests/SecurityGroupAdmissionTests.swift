@@ -26,42 +26,12 @@ struct SecurityGroupAdmissionTests {
         }
     }
 
-    /// Don't merely hope the two requests overlap. Hold the admission lock until
-    /// PostgreSQL reports that both actual API handlers are waiting on it.
-    private func waitForBothRequests(key: AdvisoryLockKey, on db: any Database) async throws -> Bool {
-        let sql = try #require(db as? any SQLDatabase)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
-        while ContinuousClock.now < deadline {
-            let waiting = try await sql.raw(
-                """
-                SELECT count(*)::int AS waiting FROM pg_locks
-                WHERE locktype = 'advisory' AND NOT granted AND objsubid = 2
-                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-                  AND classid::bigint = \(bind: Int64(key.namespace.rawValue))
-                  AND objid::bigint = \(bind: Int64(UInt32(bitPattern: key.objectDigest)))
-                """
-            ).first(decodingColumn: "waiting", as: Int.self)
-            if waiting == 2 { return true }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        return false
-    }
-
     private func race(
         app: Application, key: AdvisoryLockKey,
         operation: @escaping @Sendable (Int) async throws -> HTTPStatus
     ) async throws -> [HTTPStatus] {
-        let (tasks, reachedAdmission) = try await app.db.transaction { held in
-            try await AdvisoryLock.acquireTransactionLock(key, on: held)
-            let tasks = [Task { try await operation(0) }, Task { try await operation(1) }]
-            // Await both task results after releasing admission, even if
-            // observing the waiters fails; don't leave requests in the fixture.
-            let reached = (try? await waitForBothRequests(key: key, on: app.db)) ?? false
-            return (tasks, reached)
-        }
-        let completed = await [tasks[0].result, tasks[1].result]
-        #expect(reachedAdmission, "Both handlers must wait on admission before release")
-        return try completed.map { try $0.get() }
+        try await admissionRace(
+            app: app, key: key, first: { try await operation(0) }, second: { try await operation(1) })
     }
 
     @Test("Concurrent group creates leave room for the default group", arguments: [true, false])
