@@ -62,16 +62,23 @@ extension SandboxCreationWorkflow {
         }
     }
 
-    /// Loads a snapshot the caller may read and refuses one that could never be
+    /// Loads a snapshot the caller may fork and refuses one that could never be
     /// forked. `requireSnapshotAvailableForFork` repeats the parts that can
     /// change under the lineage lock.
+    ///
+    /// Takes `sandbox:export`, the action for taking the checkpoint elsewhere,
+    /// not `sandbox:read`: whoever owns the fork can run commands in it, so a
+    /// fork gives away the source's memory and files like a download does.
     static func resolveForkSource(
         snapshotID: UUID, namesNetwork: Bool, req: Request
     ) async throws -> ForkSource {
-        let canReadSnapshot = try await req.can(
-            "sandbox:read", on: IAMNode(type: .sandboxSnapshot, id: snapshotID))
-        guard canReadSnapshot else {
-            throw Abort(.forbidden, reason: "You don't have permission to read this snapshot")
+        let canForkSnapshot = try await req.can(
+            "sandbox:export", on: IAMNode(type: .sandboxSnapshot, id: snapshotID))
+        guard canForkSnapshot else {
+            throw Abort(
+                .forbidden,
+                reason: "You don't have permission to fork this snapshot. It takes sandbox:export, because "
+                    + "a fork holds everything the source had in memory and on disk")
         }
         guard let snapshot = try await SandboxSnapshot.find(snapshotID, on: req.db) else {
             throw Abort(.notFound, reason: "Restore snapshot not found")
