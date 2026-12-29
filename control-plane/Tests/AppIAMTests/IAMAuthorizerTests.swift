@@ -684,7 +684,10 @@ final class IAMAuthorizerBackstopTests {
         #expect(M.classify(path: "/agent/desired-state-history") == nil)
         #expect(M.classify(path: "/api/agent-enrollments/bootstrap-history") == .handlerChecked)
         // Identity-plane.
-        #expect(M.classify(path: "/api/api-keys") == .loginOnly)
+        #expect(M.classify(path: "/api/api-keys") == .personOnly)
+        #expect(M.classify(path: "/api/users/me/passkeys") == .personOnly)
+        #expect(M.classify(path: "/api/oauth/sessions") == .personOnly)
+        #expect(M.classify(path: "/api/operations/\(id)") == .loginOnly)
         #expect(M.classify(path: "/api/authorization/check") == .loginOnly)
         // Handler-checked (the evaluator runs in the handler).
         #expect(M.classify(path: "/api/vms/\(id)/start") == .handlerChecked)

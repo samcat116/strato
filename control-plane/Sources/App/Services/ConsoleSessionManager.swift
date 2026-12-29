@@ -44,7 +44,7 @@ final class ConsoleSessionManager: @unchecked Sendable {
         let sessionId: String
         let vmId: String
         let agentKey: String
-        let userId: String?
+        let ownerID: UUID?
         /// Which of the VM's consoles this session carries. The agent needs it
         /// to pick a socket; the control plane keeps it for logs and so a
         /// graphics session is never confused with a serial one.
@@ -65,7 +65,7 @@ final class ConsoleSessionManager: @unchecked Sendable {
         let sessionId: String
         let vmId: String
         let agentKey: String
-        let userId: String
+        let ownerID: UUID
         let expiresAt: Date
     }
 
@@ -94,7 +94,7 @@ final class ConsoleSessionManager: @unchecked Sendable {
         sessionId: String,
         vmId: String,
         agentKey: String,
-        userId: String?,
+        ownerID: UUID?,
         stream: ConsoleStream = .serial,
         websocket: WebSocket?,
         outputSink: (any BrowserFrameSink)? = nil
@@ -120,7 +120,7 @@ final class ConsoleSessionManager: @unchecked Sendable {
                 sessionId: sessionId,
                 vmId: vmId,
                 agentKey: agentKey,
-                userId: userId,
+                ownerID: ownerID,
                 stream: stream,
                 createdAt: Date()
             )
@@ -189,14 +189,14 @@ final class ConsoleSessionManager: @unchecked Sendable {
     func createPendingVNCSession(
         vmId: String,
         agentKey: String,
-        userId: String,
+        ownerID: UUID,
         now: Date = Date()
     ) -> PendingConsoleSession {
         let session = PendingConsoleSession(
             sessionId: UUID().uuidString,
             vmId: vmId,
             agentKey: agentKey,
-            userId: userId,
+            ownerID: ownerID,
             expiresAt: now.addingTimeInterval(Self.pendingSessionTTL)
         )
 
@@ -227,7 +227,7 @@ final class ConsoleSessionManager: @unchecked Sendable {
     func attachVNCSession(
         sessionId: String,
         vmId: String,
-        userId: String,
+        ownerID: UUID,
         websocket: WebSocket?,
         outputSink: (any BrowserFrameSink)? = nil,
         now: Date = Date()
@@ -239,7 +239,7 @@ final class ConsoleSessionManager: @unchecked Sendable {
         let attached: Result<PendingConsoleSession, any Error> = lock.withLock {
             Result {
                 try attachVNCSessionLocked(
-                    sessionId: sessionId, vmId: vmId, userId: userId, websocket: websocket, output: output,
+                    sessionId: sessionId, vmId: vmId, ownerID: ownerID, websocket: websocket, output: output,
                     lease: lease, now: now)
             }
         }
@@ -266,7 +266,7 @@ final class ConsoleSessionManager: @unchecked Sendable {
     private func attachVNCSessionLocked(
         sessionId: String,
         vmId: String,
-        userId: String,
+        ownerID: UUID,
         websocket: WebSocket?,
         output: BoundedBrowserOutput?,
         lease: InteractiveSessionLease,
@@ -286,8 +286,8 @@ final class ConsoleSessionManager: @unchecked Sendable {
         // Compare as UUIDs so casing differences between the minted id and
         // the path parameter cannot cause a false mismatch.
         let vmMatches = UUID(uuidString: pending.vmId) == UUID(uuidString: vmId)
-        let userMatches = UUID(uuidString: pending.userId) == UUID(uuidString: userId)
-        guard vmMatches, userMatches else {
+        let ownerMatches = pending.ownerID == ownerID
+        guard vmMatches, ownerMatches else {
             throw ConsoleSessionError.sessionMismatch(sessionId)
         }
 
@@ -296,7 +296,7 @@ final class ConsoleSessionManager: @unchecked Sendable {
             sessionId: sessionId,
             vmId: pending.vmId,
             agentKey: pending.agentKey,
-            userId: pending.userId,
+            ownerID: pending.ownerID,
             stream: .vnc,
             createdAt: now
         )

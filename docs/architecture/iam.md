@@ -318,7 +318,6 @@ needs `volume:clone` on the source volume.
 
 | Action | How it is reached |
 |---|---|
-| `project:create` | Bare org membership |
 | `user:read`, `user:update`, `user:delete` | Tier-1 policies ([identity plane](#the-identity-plane-is-a-resource-type)) |
 | `platform:*` | `platform-system-admin` only ([the deployment](#the-deployment-is-a-resource-type)) |
 | `agent:updateArtifact`, `agent:renewCredentials`, `network:announce` | `platform-system-admin`, or a custom role ([agent restrictions](#agent-and-network-restrictions-as-policy)) |
@@ -449,7 +448,8 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
   else.** Org members do not implicitly see any project; all project access is
   via explicit bindings. The create routes decide `project:create` on the
   organization or the target folder, so a guardrail or a credential
-  restriction can stop a member. Membership does not carry `group:read`:
+  restriction can stop a member. Both are also in roles (`viewer` and `admin`),
+  for service accounts and workloads, which can't be members. Membership does not carry `group:read`:
   listing groups and their members needs `viewer` or above.
 - **Creating a resource inside a project grants nothing.** The creator reaches
   what they made through their role on the project, like everyone else, and
@@ -595,7 +595,7 @@ action. A read-restricted credential therefore gets an **empty page, not a
 403**. Enrollment tooling needs a credential that covers `agent:manage`.
 :::
 
-**The backstop outside the evaluator.** `loginOnly` and public routes
+**The backstop outside the evaluator.** `personOnly`, `loginOnly` and public routes
 authorize by row scoping, so they name no action for a restriction to
 intersect with. `CredentialRestrictionMiddleware` refuses a *restricted*
 credential any **mutation** there — which is what stops a `vm:read` key from
@@ -713,31 +713,44 @@ accepted.
 `req.canFilter`, and the default-deny middleware ask for it rather than for a
 `User`.
 
-**User-only surfaces.** A handler that needs a user record refuses a workload
-credential with a `403` naming the reason, never a `401`: a client that answers
-`401` by minting a fresh token would retry forever. `AuthorizationMiddleware`
-translates a handler's `401` for a request carrying a verified JWT-SVID.
+**A machine's roles count on the whole API.** What a service account, VM, or
+sandbox may do is up to its bindings, as for a person: it creates, changes, and
+deletes resources, follows its operations, and runs commands in guests. Its
+name is in the history, audit, and decision logs. Only what is about a person
+is closed to it:
 
-- The **self-scoped identity plane** (`/api/api-keys`, `/api/users/me`,
-  `/api/oauth`) is user-only.
-- **The platform's own surfaces** (`requirePlatformAction`) are user-only,
-  since system administrator is a property of a user record.
-- **VM and sandbox mutations are user-only.** Listing and reading (and every
-  handler that authorizes purely through the evaluator) works for a machine
-  principal. Mutation endpoints call `requireActingUser` and refuse with a
-  `403` naming the reason.
+- The **person's own surfaces** (`personOnly`: `/api/api-keys`,
+  `/api/users/me`, `/api/oauth`).
+- **Creating an organization, switching to one, and inviting somebody to one.**
+  The first makes the caller its member, the second is a browser's setting, and
+  an invitation says who sent it.
+- **Creating a SCIM token**, a credential that a person answers for.
+- **The platform's own surfaces** (`requirePlatformAction`), since system
+  administrator is a property of a user record.
+
+Such a handler calls `requireActingUser` and refuses with a `403` naming the
+reason, never a `401`: a client that answers `401` by minting a fresh token
+would retry forever. `AuthorizationMiddleware` translates a handler's `401` for
+a request carrying a verified JWT-SVID. `MachineAPIAccessTests` walks every
+route as a machine with the admin role, so a new route that asks for a person
+needs a line there.
 
 A machine principal's organization scope for membership probes comes from
 where it is — the organization of a service account's or guest's project, or
 the one a directly registered workload was registered for — never from
 membership.
 
-**Agent tools that run commands in sandboxes use a person's API key.** A
-service account can list and read sandboxes but not run commands in them, and
-a sandbox's own identity does not act on the Strato API. Running commands
-therefore always traces back to a person and stops when that person loses
-access. Give each tool its own key, limited to the one action and project it
-works in:
+**Agent tools that run commands in sandboxes** use a person's API key or a
+service account. With a key, a command traces back to a person and stops when
+that person loses access. With a service account, it traces back to the
+account and stops when its role on the project ends. `sandbox:exec` is in the
+operator role, so a machine with that role or a higher one can run anything in
+the sandboxes it covers. Give it viewer, or a custom role, when it doesn't need
+that. Commands in VMs take a custom role, as they do for people
+([in-guest execution](#in-guest-execution-is-never-in-a-default-role)).
+
+Give each tool its own credential. A key can be limited to the one action and
+project the tool works in:
 
 ```json
 POST /api/api-keys
@@ -972,7 +985,8 @@ Every registered route falls into exactly one class:
 | Class | Routes | How it is authorized |
 |---|---|---|
 | public | Login, health, the agent mTLS surfaces, the SCIM data plane | Explicit allowlist |
-| loginOnly | API keys, users, operations, OAuth sessions, the can-i/who-can endpoints | Row scoping in the handler |
+| personOnly | API keys, the own user record, OAuth sessions | Row scoping in the handler; machines are refused |
+| loginOnly | Operations, fleet runs, the can-i/who-can endpoints | Row scoping in the handler |
 | handlerChecked | Everything else | The handler decides through the evaluator |
 
 - A path matching no class is denied. `assertAllRoutesClassified` fails *boot*

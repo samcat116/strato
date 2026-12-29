@@ -8,6 +8,7 @@ import Vapor
 final class VMFleetRun: Model, @unchecked Sendable {
     static let schema = "vm_fleet_runs"
     @ID(key: .id) var id: UUID?
+    @Enum(key: "actor_type") var actorType: MutationActorType
     @Field(key: "actor_id") var actorID: UUID
     @OptionalField(key: "api_key_id") var apiKeyID: UUID?
     @Field(key: "command") var command: [String]
@@ -20,9 +21,10 @@ final class VMFleetRun: Model, @unchecked Sendable {
     @Field(key: "deadline") var deadline: Date
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
     init() {}
-    init(actorID: UUID, apiKeyID: UUID?, command: [String], entries: [VMFleetEntry], deadline: Date) {
+    init(caller: IAMPrincipal, apiKeyID: UUID?, command: [String], entries: [VMFleetEntry], deadline: Date) {
         self.id = UUID()
-        self.actorID = actorID
+        self.actorType = MutationActor(principal: caller).type
+        self.actorID = caller.id
         self.apiKeyID = apiKeyID
         self.command = command
         self.snapshot = VMFleetSnapshot(values: entries)

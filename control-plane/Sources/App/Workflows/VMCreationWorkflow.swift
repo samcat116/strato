@@ -9,8 +9,6 @@ import StratoShared
 /// transactional persistence, placement, and asynchronous mutation dispatch.
 enum VMCreationWorkflow {
     static func create(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Creating a VM")
-
         struct CreateVMRequest: Content, ValidatedRequestBody {
             let resourceClass: WorkloadResourceClassReference?
             var name: String

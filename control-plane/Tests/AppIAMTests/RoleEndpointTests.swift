@@ -744,8 +744,9 @@ final class RoleEndpointTests {
 
                     // An action no role carries still belongs in the catalog:
                     // a custom role granting it is legitimate.
+                    #expect(all.first { $0.action == "vm:exec" }?.roles.isEmpty == true)
                     let projectCreate = all.first { $0.action == "project:create" }
-                    #expect(projectCreate?.roles.isEmpty == true)
+                    #expect(projectCreate?.roles == ["admin"])
                     #expect(projectCreate?.membershipDerived == true)
                 })
         }

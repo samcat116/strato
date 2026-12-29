@@ -39,7 +39,6 @@ extension SandboxController {
     /// Re-exporting is idempotent: uploads replace the objects at their
     /// deterministic keys.
     func exportSnapshot(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
         let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
@@ -190,9 +189,12 @@ extension SandboxController {
             return try await streamArtifact(kind, of: snapshot, filename: kind.filename, req: req)
         }
 
+        // The middleware lets this path through for agents, so anybody can get
+        // here. Ask who it is before saying whether the snapshot exists.
+        _ = try req.requireActingPrincipal()
+
         // These files hold everything the guest had in memory, so reading a
         // snapshot isn't enough: it takes the action that makes the copy.
-        _ = try req.requireActingUser("Downloading a sandbox snapshot")
         // Reads usually leave no audit event. Taking a copy of a guest's
         // memory should, and so should trying to.
         req.alwaysAudited = true

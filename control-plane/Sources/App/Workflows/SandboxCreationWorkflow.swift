@@ -8,8 +8,6 @@ import StratoShared
 /// validation, quota reservation, transactional persistence, and placement.
 enum SandboxCreationWorkflow {
     static func create(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Creating a sandbox")
-
         struct CreateSandboxRequest: Content, ValidatedRequestBody {
             let resourceClass: WorkloadResourceClassReference?
             var name: String

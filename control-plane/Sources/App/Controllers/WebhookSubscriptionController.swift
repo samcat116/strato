@@ -42,8 +42,6 @@ struct WebhookSubscriptionController: RouteCollection {
 
     func create(req: Request) async throws -> Response {
         let organizationID = try await authorizedOrganizationID("webhook:manage", on: req)
-        _ = try req.requireActingUser("Creating a webhook subscription")
-
         let request = try req.content.decodeValidated(CreateWebhookSubscriptionRequest.self)
         try await validateTargetURL(request.url, on: req)
         let eventTypes = try parseEventTypes(request.eventTypes)

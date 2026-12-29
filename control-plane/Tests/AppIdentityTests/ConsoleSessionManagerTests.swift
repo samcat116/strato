@@ -20,7 +20,7 @@ final class ConsoleSessionManagerTests: BaseTestCase {
                 sessionId: sessionId,
                 vmId: vmId,
                 agentKey: agentKey("console-agent"),
-                userId: nil,
+                ownerID: nil,
                 websocket: nil
             )
 
@@ -53,14 +53,14 @@ final class ConsoleSessionManagerTests: BaseTestCase {
                 sessionId: firstSession,
                 vmId: vmId,
                 agentKey: agentKey("console-agent"),
-                userId: nil,
+                ownerID: nil,
                 websocket: nil
             )
             try manager.createSession(
                 sessionId: secondSession,
                 vmId: vmId,
                 agentKey: agentKey("console-agent"),
-                userId: nil,
+                ownerID: nil,
                 websocket: nil
             )
 
@@ -72,7 +72,7 @@ final class ConsoleSessionManagerTests: BaseTestCase {
                 sessionId: otherSession,
                 vmId: otherVmId,
                 agentKey: agentKey("other-agent"),
-                userId: nil,
+                ownerID: nil,
                 websocket: nil
             )
 
@@ -97,17 +97,17 @@ final class ConsoleSessionManagerTests: BaseTestCase {
         try await withTestApp { app in
             let manager = app.consoleSessionManager
             let vmId = UUID().uuidString
-            let userId = UUID().uuidString
+            let userId = UUID()
 
             let pending = manager.createPendingVNCSession(
-                vmId: vmId, agentKey: agentKey("console-agent"), userId: userId)
+                vmId: vmId, agentKey: agentKey("console-agent"), ownerID: userId)
 
             // Minting alone must not create an attached session — nothing is
             // routable until the browser actually connects.
             #expect(!manager.hasSession(sessionId: pending.sessionId))
 
             try manager.attachVNCSession(
-                sessionId: pending.sessionId, vmId: vmId, userId: userId, websocket: nil)
+                sessionId: pending.sessionId, vmId: vmId, ownerID: userId, websocket: nil)
 
             let info = manager.getSession(sessionId: pending.sessionId)
             #expect(info?.vmId == vmId)
@@ -118,7 +118,7 @@ final class ConsoleSessionManagerTests: BaseTestCase {
             // the same session id.
             #expect(throws: ConsoleSessionError.self) {
                 try manager.attachVNCSession(
-                    sessionId: pending.sessionId, vmId: vmId, userId: userId, websocket: nil)
+                    sessionId: pending.sessionId, vmId: vmId, ownerID: userId, websocket: nil)
             }
         }
     }
@@ -130,31 +130,31 @@ final class ConsoleSessionManagerTests: BaseTestCase {
         try await withTestApp { app in
             let manager = app.consoleSessionManager
             let vmId = UUID().uuidString
-            let userId = UUID().uuidString
+            let userId = UUID()
 
             let pending = manager.createPendingVNCSession(
-                vmId: vmId, agentKey: agentKey("console-agent"), userId: userId)
+                vmId: vmId, agentKey: agentKey("console-agent"), ownerID: userId)
 
             #expect(throws: ConsoleSessionError.self) {
                 try manager.attachVNCSession(
-                    sessionId: pending.sessionId, vmId: UUID().uuidString, userId: userId, websocket: nil)
+                    sessionId: pending.sessionId, vmId: UUID().uuidString, ownerID: userId, websocket: nil)
             }
             #expect(throws: ConsoleSessionError.self) {
                 try manager.attachVNCSession(
-                    sessionId: pending.sessionId, vmId: vmId, userId: UUID().uuidString, websocket: nil)
+                    sessionId: pending.sessionId, vmId: vmId, ownerID: UUID(), websocket: nil)
             }
 
             // Still attachable, since neither rejection consumed it.
             try manager.attachVNCSession(
-                sessionId: pending.sessionId, vmId: vmId, userId: userId, websocket: nil)
+                sessionId: pending.sessionId, vmId: vmId, ownerID: userId, websocket: nil)
             manager.removeSession(sessionId: pending.sessionId)
 
             // Past its TTL an abandoned mint cannot be replayed.
             let stale = manager.createPendingVNCSession(
-                vmId: vmId, agentKey: agentKey("console-agent"), userId: userId)
+                vmId: vmId, agentKey: agentKey("console-agent"), ownerID: userId)
             #expect(throws: ConsoleSessionError.self) {
                 try manager.attachVNCSession(
-                    sessionId: stale.sessionId, vmId: vmId, userId: userId, websocket: nil,
+                    sessionId: stale.sessionId, vmId: vmId, ownerID: userId, websocket: nil,
                     now: stale.expiresAt.addingTimeInterval(1))
             }
         }
@@ -188,22 +188,22 @@ final class ConsoleSessionManagerTests: BaseTestCase {
         try await withTestApp { app in
             let manager = app.consoleSessionManager
             let vmId = UUID().uuidString
-            let userId = UUID().uuidString
+            let userId = UUID()
 
             let doomed = manager.createPendingVNCSession(
-                vmId: vmId, agentKey: agentKey("console-agent"), userId: userId)
+                vmId: vmId, agentKey: agentKey("console-agent"), ownerID: userId)
             let survivor = manager.createPendingVNCSession(
-                vmId: UUID().uuidString, agentKey: agentKey("other-agent"), userId: userId)
+                vmId: UUID().uuidString, agentKey: agentKey("other-agent"), ownerID: userId)
 
             manager.closeAllSessions(forAgent: agentKey("console-agent"), reason: "agent disconnected")
 
             #expect(throws: ConsoleSessionError.self) {
                 try manager.attachVNCSession(
-                    sessionId: doomed.sessionId, vmId: vmId, userId: userId, websocket: nil)
+                    sessionId: doomed.sessionId, vmId: vmId, ownerID: userId, websocket: nil)
             }
             // The other agent's mint is untouched.
             try manager.attachVNCSession(
-                sessionId: survivor.sessionId, vmId: survivor.vmId, userId: userId, websocket: nil)
+                sessionId: survivor.sessionId, vmId: survivor.vmId, ownerID: userId, websocket: nil)
         }
     }
 }

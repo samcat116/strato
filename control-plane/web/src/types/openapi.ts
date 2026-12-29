@@ -7491,8 +7491,19 @@ export interface components {
         LiveVMExecSession: {
             /** Format: uuid */
             sessionId: string;
+            /**
+             * @description Whether a person, a service account or a workload holds the session.
+             * @enum {string}
+             */
+            actorType: "user" | "service_account" | "workload";
             /** Format: uuid */
-            userId: string;
+            actorId: string;
+            /**
+             * Format: uuid
+             * @description The same id as `actorId`, when a person holds the session.
+             */
+            userId?: string;
+            /** @description A username, or the SPIFFE ID a machine signed in with. */
             username?: string;
             /** Format: date-time */
             attachedAt: string;
