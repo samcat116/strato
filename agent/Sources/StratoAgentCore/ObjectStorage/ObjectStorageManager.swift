@@ -65,6 +65,14 @@ public actor ObjectStorageManager {
         startIfDue()
     }
 
+    /// The control plane said at `time` that what it wants hasn't changed. Most
+    /// polls end like that, and count as much as a sync does.
+    public func renew(at time: ContinuousClock.Instant) {
+        guard let syncedAt, syncedAt < time else { return }
+        self.syncedAt = time
+        startIfDue()
+    }
+
     /// Ends the work, for good.
     public func stop() async {
         desired = nil

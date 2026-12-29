@@ -513,6 +513,23 @@ struct DesiredStatePollerTests {
         #expect(await poller.notModifiedResponses == 1)
     }
 
+    @Test("Only a 304 to a conditional fetch confirms what was delivered")
+    func unchangedIsConfirmed() async throws {
+        let cp = FakeControlPlane(
+            responses: [
+                .success(Self.notModified(etag: "\"a\"")),
+                .success(try Self.ok(etag: "\"a\"")),
+            ],
+            fallback: .success(Self.notModified(etag: "\"a\"")))
+        await confirmation(expectedCount: 1) { confirmed in
+            let poller = DesiredStatePoller(
+                fetch: { try await cp.answer(ifNoneMatch: $0) }, deliver: { _ in },
+                onUnchanged: { confirmed() }, logger: Logger(label: "test"), clock: TestClock())
+            for _ in 1...3 { await poller.runOnce() }
+        }
+        #expect(await cp.validators == [nil, nil, "\"a\""])
+    }
+
     // MARK: Bounded jitter (STR-329)
 
     @Test("Simultaneously started pollers spread failure retries within each backoff bound")

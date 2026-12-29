@@ -148,6 +148,31 @@ struct ObjectStorageManagerTests {
         await manager.stop()
     }
 
+    @Test("Polls that bring nothing new keep an agent on the gateway")
+    func renewal() async throws {
+        let gateway = ScriptedGateway()
+        let manager = manager(gateway)
+        // Nothing to renew before the first sync.
+        await manager.renew(at: clock.now)
+        await manager.apply(desired)
+        await manager.settle()
+        for looks in 2...6 {
+            clock.advance(by: .seconds(61))
+            await manager.renew(at: clock.now)
+            await manager.settle()
+            #expect(gateway.requests.withLock { $0.count } == 3 * looks)
+            #expect(await manager.observed != nil)
+        }
+        // One that had to wait counts from when it was heard.
+        let heardAt = clock.now
+        clock.advance(by: ObjectStorageManager.lease)
+        await manager.renew(at: heardAt)
+        await manager.settle()
+        #expect(gateway.requests.withLock { $0.count } == 18)
+        #expect(await manager.observed == nil)
+        await manager.stop()
+    }
+
     @Test("Signatures match the example in Amazon's documentation")
     func signature() {
         let signature = AWSRequestSignature(

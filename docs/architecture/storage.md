@@ -667,7 +667,8 @@ it at the same time:
 
 - The choice is kept while the agent is online. Another one takes over only after the control plane
   has not heard from it for five minutes.
-- An agent stops working on the gateway four minutes after its last sync.
+- An agent stops working on the gateway four minutes after the last sync, or the last poll that
+  brought nothing new.
 
 ## Subprocess budgets
 
