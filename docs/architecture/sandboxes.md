@@ -1161,9 +1161,14 @@ The `202` answer lists the created sandboxes in request order, each with the
 generation it is converging on. Names, addresses, quota, and rows are taken in
 one transaction, so the call creates **all of the forks or none**. Placement
 happens afterwards and separately for each fork, as for any other sandbox, so
-one may still fail to start. The caller needs `sandbox:read` on the source and
-its snapshot, and `sandbox:create` on the target project. An `Idempotency-Key`
-covers the whole batch.
+one may still fail to start. An `Idempotency-Key` covers the whole batch.
+
+The caller needs `sandbox:create` on the target project and `sandbox:export` on
+the snapshot, which editors have and viewers don't. `sandbox:read` is not
+enough: whoever creates the fork can run commands in it, so forking hands over
+the source's memory and files, as downloading the snapshot does. `restoreFrom`
+follows the same rule. A custom role that has `sandbox:create` and
+`sandbox:read` but no `sandbox:export` cannot fork.
 
 ### Environment variables of a fork
 
@@ -1242,14 +1247,21 @@ Bytes flow through the control plane into the image object store
 store directly, mirroring image downloads. The transfer routes authenticate
 the agent's SPIFFE SVID forwarded by the Envoy mTLS sidecar
 (`AgentMTLSAuthenticator`, as image downloads do; both Envoy configs
-add an agents-only RBAC route for them). Uploads accept nothing else. The
-upload route hashes and sizes each stream as it lands
+add an agents-only RBAC route for them). Uploads accept nothing else.
+
+A certificate alone opens no snapshot. An agent may upload only the snapshots it
+holds, only while an export is asked for, and only until the copy is complete.
+It may download only a snapshot that a sandbox placed on it was forked from or is
+restored to, which is exactly when its desired state names the files. Everything
+else is refused with `403`.
+
+The upload route hashes and sizes each stream as it lands
 (integrity material is never agent-supplied), records per-artifact entries on
 the snapshot row, and stamps `exported_at` on the PUT that completes the set.
 The agent saying "I finished uploading" is deliberately never what stamps it:
-only a copy this route hashed itself may authorize a cross-agent restore. An
-existing `exported_at` is left alone by a re-upload, so a re-export that dies
-partway cannot demote a snapshot whose stored copy is still complete and valid.
+only a copy this route hashed itself may authorize a cross-agent restore. A
+complete copy is final: the export leaves the agent's desired state, a further
+upload is refused with `409`, and asking for the export again changes nothing.
 Deleting the snapshot (or cascading its sandbox) deletes the exported prefix.
 
 **Downloads by people.** The download route also serves a signed-in

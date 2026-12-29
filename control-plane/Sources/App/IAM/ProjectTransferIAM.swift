@@ -8,6 +8,64 @@ import Vapor
 /// administrator. A transfer must neither silently revoke grants nor carry them
 /// across a boundary without the destination's grant checks.
 enum ProjectTransferIAM {
+    /// Ancestry used for the authorization decisions. A transfer changes the
+    /// entire project subtree's inherited grants and ceilings, so a grant on
+    /// the project alone is not permission to leave its folders.
+    struct MoveAuthorization: Sendable {
+        let source: [IAMNode]
+        let destination: [IAMNode]
+    }
+
+    static func authorizeMove(
+        project: IAMNode, destination: IAMNode, destinationOrganization: UUID, on req: Request
+    ) async throws -> MoveAuthorization {
+        // The project permission was already decided by the caller. Use the
+        // same request-cached ancestry rather than authorizing a new location.
+        let source = try await IAMResourceTree.resolve(project, cache: req.iamCache, on: req.db)
+        let target = try await IAMResourceTree.resolve(destination, cache: req.iamCache, on: req.db)
+        guard source.leafResolved, source.chain.first == project, source.chain.last?.type == .organization,
+            target.leafResolved, target.chain.first == destination,
+            target.chain.last == IAMNode(type: .organization, id: destinationOrganization)
+        else { throw changedMoveHierarchy }
+
+        let retainedAncestors = Set(target.chain)
+        let leaving = source.chain.filter { $0.type == .organizationalUnit && !retainedAncestors.contains($0) }
+        if !leaving.isEmpty {
+            let permitted = try await req.canFilter("project:transfer", on: leaving)
+            guard permitted.count == leaving.count else {
+                throw Abort(.forbidden, reason: "Requires 'project:transfer' on every folder the project leaves")
+            }
+        }
+        return MoveAuthorization(source: source.chain, destination: target.chain)
+    }
+
+    /// After the project row and quota locks are held, pin both folder trees
+    /// against folder moves and compare the live chains with those authorized.
+    /// A folder move may already hold its tree lock while waiting to rewrite the
+    /// project's path. Never wait for that lock while holding the project row:
+    /// retry instead. The shared lock is held through the transfer commit.
+    static func lockAuthorizedMove(_ authorization: MoveAuthorization, on db: any Database) async throws {
+        guard let project = authorization.source.first,
+            let target = authorization.destination.first,
+            let sourceOrg = authorization.source.last,
+            let targetOrg = authorization.destination.last
+        else { throw changedMoveHierarchy }
+        let keys = Set([sourceOrg.id, targetOrg.id])
+            .map { AdvisoryLockKey.object(.folderTree, id: $0) }.sorted()
+        for key in keys {
+            guard try await AdvisoryLock.tryAcquireSharedTransactionLock(key, on: db) else {
+                throw changedMoveHierarchy
+            }
+        }
+        let live = try await IAMResourceTree.resolve([project, target], on: db)
+        guard live[project]?.chain == authorization.source, live[target]?.chain == authorization.destination
+        else { throw changedMoveHierarchy }
+    }
+
+    private static var changedMoveHierarchy: Abort {
+        Abort(.conflict, reason: "The project or destination hierarchy changed or is being moved. Reload and retry.")
+    }
+
     static func requireSafeMove(
         _ project: Project, to organizationID: UUID, on db: any Database
     ) async throws {
