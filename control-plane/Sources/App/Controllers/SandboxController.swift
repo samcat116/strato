@@ -33,6 +33,7 @@ struct SandboxController: RouteCollection {
             sandbox.post("snapshots", use: createSnapshot).supportsIdempotency()
             sandbox.get("snapshots", use: listSnapshots)
             sandbox.group("snapshots", ":snapshotID") { snapshot in
+                snapshot.put(use: updateSnapshot)
                 snapshot.delete(use: deleteSnapshot).supportsIdempotency()
                 snapshot.post("restore", use: restoreSnapshot).supportsIdempotency()
                 snapshot.post("fork", use: forkSnapshot).supportsIdempotency()
@@ -310,13 +311,18 @@ struct SandboxController: RouteCollection {
         struct UpdateSandboxRequest: Content, ValidatedRequestBody {
             var name: String?
             let ttlSeconds: Int?
+            let labels: [String: String]?
+            let annotations: [String: String]?
 
             mutating func validate() throws {
                 name = try Validate.name(name)
+                try Validate.labels(labels, annotations: annotations)
             }
         }
 
         let updateRequest = try req.content.decodeValidated(UpdateSandboxRequest.self)
+        let labels = try await req.authorizedLabelChange(
+            updateRequest.labels, of: sandbox, at: IAMNode(type: .sandbox, id: sandbox.requireID()))
 
         try await req.db.transaction { db in
             guard try await sandbox.lockAndRefresh(on: db), sandbox.desiredStatus != .absent else {
@@ -325,6 +331,8 @@ struct SandboxController: RouteCollection {
             if let name = updateRequest.name {
                 sandbox.name = name
             }
+            if let labels { sandbox.labels = labels }
+            if let annotations = updateRequest.annotations { sandbox.annotations = annotations }
             if let ttl = updateRequest.ttlSeconds {
                 guard ttl > 0 else {
                     throw Abort(.badRequest, reason: "'ttlSeconds' must be positive")

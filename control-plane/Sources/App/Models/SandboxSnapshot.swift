@@ -38,6 +38,14 @@ final class SandboxSnapshot: Model, @unchecked Sendable {
     @Field(key: "name")
     var name: String
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Parent(key: "sandbox_id")
     var sandbox: Sandbox
 
@@ -218,6 +226,8 @@ final class SandboxSnapshot: Model, @unchecked Sendable {
         self.generation = 1
         self.observedGeneration = 0
         self.finalizers = []
+        self.labels = [:]
+        self.annotations = [:]
         self.exportDesired = false
         self.captureMode = captureMode
         self.expiresAt = expiresAt
@@ -484,15 +494,21 @@ struct CreateSandboxSnapshotRequest: Content, ValidatedRequestBody {
     /// default (`SNAPSHOT_DEFAULT_TTL_SECONDS`, unset by default); `0` keeps it
     /// until someone deletes it, overriding that default.
     let ttlSeconds: Int?
+    /// Omitted takes those of what the snapshot is of.
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     mutating func validate() throws {
         name = try Validate.name(name)
+        try Validate.labels(labels, annotations: annotations)
     }
 }
 
 struct SandboxSnapshotResponse: Content {
     let id: UUID?
     let name: String
+    let labels: [String: String]
+    let annotations: [String: String]
     let sandboxId: UUID?
     let projectId: UUID?
     let status: SandboxSnapshotStatus
@@ -521,6 +537,8 @@ struct SandboxSnapshotResponse: Content {
     init(from snapshot: SandboxSnapshot) {
         self.id = snapshot.id
         self.name = snapshot.name
+        self.labels = snapshot.labels
+        self.annotations = snapshot.annotations
         self.sandboxId = snapshot.$sandbox.id
         self.projectId = snapshot.$project.id
         self.status = snapshot.status
