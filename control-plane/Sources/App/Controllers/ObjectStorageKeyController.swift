@@ -104,9 +104,7 @@ struct ObjectStorageKeyController: RouteCollection {
                 throw Abort(.notFound, reason: "Bucket not found")
             }
             for action in access.actions {
-                guard try await req.can(action, on: node) else {
-                    throw Abort(.forbidden, reason: "This access to the bucket takes '\(action)' on it")
-                }
+                try await req.authorize(action, on: node, "This access to the bucket takes '\(action)' on it")
             }
         }
     }
