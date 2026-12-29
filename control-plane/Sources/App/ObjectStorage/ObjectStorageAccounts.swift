@@ -27,6 +27,7 @@ enum ObjectStorageAccounts {
                     .first()?.site,
                 try await NetworkController.siteScopeContains(project: current, site: site, on: db)
             else { throw Abort(.notFound, reason: "The site doesn't serve this project") }
+            try await ObjectStorageUsage.requireHeadroom(on: gatewayID, for: "more reserved space", in: db)
         }
         guard let existing else {
             try await QuotaEnforcementService.reserveObjectStorage(for: current, bytes: bytes, on: db)
@@ -40,6 +41,13 @@ enum ObjectStorageAccounts {
             throw Abort(.conflict, reason: "The project's object storage is being deleted. Try again in a minute")
         }
         guard existing.reservedBytes != bytes else { return existing }
+        // The gateway would keep what is there, and no quota would count it.
+        if bytes < existing.reservedBytes, let used = existing.usedBytes, bytes < used {
+            throw Abort(
+                .conflict,
+                reason: "The project stores \(String(format: "%.1f", used.bytesToGB)) GB there. Delete objects first. "
+                    + "Strato measures that every five minutes")
+        }
         // Before the change, as the quotas are recounted first.
         try await QuotaEnforcementService.reserveObjectStorage(
             for: current, bytes: max(bytes - existing.allowedBytes, 0), on: db)

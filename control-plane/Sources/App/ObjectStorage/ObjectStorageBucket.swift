@@ -79,6 +79,16 @@ final class ObjectStorageBucket: Model, @unchecked Sendable {
     @OptionalField(key: "emptying_error")
     var emptyingError: String?
 
+    /// When the agent asked for what follows. See `ObjectStorageUsage`.
+    @OptionalField(key: "measured_at")
+    var measuredAt: Date?
+
+    @OptionalField(key: "used_bytes")
+    var usedBytes: Int64?
+
+    @OptionalField(key: "object_count")
+    var objectCount: Int64?
+
     /// See `LabeledResource`.
     @Field(key: "labels")
     var labels: [String: String]
@@ -233,6 +243,8 @@ struct ObjectStorageBucketResponse: Content {
     let deletionError: String?
     let isEmptying: Bool
     let emptyingError: String?
+    /// Nil until it was measured.
+    let usage: ObjectStorageBucketUsage?
     let labels: [String: String]?
     let annotations: [String: String]?
     let createdAt: Date?
@@ -255,6 +267,7 @@ struct ObjectStorageBucketResponse: Content {
         deletionError = bucket.deletionError
         isEmptying = bucket.isEmptying
         emptyingError = bucket.emptyingError
+        usage = ObjectStorageBucketUsage(of: bucket)
         labels = bucket.labels
         annotations = bucket.annotations
         createdAt = bucket.createdAt

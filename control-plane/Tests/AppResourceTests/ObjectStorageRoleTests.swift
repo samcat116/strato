@@ -1,5 +1,6 @@
 import Fluent
 import Foundation
+import SQLKit
 import StratoShared
 import Testing
 import Vapor
@@ -115,6 +116,37 @@ struct ObjectStorageRoleTests {
                 .sort(\.$createdAt).all()
             #expect(events.map { $0.eventType.hasSuffix("granted") } == [true, true, false, false])
             #expect(events[1].metadata?["bucket"] == "two-bucket" && events[1].metadata?["access"] == "readWrite")
+        }
+    }
+
+    @Test("A report without news writes nothing")
+    func repeatedReport() async throws {
+        try await withVM { space, vm in
+            let bucket = try await space.made()
+            _ = try decoded(try await grant(to: bucket.id, for: vm, space))
+            let path = "/api/projects/\(vm.$project.id)/object-storage/\(try space.fixture.site.requireID())"
+            let key = try await space.send(
+                .POST, path + "/keys", #"{"name":"backup","access":"read","bucketIds":["\#(bucket.id)"]}"#)
+            #expect(key.status == .created)
+            let desired = try await space.desired()
+            try await space.report(desired)
+
+            let sql = try #require(space.fixture.app.db as? any SQLDatabase)
+            /// Which transactions wrote the rows as they are.
+            func writes() async throws -> [String] {
+                try await sql.raw(
+                    """
+                    SELECT xmin::text AS written FROM object_storage_buckets
+                    UNION ALL SELECT xmin::text FROM object_storage_keys
+                    UNION ALL SELECT xmin::text FROM object_storage_roles
+                    UNION ALL SELECT xmin::text FROM object_storage_accounts
+                    """
+                ).all().map { try $0.decode(column: "written", as: String.self) }
+            }
+            let before = try await writes()
+            #expect(before.count == 4)
+            try await space.report(desired)
+            #expect(try await writes() == before)
         }
     }
 

@@ -16546,6 +16546,20 @@ components:
           type: string
           nullable: true
           description: Why there are still objects after the bucket was emptied.
+        usage:
+          type: object
+          nullable: true
+          description: What is in the bucket. Absent until it was first measured.
+          required: [measuredAt, bytes, objects]
+          properties:
+            measuredAt: { type: string, format: date-time }
+            bytes:
+              type: integer
+              format: int64
+              description: >-
+                With old versions and unfinished uploads, each object rounded up to
+                4 KiB, as the gateway counts for its limit.
+            objects: { type: integer, format: int64 }
         labels:
           $ref: "#/components/schemas/ResourceLabels"
         annotations:
@@ -21521,6 +21535,36 @@ components:
           description: >-
             The organization's namespace on the gateway, which bucket names
             are unique in.
+        usage:
+          type: object
+          nullable: true
+          description: >-
+            How much of the space is in use, as the gateway counts it. Absent
+            until it was first measured, which happens every five minutes.
+          required: [measuredAt, bytes, objects, isNearlyFull]
+          properties:
+            measuredAt: { type: string, format: date-time }
+            bytes:
+              type: integer
+              format: int64
+              description: >-
+                With old versions and unfinished uploads, each object rounded up to
+                4 KiB, as the gateway counts for its limit.
+            objects: { type: integer, format: int64 }
+            isNearlyFull:
+              type: boolean
+              description: Whether at least 80 percent of the reserved space is in use.
+            recentTraffic:
+              type: object
+              nullable: true
+              description: >-
+                What clients did with the objects in the 24 hours before.
+                Absent if the gateway keeps no usage log.
+              required: [requests, receivedBytes, sentBytes]
+              properties:
+                requests: { type: integer, format: int64 }
+                receivedBytes: { type: integer, format: int64 }
+                sentBytes: { type: integer, format: int64 }
         createdAt:
           type: string
           format: date-time

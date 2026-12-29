@@ -24,7 +24,7 @@ struct ObjectStorageCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List a project's space at its sites.")
         @OptionGroup var global: GlobalOptions
         @Option(name: .long, help: "Project id (defaults to the context's project).") var project: String?
-        var tableColumns: [String]? { ["siteId", "reservedGB", "status", "endpoint", "lastError"] }
+        var tableColumns: [String]? { ["siteId", "reservedGB", "usage.bytes", "status", "endpoint", "lastError"] }
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             let id = try resolveProject(project, environment: CLIEnvironment.resolve(global))
             return try await client.listProjectObjectStorage(path: .init(projectID: id)).ok.body.json

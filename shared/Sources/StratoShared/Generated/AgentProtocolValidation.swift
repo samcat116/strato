@@ -2113,12 +2113,39 @@ extension Strato_Agent_V1_ObservedObjectAccount {
         if hasBuckets { try buckets.validateProtocol() }
         if hasKeys { try keys.validateProtocol() }
         if hasRoles { try roles.validateProtocol() }
+        if hasUsage { try usage.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
         if hasBuckets { try buckets.normalizeProtocolValues() }
         if hasKeys { try keys.normalizeProtocolValues() }
         if hasRoles { try roles.normalizeProtocolValues() }
+        if hasUsage { try usage.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_ObservedObjectAccountUsage {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasMeasuredAt)
+        try measuredAt.validateProtocol()
+        try requireProtocolField(hasBytes)
+        try requireProtocolField(hasObjects)
+        if hasTraffic { try traffic.validateProtocol() }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasTraffic { try traffic.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_ObservedObjectAccountTraffic {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasRequests)
+        try requireProtocolField(hasReceivedBytes)
+        try requireProtocolField(hasSentBytes)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
     }
 }
 
@@ -2180,6 +2207,18 @@ extension Strato_Agent_V1_ObservedObjectBucket {
     public func validateProtocol() throws {
         try requireProtocolField(hasBucketID)
         try requireProtocolField(hasGeneration)
+        if hasUsage { try usage.validateProtocol() }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasUsage { try usage.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_ObservedObjectBucketUsage {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasBytes)
+        try requireProtocolField(hasObjects)
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {

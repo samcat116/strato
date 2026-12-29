@@ -93,6 +93,7 @@ struct CurrentSchemaBaselineTests {
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
+            try await AddObjectStorageUsage().revert(on: app.db)
             try await CreateObjectStorageRoles().revert(on: app.db)
             try await CreateObjectStorageKeys().revert(on: app.db)
             try await CreateObjectStorageBuckets().revert(on: app.db)
@@ -230,6 +231,7 @@ struct CurrentSchemaBaselineTests {
             try await CreateObjectStorageBuckets().prepare(on: app.db)
             try await CreateObjectStorageKeys().prepare(on: app.db)
             try await CreateObjectStorageRoles().prepare(on: app.db)
+            try await AddObjectStorageUsage().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -311,8 +313,9 @@ struct CurrentSchemaBaselineTests {
             // index) and replace the check on secrets again. VMs' access to buckets adds
             // two (eight columns, a key, two foreign keys, a unique, another index;
             // four columns, a key, two foreign keys, a unique, a check, another index).
+            // What is measured on them adds six columns to accounts and three to buckets.
             #expect(upgradedCounts.tables == 106)
-            #expect(upgradedCounts.columns == 1422)
+            #expect(upgradedCounts.columns == 1432)
             #expect(upgradedCounts.constraints == 540)
             #expect(upgradedCounts.indexes == 380)
             #expect(upgradedCounts.enums == baselineCounts.enums)
@@ -362,6 +365,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddObjectStorageUsage().revert(on: app.db)
             try await CreateObjectStorageRoles().revert(on: app.db)
             try await CreateObjectStorageKeys().revert(on: app.db)
             try await CreateObjectStorageBuckets().revert(on: app.db)
@@ -460,6 +464,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await AddObjectStorageUsage().revert(on: app.db)
             try await CreateObjectStorageRoles().revert(on: app.db)
             try await CreateObjectStorageKeys().revert(on: app.db)
             try await CreateObjectStorageBuckets().revert(on: app.db)

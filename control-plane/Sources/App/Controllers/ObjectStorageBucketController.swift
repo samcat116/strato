@@ -58,6 +58,7 @@ struct ObjectStorageBucketController: RouteCollection {
             bucket = try await DatabaseTransactionRetry.run(on: req.db) { db in
                 let account = try await ObjectStorageBuckets.account(of: projectID, on: gatewayID, in: db)
                 try await ObjectStorageBuckets.requireRoom(in: account, db)
+                try await ObjectStorageUsage.requireHeadroom(on: gatewayID, for: "new buckets", in: db)
                 let bucket = try ObjectStorageBucket(input, in: account)
                 try await bucket.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
                 return bucket

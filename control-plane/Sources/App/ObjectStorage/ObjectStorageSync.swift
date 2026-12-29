@@ -71,7 +71,7 @@ enum ObjectStorageSync {
             let isNewCluster = gateway.clusterID == nil && report.hasClusterID
             if isNewCluster { gateway.clusterID = report.clusterID }
             try await gateway.save(on: db)
-            return (try await record(report.accounts.values, on: id, in: db), isNewCluster)
+            return (try await record(report.accounts.values, on: id, at: instant, in: db), isNewCluster)
         }
         // These start with the project's lock, which comes before the gateway's row.
         for account in settled.gone {
@@ -96,7 +96,7 @@ enum ObjectStorageSync {
     }
 
     private static func record(
-        _ reports: [ObservedObjectAccount], on gatewayID: UUID, in db: any Database
+        _ reports: [ObservedObjectAccount], on gatewayID: UUID, at instant: ClusterInstant, in db: any Database
     ) async throws -> Settled {
         var settled = Settled()
         let reports = Dictionary(reports.map { ($0.accountID, $0) }) { $1 }
@@ -109,6 +109,7 @@ enum ObjectStorageSync {
             try await ObjectStorageBuckets.record(report.buckets.values, of: account.requireID(), in: db)
             try await ObjectStorageKeys.record(report.keys.values, of: account.requireID(), in: db)
             try await ObjectStorageRoles.record(report.roles.values, of: account.requireID(), in: db)
+            try await ObjectStorageUsage.record(report, of: account, at: instant, in: db)
             // One about an earlier wish says nothing about this one.
             guard report.generation == account.generation else { continue }
             let problem = report.optionalLastError
@@ -124,5 +125,13 @@ enum ObjectStorageSync {
             if problem == nil, account.allowedBytes > account.reservedBytes { settled.shrunk.append(account) }
         }
         return settled
+    }
+}
+
+extension Model {
+    /// Fluent takes any assignment for a change, also one of the same value. It would
+    /// then write the row at every report, and say that it was updated just now.
+    func change<Value: Equatable>(_ field: ReferenceWritableKeyPath<Self, Value>, to value: Value) {
+        if self[keyPath: field] != value { self[keyPath: field] = value }
     }
 }

@@ -74,7 +74,7 @@ extension Strato_Agent_V1_ObservedObjectAccount {
 
     public init(
         accountId: String, generation: Int64, lastError: String? = nil, buckets: [ObservedObjectBucket] = [],
-        keys: [ObservedObjectKey] = [], roles: [ObservedObjectRole] = []
+        keys: [ObservedObjectKey] = [], roles: [ObservedObjectRole] = [], usage: ObservedObjectAccountUsage? = nil
     ) {
         self.init()
         self.accountID = accountId
@@ -83,6 +83,34 @@ extension Strato_Agent_V1_ObservedObjectAccount {
         self.buckets.values = buckets
         self.keys.values = keys
         self.roles.values = roles
+        if let usage { self.usage = usage }
+    }
+
+}
+
+/// What is in an account.
+public typealias ObservedObjectAccountUsage = Strato_Agent_V1_ObservedObjectAccountUsage
+extension Strato_Agent_V1_ObservedObjectAccountUsage {
+
+    public init(measuredAt: Date, bytes: Int64, objects: Int64, traffic: ObservedObjectAccountTraffic? = nil) {
+        self.init()
+        self.measuredAt = Google_Protobuf_Timestamp(date: measuredAt)
+        self.bytes = bytes
+        self.objects = objects
+        if let traffic { self.traffic = traffic }
+    }
+
+}
+
+/// What clients did with an account's objects in the last 24 hours.
+public typealias ObservedObjectAccountTraffic = Strato_Agent_V1_ObservedObjectAccountTraffic
+extension Strato_Agent_V1_ObservedObjectAccountTraffic {
+
+    public init(requests: Int64, receivedBytes: Int64, sentBytes: Int64) {
+        self.init()
+        self.requests = requests
+        self.receivedBytes = receivedBytes
+        self.sentBytes = sentBytes
     }
 
 }
@@ -117,7 +145,7 @@ extension Strato_Agent_V1_ObservedObjectBucket {
 
     public init(
         bucketId: String, generation: Int64, lastError: String? = nil, holdsObjects: Bool? = nil, emptied: Int64? = nil,
-        emptyingError: String? = nil
+        emptyingError: String? = nil, usage: ObservedObjectBucketUsage? = nil
     ) {
         self.init()
         self.bucketID = bucketId
@@ -126,6 +154,19 @@ extension Strato_Agent_V1_ObservedObjectBucket {
         self.optionalHoldsObjects = holdsObjects
         self.optionalEmptied = emptied
         self.optionalEmptyingError = emptyingError
+        if let usage { self.usage = usage }
+    }
+
+}
+
+/// What is in a bucket.
+public typealias ObservedObjectBucketUsage = Strato_Agent_V1_ObservedObjectBucketUsage
+extension Strato_Agent_V1_ObservedObjectBucketUsage {
+
+    public init(bytes: Int64, objects: Int64) {
+        self.init()
+        self.bytes = bytes
+        self.objects = objects
     }
 
 }

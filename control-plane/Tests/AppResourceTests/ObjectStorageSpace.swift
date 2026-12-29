@@ -61,7 +61,7 @@ struct ObjectStorageSpace {
     func report(
         _ desired: DesiredObjectStorage, _ change: (inout ObservedObjectBucket) -> Void = { _ in },
         key changeKey: (inout ObservedObjectKey) -> Void = { _ in },
-        role changeRole: (inout ObservedObjectRole) -> Void = { _ in }
+        role changeRole: (inout ObservedObjectRole) -> Void = { _ in }, usage: ObservedObjectAccountUsage? = nil
     )
         async throws
     {
@@ -88,7 +88,7 @@ struct ObjectStorageSpace {
                         var role = ObservedObjectRole(roleId: $0.roleID, generation: $0.generation)
                         changeRole(&role)
                         return role
-                    })
+                    }, usage: usage)
             })
         await fixture.app.agentService.applyObservedStateReport(
             try MessageEnvelope(message: report), fromAgentKey: row.identity.key)

@@ -370,5 +370,6 @@ extension Application {
         migrations.add(CreateObjectStorageBuckets())
         migrations.add(CreateObjectStorageKeys())
         migrations.add(CreateObjectStorageRoles())
+        migrations.add(AddObjectStorageUsage())
     }
 }

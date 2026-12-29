@@ -12,6 +12,7 @@ import { objectStorageApi, type Bucket, type ObjectStorageSpace } from "@/lib/ap
 import { errorMessage } from "@/lib/errors";
 import { confirmAction } from "@/providers/confirmation-provider";
 import type { Site } from "@/types/api";
+import { SpaceUsage } from "./space-usage";
 import { ObjectStorageStatus } from "./status-badge";
 
 /** The space a project has reserved, one row for each site. */
@@ -55,7 +56,7 @@ export function SpaceTable({
 
   return (
     <ResourceTable
-      columns={["Site", "Endpoint", { label: "Reserved", align: "right" }, "Status"]}
+      columns={["Site", "Endpoint", "In Use", "Status"]}
       isLoading={isLoading}
       isEmpty={spaces.length === 0}
       emptyMessage={
@@ -82,7 +83,9 @@ export function SpaceTable({
                 size="sm"
               />
             </TableCell>
-            <TableCell className="text-right font-mono">{space.reservedGB} GiB</TableCell>
+            <TableCell>
+              <SpaceUsage space={space} label={site} />
+            </TableCell>
             <TableCell>
               <ObjectStorageStatus item={space} />
             </TableCell>

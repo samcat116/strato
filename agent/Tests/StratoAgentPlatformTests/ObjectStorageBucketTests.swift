@@ -29,6 +29,10 @@ final class BucketGateway: ObjectGatewayTransport {
         /// The account that they are in.
         var usersAccount = "RGW00000000000000001"
         var buckets: [String: Bucket] = [:]
+        /// What it says is in buckets. Nil when it can't tell.
+        var sizes: [String: Int64]? = [:]
+        /// The usage log. Without one, the administrator may not see it.
+        var log: String?
         var pageSize = 2
         var changes: [String] = []
     }
@@ -64,6 +68,21 @@ final class BucketGateway: ObjectGatewayTransport {
                     200,
                     #"{"account_id":"\#(state.usersAccount)","keys":[{"access_key":"\#(key)","secret_key":"MS"}]}"#
                 )
+            }
+        case "/admin/bucket" where query["uid"] != nil:
+            #expect(query["uid"] == "k3mt9$strato-00000000000000001" && query["stats"] == "true")
+            answer = state.withLock {
+                guard let sizes = $0.sizes else { return (500, #"{"Code":"InternalError"}"#) }
+                let buckets = sizes.sorted { $0.key < $1.key }.map {
+                    #"{"bucket":"\#($0.key)","owner":"RGW00000000000000001","usage":{"rgw.main":{"size":1,"size_actual":\#($0.value),"#
+                        + #""num_objects":2},"rgw.multimeta":{"size":1,"size_actual":27,"num_objects":1}}}"#
+                }
+                return (200, "[\(buckets.joined(separator: ","))]")
+            }
+        case "/admin/usage":
+            #expect(query["uid"] == "RGW00000000000000001" && query["show-entries"] == "False")
+            answer = state.withLock {
+                $0.log.map { (200, #"{"summary":[\#($0)]}"#) } ?? (403, #"{"Code":"AccessDenied"}"#)
             }
         case "/admin/bucket":
             answer = state.withLock {
@@ -353,6 +372,54 @@ struct ObjectStorageBucketTests {
         await manager.stop()
     }
 
+    @Test("What is in buckets is measured every five minutes")
+    func usage() async throws {
+        let gateway = BucketGateway()
+        let manager = manager(gateway)
+        #expect(try await !report(manager, bucket()).hasUsage)
+        func look(after time: Duration) async throws -> ObservedObjectAccount {
+            clock.advance(by: time)
+            _ = try await report(manager, bucket())
+            return try #require(await manager.observed?.accounts.values.first)
+        }
+        gateway.state.withLock { $0.sizes = ["assets": 1000, "leaving": 500] }
+        #expect(try await look(after: .seconds(61)).usage.bytes == 0)
+        var account = try await look(after: ObjectStorageManager.usageInterval)
+        #expect((account.usage.bytes, account.usage.objects, account.usage.hasTraffic) == (1554, 6, false))
+        #expect(account.buckets.values.first?.usage == ObservedObjectBucketUsage(bytes: 1027, objects: 3))
+
+        // An empty log means that none is kept.
+        gateway.state.withLock { $0.log = "" }
+        #expect(try await !look(after: ObjectStorageManager.usageInterval).usage.hasTraffic)
+        gateway.state.withLock {
+            $0.log = #"""
+                {"categories":[
+                {"category":"get_obj","ops":3,"bytes_sent":300,"bytes_received":1},
+                {"category":"list_bucket","ops":1,"bytes_sent":20,"bytes_received":0},
+                {"category":"get_bucket_policy","ops":9,"bytes_sent":900,"bytes_received":0}]}
+                """#
+        }
+        account = try await look(after: ObjectStorageManager.usageInterval)
+        #expect(
+            account.usage.traffic == ObservedObjectAccountTraffic(requests: 4, receivedBytes: 1, sentBytes: 320))
+
+        // What is known stays, with its time, and the bucket isn't in trouble.
+        gateway.state.withLock { $0.sizes = nil }
+        let later = try await look(after: ObjectStorageManager.usageInterval)
+        #expect(later == account)
+        await manager.stop()
+    }
+
+    @Test("Only requests about objects count as clients' traffic")
+    func traffic() {
+        for name in ["get_obj", "multi_object_delete", "list_bucket", "init_multipart", "list_bucket_multiparts"] {
+            #expect(ObjectGatewayClient.isAboutObjects(name))
+        }
+        for name in ["put_bucket_object_lock", "get_lifecycle", "create_bucket", "list_buckets", "put_role_policy"] {
+            #expect(!ObjectGatewayClient.isAboutObjects(name))
+        }
+    }
+
     @Test("What others changed on a bucket is put right, without opening it further on the way")
     func drift() async throws {
         let gateway = BucketGateway()
@@ -494,6 +561,12 @@ struct RealBucketTests {
             _ = try await client.signed(
                 "POST", at: client.endpoint, path: "/\(bucket.name)/unfinished+%", query: ["uploads": ""],
                 credentials: manager)
+            // Two versions of each, with five bytes that count as 4 KiB, and the
+            // upload. The gateway doesn't count the delete marker.
+            let usage = try await client.usage(of: account)
+            #expect(usage.account.bytes >= Int64(Self.names.count * 2 * 4096))
+            #expect(usage.account.objects == Int64(Self.names.count * 2 + 1))
+            #expect(usage.buckets[bucket.name]?.bytes == usage.account.bytes)
             bucket.publicRead = false
             bucket.versioning = false
             bucket.optionalNoncurrentExpirationDays = nil
