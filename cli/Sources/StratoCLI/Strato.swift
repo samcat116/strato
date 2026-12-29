@@ -14,6 +14,8 @@ struct Strato: AsyncParsableCommand {
             VMCommand.self,
             SandboxCommand.self,
             VolumeCommand.self,
+            BucketCommand.self,
+            ObjectStorageCommand.self,
             ImageCommand.self,
             NetworkCommand.self,
             DNSCommand.self,

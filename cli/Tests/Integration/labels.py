@@ -44,6 +44,9 @@ RESOURCES = [
                            failureThreshold=1))),
     ("floating-ip", [ID], f"/api/floating-ips/{ID}", "PUT",
      dict(address="192.0.2.1", poolId=PARENT, projectId=PARENT)),
+    ("bucket", [ID], f"/api/buckets/{ID}", "PUT",
+     dict(projectId=PARENT, siteId=PARENT, endpoint="https://s3.example.com", objectLock=False, versioning=False,
+          publicRead=False, status="ready", isEmptying=False)),
     ("security-group", [ID], f"/api/security-groups/{ID}", "PUT",
      dict(projectId=PARENT, isDefault=False, rules=[], attachmentCount=0, conditions=SETTLED)),
     ("dns zone", [ID], f"/api/dns-zones/{ID}", "PUT",
@@ -73,7 +76,7 @@ RESOURCES = [
 LISTS = [
     "vm list", f"vm snapshot list {ID}", "sandbox list", f"sandbox snapshot list {ID}", "volume list",
     f"volume snapshot list {ID}", f"volume snapshot list --project {ID}", f"image list --project {ID}",
-    "network list", "load-balancer list", "floating-ip list", "security-group list", "dns zone list",
+    "network list", "load-balancer list", "floating-ip list", "bucket list", "security-group list", "dns zone list",
     f"dns record list {ID}", f"service-account list {ID}", "project list", f"org projects {ID}",
     f"folder projects {ID} {ID}", f"folder list {ID}", f"folder children {ID} {ID}", "org list", "org list-all",
     "agent list", "site list",
