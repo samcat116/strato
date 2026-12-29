@@ -10,8 +10,9 @@ import Vapor
 /// resolver: the resolver answers with that address when they ask for the
 /// gateway's name, and the host passes the connections on.
 enum PrivateObjectStorage {
-    /// What an agent that serves guests on `networks` has to know. Nil without a
-    /// network that wants this and can have it.
+    /// What an agent that is told of `networks` has to know. Nil without a network
+    /// that wants this and can have it. The site's network controller is told of all
+    /// networks, and does this only for those of its own guests.
     static func desired(
         for networks: some Sequence<LogicalNetwork>, siteID: UUID, siteResolverCapable: Bool, on db: any Database
     ) async throws -> DesiredPrivateObjectStorage? {

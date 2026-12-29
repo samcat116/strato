@@ -12,14 +12,23 @@ import AppTestSupport
 @Suite("Private object storage on networks", .serialized, .postgresFixture)
 struct PrivateObjectStorageTests {
     private func setHost(_ space: ObjectStorageSpace, resolver: Bool = true, _ capabilities: [String]) async throws {
-        let sql = try #require(space.fixture.app.db as? any SQLDatabase)
+        let db = space.fixture.app.db
+        let agent = try #require(try await Agent.find(space.agent, on: db))
+        agent.resolverCapable = resolver
+        agent.networkCapability = NetworkCapability.overlay.protocolValue
+        let now = Date()
+        agent.dependencyObservations = [
+            NodeDependencyObservation(
+                id: .ovnOvs, role: .networking, desiredState: .required, ownership: .observeOnly,
+                supervisorState: .active, compatibility: .compatible, functionalState: .healthy, checkedAt: now,
+                lastHealthyAt: now, affectedCapabilities: [.overlayNetworking, .networkResolver])
+        ]
+        agent.dependencyObservationsReceivedAt = now
+        try await agent.save(on: db)
+        let sql = try #require(db as? any SQLDatabase)
         let offered = #"["\#(capabilities.joined(separator: #"",""#))"]"#
         try await sql.raw(
-            """
-            UPDATE agents SET resolver_capable = \(bind: resolver), network_capability = 'overlay',
-                protocol_capabilities = \(bind: offered)::json
-            WHERE id = \(bind: space.agent)
-            """
+            "UPDATE agents SET protocol_capabilities = \(bind: offered)::json WHERE id = \(bind: space.agent)"
         ).run()
         // Without one, a site takes no networks.
         try await sql.raw("UPDATE sites SET network_controller_agent_id = \(bind: space.agent)").run()
@@ -71,7 +80,6 @@ struct PrivateObjectStorageTests {
             let wanted = try await create("bb", #","privateObjectStorage":true,"externalAccess":false"#, in: space)
             #expect(!plain.privateObjectStorage && wanted.privateObjectStorage)
             #expect(wanted.privateObjectStorageWarning == nil)
-            #expect(try await desired(space) == nil, "no guest here is on the network")
 
             let (plainID, wantedID) = (try #require(plain.id), try #require(wanted.id))
             try await attach([plainID, wantedID], in: space)
