@@ -445,6 +445,10 @@ extension DoubleFireRequest {
                 DELETE FROM vm_migrations; DELETE FROM volumes WHERE name LIKE 'root-%';
                 """),
         .init(
+            "PUT /api/sites/{emptySite}/object-storage",
+            #"{"endpoint":"https://s3.example.com","accessKey":"admin","secretKey":"secret"}"#),
+        .init("DELETE /api/sites/{externalSite}/object-storage"),
+        .init(
             "PUT /api/sites/{cephSite}/ceph-cluster/storage-controller",
             #"{"storageControllerAgentId":"{cephMonitorHost}"}"#),
         .init("PUT /api/sites/{cephSite}/ceph-cluster/hosts/{cephHost}"),

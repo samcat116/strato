@@ -194,6 +194,7 @@ extension Agent {
                 await reconcileGuestCertificates(message)
                 await cephCluster?.apply(message.optionalCephCluster)
                 await cephObserver?.apply(message.optionalCephObserver)
+                await objectStorage?.apply(message.optionalObjectStorage)
                 // Declarative agent self-update (issue #434), after the
                 // reconciler so freshly enqueued work items are visible to the
                 // precondition gate — the update only runs on a sync that

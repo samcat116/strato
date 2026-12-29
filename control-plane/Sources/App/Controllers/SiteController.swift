@@ -382,6 +382,9 @@ struct SiteController: RouteCollection {
         guard cephClusterCount == 0 else {
             throw Abort(.conflict, reason: "Site has a registered Ceph cluster; remove it first")
         }
+        guard try await ObjectStorageGateway.query(on: req.db).filter(\.$site.$id == siteId).count() == 0 else {
+            throw Abort(.conflict, reason: "Site has an object storage gateway; remove it first")
+        }
 
         try await site.delete(on: req.db)
         return .noContent

@@ -716,6 +716,9 @@ final class DoubleFireWorldBuilder {
              caps osd = \\"profile rbd pool=rbd namespace=p\\"\\n",
              "storagePoolName":"external","cephPoolName":"rbd","namespace":"p"}
             """)
+        try await api(
+            .PUT, "/api/sites/{externalSite}/object-storage",
+            #"{"endpoint":"http://10.0.0.1:7480","accessKey":"admin","secretKey":"secret"}"#)
         for name in ["movableVM", "movingVM"] { try await buildMovable(name) }
         try await api(
             .POST, "/api/vms/{movingVM}/migrate", #"{"targetAgentId":"{target}"}"#, as: "migration")

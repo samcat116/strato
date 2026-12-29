@@ -651,6 +651,24 @@ The seeded `default` local pool is unrestricted. While a volume is attached,
 `local` and `ceph` with these backings are the only supported configurations. A database upgrade
 stops if a pool row has any other mode or backing; resolve such rows by hand.
 
+## Object storage gateways
+
+A site can have one S3 gateway: a Ceph Object Gateway that an operator
+[registered](../deployment/object-storage.md) (`object_storage_gateways`). Strato doesn't create
+buckets on it yet.
+
+One agent of the site manages the gateway, over HTTP alone, so it needs no Ceph software.
+`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v1`. Only this
+agent's desired state carries the administrator's key. It looks at the gateway every minute, and
+its report becomes the gateway's `health`, which is `unknown` once the last look is 15 minutes old.
+
+The gateway can't tell an agent with old orders from one with new ones, so two must never work on
+it at the same time:
+
+- The choice is kept while the agent is online. Another one takes over only after the control plane
+  has not heard from it for five minutes.
+- An agent stops working on the gateway four minutes after its last sync.
+
 ## Subprocess budgets
 
 Storage and provisioning commands run through `SubprocessRunner` with a `SubprocessBudget`: a

@@ -363,5 +363,7 @@ extension Application {
         migrations.add(AddLabelsToNetworkResources())
         migrations.add(RecordLabelChanges())
         migrations.add(CreateLabelKeyLocks())
+        // #1676: the S3 gateways of sites.
+        migrations.add(CreateObjectStorageGateways())
     }
 }
