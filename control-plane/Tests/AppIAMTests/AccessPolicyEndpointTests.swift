@@ -738,7 +738,9 @@ struct AccessPolicyEndpointTests {
             let petra = IAMPrincipal.user(try fixture.projectAdmin.user.requireID())
             let mia = IAMPrincipal.user(try fixture.member.user.requireID())
             let vm = IAMNode(type: .virtualMachine, id: try fixture.vm.requireID())
-            let when = { "resource has environment && resource.environment == \"\($0)\"" }
+            func when(_ environment: String) -> String {
+                "resource has environment && resource.environment == \"\(environment)\""
+            }
             let place = [Self.ref("project", fixture.project.id)]
             let block = try await fixture.add([
                 "name": "frozen", "effect": "block", "permissions": ["vm:restart"],
