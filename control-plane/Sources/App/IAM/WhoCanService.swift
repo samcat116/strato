@@ -525,7 +525,7 @@ enum WhoCanService {
             .all()
         return
             candidates
-            .filter { $0.actions.contains(action) }
+            .filter { IAMRoleRegistry.covers($0.actions, action) }
             .compactMap(\.id)
     }
 

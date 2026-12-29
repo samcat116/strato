@@ -30,11 +30,11 @@ struct SiteController: RouteCollection {
     // changes which node authors a site's whole SDN. Delegated to the owning
     // org (manage_agents / site#manage); system admins retain full access.
 
-    /// `agent:manage` on the org/OU scope a new site is being created under
+    /// `agent:createSite` on the org/OU scope a new site is being created under
     /// (system admins pass through the evaluator's tier-1 policy).
-    private func requireManageAgents(_ req: Request, scope: OrganizationScope) async throws {
+    private func requireCreateSite(_ req: Request, scope: OrganizationScope) async throws {
         try await req.authorize(
-            "agent:manage", on: scope.checkNode, "You don't have permission to manage sites for this organization")
+            "agent:createSite", on: scope.checkNode, "You don't have permission to manage sites for this organization")
     }
 
     /// `manage` on the agent (resolved through the agent's parent scope). Site
@@ -189,14 +189,14 @@ struct SiteController: RouteCollection {
             throw Abort(.badRequest, reason: "Either organizationId or organizationalUnitId is required")
         }
         try await scope.validateExists(on: req.db)
-        try await requireManageAgents(req, scope: scope)
+        try await requireCreateSite(req, scope: scope)
 
         try Self.validateMetadata(
             latitude: create.latitude, longitude: create.longitude,
             locationLabel: create.locationLabel, regionCode: create.regionCode)
 
         let labels = try await req.authorizedInitialLabels(
-            create.labels, in: scope.checkNode, creatingWith: "agent:manage")
+            create.labels, in: scope.checkNode, creatingWith: "agent:createSite")
         let site = Site(
             name: create.name,
             description: create.description,

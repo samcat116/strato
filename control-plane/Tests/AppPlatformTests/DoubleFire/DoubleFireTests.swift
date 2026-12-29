@@ -141,6 +141,10 @@ enum DoubleFireDiff {
             #""([a-z_]*(hash|token|secret|prefix|mac_address|code|storage_path|payload|digest|public_key|challenge|encrypted_value|last_polled_at|traceparent)[a-z_]*)": ("(\\.|[^"\\])*"|null)"#
     )
 
+    /// The next number of a sequence, which the request that lost may have taken
+    /// first.
+    private static let siteEpoch = try! NSRegularExpression(pattern: #""network_controller_epoch": \d+"#)
+
     static func between(
         _ first: [String: [String]], _ second: [String: [String]], world: DoubleFireWorld
     ) -> [String: String] {
@@ -166,6 +170,7 @@ enum DoubleFireDiff {
         var text = replace(time, in: row) { _ in "<time>" }
         text = replace(checked, in: text) { _ in "<time>" }
         text = replace(privateRange, in: text) { _ in "<range>" }
+        text = replace(siteEpoch, in: text) { _ in "\"network_controller_epoch\": <number>" }
         text = replace(account, in: text) { _ in "<account>" }
         text = replace(accessKey, in: text) { _ in "<accessKey>" }
         text = replace(uuid, in: text) { known.contains($0.lowercased()) ? $0.lowercased() : "<id>" }

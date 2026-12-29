@@ -80,7 +80,9 @@ enum PolicyBlockMirror {
             if case .service(let service) = permission {
                 names.insert(CedarSchemaBuilder.serviceGroupName(service))
             } else {
-                names.formUnion(permission.actions)
+                // An older server drops a text with an action it doesn't know, and
+                // asks for the wider permission where this one asks for the job.
+                names.formUnion(permission.actions.map { IAMRoleRegistry.splitActions[$0] ?? $0 })
             }
         }
         return "action in ["

@@ -48,6 +48,9 @@ enum CedarSchemaBuilder {
             if let service = action.split(separator: ":", maxSplits: 1).first {
                 memberOf.append(serviceGroupName(String(service)))
             }
+            // For text that names a job and says `in` about the permission it
+            // was split from (`IAMRoleRegistry.splitActions`).
+            if let wider = IAMRoleRegistry.splitActions[action] { memberOf.append(wider) }
             decls.append(ActionDecl(name: action, memberOf: memberOf, resourceTypes: resourceTypes(for: action)))
         }
         return decls

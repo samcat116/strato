@@ -141,7 +141,9 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
     /// The policy's Cedar text. The row has decided who, where and what already,
     /// so the text only adds the condition. The action list isn't needed for
     /// that: it keeps the validator from asking about resources that none of
-    /// the actions apply to.
+    /// the actions apply to. A job that is only included through a wider
+    /// permission isn't listed, so that a condition about that permission
+    /// is still true for the job (`IAMRoleRegistry.splitActions`).
     var source: CedarPolicySource {
         let policyID = PolicyDescriptor.policyID(id)
         let principal = callers.count == 1 ? "principal is \(callers.first!.cedarEntityType.rawValue)" : "principal"
@@ -150,7 +152,8 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
                 "action"
             } else {
                 "action in ["
-                    + IAMRoleRegistry.allActions.filter(permissions.covers).sorted()
+                    + IAMRoleRegistry.allActions.filter(permissions.covers)
+                    .filter { IAMRoleRegistry.splitActions[$0] == nil || permissions.contains(.action($0)) }.sorted()
                     .map { "Action::\(CedarText.stringLiteral($0))" }.joined(separator: ", ") + "]"
             }
         let asked =

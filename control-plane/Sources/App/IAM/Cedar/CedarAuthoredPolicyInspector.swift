@@ -274,6 +274,15 @@ enum CedarAuthoredPolicyInspector {
         return nodes
     }
 
+    /// The actions that a parsed policy speaks of by name, wherever it does.
+    static func namedActions(in policy: CedarPolicy.Policy) throws -> Set<String> {
+        var actions = Set<String>()
+        visitEntities(try JSONDecoder().decode(JSONValue.self, from: Data(policy.toJSON().utf8))) { type, id in
+            if type == "Action" { actions.insert(id) }
+        }
+        return actions
+    }
+
     // MARK: - Resource scope
 
     /// The concrete entity the resource scope names, or nil when it names no
@@ -381,7 +390,7 @@ extension AuthoredActionScope {
         case .all, .unknown:
             return true
         case .explicit(let actions):
-            return actions.contains(action)
+            return IAMRoleRegistry.covers(actions, action)
         }
     }
 }

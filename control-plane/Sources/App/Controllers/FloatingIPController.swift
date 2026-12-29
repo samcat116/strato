@@ -31,12 +31,12 @@ struct FloatingIPController: RouteCollection {
 
     // MARK: - Pools (infrastructure, site-style authz)
 
-    /// `agent:manage` on the org/OU scope a pool is being created under —
+    /// `agent:createFloatingIPPool` on the org/OU scope a pool is being created under —
     /// the same trust level as site management: a pool decides which external
     /// addresses a site answers for.
-    private func requireManageAgents(_ req: Request, scope: OrganizationScope) async throws {
+    private func requireCreatePool(_ req: Request, scope: OrganizationScope) async throws {
         try await req.authorize(
-            "agent:manage", on: scope.checkNode,
+            "agent:createFloatingIPPool", on: scope.checkNode,
             "You don't have permission to manage floating IP pools for this organization")
     }
 
@@ -157,7 +157,7 @@ struct FloatingIPController: RouteCollection {
             throw Abort(.badRequest, reason: "Either organizationId or organizationalUnitId is required")
         }
         try await scope.validateExists(on: req.db)
-        try await requireManageAgents(req, scope: scope)
+        try await requireCreatePool(req, scope: scope)
 
         let (cidr, gateway) = try Self.validatePoolAddressing(cidr: create.cidr, gateway: create.gateway)
 

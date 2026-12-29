@@ -366,10 +366,11 @@ to no organization.
   identity fact and never an authorization input. The deprecated `role` in the
   member list comes from the policies (`OrganizationRoles`). The `role_id` column
   is unused, and stays for one release because older servers read it.
-- **Membership.** Inviting someone takes `org:update`, and `iam:setPolicy` too when
-  the invitation gives access. Removing a member takes both, because their name
+- **Membership.** Inviting someone takes `org:manageMembers`, and `iam:setPolicy`
+  too when the invitation gives access. Removing a member takes both, because their name
   goes from every policy in the organization. An OIDC provider that hands out
-  roles or groups takes both as well, for every change to it.
+  roles or groups takes `org:manageSignIn` and `iam:setPolicy`, for every change
+  to it.
 - **`expires_at` is enforced at read time** by
   `QueryBuilder<RoleBinding>.active()`, on every path that decides from
   bindings. Write and sweep paths do not filter: `grant` must find an expired
@@ -411,7 +412,7 @@ viewer   ⊂  operator  ⊂  editor  ⊂  admin
 | `viewer` | `*:read` except the integration reads below, `floatingip:list`, `serviceaccount:list`, `image:download` |
 | `operator` | viewer + `vm:start/stop/restart/pause/resume/migrate`, `sandbox:start/stop/restart/exec` |
 | `editor` | operator + `*:create/update/delete`, `volume:attach/detach/snapshot/clone/restore/export`, `vm:viewConsole`, `vm:snapshot/restore` |
-| `admin` | editor + `iam:setPolicy`, `iam:readPolicy`, `iam:grantExternal`, `project:transfer`, `quota:manage`, `group:manage`, `folder:create`, `label:manage`, `agent:manage`, `site:manage`, `webhook:*`, `ssf:*`, `scim:*`, `registrycredential:manage` |
+| `admin` | editor + `iam:setPolicy`, `iam:readPolicy`, `iam:grantExternal`, `project:transfer`, `quota:manage`, `group:manage`, `folder:create`, `label:manage`, `org:update`, `agent:manage` and the jobs split from them, `site:manage`, `webhook:*`, `ssf:*`, `scim:*`, `registrycredential:manage` |
 
 `IAMRoleRegistry` is the source of truth. Roles are global (one set across all
 resource types), and a new action joins a role by explicit decision, never by
@@ -429,6 +430,34 @@ provisioned and revoked. Registry pull secrets decide `registrycredential:read`
 (`viewer`; only host and username are returned) and
 `registrycredential:manage` (`admin`) on the project. None of these is implied
 by `org:read`, `org:update`, or `iam:setPolicy`.
+
+**Jobs split from a wider permission.** `org:update` and `agent:manage` used to
+cover jobs that now have a permission of their own, so that somebody can be given
+one of them alone:
+
+| Wider permission | Jobs |
+|---|---|
+| `org:update` | `org:readAuditLog`, `org:manageSignIn`, `org:manageMembers` |
+| `agent:manage` | `agent:readEnrollments`, `agent:manageEnrollments`, `agent:createSite`, `agent:createFloatingIPPool` |
+
+The wider permission still includes its jobs, in everything that names one:
+policies, policy files, custom roles, guardrails, API keys and Cedar text. So
+nothing written before the split changes its meaning, and no stored row had to
+be migrated. To allow `org:update` without one of its jobs, add a policy that
+blocks the job.
+
+- `IAMRoleRegistry.splitActions` holds the pairs, and `IAMRoleRegistry.covers`
+  answers for lists of permissions.
+- Cedar text is asked under the name it knows. `SwiftCedarEngine` puts the job to
+  the policies whose text names it, and the wider permission to all others, and
+  then combines the answers: one that forbids wins. That holds for any text, also
+  for `unless { action == Action::"org:update" }`.
+- A job stays in the service it came from, and applies to the same resource
+  types. Otherwise `org:*`, `site:*` or `agent:admin` would change what they
+  cover. That is why creating a site is `agent:createSite`.
+- The mirror of a block for older servers names the wider permission, since those
+  drop a text with an action they don't know. They therefore block more than asked
+  until they are updated.
 
 **Quotas.** Changing a quota takes `quota:manage` (`admin`) on what it limits: an
 organization, a folder or a project. A folder's quota takes it on the
@@ -888,12 +917,8 @@ Consequences:
 - Platform surfaces ask `platform:*` actions. A key that should read the audit
   log names `platform:readAuditEvents` or uses `read`. A node-scoped key never
   reaches a platform surface, since the platform is in no subtree.
-
-::: warning Agent enrollment listing
-`GET /api/agent-enrollments` decides `agent:manage` per row, a write-shaped
-action. A read-restricted credential therefore gets an **empty page, not a
-403**. Enrollment tooling needs a credential that covers `agent:manage`.
-:::
+- `read` includes `org:readAuditLog` and `agent:readEnrollments`, so a read-only
+  key of someone who may read the audit log or manage agents can do both reads.
 
 **The backstop outside the evaluator.** `personOnly`, `loginOnly` and public routes
 authorize by row scoping, so they name no action for a restriction to

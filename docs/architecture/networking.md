@@ -1127,8 +1127,8 @@ balancer.
 
 - **Pools.** A `FloatingIPPool` has an external IPv4 CIDR, an optional gateway to
   exclude, a site, and an owning organization or folder. Its name is unique
-  within that owner. Creating one needs `agent:manage` on the owner; reading and
-  managing it use the owner's `org:read`/`org:update` or
+  within that owner. Creating one needs `agent:createFloatingIPPool` on the owner; reading
+  and managing it use the owner's `org:read`/`org:update` or
   `folder:read`/`folder:update`.
 - **Addresses.** A `FloatingIP` belongs to a pool and a project.
   `IPAMService.allocateFloatingIP` takes the lowest free address under a per-pool

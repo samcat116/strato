@@ -21,21 +21,23 @@ export function PageActions({ children }: { children: ReactNode }) {
 
 /**
  * A page about the current organization. Resolves the organization and whether
- * the viewer can manage it, then hands both to `children`, which can add to the
+ * the viewer has the permission that the page is about, then hands both to `children`, which can add to the
  * page header with `PageActions`.
  */
 export function OrgAccessPage({
   title,
   description,
   info,
+  permission = "org:update",
   children,
 }: {
   title: string;
   description?: ReactNode;
   info?: ReactNode;
+  permission?: string;
   children: (access: { orgId: string; canManage: boolean }) => ReactNode;
 }) {
-  const { orgId, canManage, isLoading, error, retry } = useCurrentOrgAccess();
+  const { orgId, canManage, isLoading, error, retry } = useCurrentOrgAccess(permission);
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
 
   if (isLoading) return <PageLoading />;

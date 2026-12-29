@@ -93,7 +93,7 @@ struct AccessPolicyReport: Sendable {
     ) async throws -> Set<String> {
         if let customRoleID {
             let role = try await IAMRoleDefinition.find(customRoleID, on: db).flatMap(RoleDescriptor.init(row:))
-            return Set(role?.actions ?? []).intersection(IAMRoleRegistry.allActions)
+            return IAMRoleRegistry.expanded(role?.actions ?? [])
         }
         return IAMRoleRegistry.allActions.filter(permissions.map(PolicyPermission.init).covers)
     }

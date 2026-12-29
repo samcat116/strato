@@ -10,8 +10,16 @@ const enrollment = (agentName: string, isValid: boolean, expiresAt: string) => (
   isUsed: false,
   isValid,
   expiresAt,
+  organizationId: agentName === "lapsed" ? null : "org-1",
+  organizationalUnitId: agentName === "lapsed" ? "folder-1" : null,
 });
 vi.mock("@/lib/hooks", () => ({
+  // May manage the enrollments of the folder, and only list the others.
+  usePermissions: (checks: { key: string; node: { id: string } }[]) => ({
+    permissions: Object.fromEntries(
+      checks.map((check) => [check.key, check.node.id === "folder-1"])
+    ),
+  }),
   useInvalidateAgents: () => vi.fn(),
   useAgentEnrollments: () => ({
     data: [
@@ -35,5 +43,13 @@ describe("AgentEnrollments", () => {
     expect(row("unclaimed").getByText("Waiting for host")).toBeInTheDocument();
     expect(row("claimed").getByText("Installing")).toBeInTheDocument();
     expect(row("lapsed").getByText("Expired")).toBeInTheDocument();
+  });
+
+  it("offers to revoke only where the viewer may", () => {
+    render(<AgentEnrollments organizationId="org-1" />);
+
+    expect(
+      screen.getAllByRole("button", { name: /Revoke enrollment/ }).map((button) => button.getAttribute("aria-label"))
+    ).toEqual(["Revoke enrollment for lapsed"]);
   });
 });

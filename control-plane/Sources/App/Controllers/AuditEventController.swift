@@ -5,8 +5,8 @@ import Vapor
 ///
 /// - `GET /api/audit-events` — system administrators only; the full,
 ///   cross-organization trail.
-/// - `GET /api/organizations/:organizationID/audit-events` — organization
-///   admins (`manage_members`); events scoped to that organization.
+/// - `GET /api/organizations/:organizationID/audit-events` — whoever has
+///   `org:readAuditLog`; events scoped to that organization.
 struct AuditEventController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         routes.grouped("api", "audit-events").get(use: listAll)
@@ -39,7 +39,8 @@ struct AuditEventController: RouteCollection {
 
     func listForOrganization(req: Request) async throws -> AuditEventListResponse {
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            "org:readAuditLog", organizationID: organizationID, on: req)
         let query = try req.query.decode(ListQuery.self)
         return try await list(query: query, organizationID: organizationID, on: req)
     }

@@ -52,7 +52,7 @@ enum PolicyPermission: Hashable, Sendable {
 
     func covers(_ action: String) -> Bool {
         switch self {
-        case .action(let own): own == action
+        case .action(let own): IAMRoleRegistry.covers([own], action)
         case .set(let role, let service):
             Self.actionsByRole[role]?.contains(action) == true
                 && (service.map { action.hasPrefix("\($0):") } ?? true)

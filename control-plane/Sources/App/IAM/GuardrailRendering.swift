@@ -101,7 +101,7 @@ struct GuardrailRendering: Sendable {
     static func patternsCover(_ patterns: [String], action: String) -> Bool {
         patterns.contains { pattern in
             if pattern == GuardrailActions.wildcard { return true }
-            guard pattern.hasSuffix(":*") else { return pattern == action }
+            guard pattern.hasSuffix(":*") else { return IAMRoleRegistry.covers([pattern], action) }
             return action.hasPrefix(String(pattern.dropLast(1)))
         }
     }

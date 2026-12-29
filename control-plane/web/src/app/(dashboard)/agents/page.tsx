@@ -22,7 +22,7 @@ export default function AgentsPage() {
   const { currentOrg } = useOrganization();
   const { permissions } = usePermissions(
     currentOrg
-      ? [{ key: "create", action: "agent:manage", node: { type: "organization", id: currentOrg.id } }]
+      ? [{ key: "create", action: "agent:manageEnrollments", node: { type: "organization", id: currentOrg.id } }]
       : []
   );
 

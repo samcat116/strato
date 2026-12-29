@@ -7,6 +7,7 @@ export default function CustomPoliciesPage() {
   return (
     <OrgAccessPage
       title="Custom Policies"
+      permission="iam:setPolicy"
       info="Cedar policies that permit or forbid actions in the organization. A forbid always wins, even over a role."
     >
       {({ orgId, canManage }) => (

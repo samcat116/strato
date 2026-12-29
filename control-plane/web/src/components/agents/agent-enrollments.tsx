@@ -10,7 +10,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { agentsApi } from "@/lib/api/agents";
 import { formatDateTime } from "@/lib/format-time";
-import { useAgentEnrollments, useInvalidateAgents } from "@/lib/hooks";
+import { useAgentEnrollments, useInvalidateAgents, usePermissions } from "@/lib/hooks";
 import type { AgentEnrollmentListItem } from "@/types/api";
 import { PageSection } from "./detail-rows";
 import { RevokeIdentityDialog } from "./revoke-identity-dialog";
@@ -44,7 +44,7 @@ function enrollmentStatus(
 
 /**
  * Enrollments no host has used yet. Renders nothing when there are none, which
- * is also what someone who can't manage agents sees.
+ * is also what someone who can't list them sees.
  */
 export function AgentEnrollments({
   organizationId,
@@ -55,6 +55,15 @@ export function AgentEnrollments({
   const invalidateAgents = useInvalidateAgents();
   const [revoking, setRevoking] = useState<AgentEnrollmentListItem | null>(null);
   const pending = (query.data ?? []).filter((enrollment) => !enrollment.isUsed);
+  // Asked where each enrollment belongs: listing them is a permission of its own.
+  const { permissions } = usePermissions(
+    pending.flatMap(({ id, organizationId: orgId, organizationalUnitId: folderId }) => {
+      const node = folderId
+        ? { type: "organizational_unit" as const, id: folderId }
+        : orgId && { type: "organization" as const, id: orgId };
+      return node ? [{ key: id, action: "agent:manageEnrollments", node }] : [];
+    })
+  );
 
   if (pending.length === 0 && !query.error) return null;
 
@@ -96,13 +105,15 @@ export function AgentEnrollments({
                 {formatDateTime(enrollment.expiresAt)}
               </TableCell>
               <TableCell className="text-right">
-                <RowAction
-                  icon={Trash2}
-                  destructive
-                  label={`Revoke enrollment for ${enrollment.agentName}`}
-                  title="Revoke enrollment"
-                  onClick={() => setRevoking(enrollment)}
-                />
+                {permissions[enrollment.id] && (
+                  <RowAction
+                    icon={Trash2}
+                    destructive
+                    label={`Revoke enrollment for ${enrollment.agentName}`}
+                    title="Revoke enrollment"
+                    onClick={() => setRevoking(enrollment)}
+                  />
+                )}
               </TableCell>
             </TableRow>
           ))}
