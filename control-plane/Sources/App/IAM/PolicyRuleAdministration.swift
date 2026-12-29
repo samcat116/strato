@@ -16,13 +16,27 @@ import Vapor
 /// what stands in the way there can be removed first.
 extension Request {
     func requireRuleAdministration(at node: IAMNode, write: Bool, _ deniedReason: String) async throws {
-        let action = write ? "iam:setPolicy" : "iam:readPolicy"
-        if try await can(action, on: node) { return }
-        for container in try await IAMResourceTree.ancestors(of: node, on: db).dropFirst() {
-            if try await can(action, on: container) { return }
-        }
-        guard try await can("platform:manageRules", on: .platform) else {
+        guard try await !ruleAdministration(of: [node], write: write).isEmpty else {
             throw Abort(.forbidden, reason: deniedReason)
         }
+    }
+
+    /// The nodes among these where the caller may read or change existing rules,
+    /// asked together.
+    func ruleAdministration(of nodes: some Collection<IAMNode>, write: Bool) async throws -> Set<IAMNode> {
+        let action = write ? "iam:setPolicy" : "iam:readPolicy"
+        var allowed = try await canFilter(action, on: Array(Set(nodes)))
+        let rest = Set(nodes).subtracting(allowed)
+        guard !rest.isEmpty else { return allowed }
+
+        let chains = try await IAMResourceTree.resolve(Array(rest), cache: iamCache, on: db)
+        let above = Set(chains.values.flatMap { $0.chain.dropFirst() })
+        let administered = try await canFilter(action, on: Array(above))
+        allowed.formUnion(
+            rest.filter { chains[$0]?.chain.dropFirst().contains(where: administered.contains) == true })
+        if allowed.count < Set(nodes).count, try await can("platform:manageRules", on: .platform) {
+            return Set(nodes)
+        }
+        return allowed
     }
 }

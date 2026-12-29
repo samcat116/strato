@@ -32,28 +32,166 @@ enum AccessPolicyStore {
         return try policy.requireID()
     }
 
+    /// Who a policy names, and where.
+    struct Names: Equatable, Sendable {
+        var who: Set<IAMPrincipal> = []
+        var except: Set<IAMPrincipal> = []
+        var places: Set<IAMNode> = []
+    }
+
     /// Writes the rows that hold a policy's names and places, for a policy that has
     /// none yet.
-    ///
-    /// For an allow, that is a binding for each pair. A server from before
-    /// policies reads those too: it gets the role when the policy is exactly one,
-    /// and otherwise a row that it skips.
     static func insertNames(
         of policy: AccessPolicy, who: Set<IAMPrincipal>, except: Set<IAMPrincipal> = [], places: Set<IAMNode>,
         on db: any Database
     ) async throws {
+        let names = Names(who: who, except: except, places: places)
+        guard policy.effect == .allow else { return try await entries(for: policy, names).create(on: db) }
+        try await bindings(for: policy, names).create(on: db)
+    }
+
+    /// Makes a saved policy name exactly these.
+    ///
+    /// New rows go in before old ones come out, because a policy with no rows left
+    /// is deleted by a trigger.
+    static func replaceNames(of policy: AccessPolicy, with names: Names, on db: any Database) async throws {
         let id = try policy.requireID()
         guard policy.effect == .allow else {
-            let entries =
-                who.map { AccessPolicyEntry(policyID: id, principal: $0, kind: .who) }
-                + except.map { AccessPolicyEntry(policyID: id, principal: $0, kind: .except) }
-                + places.map { AccessPolicyEntry(policyID: id, place: $0) }
-            try await entries.create(on: db)
+            struct Key: Hashable {
+                let kind: AccessPolicyEntry.Kind
+                let type: String
+                let id: UUID
+                init(_ entry: AccessPolicyEntry) {
+                    (kind, type, id) = (entry.kind, entry.entityType, entry.entityID)
+                }
+            }
+            let old = try await AccessPolicyEntry.query(on: db).filter(\.$policyID == id).all()
+            let wanted = try entries(for: policy, names)
+            let kept = Set(old.map(Key.init)), wantedKeys = Set(wanted.map(Key.init))
+            try await wanted.filter { !kept.contains(Key($0)) }.create(on: db)
+            let gone = old.filter { !wantedKeys.contains(Key($0)) }.compactMap(\.id)
+            if !gone.isEmpty { try await AccessPolicyEntry.query(on: db).filter(\.$id ~~ gone).delete() }
             return
         }
+        struct Key: Hashable {
+            let principalType: String
+            let principalID: UUID
+            let nodeType: String
+            let nodeID: UUID
+            init(_ row: RoleBinding) {
+                (principalType, principalID) = (row.principalType, row.principalID)
+                (nodeType, nodeID) = (row.nodeType, row.nodeID)
+            }
+        }
+        let old = try await RoleBinding.query(on: db).filter(\.$policyID == id).all()
+        let wanted = try bindings(for: policy, names)
+        let kept = Set(old.map(Key.init)), wantedKeys = Set(wanted.map(Key.init))
+        try await wanted.filter { !kept.contains(Key($0)) }.create(on: db)
+        if let row = wanted.first {
+            try await RoleBinding.query(on: db).filter(\.$policyID == id)
+                .set(\.$roleID, to: row.roleID).set(\.$condition, to: row.condition)
+                .set(\.$expiresAt, to: row.expiresAt)
+                .update()
+        }
+        let gone = old.filter { !wantedKeys.contains(Key($0)) }.compactMap(\.id)
+        if !gone.isEmpty { try await RoleBinding.query(on: db).filter(\.$id ~~ gone).delete() }
+    }
+
+    /// Who each policy names, and where. A kind of name or place that this build
+    /// doesn't know is left out.
+    static func names(of ids: some Collection<UUID>, on db: any Database) async throws -> [UUID: Names] {
+        guard !ids.isEmpty else { return [:] }
+        var names: [UUID: Names] = [:]
+        for row in try await RoleBinding.query(on: db).filter(\.$policyID ~~ ids).all() {
+            guard let id = row.policyID, let principal = IAMPrincipalType(rawValue: row.principalType),
+                let node = IAMNodeType(rawValue: row.nodeType)
+            else { continue }
+            names[id, default: Names()].who.insert(IAMPrincipal(type: principal, id: row.principalID))
+            names[id, default: Names()].places.insert(IAMNode(type: node, id: row.nodeID))
+        }
+        for entry in try await AccessPolicyEntry.query(on: db).filter(\.$policyID ~~ ids).all() {
+            if entry.kind == .where {
+                guard let type = IAMNodeType(rawValue: entry.entityType) else { continue }
+                names[entry.policyID, default: Names()].places.insert(IAMNode(type: type, id: entry.entityID))
+            } else {
+                guard let type = IAMPrincipalType(rawValue: entry.entityType) else { continue }
+                let principal = IAMPrincipal(type: type, id: entry.entityID)
+                if entry.kind == .who {
+                    names[entry.policyID, default: Names()].who.insert(principal)
+                } else {
+                    names[entry.policyID, default: Names()].except.insert(principal)
+                }
+            }
+        }
+        return names
+    }
+
+    /// The policies set at any of these places.
+    static func ids(at places: Set<IAMNode>, on db: any Database) async throws -> [UUID] {
+        guard !places.isEmpty else { return [] }
+        let byType = Dictionary(grouping: places, by: \.type)
+        let bindings = try await RoleBinding.query(on: db)
+            .group(.or) { any in
+                for (type, nodes) in byType {
+                    any.group(.and) { $0.filter(\.$nodeType == type.rawValue).filter(\.$nodeID ~~ nodes.map(\.id)) }
+                }
+            }
+            .all().compactMap(\.policyID)
+        let entries = try await AccessPolicyEntry.query(on: db)
+            .filter(\.$kind == .where)
+            .group(.or) { any in
+                for (type, nodes) in byType {
+                    any.group(.and) { $0.filter(\.$entityType == type.rawValue).filter(\.$entityID ~~ nodes.map(\.id)) }
+                }
+            }
+            .all().map(\.policyID)
+        return Array(Set(bindings + entries))
+    }
+
+    /// The policies that reach a principal: those that name it or a group it is
+    /// in, and blocks for everyone, without those that leave it out.
+    static func ids(reaching principal: IAMPrincipal?, on db: any Database) async throws -> [UUID] {
+        guard let principal else { return [] }
+        var subjects = [principal]
+        if principal.type == .user {
+            subjects += try await UserGroup.query(on: db).filter(\.$user.$id == principal.id).all()
+                .map { IAMPrincipal(type: .group, id: $0.$group.id) }
+        }
+        let byType = Dictionary(grouping: subjects, by: \.type)
+        let bindings = try await RoleBinding.query(on: db)
+            .group(.or) { any in
+                for (type, members) in byType {
+                    any.group(.and) {
+                        $0.filter(\.$principalType == type.rawValue).filter(\.$principalID ~~ members.map(\.id))
+                    }
+                }
+            }
+            .all().compactMap(\.policyID)
+        let entries = try await AccessPolicyEntry.query(on: db)
+            .filter(\.$kind != .where)
+            .group(.or) { any in
+                for (type, members) in byType {
+                    any.group(.and) {
+                        $0.filter(\.$entityType == type.rawValue).filter(\.$entityID ~~ members.map(\.id))
+                    }
+                }
+            }
+            .all()
+        let everyone = try await AccessPolicy.query(on: db).filter(\.$everyone == true).all().compactMap(\.id)
+        return Array(
+            Set(bindings + everyone + entries.filter { $0.kind == .who }.map(\.policyID))
+                .subtracting(entries.filter { $0.kind == .except }.map(\.policyID)))
+    }
+
+    /// The rows of an allow: a binding for each pair of who and where.
+    ///
+    /// A server from before policies reads those too. It gets the role when the
+    /// policy is exactly one, and otherwise a row that it skips.
+    private static func bindings(for policy: AccessPolicy, _ names: Names) throws -> [RoleBinding] {
+        let id = try policy.requireID()
         let role = policy.roleForOlderServers
-        let bindings = who.flatMap { principal in
-            places.map { place in
+        return names.who.flatMap { principal in
+            names.places.map { place in
                 let binding = RoleBinding(
                     principalType: principal.type, principalID: principal.id, roleID: role ?? RoleBinding.noRoleID,
                     nodeType: place.type, nodeID: place.id, expiresAt: policy.endsAt, createdBy: policy.createdBy,
@@ -62,7 +200,13 @@ enum AccessPolicyStore {
                 return binding
             }
         }
-        try await bindings.create(on: db)
+    }
+
+    private static func entries(for policy: AccessPolicy, _ names: Names) throws -> [AccessPolicyEntry] {
+        let id = try policy.requireID()
+        return names.who.map { AccessPolicyEntry(policyID: id, principal: $0, kind: .who) }
+            + names.except.map { AccessPolicyEntry(policyID: id, principal: $0, kind: .except) }
+            + names.places.map { AccessPolicyEntry(policyID: id, place: $0) }
     }
 
     /// Whether a policy is no more than one role for one principal in one place,
@@ -100,7 +244,7 @@ enum AccessPolicyStore {
         }
         let holder = try await IAMPrincipalNames.names(of: [principal], on: db)[principal] ?? principal.type.rawValue
         let place = try await IAMNodeNames.names(of: [node], on: db)[node] ?? node.type.rawValue
-        return [slug(holder, limit: 24), slug(role, limit: 14), slug(place, limit: 18)]
+        return [slug(holder, limit: 22), slug(role, limit: 12), slug(place, limit: 18)]
             .filter { !$0.isEmpty }.joined(separator: "-")
     }
 

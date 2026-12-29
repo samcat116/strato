@@ -370,7 +370,8 @@ struct GuardrailController: RouteCollection {
 
     private func find(_ req: Request) async throws -> Guardrail {
         let id = try req.requireUUIDParameter("guardrailID", reason: "Guardrail id must be a UUID")
-        guard let guardrail = try await Guardrail.find(id, on: req.db) else {
+        // The copy of a policy that blocks is changed through the policy.
+        guard let guardrail = try await Guardrail.find(id, on: req.db), guardrail.policyID == nil else {
             throw Abort(.notFound, reason: "Guardrail not found")
         }
         return guardrail

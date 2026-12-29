@@ -25,20 +25,23 @@ enum OrganizationAdmins {
     }
 
     /// Whether the organization would have no lasting administrator without this
-    /// person: they are one, and nobody else is who can sign in and whose role
-    /// has no end date.
+    /// person.
+    static func isLast(_ userID: UUID, of organizationID: UUID, on db: any Database) async throws -> Bool {
+        guard
+            try await people(of: organizationID, on: db).filter(\.$principalID == userID).first() != nil
+        else { return false }
+        return try await !hasLasting(organizationID, besides: userID, on: db)
+    }
+
+    /// Whether someone administers the organization who can sign in and whose
+    /// role has no end date.
     ///
     /// Only people named directly count. A group can lose its members, and a
     /// machine can't invite anyone.
-    static func isLast(_ userID: UUID, of organizationID: UUID, on db: any Database) async throws -> Bool {
-        func people() -> QueryBuilder<RoleBinding> {
-            bindings(on: db)
-                .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-                .filter(\.$nodeID == organizationID)
-        }
-        guard try await people().filter(\.$principalID == userID).first() != nil else { return false }
-        return try await people()
-            .filter(\.$principalID != userID)
+    static func hasLasting(
+        _ organizationID: UUID, besides excluded: UUID? = nil, on db: any Database
+    ) async throws -> Bool {
+        let query = people(of: organizationID, on: db)
             .filter(\.$expiresAt == nil)
             .join(User.self, on: \RoleBinding.$principalID == \User.$id)
             .filter(User.self, \.$disabledAt == nil)
@@ -46,6 +49,13 @@ enum OrganizationAdmins {
                 active.filter(User.self, \.$scimProvisioned == false)
                 active.filter(User.self, \.$scimActive == true)
             }
-            .first() == nil
+        if let excluded { query.filter(\.$principalID != excluded) }
+        return try await query.first() != nil
+    }
+
+    private static func people(of organizationID: UUID, on db: any Database) -> QueryBuilder<RoleBinding> {
+        bindings(on: db)
+            .filter(\.$principalType == IAMPrincipalType.user.rawValue)
+            .filter(\.$nodeID == organizationID)
     }
 }
