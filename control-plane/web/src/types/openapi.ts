@@ -5463,20 +5463,43 @@ export interface paths {
         };
         /**
          * Get a site's S3 gateway
-         * @description Returns the Ceph Object Gateway that an operator registered for the site, and how the agent that manages it found it. The administrator's secret key is never returned. Requires `read` on the site.
+         * @description Returns the Ceph Object Gateway that an operator registered for the site, or that the site's own Ceph cluster runs, and how the agent that manages it found it. The administrator's secret key is never returned. Requires `read` on the site.
          */
         get: operations["getSiteObjectStorage"];
         /**
          * Register or change a site's S3 gateway
-         * @description Registers a Ceph Object Gateway of Ceph 19.2 (Squid) or later that somebody else runs, or replaces its settings. One agent of the site then manages it and reports whether it can be used, under `health` and `lastError`. Requires `manage` on the site.
+         * @description Registers a Ceph Object Gateway of Ceph 19.2 (Squid) or later that somebody else runs, or replaces its settings. One agent of the site then manages it and reports whether it can be used, under `health` and `lastError`. Refused for a gateway that Strato runs itself. Requires `manage` on the site.
          */
         put: operations["updateSiteObjectStorage"];
         post?: never;
         /**
          * Remove a site's S3 gateway from Strato
-         * @description Deletes the registration and the stored key. The gateway itself and everything in it stay as they are. Refused while projects have space on it. Requires `manage` on the site.
+         * @description Deletes the registration and the stored key. The gateway itself and everything in it stay as they are. One that the site's own Ceph cluster runs is stopped, and the cluster keeps its pools. Refused while projects have space on it. Requires `manage` on the site.
          */
         delete: operations["deleteSiteObjectStorage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{siteId}/object-storage/managed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Run an S3 gateway on a site's own Ceph cluster, or change it
+         * @description Has the cluster that Strato runs at this site also run a Ceph Object Gateway on each host with a monitor, behind an address that moves to another of them when its host fails. The response comes before the gateway has these settings: poll `managed.isRunning`. Refused with 409 when the site has no such cluster, or one that can't hold data yet, and when somebody else's gateway is registered. Requires `manage` on the site.
+         */
+        put: operations["updateSiteManagedObjectStorage"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -11912,6 +11935,61 @@ export interface components {
             /** @description Its secret key, which is encrypted at rest and never returned. Required to register a gateway and to change `accessKey`; without it, the stored one stays. */
             secretKey?: string;
         };
+        /**
+         * @description How a cluster keeps objects. `replicated` makes as many copies as of volumes. The others split each object into two or four parts and add two that can replace lost ones. Each part goes to another host, so they need disks on four or six hosts.
+         * @enum {string}
+         */
+        ObjectStorageDataLayout: "replicated" | "erasure-2-2" | "erasure-4-2";
+        /** @description The settings of an S3 gateway that Strato runs. */
+        UpsertManagedObjectStorageGatewayRequest: {
+            /**
+             * @description The name that S3 clients use. You have to point it at `virtualAddress` in your DNS.
+             * @example s3.example.com
+             */
+            hostname: string;
+            /**
+             * @description Not 1967 or 7480, which the gateway uses itself.
+             * @default 443
+             */
+            port: number;
+            /**
+             * @description An unused IP address in the network of the cluster's hosts, without a prefix length.
+             * @example 10.0.0.50
+             */
+            virtualAddress: string;
+            /** @description The TLS certificate for `hostname`, then those between it and its authority, as PEM. Required to set a gateway up. Without it, the stored one stays. */
+            certificate?: string;
+            /** @description Its private key as PEM, without a passphrase. It is encrypted at rest and never returned. Required to set a gateway up. Without it, the stored one stays. */
+            privateKey?: string;
+            /** @description PEM certificates that agents trust for the gateway, besides the host's own. */
+            caCertificates?: string;
+            /** @description It can't change once the cluster had a gateway. When this is absent, the cluster goes on with what it has, or starts with `replicated`. */
+            dataLayout?: components["schemas"]["ObjectStorageDataLayout"];
+        };
+        /** @description What there is to know about an S3 gateway that Strato runs. */
+        ManagedObjectStorageGateway: {
+            hostname?: string | null;
+            port: number;
+            /** @description Where `hostname` has to point. */
+            virtualAddress?: string | null;
+            dataLayout: components["schemas"]["ObjectStorageDataLayout"];
+            /**
+             * Format: date-time
+             * @description Strato doesn't renew the certificate.
+             */
+            certificateExpiresAt?: string | null;
+            /**
+             * Format: date-time
+             * @description When the gateway first ran. What projects ask for waits until then.
+             */
+            deployedAt?: string | null;
+            /** @description The hosts whose gateway runs. */
+            hostnames: string[];
+            /** @description Whether the cluster runs it with these settings. */
+            isRunning: boolean;
+            /** @description Why the gateway can't be set up, or why its settings don't get to the cluster. */
+            issue?: string | null;
+        };
         ReserveObjectStorageRequest: {
             /** @description How much the project may store, in GiB. */
             reservedGB: number;
@@ -12095,6 +12173,8 @@ export interface components {
             managingAgentId?: string | null;
             /** @description Why no agent manages the gateway right now. */
             managingAgentIssue?: string | null;
+            /** @description Only for a gateway that the site's own Ceph cluster runs. */
+            managed?: components["schemas"]["ManagedObjectStorageGateway"];
             /** Format: date-time */
             createdAt?: string | null;
             /** Format: date-time */
@@ -12218,6 +12298,8 @@ export interface components {
             /** @description Every agent of the site. */
             hosts: components["schemas"]["CephClusterHost"][];
             pool?: components["schemas"]["ManagedCephPool"];
+            /** @description How the cluster keeps objects, which can't change any more. Absent until it first has an S3 gateway, and stays when that is removed. */
+            objectDataLayout?: components["schemas"]["ObjectStorageDataLayout"];
         };
         /** @description A change of Ceph's version. Absent when none is wanted. */
         CephClusterUpgrade: {
@@ -24649,13 +24731,14 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
     deleteSiteObjectStorage: {
         parameters: {
             query?: {
-                /** @description Also forgets the projects' space, which stays on the gateway with all its data. For a gateway that won't come back. */
+                /** @description Also forgets the projects' space, which stays on the gateway with all its data. For a gateway that won't come back. Refused for one that Strato runs. */
                 abandonAccounts?: boolean;
             };
             header?: never;
@@ -24673,6 +24756,39 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    updateSiteManagedObjectStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertManagedObjectStorageGatewayRequest"];
+            };
+        };
+        responses: {
+            /** @description The gateway that the cluster is to run. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectStorageGateway"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     createSiteManagedCephCluster: {
