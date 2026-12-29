@@ -128,7 +128,7 @@ struct SystemAdminPolicyTests {
             #expect(try await fixture.isAdmin(bob))
 
             // It is in the lists of the place and of the person.
-            let place = "/api/policies?where=platform/\(IAMNode.platform.id)"
+            let place = "/api/policies?where=platform/\(IAMNode.platform.id.uuidString.lowercased())"
             #expect(try names(await fixture.send(.GET, place)) == ["bob-runs-it", "root-system-admin"])
             let own = try await fixture.send(.GET, "/api/policies?who=user/\(bob.id)")
             #expect(try names(own).contains("bob-runs-it"))
