@@ -67,6 +67,7 @@ struct AddLabelsAndAnnotationsTests {
                     .first(decodingColumn: "value", as: String.self)
             }
 
+            try await AddLabelsToGroups().revert(on: app.db)
             try await AddManagedObjectStorageGateways().revert(on: app.db)
             try await AddPrivateObjectStorage().revert(on: app.db)
             try await AddObjectStorageUsage().revert(on: app.db)
