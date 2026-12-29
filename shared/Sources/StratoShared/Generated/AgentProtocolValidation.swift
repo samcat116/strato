@@ -1460,6 +1460,7 @@ extension Strato_Agent_V1_DesiredStateMessage {
         if hasNetworkSiteID { try requireProtocolField(UUID(uuidString: networkSiteID) != nil) }
         if hasVacatedNetworkSiteID { try requireProtocolField(UUID(uuidString: vacatedNetworkSiteID) != nil) }
         if hasObjectStorage { try objectStorage.validateProtocol() }
+        if hasPrivateObjectStorage { try privateObjectStorage.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1481,6 +1482,7 @@ extension Strato_Agent_V1_DesiredStateMessage {
         if hasNetworkSiteID { networkSiteID = try UUID(protocolString: networkSiteID).uuidString }
         if hasVacatedNetworkSiteID { vacatedNetworkSiteID = try UUID(protocolString: vacatedNetworkSiteID).uuidString }
         if hasObjectStorage { try objectStorage.normalizeProtocolValues() }
+        if hasPrivateObjectStorage { try privateObjectStorage.normalizeProtocolValues() }
     }
 }
 
@@ -1925,6 +1927,28 @@ extension Strato_Agent_V1_ObservedCephObserver {
     public mutating func normalizeProtocolValues() throws {
         if hasClusterID { clusterID = try UUID(protocolString: clusterID).uuidString }
         if hasStatus { try status.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_DesiredPrivateObjectStorage {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasEndpoint)
+        try requireProtocolField(hasNetworkIds)
+        try networkIds.validateProtocol()
+        for item in networkIds.values { try requireProtocolField(UUID(uuidString: item) != nil) }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasNetworkIds { try networkIds.normalizeProtocolValues() }
+        if hasNetworkIds { networkIds.values = try networkIds.values.map { try UUID(protocolString: $0).uuidString } }
+    }
+}
+
+extension Strato_Agent_V1_DesiredPrivateObjectStorageNetworkIdsSection {
+    public func validateProtocol() throws {
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
     }
 }
 

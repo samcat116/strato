@@ -269,6 +269,41 @@ don't need to change `GUEST_IDENTITY_AUDIENCES`.
 
 Without this, the VM's access gets the `status` `error`. The rest of object storage doesn't need it.
 
+## Reach it from networks without external access
+
+A network can have a private way to the site's gateway. Its guests then use buckets without external
+access, and object traffic of the others takes this shorter way too:
+
+```bash
+curl -X PUT "$STRATO/api/networks/$NETWORK" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"privateObjectStorage": true}'
+```
+
+Guests keep using the same `endpoint`. The network's DNS resolver answers its name with an address on
+the guest's own host, and the host passes the connections on to the gateway. TLS stays between the
+guest and the gateway.
+
+This needs:
+
+- An `endpoint` with a DNS name, not an IP address.
+- The network's built-in resolver, and guests that use it.
+- CoreDNS and nftables on each host, which the agent's installer sets up, and a route from each host to
+  the `endpoint`.
+- An outgoing rule for the endpoint's TCP port to `169.254.0.0/16`, if a guest's security groups restrict
+  outgoing traffic.
+
+`privateObjectStorageWarning` on the network says if something of this is missing that Strato can see.
+If a zone of the network has exactly the endpoint's name, that zone wins and guests don't get the
+private way.
+
+The gateway sees the host's address instead of the guest's. When an agent restarts, for example for an
+update, open connections end and clients have to try again. A host passes on up to 2048 connections at a
+time, and at most 1024 of one network. If the agent's service was installed by an older version, the limit
+is 256 and 128 until you run the installer again.
+
+In the web UI, it is **Private object storage** in a network's settings. With the CLI:
+`strato network update <id> --private-object-storage`.
+
 ## Remove it
 
 `DELETE /api/sites/{id}/object-storage` makes Strato forget the gateway and its key. It is refused
