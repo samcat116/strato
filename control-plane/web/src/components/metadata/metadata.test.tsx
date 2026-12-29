@@ -250,4 +250,13 @@ describe("a labeled list", () => {
     show(<List targets={[target("v-1", {}), target("v-2", {})]} />);
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
+
+  it("selects only what the user may label on the other pages too", () => {
+    for (const id of ["v-1", "v-4"]) mocks.denied.add(`label:manage@${id}`);
+    show(<List targets={["v-1", "v-2", "v-3", "v-4"].map((id) => target(id, {}))} />);
+    fireEvent.click(screen.getByLabelText("Select all on this page"));
+    click("Select All 2");
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Select All/ })).toBeNull();
+  });
 });
