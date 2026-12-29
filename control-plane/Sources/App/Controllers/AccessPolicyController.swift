@@ -366,6 +366,7 @@ struct AccessPolicyController: RouteCollection {
         }
         let writer = AccessPolicyWriter(req: req)
         let checked = try await writer.check(draft, replacing: current)
+        try await writer.requireFreeName(checked, replacing: current)
         if let current { try await writer.requireAdministrator(after: checked, replacing: current) }
 
         let report = try await AccessPolicyReport.make(
