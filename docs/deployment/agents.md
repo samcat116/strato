@@ -260,6 +260,55 @@ for this host. A host it refuses can use the same command again once that is fix
 
 The installer is **Linux-only**, as are `spire-agent`, systemd, and KVM.
 
+### Peered gateway witness
+
+At a peered site with two usable gateway hosts, loss of the peer's OVN
+tunnels does not distinguish a failed peer from a locally cut-off network
+controller. Unlike BGP sites, the hosts' BGP session is with each other;
+the shared VRRP address is also not independent evidence.
+
+To opt into a local-reachability check, set the following in
+`/etc/strato/config.toml` on each host that might be the site's network
+controller (merge into the existing section if present):
+
+```toml
+[host_uplink]
+peered_gateway_witness = "192.0.2.1"
+```
+
+Replace the example with the IPv4 address of an independently powered router
+on the actual shared peering subnet, reachable through the very same LAN
+interface that carries this host's peering address. Verify that it answers
+normal broadcast ARP requests from both hosts, continues to answer after
+either peer loses power, and becomes unreachable to a host when that host's
+peering LAN path is cut. Do not choose another Strato host, the shared VRRP
+address, a proxy-ARP address, or a router on a management interface. The agent
+rejects a witness off the peering subnet or on an ambiguous link and never
+infers one from default routes. Nothing in ARP authenticates a router or proves
+upstream transit; use a trusted peering LAN, and do not enable this feature
+where that failure-domain assumption does not hold.
+
+**Default behavior is unchanged when this field is omitted:** tunnel-only
+takeover remains enabled and the controller logs a warning that protection is
+unavailable. Existing peered sites without a suitable independent router
+retain normal failover, but the local-cutoff ambiguity remains. LAN and BGP
+sites ignore the setting. Adding only this field does not select a new provider
+bridge; existing operator-defined bridge mappings are still discovered and kept.
+
+With the field set, the controller will keep the remote gateway on its
+current host if the witness is invalid or unreachable, retrying rather than
+assuming the peer is dead. This deliberately trades some availability for
+avoiding unsafe takeover: a failed witness concurrent with a peer failure
+can prevent recovery until the witness returns. A fresh answer is required
+for each takeover attempt. Check logs for withheld takeovers, rather than
+treating the setting as proof of correct failover. Configure and validate it
+on a disposable two-host peered lab before enabling it on working sites:
+cut the controller's peering connection, then restore it and separately power
+off the remote host, and measure actual routed traffic and gateway ownership
+in both cases. Removing the setting restores legacy behavior after the agent
+reloads its config. No real two-host dataplane validation is implied by the
+automated OVSDB and synthetic ARP fixture tests.
+
 ### Hosts with only routed links
 
 At a BGP site a host can have nothing but links to its upstream routers: no
