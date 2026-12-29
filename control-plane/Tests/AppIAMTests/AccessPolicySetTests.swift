@@ -397,7 +397,8 @@ struct AccessPolicySetTests {
             func shown(as token: String? = nil) async throws -> AccessPolicyController.Policy {
                 try await fixture.send(.GET, "/\(one)", as: token).content.decode(AccessPolicyController.Policy.self)
             }
-            #expect(try await !shown().canChange && shown().canDetach)
+            let before = try await shown()
+            #expect(!before.canChange && before.canDetach)
             let change: [String: Any] = ["revision": 1, "permissions": ["vm:operator"]]
             #expect(try await fixture.send(.PATCH, "/\(one)", change).status == .conflict)
             #expect(try await fixture.send(.DELETE, "/\(one)").status == .conflict)
