@@ -4,7 +4,8 @@ import Foundation
 import FoundationXML
 #endif
 
-/// The elements of a small document that hold text, without the root's name.
+/// The elements of a small document that hold text and no other elements,
+/// without the root's name. Spaces count: they can be all of a rule's prefix.
 struct XMLValues {
     private(set) var values: [(path: String, text: String)] = []
 
@@ -22,6 +23,8 @@ struct XMLValues {
         var values: [(path: String, text: String)] = []
         private var path: [String] = []
         private var text = ""
+        /// Between elements, whitespace is only the document's layout.
+        private var holdsElements = false
 
         func parser(
             _ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
@@ -29,6 +32,7 @@ struct XMLValues {
         ) {
             path.append(elementName)
             text = ""
+            holdsElements = false
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
@@ -36,9 +40,9 @@ struct XMLValues {
         func parser(
             _ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName: String?
         ) {
-            let found = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !found.isEmpty { values.append((path.dropFirst().joined(separator: "/"), found)) }
+            if !holdsElements, !text.isEmpty { values.append((path.dropFirst().joined(separator: "/"), text)) }
             text = ""
+            holdsElements = true
             path.removeLast()
             isComplete = path.isEmpty
         }
