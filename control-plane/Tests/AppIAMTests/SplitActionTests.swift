@@ -63,6 +63,11 @@ struct SplitActionTests {
         #"permit (principal, action, resource) when { action != Action::"org:update" };"#,
         #"permit (principal, action, resource) when { action in [Action::"org:update"] };"#,
         #"permit (principal, action, resource) when { [Action::"org:update"].contains(action) };"#,
+        """
+        // Not Action::"org:readAuditLog", which came later.
+        @note("org:readAuditLog")
+        permit (principal, action == Action::"org:update", resource) when { "org:readAuditLog" != "" };
+        """,
         #"permit (principal, action, resource);"#,
     ]
 
@@ -115,6 +120,8 @@ struct SplitActionTests {
         let onlyLog = try Asked([#"permit (principal, action == Action::"org:readAuditLog", resource);"#])
         #expect(try onlyLog.about("org:readAuditLog").allowed)
         #expect(try !onlyLog.about("org:update").allowed && !onlyLog.about("org:manageMembers").allowed)
+        let escaped = try Asked([#"permit (principal, action == Action::"org:read\u{41}uditLog", resource);"#])
+        #expect(try escaped.about("org:readAuditLog").allowed && !escaped.about("org:update").allowed)
 
         // The block names the job, the allow only the wider permission.
         let withoutLog = try Asked([
