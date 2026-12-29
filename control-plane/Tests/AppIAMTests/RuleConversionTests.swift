@@ -36,14 +36,17 @@ struct RuleConversionTests {
             ).create(on: app.db)
         }
 
-        func policy(_ name: String, _ effect: IAMPolicyEffect, _ text: String) async throws {
+        func policy(
+            _ name: String, _ effect: IAMPolicyEffect, _ text: String, ofOrganization: Bool = false
+        ) async throws {
+            let owner = ofOrganization ? (IAMRoleOwnerType.organization, organizationID) : (.project, projectID)
             // Stored as the endpoint would, which refuses new ones.
             let id = UUID()
             let prepared = try await PolicyStore.prepare(
-                id: id, cedarText: text, ownerType: .project, ownerID: projectID, engine: app.cedarEngine, on: app.db)
+                id: id, cedarText: text, ownerType: owner.0, ownerID: owner.1, engine: app.cedarEngine, on: app.db)
             #expect(prepared.effect == effect)
             try await IAMPolicy(
-                id: id, name: name, ownerType: .project, ownerID: projectID, cedarText: text, effect: effect
+                id: id, name: name, ownerType: owner.0, ownerID: owner.1, cedarText: text, effect: effect
             ).create(on: app.db)
         }
 
@@ -230,11 +233,44 @@ struct RuleConversionTests {
             #expect(left == ["all-of-it", "everybody"])
             #expect(try await fixture.converted("outsiders-restart").policy.permissions == ["vm:read", "vm:restart"])
             let one = try await fixture.converted("one-vm")
-            #expect(one.policy.condition == nil && one.names.who == [fixture.who["group"]!])
+            #expect(one.names.who == [fixture.who["group"]!])
+            // Whoever may only manage the VM couldn't change the rule, and can't change the policy.
+            #expect(one.names.places == [fixture.projectNode])
+            #expect(
+                one.policy.condition
+                    == "resource in VM::\"\(fixture.vms["staging"]!.uuidString.lowercased())\"")
             // Only the project itself, not what is in it.
             #expect(
                 try await fixture.converted("project-only").policy.condition?.contains("resource == \(project)") == true
             )
+        }
+    }
+
+    @Test("What an organization set on a project stays with the organization's admins")
+    func organizationRules() async throws {
+        try await withFixture { fixture in
+            try await fixture.policy(
+                "no-deletes", .forbid,
+                """
+                forbid (principal, action == Action::"vm:delete", resource in \(fixture.project))
+                unless { principal == \(fixture.uid("editor")) };
+                """, ofOrganization: true)
+            try await fixture.policy(
+                "outsider-restarts", .permit,
+                """
+                permit (principal == \(fixture.uid("outsider")), action == Action::"vm:restart",
+                    resource in \(fixture.project));
+                """, ofOrganization: true)
+            let before = try await fixture.access()
+            let lines = try await fixture.convert(apply: true)
+            #expect(lines.contains("Converted 2 of 2."), "\(lines)")
+            #expect(try await fixture.access() == before)
+
+            for name in ["no-deletes", "outsider-restarts"] {
+                let (policy, names) = try await fixture.converted(name)
+                #expect(names.places == [IAMNode(type: .organization, id: fixture.organizationID)])
+                #expect(policy.condition?.contains("resource in \(fixture.project)") == true)
+            }
         }
     }
 

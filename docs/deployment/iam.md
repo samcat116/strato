@@ -329,7 +329,9 @@ docker compose run --rm bootstrap convert-rules --env production
 That changes nothing. It lists each rule and what becomes of it:
 
 - **`becomes the policy`**: a guardrail becomes a block in the same place, a custom
-  policy an allow or a block. The lines below it show the whole policy.
+  policy an allow or a block. The lines below it show the whole policy. It is set
+  where the rule was set, so the same people can change it. If the rule's text names
+  a smaller place, the condition does too.
 - **`copied into 12 policies`**: a custom role is written out in every policy that
   uses it, and the role goes. From then on, changing one of those policies changes
   only that one. Before, changing the role changed all of them.

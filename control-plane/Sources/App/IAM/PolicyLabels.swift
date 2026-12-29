@@ -146,12 +146,10 @@ struct PolicyNarrowing: Equatable, Sendable {
 
 extension PolicyNarrowing {
     /// Whether the policy can apply to a resource with these labels for some caller.
-    /// The keys that must be the same are left open.
+    /// Somebody may carry any value, so of a key that must be the same only its
+    /// absence matters.
     func canApply(at place: IAMNode, to labels: [String: String]) -> Bool {
-        guard let ways = places[place] else { return true }
-        return ways.contains { way in
-            PlaceLabels(labels: way.labels).holds(for: labels, carried: [:]) ?? (unlabeled == .block)
-        }
+        applies(at: place, to: labels, carried: labels.mapValues { [$0] })
     }
 }
 

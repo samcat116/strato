@@ -382,7 +382,10 @@ runs in one transaction, which is rolled back.
 - **A guardrail** becomes a block with the same actions, place and callers. Its
   matchers and what a hand-written text says beyond its scope become the
   `condition`.
-- **An authored policy** becomes an allow or a block in the same way.
+- **An authored policy** becomes an allow or a block in the same way. Its place is
+  its owner, and not a smaller one that its text names, which goes into the
+  `condition`: whoever manages a policy's places can change it, and converting must
+  not give the admins of a project control over what the organization set.
 - **A custom role** is copied into every policy that uses it, as `permissions` and,
   if its text has a condition, as part of the `condition`. Then the role goes.
 - **A rule that no policy can express stays**, with a reason that says what to do:
