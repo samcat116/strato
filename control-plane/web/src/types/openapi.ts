@@ -5811,6 +5811,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/policies/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find who and where a policy names by name
+         * @description Takes a type and a name, such as `user/bob@example.com`, `group/Payments`, `project/billing` or `vm/billing/web-1`, and answers with IDs in the same order. The names of the project and folders can go in front. `vm`, `folder` and `org` are short for the full type names. An ID in place of a name comes back unchanged. The answer is a 400 that lists each name that nothing you can read has, or that several things have.
+         */
+        post: operations["lookUpAccessPolicyNames"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/policies/{policyID}": {
         parameters: {
             query?: never;
@@ -11885,6 +11905,8 @@ export interface components {
             id: string;
             /** @description Left out when it no longer exists. */
             name?: string;
+            /** @description The name of its project, for what is in one. */
+            project?: string;
         };
         AccessPolicyNamedPlace: {
             type: components["schemas"]["IAMNodeType"];
@@ -11892,6 +11914,8 @@ export interface components {
             id: string;
             /** @description Left out when it no longer exists. */
             name?: string;
+            /** @description The name of its project, for what is in one. */
+            project?: string;
         };
         /** @description What is allowed or blocked, for whom, where and until when. */
         AccessPolicy: {
@@ -11928,6 +11952,8 @@ export interface components {
             origin: "manual" | "sign_in" | "invitation" | "files";
             /** @description The sign-in provider's ID, or the name of the set of files. */
             originRef?: string;
+            /** @description Whether you may change or remove it. Never for a policy that sign-in or a set of files made, because it changes there. */
+            canChange: boolean;
             /** @description Goes up with every change. */
             revision: number;
             /** Format: uuid */
@@ -11942,6 +11968,25 @@ export interface components {
             total: number;
             limit: number;
             offset: number;
+        };
+        AccessPolicyLookupRequest: {
+            /** Format: uuid */
+            organizationId: string;
+            who?: string[];
+            where?: string[];
+        };
+        AccessPolicyLookupResponse: {
+            who: components["schemas"]["AccessPolicyLookupMatch"][];
+            where: components["schemas"]["AccessPolicyLookupMatch"][];
+        };
+        AccessPolicyLookupMatch: {
+            /** @description The type as `who` and `where` of a policy take it. */
+            type: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The name of its project, for what is in one. */
+            project?: string;
         };
         AccessPolicyCreateRequest: {
             /** @description Unique in the organization. */
@@ -23524,6 +23569,8 @@ export interface operations {
                 inherited?: boolean;
                 /** @description Someone, as `type/ID`, such as `group/ID` or `virtual_machine/ID`. Lists the policies that name them or a group they are in, and the blocks for everyone, without those that leave them out. */
                 who?: string;
+                /** @description Only the policy with exactly this name. */
+                name?: string;
                 /** @description Maximum number of items to return per page (1–500). */
                 limit?: components["parameters"]["ListLimitQuery"];
                 /** @description Number of items to skip before the page starts. */
@@ -23604,6 +23651,33 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    lookUpAccessPolicyNames: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessPolicyLookupRequest"];
+            };
+        };
+        responses: {
+            /** @description What the names stand for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicyLookupResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     getAccessPolicy: {

@@ -8962,6 +8962,10 @@ paths:
             Lists the policies that name them or a group they are in, and the
             blocks for everyone, without those that leave them out.
           schema: { type: string }
+        - name: name
+          in: query
+          description: Only the policy with exactly this name.
+          schema: { type: string }
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
       responses:
@@ -9032,6 +9036,34 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /api/policies/lookup:
+    post:
+      operationId: lookUpAccessPolicyNames
+      summary: Find who and where a policy names by name
+      description: >-
+        Takes a type and a name, such as `user/bob@example.com`,
+        `group/Payments`, `project/billing` or `vm/billing/web-1`, and answers
+        with IDs in the same order. The names of the project and folders can go in
+        front. `vm`, `folder` and `org` are short for the full type names. An ID in
+        place of a name comes back unchanged. The answer is a 400 that lists each
+        name that nothing you can read has, or that several things have.
+      tags: [Policies]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccessPolicyLookupRequest"
+      responses:
+        "200":
+          description: What the names stand for.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicyLookupResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/policies/{policyID}:
     parameters:
       - $ref: "#/components/parameters/PolicyID"
@@ -21628,6 +21660,9 @@ components:
         name:
           type: string
           description: Left out when it no longer exists.
+        project:
+          type: string
+          description: The name of its project, for what is in one.
 
     AccessPolicyNamedPlace:
       type: object
@@ -21638,6 +21673,9 @@ components:
         name:
           type: string
           description: Left out when it no longer exists.
+        project:
+          type: string
+          description: The name of its project, for what is in one.
 
     AccessPolicy:
       type: object
@@ -21655,6 +21693,7 @@ components:
         - hiddenPlaces
         - ended
         - origin
+        - canChange
         - revision
       properties:
         id: { type: string, format: uuid }
@@ -21702,6 +21741,11 @@ components:
         originRef:
           type: string
           description: The sign-in provider's ID, or the name of the set of files.
+        canChange:
+          type: boolean
+          description: >-
+            Whether you may change or remove it. Never for a policy that sign-in or
+            a set of files made, because it changes there.
         revision:
           type: integer
           description: Goes up with every change.
@@ -21719,6 +21763,44 @@ components:
         total: { type: integer }
         limit: { type: integer }
         offset: { type: integer }
+
+    AccessPolicyLookupRequest:
+      type: object
+      required: [organizationId]
+      properties:
+        organizationId: { type: string, format: uuid }
+        who:
+          type: array
+          maxItems: 1000
+          items: { type: string }
+        where:
+          type: array
+          maxItems: 1000
+          items: { type: string }
+
+    AccessPolicyLookupResponse:
+      type: object
+      required: [who, where]
+      properties:
+        who:
+          type: array
+          items: { $ref: "#/components/schemas/AccessPolicyLookupMatch" }
+        where:
+          type: array
+          items: { $ref: "#/components/schemas/AccessPolicyLookupMatch" }
+
+    AccessPolicyLookupMatch:
+      type: object
+      required: [type, id, name]
+      properties:
+        type:
+          type: string
+          description: The type as `who` and `where` of a policy take it.
+        id: { type: string, format: uuid }
+        name: { type: string }
+        project:
+          type: string
+          description: The name of its project, for what is in one.
 
     AccessPolicyCreateRequest:
       type: object

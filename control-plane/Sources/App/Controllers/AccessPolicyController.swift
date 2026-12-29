@@ -15,6 +15,7 @@ struct AccessPolicyController: RouteCollection {
         policies.get(use: list)
         policies.post(use: create)
         policies.post("preview", use: preview)
+        policies.post("lookup", use: lookup)
         policies.group(":policyID") { policy in
             policy.get(use: get)
             policy.patch(use: update)
@@ -141,6 +142,23 @@ struct AccessPolicyController: RouteCollection {
         mutating func validate() throws { try policy.validate() }
     }
 
+    /// Names to find the IDs of, such as `vm/billing/web-1`.
+    struct LookupRequest: Content, ValidatedRequestBody {
+        let organizationId: UUID
+        let who: [String]?
+        let `where`: [String]?
+
+        mutating func validate() throws {
+            try Validate.list(who, "who", max: AccessPolicyDraft.maximumPairs)
+            try Validate.list(`where`, "where", max: AccessPolicyDraft.maximumPairs)
+        }
+    }
+
+    struct LookupResponse: Content {
+        let who: [PolicyNameLookup.Match]
+        let `where`: [PolicyNameLookup.Match]
+    }
+
     private static func validate(
         description: String?, who: [Name]?, except: [Name]?, where places: [IAMNode]?, when: String?
     ) throws {
@@ -158,12 +176,15 @@ struct AccessPolicyController: RouteCollection {
         let id: UUID
         /// Nil when it no longer exists.
         let name: String?
+        /// The name of the project it is in, for what is in one.
+        let project: String?
     }
 
     struct NamedPlace: Content, Hashable {
         let type: IAMNodeType
         let id: UUID
         let name: String?
+        let project: String?
     }
 
     struct Policy: Content {
@@ -188,6 +209,8 @@ struct AccessPolicyController: RouteCollection {
         let when: String?
         let origin: AccessPolicyOrigin
         let originRef: String?
+        /// Whether the caller may change or remove it.
+        let canChange: Bool
         let revision: Int
         let createdBy: UUID?
         let createdAt: Date?
@@ -262,6 +285,7 @@ struct AccessPolicyController: RouteCollection {
             }
             query.filter(\.$organizationID == id)
         }
+        if let name = req.query[String.self, at: "name"] { query.filter(\.$name == name) }
         // By name, and by ID where two organizations use the same one.
         let policies = try await query.sort(\.$name).sort(\.$id).all()
         let names = try await AccessPolicyStore.names(of: policies.compactMap(\.id), on: req.db)
@@ -270,7 +294,7 @@ struct AccessPolicyController: RouteCollection {
             policy.id.flatMap { names[$0] }?.places.isDisjoint(with: readable) == false
         }
         return PagedResponse(
-            items: try await Self.render(paging.slice(visible), names: names, readable: readable, on: req.db),
+            items: try await Self.render(paging.slice(visible), names: names, readable: readable, req: req),
             total: visible.count, limit: paging.limit, offset: paging.offset)
     }
 
@@ -357,6 +381,14 @@ struct AccessPolicyController: RouteCollection {
             hiddenAffected: report.related.count - visible.count)
     }
 
+    /// POST /api/policies/lookup
+    func lookup(req: Request) async throws -> LookupResponse {
+        let payload = try req.content.decodeValidated(LookupRequest.self)
+        let found = try await PolicyNameLookup(req: req, organizationID: payload.organizationId)
+            .find(who: payload.who ?? [], places: payload.where ?? [])
+        return LookupResponse(who: found.who, where: found.places)
+    }
+
     // MARK: - Reading
 
     /// The policy in the path, if the caller may read it at one of its places.
@@ -379,7 +411,7 @@ struct AccessPolicyController: RouteCollection {
         }
         let names = try await AccessPolicyStore.names(of: [id], on: req.db)
         let readable = try await Self.readable(names.values, known: [], req: req)
-        return try await Self.render([policy], names: names, readable: readable, on: req.db)[0]
+        return try await Self.render([policy], names: names, readable: readable, req: req)[0]
     }
 
     private static func readable(
@@ -390,15 +422,22 @@ struct AccessPolicyController: RouteCollection {
     }
 
     private static func render(
-        _ policies: [AccessPolicy], names: [UUID: AccessPolicyStore.Names], readable: Set<IAMNode>,
-        on db: any Database
+        _ policies: [AccessPolicy], names: [UUID: AccessPolicyStore.Names], readable: Set<IAMNode>, req: Request
     ) async throws -> [Policy] {
+        let db = req.db
         let shown = policies.compactMap { policy in policy.id.flatMap { names[$0] } }
+        let changeable = try await req.ruleAdministration(
+            of: shown.reduce(into: Set<IAMNode>()) { $0.formUnion($1.places) }, write: true)
         let principals = shown.reduce(into: Set<IAMPrincipal>()) { $0.formUnion($1.who.union($1.except)) }
         let principalNames = try await IAMPrincipalNames.names(of: Array(principals), on: db)
         let guests = try await guests(among: principals, on: db)
         let places = shown.reduce(into: Set<IAMNode>()) { $0.formUnion($1.places) }.intersection(readable)
         let placeNames = try await IAMNodeNames.names(of: Array(places), on: db)
+        let machines = principals.reduce(into: [IAMPrincipal: IAMNode]()) { nodes, principal in
+            let name = guests[principal] ?? Name(type: .init(principal.type), id: principal.id)
+            nodes[principal] = name.type.node.map { IAMNode(type: $0, id: name.id) }
+        }
+        let projects = try await IAMNodeNames.projects(of: Array(places) + machines.values, on: db)
         let roleIDs = policies.compactMap(\.customRoleID)
         let roles =
             roleIDs.isEmpty ? [] : try await IAMRoleDefinition.query(on: db).filter(\.$id ~~ roleIDs).all()
@@ -406,7 +445,9 @@ struct AccessPolicyController: RouteCollection {
         func list(_ principals: Set<IAMPrincipal>) -> [NamedPrincipal] {
             principals.map { principal in
                 let name = guests[principal] ?? Name(type: .init(principal.type), id: principal.id)
-                return NamedPrincipal(type: name.type, id: name.id, name: principalNames[principal])
+                return NamedPrincipal(
+                    type: name.type, id: name.id, name: principalNames[principal],
+                    project: machines[principal].flatMap { projects[$0] })
             }
             .sorted {
                 ($0.type.rawValue, $0.name ?? "", $0.id.uuidString) < (
@@ -423,7 +464,7 @@ struct AccessPolicyController: RouteCollection {
                 customRoleId: policy.customRoleID,
                 customRoleName: roles.first { $0.id == policy.customRoleID }?.name,
                 everyone: policy.everyone, who: list(own.who), except: list(own.except),
-                where: visible.map { NamedPlace(type: $0.type, id: $0.id, name: placeNames[$0]) }
+                where: visible.map { NamedPlace(type: $0.type, id: $0.id, name: placeNames[$0], project: projects[$0]) }
                     .sorted {
                         ($0.type.rawValue, $0.name ?? "", $0.id.uuidString) < (
                             $1.type.rawValue, $1.name ?? "", $1.id.uuidString
@@ -431,7 +472,9 @@ struct AccessPolicyController: RouteCollection {
                     },
                 hiddenPlaces: own.places.count - visible.count, until: policy.endsAt,
                 ended: policy.endsAt.map { $0 <= Date() } ?? false, when: policy.condition,
-                origin: policy.origin, originRef: policy.originRef, revision: policy.revision,
+                origin: policy.origin, originRef: policy.originRef,
+                canChange: policy.origin.isEditable && own.places.isSubset(of: changeable),
+                revision: policy.revision,
                 createdBy: policy.createdBy, createdAt: policy.createdAt, updatedAt: policy.updatedAt)
         }
     }
@@ -498,6 +541,16 @@ struct AccessPolicyController: RouteCollection {
 }
 
 extension AccessPolicyController.Name.Kind {
+    /// What it is as a resource, for a machine that is in a project.
+    fileprivate var node: IAMNodeType? {
+        switch self {
+        case .serviceAccount: .serviceAccount
+        case .virtualMachine: .virtualMachine
+        case .sandbox: .sandbox
+        case .user, .group, .workload: nil
+        }
+    }
+
     init(_ type: IAMPrincipalType) {
         self =
             switch type {

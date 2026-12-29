@@ -134,7 +134,9 @@ struct AccessPolicyEndpointTests {
             ])
             #expect(policy.who.map(\.name) == ["Night Shift", "box", "db", "web"])
             #expect(policy.who.map(\.type) == [.group, .sandbox, .virtualMachine, .virtualMachine])
+            #expect(policy.who.map(\.project) == [nil, "Shop", "Shop", "Shop"])
             #expect(policy.where.map(\.name) == ["Shop"])
+            #expect(policy.canChange)
 
             let vm = IAMNode(type: .virtualMachine, id: try fixture.vm.requireID())
             for caller in machines + [.user(try fixture.member.user.requireID())] {
@@ -210,6 +212,9 @@ struct AccessPolicyEndpointTests {
                     "except": [Self.ref("user", fixture.projectAdmin.user.id)],
                     "where": [Self.ref("project", fixture.project.id)],
                 ], as: fixture.projectAdmin.token)
+            #expect(own.canChange)
+            let shown = try await fixture.send(.GET, "/\(own.id)").content.decode(Policy.self)
+            #expect(shown.canChange, "The block takes iam:setPolicy from the organization's admin here")
             let changed = try await fixture.send(
                 .PATCH, "/\(own.id)", ["revision": own.revision, "permissions": ["vm:delete"]])
             #expect(changed.status == .ok, "\(changed.body.string)")
@@ -672,6 +677,95 @@ struct AccessPolicyEndpointTests {
                 .PATCH, "/\(policy.id)", ["revision": 1, "until": "2026-01-01T00:00:00Z"])
             #expect(try response.content.decode(Policy.self).ended)
             #expect(try await !fixture.can(member, "vm:restart", vm))
+        }
+    }
+
+    // MARK: - Names
+
+    @Test("Names stand for IDs, and only what the caller may read is found")
+    func lookup() async throws {
+        try await withFixture { fixture in
+            let organization = try fixture.organization.requireID().uuidString
+            typealias Found = AccessPolicyController.LookupResponse
+            func lookup(_ who: [String], _ places: [String], as token: String? = nil) async throws -> Found {
+                let response = try await fixture.send(
+                    .POST, "/lookup", ["organizationId": organization, "who": who, "where": places], as: token)
+                try #require(response.status == .ok, "\(response.body.string)")
+                return try response.content.decode(Found.self)
+            }
+            func refusal(_ who: [String], _ places: [String], as token: String? = nil) async throws -> String {
+                let response = try await fixture.send(
+                    .POST, "/lookup", ["organizationId": organization, "who": who, "where": places], as: token)
+                #expect(response.status == .badRequest)
+                return response.body.string
+            }
+
+            let found = try await lookup(
+                ["vm/web", "vm/Shop/db", "sandbox/box", "group/Night Shift", "user/mia@example.com", "user/petra"],
+                ["project/Shop", "vm/Shop/web", "organization/Acme"])
+            #expect(
+                try found.who.map(\.id) == [
+                    fixture.vm.requireID(), fixture.otherVM.requireID(), fixture.sandbox.requireID(),
+                    fixture.group.requireID(), fixture.member.user.requireID(), fixture.projectAdmin.user.requireID(),
+                ])
+            #expect(found.who[0].type == "virtual_machine")
+            #expect(found.who[0].project == "Shop")
+            #expect(
+                try found.where.map(\.id) == [
+                    fixture.project.requireID(), fixture.vm.requireID(), fixture.organization.requireID(),
+                ])
+
+            // An ID needs no name, and is not looked up.
+            let id = UUID()
+            #expect(try await lookup(["vm/\(id)"], []).who.map(\.id) == [id])
+
+            // Two VMs of one name: the project in front tells them apart.
+            let twin = try await fixture.builder.createVM(name: "web", project: fixture.otherProject)
+            let ambiguous = try await refusal([], ["vm/web"])
+            #expect(ambiguous.contains(try twin.requireID().uuidString))
+            #expect(ambiguous.contains(try fixture.vm.requireID().uuidString))
+            #expect(try await lookup([], ["vm/Lab/web"]).where.map(\.id) == [twin.requireID()])
+            // Someone who sees only one of them isn't asked to choose.
+            #expect(
+                try await lookup([], ["vm/web"], as: fixture.projectAdmin.token).where.map(\.id)
+                    == [fixture.vm.requireID()])
+
+            // What the caller can't see has the same answer as what doesn't exist.
+            let hidden = try await refusal([], ["vm/Lab/web"], as: fixture.projectAdmin.token)
+            let missing = try await refusal([], ["vm/Lab/nothing"], as: fixture.projectAdmin.token)
+            #expect(hidden == missing.replacingOccurrences(of: "nothing", with: "web"))
+
+            // Outsiders are found only for a caller who may give them access.
+            let outsider = try await fixture.builder.createUser(username: "otto", email: "otto@example.org")
+            #expect(try await lookup(["user/otto@example.org"], []).who.map(\.id) == [outsider.requireID()])
+            #expect(
+                try await refusal(["user/otto@example.org"], [], as: fixture.member.token).contains(
+                    "You can see no user"))
+
+            // Every problem is in one answer.
+            let several = try await refusal(["robot/r2", "group/Nobody"], ["project"])
+            #expect(several.contains("robot"))
+            #expect(several.contains("Nobody"))
+            #expect(several.contains("must be a type and a name or ID"))
+        }
+    }
+
+    @Test("A folder in front of a name tells two projects apart")
+    func lookupInFolders() async throws {
+        try await withFixture { fixture in
+            let organization = try fixture.organization.requireID()
+            let folder = try await fixture.builder.createOU(
+                name: "Production", description: "", organization: fixture.organization)
+            let project = try await fixture.builder.createProject(name: "Shop", description: "", ou: folder)
+            let response = try await fixture.send(
+                .POST, "/lookup",
+                [
+                    "organizationId": organization.uuidString,
+                    "where": ["project/Production/Shop", "folder/Production"],
+                ])
+            try #require(response.status == .ok, "\(response.body.string)")
+            let found = try response.content.decode(AccessPolicyController.LookupResponse.self)
+            #expect(try found.where.map(\.id) == [project.requireID(), folder.requireID()])
         }
     }
 }
