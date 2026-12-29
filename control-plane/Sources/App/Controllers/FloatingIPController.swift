@@ -24,6 +24,7 @@ struct FloatingIPController: RouteCollection {
         floatingIPs.post(use: allocateFloatingIP).supportsIdempotency()
         floatingIPs.get(":floatingIpId", use: getFloatingIP)
         floatingIPs.delete(":floatingIpId", use: releaseFloatingIP)
+        floatingIPs.put(":floatingIpId", use: updateFloatingIP)
         floatingIPs.post(":floatingIpId", "attach", use: attachFloatingIP)
         floatingIPs.post(":floatingIpId", "detach", use: detachFloatingIP)
     }
@@ -379,7 +380,7 @@ struct FloatingIPController: RouteCollection {
     /// POST /api/floating-ips — allocate the lowest free address in a pool.
     @Sendable
     func allocateFloatingIP(req: Request) async throws -> FloatingIPResponse {
-        let request = try req.content.decode(CreateFloatingIPRequest.self)
+        let request = try req.content.decodeValidated(CreateFloatingIPRequest.self)
 
         let project = try await req.authorizedProjectForCreate(
             requested: request.projectId,
@@ -398,6 +399,9 @@ struct FloatingIPController: RouteCollection {
             throw Abort(.conflict, reason: "Pool '\(pool.name)' does not serve this project's organization scope")
         }
 
+        let labels = try await req.authorizedInitialLabels(
+            request.labels, in: IAMNode(type: .project, id: projectId))
+
         let actor = try req.requireMutationActor()
         let creatorID = req.actingUserID
         let idempotency = req.idempotencyContext
@@ -411,6 +415,8 @@ struct FloatingIPController: RouteCollection {
                     address: address,
                     projectID: projectId,
                     createdByID: creatorID)
+                row.labels = labels
+                row.annotations = request.annotations ?? [:]
                 try await row.save(on: db)
                 try await IdempotencyService.completeSynchronousResponse(
                     idempotency, actor: actor, resourceKind: .floatingIP, resourceID: row.requireID(),
@@ -443,6 +449,21 @@ struct FloatingIPController: RouteCollection {
         let loadBalancer = try await loadedLoadBalancer(of: floatingIP, on: db)
         return try FloatingIPResponse(
             from: floatingIP, interface: interface, loadBalancer: loadBalancer)
+    }
+
+    /// PUT /api/floating-ips/:floatingIpId — its labels and annotations, the
+    /// only part of it that can change apart from what it is attached to.
+    @Sendable
+    func updateFloatingIP(req: Request) async throws -> FloatingIPResponse {
+        let floatingIP = try await fetchFloatingIPWithAction(req: req, action: "floatingip:update")
+        let request = try req.content.decodeValidated(UpdateFloatingIPRequest.self)
+        try await req.applyLabels(
+            request.labels, annotations: request.annotations, to: floatingIP,
+            at: IAMNode(type: .floatingIP, id: floatingIP.requireID()))
+        try await floatingIP.save(on: req.db)
+        return try FloatingIPResponse(
+            from: floatingIP, interface: try await Self.loadedInterface(of: floatingIP, on: req.db),
+            loadBalancer: try await Self.loadedLoadBalancer(of: floatingIP, on: req.db))
     }
 
     /// DELETE /api/floating-ips/:floatingIpId — release the address back to

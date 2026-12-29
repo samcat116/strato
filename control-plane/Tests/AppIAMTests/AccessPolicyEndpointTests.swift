@@ -400,6 +400,54 @@ struct AccessPolicyEndpointTests {
         }
     }
 
+    @Test("A policy isn't saved on a folder that moves away from its author at the same moment")
+    func movedFolder() async throws {
+        try await withFixture { fixture in
+            let (app, organizationID) = (fixture.app, try fixture.organization.requireID())
+            let home = try await fixture.builder.createOU(
+                name: "Home", description: "", organization: fixture.organization)
+            let folder = try await fixture.builder.createOU(
+                name: "Team", description: "", organization: fixture.organization, parentOU: home)
+            let folderID = try folder.requireID()
+            // Mia may set policies in "Team" only because it is inside of "Home".
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: fixture.member.user.requireID(), role: .admin,
+                nodeType: .organizationalUnit, nodeID: home.requireID(), createdBy: nil, on: app.db)
+
+            let saving = try await app.db.transaction { db -> Task<TestingHTTPResponse, any Error> in
+                _ = try await FolderTreeService.move(
+                    folderID: folderID, organizationID: organizationID, under: nil, on: db)
+                let saving = Task {
+                    try await fixture.send(
+                        .POST, "",
+                        [
+                            "name": "late", "effect": "allow", "permissions": ["viewer"],
+                            "who": [Self.ref("group", fixture.group.id)],
+                            "where": [Self.ref("organizational_unit", folderID)],
+                        ], as: fixture.member.token)
+                }
+                let sql = try #require(db as? any SQLDatabase)
+                var waiting = 0
+                for _ in 0..<400 where waiting == 0 {
+                    try await Task.sleep(for: .milliseconds(25))
+                    waiting =
+                        try await sql.raw(
+                            """
+                            SELECT count(*)::int AS waiting FROM pg_locks
+                            WHERE locktype = 'advisory' AND NOT granted
+                              AND classid = \(bind: Int(AdvisoryLockNamespace.folderTree.rawValue))
+                              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                            """
+                        ).first(decodingColumn: "waiting", as: Int.self) ?? 0
+                }
+                #expect(waiting == 1)
+                return saving
+            }
+            #expect(try await saving.value.status == .conflict)
+            #expect(try await AccessPolicy.query(on: app.db).filter(\.$name == "late").count() == 0)
+        }
+    }
+
     @Test("Changing where a policy applies keeps the places its author can't see")
     func hiddenPlacesStay() async throws {
         try await withFixture { fixture in
