@@ -61,6 +61,23 @@ struct HostRequirementTests {
         #expect(await problems([Self.seedISO]).map(\.id) == ["seed-iso/genisoimage", "seed-iso/mkisofs"])
     }
 
+    @Test("The version of installed networking software counts only on a host that uses it")
+    func unusedNetworking() async {
+        #expect(
+            await problems(
+                [Self.software(ovs: "3.7")], setup: Self.nothing, installed: ["ovs-vswitchd", "ovs-vsctl"],
+                versions: ["ovs": "3.5.1"]
+            ).isEmpty)
+        #if os(Linux)
+        // Firecracker is optional, and used wherever it is installed.
+        #expect(
+            await problems(
+                [HostSoftwareCatalog.firecracker], setup: Self.nothing, installed: ["firecracker", "jailer"],
+                versions: ["firecracker": "1.0.0"]
+            ).map(\.id) == ["firecracker/version"])
+        #endif
+    }
+
     @Test("The version of FRR counts only on a host that it connects")
     func unusedFRR() async {
         var frr: [String: String] { ["frr": "8.4"] }

@@ -126,10 +126,9 @@ public struct HostRequirementCheck: Sendable {
                         id: "\(entry.id)/\(name)",
                         message: "\(name) is not installed (\(entry.versionPolicy.software))")
                 }
-            } else if entry.binaries.isEmpty || missing.count == entry.binaries.count
-                || entry.id == HostSoftwareCatalog.frr.id
-            {
-                // Nothing here uses it, so its version doesn't matter either.
+            } else if entry.binaries.isEmpty || missing.count == entry.binaries.count || entry.installWhen == .ovn {
+                // Nothing here uses it, so its version doesn't matter either. Networking
+                // software can be installed all the same; Firecracker is used if it is.
                 continue
             }
             guard entry.versionPolicy.minimum != nil,
