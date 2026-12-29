@@ -9,6 +9,7 @@ struct ObjectStorageGatewayController: RouteCollection {
         let gateway = routes.grouped("api", "sites", ":siteId", "object-storage")
         gateway.get(use: get)
         gateway.put(use: upsert)
+        gateway.put("managed", use: upsertManaged)
         gateway.delete(use: delete)
     }
 
@@ -35,6 +36,11 @@ struct ObjectStorageGatewayController: RouteCollection {
             if let id = try await Self.gateway(of: siteID, on: db)?.requireID(),
                 let existing = try await ObjectStorageAuthority.locked(id, on: db)
             {
+                guard !existing.managed else {
+                    throw Abort(
+                        .conflict,
+                        reason: "The site's own Ceph cluster runs this gateway. Remove it to register another one")
+                }
                 guard encryptedKey != nil || input.accessKey == existing.accessKey else {
                     throw Abort(.badRequest, reason: "Changing 'accessKey' also requires its 'secretKey'")
                 }
@@ -55,14 +61,7 @@ struct ObjectStorageGatewayController: RouteCollection {
             gateway.adminEndpoint = input.adminEndpoint ?? input.endpoint
             gateway.caCertificates = input.caCertificates
             gateway.accessKey = input.accessKey
-            gateway.generation += 1
-            // The last look was at the old settings.
-            gateway.observedAt = nil
-            // The projects' data stays where it is, so with any the address may
-            // change but not the cluster.
-            if try await gateway.isUnused(on: db) { gateway.clusterID = nil }
-            gateway.release = nil
-            gateway.lastError = nil
+            try await gateway.forgetObservation(on: db)
             let last = gateway.$managingAgent.id
             _ = try await ObjectStorageAuthority.choose(
                 for: gateway, at: try await ClusterClock.read(on: db), on: db)
@@ -73,26 +72,68 @@ struct ObjectStorageGatewayController: RouteCollection {
         return try await response(for: gateway, on: req.db)
     }
 
+    func upsertManaged(req: Request) async throws -> Response {
+        let siteID = try await req.authorizedSite(action: "site:manage").requireID()
+        let input = try req.content.decodeValidated(UpsertManagedObjectStorageGatewayRequest.self)
+        let secrets = req.secretsEncryption
+        guard secrets.isEnabled else {
+            throw Abort(
+                .serviceUnavailable,
+                reason: "STRATO_SECRET_ENCRYPTION_KEY must be configured before storing a gateway's keys")
+        }
+        let gateway = try await req.db.transaction { db in
+            guard let cluster = try await ManagedCephCluster.locked(at: siteID, on: db) else {
+                throw Abort(.conflict, reason: "This site has no Ceph cluster that Strato runs")
+            }
+            try await Site.lockMembership(siteID, for: .update, on: db)
+            return try await ManagedObjectStorageGateway.upsert(input, on: cluster, secrets: secrets, on: db)
+        }
+        await req.agentService.syncDesiredStateToFleet()
+        // Accepted, not created: the storage controller is only starting.
+        let response = Response(status: .accepted)
+        try response.content.encode(try await self.response(for: gateway, on: req.db))
+        return response
+    }
+
     func delete(req: Request) async throws -> HTTPStatus {
         let siteID = try await req.authorizedSite(action: "site:manage").requireID()
         let abandonsAccounts = try req.query.get(Bool?.self, at: "abandonAccounts") ?? false
-        let agent = try await DatabaseTransactionRetry.run(on: req.db) { db in
+        let (agent, wasManaged) = try await DatabaseTransactionRetry.run(on: req.db) { db in
+            // Also without a gateway on it. The cluster comes first wherever both
+            // are locked. No cluster has a part in a gateway that is abandoned.
+            let cluster = try await abandonsAccounts ? nil : ManagedCephCluster.locked(at: siteID, on: db)
             guard let id = try await Self.gateway(of: siteID, on: db)?.requireID(),
                 let gateway = try await abandonsAccounts
                     ? ObjectStorageAccounts.abandonAll(on: id, in: db) : ObjectStorageAuthority.locked(id, on: db)
             else { throw Self.missing }
+            guard !abandonsAccounts || !gateway.managed else {
+                // The pools would keep everything, and nobody could reach it.
+                throw Abort(
+                    .conflict,
+                    reason: "This gateway stops when it is removed, so projects' space on it can't be abandoned. "
+                        + "Delete it instead")
+            }
             guard try await gateway.isUnused(on: db) else {
                 throw Abort(
                     .conflict,
                     reason: "Projects have object storage on this gateway. Delete it first, or set 'abandonAccounts' "
                         + "to leave it on the gateway without Strato")
             }
-            let secretID = gateway.$secretKey.id
+            let secretIDs = [gateway.$secretKey.id, gateway.$certificateKey.id].compactMap { $0 }
             try await gateway.delete(on: db)
-            try await StoredSecret.query(on: db).filter(\.$id == secretID).delete()
-            return gateway.$managingAgent.id
+            try await StoredSecret.query(on: db).filter(\.$id ~~ secretIDs).delete()
+            if gateway.managed, let cluster {
+                cluster.contents?.objectGateway = nil
+                _ = try await ManagedCephCluster.replan(cluster, at: try await ClusterClock.read(on: db), on: db)
+                try await cluster.save(on: db)
+            }
+            return (gateway.$managingAgent.id, gateway.managed)
         }
-        await sync(Set([agent].compactMap { $0 }), req)
+        if wasManaged {
+            await req.agentService.syncDesiredStateToFleet()
+        } else {
+            await sync(Set([agent].compactMap { $0 }), req)
+        }
         return .noContent
     }
 
@@ -107,7 +148,7 @@ struct ObjectStorageGatewayController: RouteCollection {
     ) async throws -> ObjectStorageGatewayResponse {
         let instant = try await ClusterClock.read(on: db)
         return ObjectStorageGatewayResponse(
-            from: gateway,
+            from: gateway, managed: try await ManagedObjectStorageGateway.response(for: gateway, at: instant, on: db),
             managingAgentIssue: try await ObjectStorageAuthority.issue(of: gateway, at: instant, on: db),
             at: instant.date)
     }

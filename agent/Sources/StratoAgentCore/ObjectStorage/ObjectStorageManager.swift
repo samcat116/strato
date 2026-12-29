@@ -393,8 +393,8 @@ public actor ObjectStorageManager {
             guard isCurrent(settings) else { return (reports, false) }
             var report = ObservedObjectRole(roleId: role.roleID, generation: role.generation)
             do {
-                if let last = realizedRoles[role.roleID], last.role == role, !isOld(last.at) {
-                } else {
+                let last = realizedRoles[role.roleID]
+                if last?.role != role || last.map({ isOld($0.at) }) ?? true {
                     realizedRoles[role.roleID] = nil
                     try await client.realize(role, in: account, issuer: issuer, as: manager(of: account, client))
                     if desired == settings { realizedRoles[role.roleID] = (role, now()) }

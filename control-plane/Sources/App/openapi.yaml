@@ -8347,8 +8347,9 @@ paths:
       summary: Get a site's S3 gateway
       description: >-
         Returns the Ceph Object Gateway that an operator registered for the
-        site, and how the agent that manages it found it. The administrator's
-        secret key is never returned. Requires `read` on the site.
+        site, or that the site's own Ceph cluster runs, and how the agent that
+        manages it found it. The administrator's secret key is never returned.
+        Requires `read` on the site.
       tags: [Sites]
       responses:
         "200":
@@ -8368,7 +8369,8 @@ paths:
         Registers a Ceph Object Gateway of Ceph 19.2 (Squid) or later that
         somebody else runs, or replaces its settings. One agent of the site
         then manages it and reports whether it can be used, under `health` and
-        `lastError`. Requires `manage` on the site.
+        `lastError`. Refused for a gateway that Strato runs itself. Requires
+        `manage` on the site.
       tags: [Sites]
       requestBody:
         required: true
@@ -8387,14 +8389,16 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
     delete:
       operationId: deleteSiteObjectStorage
       summary: Remove a site's S3 gateway from Strato
       description: >-
         Deletes the registration and the stored key. The gateway itself and
-        everything in it stay as they are. Refused while projects have space
-        on it. Requires `manage` on the site.
+        everything in it stay as they are. One that the site's own Ceph
+        cluster runs is stopped, and the cluster keeps its pools. Refused while
+        projects have space on it. Requires `manage` on the site.
       tags: [Sites]
       parameters:
         - name: abandonAccounts
@@ -8402,7 +8406,8 @@ paths:
           required: false
           description: >-
             Also forgets the projects' space, which stays on the gateway with
-            all its data. For a gateway that won't come back.
+            all its data. For a gateway that won't come back. Refused for one
+            that Strato runs.
           schema: { type: boolean, default: false }
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -8411,6 +8416,41 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/sites/{siteId}/object-storage/managed:
+    parameters:
+      - $ref: "#/components/parameters/SiteID"
+    put:
+      operationId: updateSiteManagedObjectStorage
+      summary: Run an S3 gateway on a site's own Ceph cluster, or change it
+      description: >-
+        Has the cluster that Strato runs at this site also run a Ceph Object
+        Gateway on each host with a monitor, behind an address that moves to
+        another of them when its host fails. The response comes before the
+        gateway has these settings: poll `managed.isRunning`. Refused with 409
+        when the site has no such cluster, or one that can't hold data yet, and
+        when somebody else's gateway is registered. Requires `manage` on the
+        site.
+      tags: [Sites]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertManagedObjectStorageGatewayRequest"
+      responses:
+        "202":
+          description: The gateway that the cluster is to run.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectStorageGateway"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
   /api/sites/{siteId}/ceph-cluster/managed:
     parameters:
@@ -21400,6 +21440,108 @@ components:
             Required to register a gateway and to change `accessKey`; without
             it, the stored one stays.
 
+    ObjectStorageDataLayout:
+      type: string
+      enum: [replicated, erasure-2-2, erasure-4-2]
+      description: >-
+        How a cluster keeps objects. `replicated` makes as many copies as of
+        volumes. The others split each object into two or four parts and add two
+        that can replace lost ones. Each part goes to another host, so they need
+        disks on four or six hosts.
+
+    UpsertManagedObjectStorageGatewayRequest:
+      type: object
+      description: The settings of an S3 gateway that Strato runs.
+      required: [hostname, virtualAddress]
+      properties:
+        hostname:
+          type: string
+          maxLength: 253
+          description: >-
+            The name that S3 clients use. You have to point it at
+            `virtualAddress` in your DNS.
+          example: s3.example.com
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 443
+          description: Not 1967 or 7480, which the gateway uses itself.
+        virtualAddress:
+          type: string
+          description: >-
+            An unused IP address in the network of the cluster's hosts, without
+            a prefix length.
+          example: 10.0.0.50
+        certificate:
+          type: string
+          maxLength: 65536
+          description: >-
+            The TLS certificate for `hostname`, then those between it and its
+            authority, as PEM. Required to set a gateway up. Without it, the
+            stored one stays.
+        privateKey:
+          type: string
+          maxLength: 16384
+          writeOnly: true
+          description: >-
+            Its private key as PEM, without a passphrase. It is encrypted at
+            rest and never returned. Required to set a gateway up. Without it,
+            the stored one stays.
+        caCertificates:
+          type: string
+          maxLength: 65536
+          description: >-
+            PEM certificates that agents trust for the gateway, besides the
+            host's own.
+        dataLayout:
+          allOf:
+            - $ref: "#/components/schemas/ObjectStorageDataLayout"
+          description: >-
+            It can't change once the cluster had a gateway. When this is absent,
+            the cluster goes on with what it has, or starts with `replicated`.
+
+    ManagedObjectStorageGateway:
+      type: object
+      description: What there is to know about an S3 gateway that Strato runs.
+      required: [port, dataLayout, hostnames, isRunning]
+      properties:
+        hostname:
+          type: string
+          nullable: true
+        port:
+          type: integer
+        virtualAddress:
+          type: string
+          nullable: true
+          description: Where `hostname` has to point.
+        dataLayout:
+          $ref: "#/components/schemas/ObjectStorageDataLayout"
+        certificateExpiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Strato doesn't renew the certificate.
+        deployedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            When the gateway first ran. What projects ask for waits until then.
+        hostnames:
+          type: array
+          items: { type: string }
+          description: The hosts whose gateway runs.
+        isRunning:
+          type: boolean
+          description: Whether the cluster runs it with these settings.
+        issue:
+          type: string
+          nullable: true
+          description: >-
+            Why the gateway can't be set up, or why its settings don't get to
+            the cluster.
+
     ReserveObjectStorageRequest:
       type: object
       required: [reservedGB]
@@ -21660,6 +21802,10 @@ components:
           type: string
           nullable: true
           description: Why no agent manages the gateway right now.
+        managed:
+          allOf:
+            - $ref: "#/components/schemas/ManagedObjectStorageGateway"
+          description: Only for a gateway that the site's own Ceph cluster runs.
         createdAt:
           type: string
           format: date-time
@@ -21897,6 +22043,12 @@ components:
             $ref: "#/components/schemas/CephClusterHost"
         pool:
           $ref: "#/components/schemas/ManagedCephPool"
+        objectDataLayout:
+          allOf:
+            - $ref: "#/components/schemas/ObjectStorageDataLayout"
+          description: >-
+            How the cluster keeps objects, which can't change any more. Absent
+            until it first has an S3 gateway, and stays when that is removed.
 
     CephClusterUpgrade:
       type: object
