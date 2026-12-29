@@ -402,7 +402,12 @@ function usePolicyFile(
   };
 
   return {
-    text: typed ?? policyFile(draft),
+    text:
+      typed ??
+      policyFile(
+        draft,
+        [...options.principals, ...options.places].map(({ item }) => item)
+      ),
     problem,
     isResolving: isResolving || finding > 0,
     setText,
