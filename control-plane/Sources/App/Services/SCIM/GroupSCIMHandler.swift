@@ -34,7 +34,12 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
             organizationID: organizationID,
             scimProvisioned: true
         )
-        try await group.save(on: db)
+        do {
+            try await group.save(on: db)
+        } catch  where DatabaseTransactionFailure.uniqueConstraint(error) != nil {
+            throw SCIMServerError.conflict(
+                detail: "Group with name '\(resource.displayName)' already exists in this organization")
+        }
 
         guard let groupID = group.id else {
             throw SCIMServerError.internalError(detail: "Failed to create group")
@@ -302,20 +307,7 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
             return
         }
 
-        // Try to create membership, handling race conditions where another request
-        // might create the same membership concurrently
-        let membership = App.UserGroup(userID: userID, groupID: groupID)
-        do {
-            try await membership.save(on: db)
-        } catch {
-            // Check if this was a duplicate key error (membership already exists)
-            let errorDescription = String(describing: error).lowercased()
-            if errorDescription.contains("unique") || errorDescription.contains("duplicate") {
-                // Membership already exists, which is fine
-            } else {
-                throw error
-            }
-        }
+        try await App.UserGroup.add(userID: userID, toGroup: groupID, on: db)
     }
 
     private func removeMemberFromGroup(userID: UUID, groupID: UUID) async throws {

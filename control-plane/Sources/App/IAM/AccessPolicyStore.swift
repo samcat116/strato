@@ -50,6 +50,39 @@ enum AccessPolicyStore {
         try await bindings(for: policy, names).create(on: db)
     }
 
+    /// Keeps everyone and everything named from being deleted until the
+    /// transaction ends. The rows of a policy have no foreign key to them, so a
+    /// delete at the same time would leave them behind.
+    ///
+    /// People come first, as in `RoleBindingService.withMembershipNodeLocked`.
+    static func keep(_ principals: Set<IAMPrincipal>, on db: any Database) async throws {
+        for (type, members) in Dictionary(grouping: principals, by: \.type).sorted(by: {
+            $0.key.rawValue < $1.key.rawValue
+        }) {
+            try await keep(members.map(\.id), in: type.table, on: db)
+        }
+    }
+
+    static func keep(_ places: Set<IAMNode>, on db: any Database) async throws {
+        for (type, members) in Dictionary(grouping: places, by: \.type).sorted(by: { $0.key.rawValue < $1.key.rawValue }
+        ) {
+            guard let table = type.table else { continue }
+            try await keep(members.map(\.id), in: table, on: db)
+        }
+    }
+
+    private static func keep(_ ids: [UUID], in table: String, on db: any Database) async throws {
+        guard let sql = db as? any SQLDatabase else {
+            throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
+        }
+        let kept = try await sql.raw(
+            "SELECT id FROM \(ident: table) WHERE id = ANY(\(bind: ids)) ORDER BY id FOR KEY SHARE"
+        ).all()
+        guard kept.count == ids.count else {
+            throw Abort(.conflict, reason: "Something that this policy names was just deleted. Load the names again")
+        }
+    }
+
     /// Makes a saved policy name exactly these.
     ///
     /// New rows go in before old ones come out, because a policy with no rows left

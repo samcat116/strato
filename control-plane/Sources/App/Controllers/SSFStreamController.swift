@@ -69,7 +69,27 @@ struct SSFStreamController: RouteCollection {
             eventsRequested: request.eventsRequested ?? [],
             createdByID: req.actingUserID
         )
-        try await stream.save(on: req.db)
+        try await req.db.transaction { db in
+            // Two identical streams would apply each of the transmitter's
+            // signals twice.
+            guard try await Organization.lockRow(organizationID, on: db) else {
+                throw Abort(.notFound, reason: "Organization not found")
+            }
+            let existing = try await SSFStream.query(on: db)
+                .filter(\.$organization.$id == organizationID)
+                .filter(\.$transmitterURL == request.transmitterURL)
+                .all()
+            guard
+                !existing.contains(where: {
+                    $0.deliveryMethod == stream.deliveryMethod && $0.expectedIssuer == stream.expectedIssuer
+                        && $0.expectedAudience == stream.expectedAudience
+                        && $0.eventsRequested == stream.eventsRequested
+                })
+            else {
+                throw Abort(.conflict, reason: "This organization already has the same stream")
+            }
+            try await stream.save(on: db)
+        }
 
         let body = response(for: stream, on: req)
         let response = Response(status: .created)

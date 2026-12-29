@@ -368,7 +368,7 @@ struct OIDCIdentityService {
         let resolved = await resolveDesiredOrgRole(
             provider: provider, organizationID: organizationID, groupValues: groupValues)
         let node = IAMNode(type: .organization, id: organizationID)
-        try await RoleBindingService.withMembershipNodeLocked(node, on: db) { transaction in
+        try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, userID), on: db) { transaction in
             guard
                 let membership = try await UserOrganization.query(on: transaction)
                     .filter(\.$user.$id == userID)
