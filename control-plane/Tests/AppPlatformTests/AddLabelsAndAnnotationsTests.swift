@@ -79,6 +79,15 @@ struct AddLabelsAndAnnotationsTests {
             try await sql.raw("UPDATE sites SET labels = jsonb_build_object(E'rack\\r\\nrow', 'a', 'b', 'c')").run()
             try await AddLabelsToNetworkResources().prepare(on: app.db)
             #expect(try await text("annotations") == "{\"b\": \"c\", \"rack row\": \"a\"}")
+
+            try await AddLabelsToNetworkResources().revert(on: app.db)
+            try await sql.raw("UPDATE sites SET labels = jsonb_build_object(E'a\\nb', '1', E'a\\rb', '2', 'a b', '3')")
+                .run()
+            try await AddLabelsToNetworkResources().prepare(on: app.db)
+            let json = try #require(try await text("annotations"))
+            let kept = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+            #expect(kept.count == 3 && kept["a b"] == "3" && Set(kept.values) == ["1", "2", "3"])
+            #expect(kept.keys.allSatisfy { !$0.contains(where: \.isNewline) })
         }
     }
 }
