@@ -22,6 +22,7 @@ import {
 import { toast } from "sonner";
 import type { Group } from "@/types/api";
 import { GroupMachines } from "./group-machines";
+import { isRemovable, managerNote, sourceNote } from "./group-manager";
 
 interface ManageGroupMembersDialogProps {
   orgId: string;
@@ -91,8 +92,14 @@ function MembersManager({
     return orgMembers.filter((m) => !memberIds.has(m.id));
   }, [orgMembers, members]);
 
+  // A sync adds everyone itself. Sign-in only adds those who use its provider.
+  const canAdd = canManage && !(group.managedBy?.type === "scim" && group.managedBy.active);
+  const toReview = members.filter((member) => sourceNote(group, member)).length;
+
   const selectedAdds = candidates.filter((c) => adding.includes(c.id)).map((c) => c.id);
-  const selectedRemovals = members.filter((m) => removing.includes(m.id));
+  const selectedRemovals = members.filter(
+    (m) => removing.includes(m.id) && isRemovable(group, m)
+  );
 
   const handleAdd = async () => {
     if (!selectedAdds.length) return;
@@ -145,12 +152,15 @@ function MembersManager({
       </DialogHeader>
 
       <div className="space-y-4 py-2">
-        {(membersError || (canManage && orgError)) && (
+        {group.managedBy && (
+          <p className="text-sm text-muted-foreground">{managerNote(group.managedBy)}</p>
+        )}
+        {(membersError || (canAdd && orgError)) && (
           <p role="alert" className="text-sm text-destructive">
             Unable to load the full membership list.
           </p>
         )}
-        {canManage && !orgError && !membersError && (
+        {canAdd && !orgError && !membersError && (
           <div className="space-y-2">
             <Label>Available people</Label>
             <div className="max-h-40 space-y-2 overflow-y-auto text-sm">
@@ -188,6 +198,12 @@ function MembersManager({
           <Label className="text-foreground">
             People{members.length > 0 ? ` (${members.length})` : ""}
           </Label>
+          {toReview > 0 && (
+            <p className="text-sm text-muted-foreground">
+              Your provider didn&apos;t name {toReview === 1 ? "one person" : `${toReview} people`}{" "}
+              in this group. Check whether they belong here.
+            </p>
+          )}
           {isMembersLoading ? (
             <div className="space-y-2">
               {[...Array(2)].map((_, i) => (
@@ -203,12 +219,14 @@ function MembersManager({
               {members.map((member) => {
                 const label = member.displayName || member.username;
                 const isPending = pendingId === member.id;
+                const canRemove = canManage && isRemovable(group, member);
+                const note = sourceNote(group, member);
                 return (
                   <li
                     key={member.id}
                     className="flex items-center justify-between px-3 py-2"
                   >
-                    {canManage && (
+                    {canRemove && (
                       <input
                         type="checkbox"
                         className="mr-3"
@@ -231,8 +249,9 @@ function MembersManager({
                       <span className="text-xs text-muted-foreground">
                         {member.email}
                       </span>
+                      {note && <span className="text-xs text-muted-foreground">{note}</span>}
                     </div>
-                    {canManage && (
+                    {canRemove && (
                       <Button
                         size="icon-sm"
                         variant="ghost"
@@ -260,7 +279,10 @@ function MembersManager({
           )}
         </div>
 
-        <GroupMachines orgId={orgId} group={group} canManage={canManage} />
+        {/* Machines can't join a group that a provider fills. */}
+        {!group.managedBy && (
+          <GroupMachines orgId={orgId} group={group} canManage={canManage} />
+        )}
       </div>
     </>
   );

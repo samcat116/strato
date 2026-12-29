@@ -44,29 +44,18 @@ struct GroupController: RouteCollection {
         let machineCounts = try await GroupMachine.counts(
             groupedBy: \.$group, in: groups.compactMap { $0.id }, on: req.db)
 
+        let managers = try await GroupManager.of(Set(groups.compactMap(\.id)), on: req.db)
+
         return groups.map { group in
             GroupResponse(
                 from: group, memberCount: group.id.flatMap { memberCounts[$0] } ?? 0,
-                machineCount: group.id.flatMap { machineCounts[$0] } ?? 0)
+                machineCount: group.id.flatMap { machineCounts[$0] } ?? 0,
+                managedBy: group.id.flatMap { managers[$0] })
         }
     }
 
     func show(req: Request) async throws -> GroupResponse {
-        let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
-        let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
-
-        try await Self.requireGroupAction("group:read", organizationID: organizationID, on: req)
-
-        guard let group = try await Group.find(groupID, on: req.db) else {
-            throw Abort(.notFound, reason: "Group not found")
-        }
-
-        // Verify group belongs to the organization
-        if group.$organization.id != organizationID {
-            throw Abort(.badRequest, reason: "Group does not belong to the specified organization")
-        }
-
-        return try await Self.response(group, on: req.db)
+        try await Self.response(Self.group("group:read", on: req), on: req.db)
     }
 
     func create(req: Request) async throws -> GroupResponse {
@@ -171,113 +160,86 @@ struct GroupController: RouteCollection {
     // MARK: - Group Membership Operations
 
     func getMembers(req: Request) async throws -> [GroupMemberResponse] {
-        let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
-        let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
-
-        try await Self.requireGroupAction("group:read", organizationID: organizationID, on: req)
-
-        guard let group = try await Group.find(groupID, on: req.db) else {
-            throw Abort(.notFound, reason: "Group not found")
-        }
-
-        // Verify group belongs to organization
-        if group.$organization.id != organizationID {
-            throw Abort(.badRequest, reason: "Group does not belong to the specified organization")
-        }
-
-        return try await group.getMembersWithJoinDates(on: req.db)
+        try await Self.group("group:read", on: req).getMembersWithJoinDates(on: req.db)
     }
 
     func addMembers(req: Request) async throws -> HTTPStatus {
-        let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
-        let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
-
-        let addRequest = try req.content.decode(AddGroupMemberRequest.self)
-
-        try await Self.requireGroupAction("group:manage", organizationID: organizationID, on: req)
-
-        guard let group = try await Group.find(groupID, on: req.db) else {
-            throw Abort(.notFound, reason: "Group not found")
-        }
-
-        // Verify group belongs to organization
-        if group.$organization.id != organizationID {
-            throw Abort(.badRequest, reason: "Group does not belong to the specified organization")
-        }
-
-        // Add each user to the group
-        for userID in addRequest.userIds {
-            // Verify user exists and belongs to organization
-            let userOrg = try await UserOrganization.query(on: req.db)
-                .filter(\.$user.$id, .equal, userID)
-                .filter(\.$organization.$id, .equal, organizationID)
-                .first()
-
-            guard userOrg != nil else {
+        let userIDs = try req.content.decode(AddGroupMemberRequest.self).userIds
+        let group = try await Self.group("group:manage", on: req)
+        let organizationID = group.$organization.id
+        try await Self.withMembers(of: group, on: req.db) { manager, db in
+            try await manager?.requireAddable(userIDs, on: db)
+            let members = try await UserOrganization.keepMembers(userIDs, of: organizationID, on: db)
+            // Skipped, instead of failing the entire request.
+            for userID in Set(userIDs).subtracting(members) {
                 req.logger.warning(
                     "Attempted to add user \(userID) who is not a member of organization \(organizationID)")
-                continue  // Skip invalid users instead of failing the entire request
             }
-
-            try await group.addMember(userID, on: req.db)
+            for userID in members.sorted(by: { $0.uuidString < $1.uuidString }) {
+                try await group.addMember(userID, on: db)
+            }
         }
-
         return .ok
     }
 
     func removeMembers(req: Request) async throws -> HTTPStatus {
-        let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
-        let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
-
-        let removeRequest = try req.content.decode(RemoveGroupMemberRequest.self)
-
-        try await Self.requireGroupAction("group:manage", organizationID: organizationID, on: req)
-
-        guard let group = try await Group.find(groupID, on: req.db) else {
-            throw Abort(.notFound, reason: "Group not found")
-        }
-
-        // Verify group belongs to organization
-        if group.$organization.id != organizationID {
-            throw Abort(.badRequest, reason: "Group does not belong to the specified organization")
-        }
-
-        // Remove each user from the group
-        for userID in removeRequest.userIds {
-            try await group.removeMember(userID, on: req.db)
-        }
-
-        return .ok
+        let userIDs = try req.content.decode(RemoveGroupMemberRequest.self).userIds
+        return try await remove(userIDs, on: req)
     }
 
     func removeMember(req: Request) async throws -> HTTPStatus {
-        let organizationID = try req.requireUUIDParameter(
-            "organizationID", reason: "Invalid organization, group, or user ID")
-        let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization, group, or user ID")
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid organization, group, or user ID")
+        return try await remove([userID], on: req)
+    }
 
-        try await Self.requireGroupAction("group:manage", organizationID: organizationID, on: req)
-
-        guard let group = try await Group.find(groupID, on: req.db) else {
-            throw Abort(.notFound, reason: "Group not found")
+    private func remove(_ userIDs: [UUID], on req: Request) async throws -> HTTPStatus {
+        let group = try await Self.group("group:manage", on: req)
+        let groupID = try group.requireID()
+        try await Self.withMembers(of: group, on: req.db) { manager, db in
+            try await manager?.requireRemovable(userIDs, from: groupID, on: db)
+            try await UserGroup.query(on: db)
+                .filter(\.$group.$id == groupID).filter(\.$user.$id ~~ userIDs).delete()
         }
-
-        // Verify group belongs to organization
-        if group.$organization.id != organizationID {
-            throw Abort(.badRequest, reason: "Group does not belong to the specified organization")
-        }
-
-        try await group.removeMember(userID, on: req.db)
-
         return .ok
+    }
+
+    /// Changes who is in the group in one step, while neither a sync nor a provider
+    /// that starts to fill the group comes in between.
+    private static func withMembers(
+        of group: Group, on db: any Database,
+        _ change: @escaping @Sendable (GroupManager?, any Database) async throws -> Void
+    ) async throws {
+        let groupID = try group.requireID()
+        try await db.transaction { db in
+            guard try await Group.lockRow(groupID, on: db) else { throw Abort(.notFound, reason: "Group not found") }
+            try await change(GroupManager.of([groupID], on: db)[groupID], db)
+        }
     }
 
     // MARK: - Helper Methods
 
     private static func response(_ group: Group, on db: any Database) async throws -> GroupResponse {
-        GroupResponse(
+        let id = try group.requireID()
+        return GroupResponse(
             from: group, memberCount: try await group.getMemberCount(on: db),
-            machineCount: try await GroupMachine.query(on: db).filter(\.$group.$id == group.requireID()).count())
+            machineCount: try await GroupMachine.query(on: db).filter(\.$group.$id == id).count(),
+            managedBy: try await GroupManager.of([id], on: db)[id])
+    }
+
+    /// The group in the path, when the caller may do this to the groups of its
+    /// organization.
+    private static func group(_ action: String, on req: Request) async throws -> Group {
+        let reason = "Invalid organization or group ID"
+        let organizationID = try req.requireUUIDParameter("organizationID", reason: reason)
+        let groupID = try req.requireUUIDParameter("groupID", reason: reason)
+        try await requireGroupAction(action, organizationID: organizationID, on: req)
+        guard let group = try await Group.find(groupID, on: req.db) else {
+            throw Abort(.notFound, reason: "Group not found")
+        }
+        guard group.$organization.id == organizationID else {
+            throw Abort(.badRequest, reason: "Group does not belong to the specified organization")
+        }
+        return group
     }
 
     /// Enforces a `group:*` action on the organization that owns the groups.

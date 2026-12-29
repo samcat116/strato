@@ -638,6 +638,12 @@ allow or block, exceptions, guardrails and custom policies written in Cedar.
   made by SCIM and one that an OIDC provider maps a claim to (`GroupManager`).
   Adding a machine there is refused, and so is mapping a claim to a group with
   machines in it.
+- **Nobody edits by hand what a provider decides.** In a group synced over SCIM,
+  people can't be added here, and only those the sync didn't add can be removed.
+  In a group that sign-in fills, the same goes for people who sign in with that
+  provider. `user_groups.source` says who added a person: `manual`, `scim` or
+  `sign_in`, and null when nobody wrote it down. The rule ends when the provider
+  can't act any more: no working SCIM token, or a provider that is off.
 - **Changing the machines takes `group:manage`**, like changing the people. The
   API is `/api/organizations/{id}/groups/{id}/machines`.
 - **Servers from before this don't count machines in groups.** Until all of them

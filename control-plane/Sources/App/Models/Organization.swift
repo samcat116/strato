@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 import Vapor
 import Foundation
 
@@ -93,6 +94,24 @@ final class UserOrganization: Model, @unchecked Sendable {
         self.id = id
         self.$user.id = userID
         self.$organization.id = organizationID
+    }
+
+    /// Those of these people who are in the organization. Locked, so that nobody
+    /// who is leaving it right now gets back into a group after that has cleared
+    /// their memberships.
+    static func keepMembers(
+        _ userIDs: [UUID], of organizationID: UUID, on transaction: any Database
+    ) async throws -> Set<UUID> {
+        guard let sql = transaction as? any SQLDatabase else { throw Abort(.internalServerError) }
+        return Set(
+            try await sql.raw(
+                """
+                SELECT user_id FROM user_organizations
+                WHERE organization_id = \(bind: organizationID) AND user_id = ANY(\(bind: userIDs))
+                ORDER BY user_id
+                FOR SHARE
+                """
+            ).all(decodingColumn: "user_id", as: UUID.self))
     }
 }
 

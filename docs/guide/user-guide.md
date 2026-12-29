@@ -114,8 +114,9 @@ A group gives several people and machines the same access. Open **Access**,
 VMs, sandboxes or service accounts by name. A policy that names the group counts
 for all of them from their next request.
 
-A group that your identity provider fills takes no machines. Make another group
-for them, and name both in the policy.
+A group that your identity provider fills says so in its row. Change its people
+at the provider. It takes no machines: make another group for them, and name
+both in the policy.
 
 ## Check usage and access
 

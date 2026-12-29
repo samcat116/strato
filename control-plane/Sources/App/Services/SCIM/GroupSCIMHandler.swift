@@ -279,17 +279,7 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
         _ userIDs: [UUID], to groupID: UUID, on transaction: any Database
     ) async throws -> Set<UUID> {
         guard !userIDs.isEmpty else { return [] }
-        // Locked, so that nobody who is leaving the organization right now gets
-        // back into the group after that has cleared their memberships.
-        let eligible = Set(
-            try await sql(transaction).raw(
-                """
-                SELECT user_id FROM user_organizations
-                WHERE organization_id = \(bind: organizationID) AND user_id = ANY(\(bind: userIDs))
-                ORDER BY user_id
-                FOR SHARE
-                """
-            ).all(decodingColumn: "user_id", as: UUID.self))
+        let eligible = try await UserOrganization.keepMembers(userIDs, of: organizationID, on: transaction)
         let others = Set(userIDs).subtracting(eligible)
         if !others.isEmpty {
             transaction.logger.warning(
@@ -300,7 +290,7 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
                 ])
         }
         for userID in eligible {
-            try await App.UserGroup.add(userID: userID, toGroup: groupID, on: transaction)
+            try await App.UserGroup.add(userID: userID, toGroup: groupID, source: .scim, on: transaction)
         }
         return eligible
     }

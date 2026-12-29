@@ -93,3 +93,38 @@ it("refreshes partial additions and only retries members still missing", async (
   fireEvent.click(retry);
   await waitFor(() => expect(api.post).toHaveBeenLastCalledWith(url, { userIds: ["Mel"] }));
 });
+
+const synced = (active: boolean) =>
+  ({ id: "group", name: "Ops", managedBy: { type: "scim", active } }) as Group;
+
+it.each([
+  [true, ["Mel", "Rio"]],
+  [false, ["Kai", "Mel", "Rio"]],
+])("in a synced group, offers to remove only whom the sync didn't add (active: %s)", async (active, removable) => {
+  const people = (["scim", "manual", undefined] as const).map((source, index) => {
+    const id = ["Kai", "Mel", "Rio"][index];
+    return { id, username: id, email: id + "@example.org", source };
+  });
+  const lee = { id: "Lee", username: "Lee", email: "Lee@example.org" };
+  vi.mocked(api.get).mockImplementation(async (path) =>
+    path.includes("/groups/") ? people : [...people, lee]
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ManageGroupMembersDialog
+        open
+        orgId="org"
+        group={synced(active)}
+        canManage
+        onOpenChange={vi.fn()}
+      />
+    </QueryClientProvider>
+  );
+  expect(await screen.findByText("Added by hand")).toBeVisible();
+  expect(screen.getByText(/didn't name 2 people/)).toBeVisible();
+  expect(
+    screen.getAllByLabelText(/^Remove /).map((button) => button.getAttribute("aria-label"))
+  ).toEqual(removable.map((name) => `Remove ${name}`));
+  if (active) expect(screen.queryByText("Available people")).toBeNull();
+  else expect(await screen.findByLabelText(/Lee/)).toBeVisible();
+});

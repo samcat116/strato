@@ -221,6 +221,22 @@ policy blocks for the group.
 Custom policies in Cedar that say `principal in Group::"..."` without
 `principal is User` count for the machines you add.
 
+## After updating: members of synced groups
+
+A group that SCIM or sign-in fills can no longer be changed by hand where the
+provider decides. Add and remove those people at your identity provider.
+
+Before, somebody could add a person to such a group by hand, and nothing showed
+it. Nobody is removed by the update. Open **Access**, **Groups**: groups with a
+provider say so in their row. **Manage** lists the people that the provider
+didn't name. At first those are all members from before the update. SCIM confirms
+people when it sends the group's members again, so start a full sync at your
+provider. Sign-in confirms people when they sign in. Then check who is left, and
+remove those who don't belong there.
+
+When the organization has no working SCIM token, or the sign-in provider is off,
+the groups it filled can be changed by hand again.
+
 ## Programmatic credentials
 
 | Credential | Prefix | Scope |

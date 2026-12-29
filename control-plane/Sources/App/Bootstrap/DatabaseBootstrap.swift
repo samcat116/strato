@@ -365,5 +365,6 @@ extension Application {
         migrations.add(CreatePolicyUsage())
         // #2007: machines in groups.
         migrations.add(CreateGroupMachines())
+        migrations.add(RecordGroupMemberSource())
     }
 }

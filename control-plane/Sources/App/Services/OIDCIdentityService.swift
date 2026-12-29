@@ -328,8 +328,8 @@ struct OIDCIdentityService {
             }
 
             let isMember = try await group.hasMember(userID, on: db)
-            if desired && !isMember {
-                try await group.addMember(userID, on: db)
+            if desired {
+                try await group.addMember(userID, source: .signIn, on: db)
             } else if !desired && isMember {
                 try await group.removeMember(userID, on: db)
             }

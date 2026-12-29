@@ -1,6 +1,7 @@
 "use client";
 
 import { PoliciesAction } from "@/components/policies";
+import { Badge } from "@/components/ui/badge";
 import { RowAction } from "@/components/ui/row-action";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { confirmAction } from "@/providers/confirmation-provider";
@@ -11,6 +12,7 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import { useDeleteGroup, groupErrorMessage } from "@/lib/hooks";
 import { toast } from "sonner";
 import type { Group } from "@/types/api";
+import { managerLabel } from "./group-manager";
 
 interface GroupsTableProps {
   orgId: string;
@@ -65,6 +67,11 @@ export function GroupsTable({
           <TableRow key={group.id}>
             <TableCell className="font-medium text-foreground">
               {group.name}
+              {group.managedBy && (
+                <Badge variant="outline" className="ml-2 font-normal text-muted-foreground">
+                  {managerLabel(group.managedBy)}
+                </Badge>
+              )}
             </TableCell>
             <TableCell className="text-muted-foreground text-sm">
               {group.description || "—"}

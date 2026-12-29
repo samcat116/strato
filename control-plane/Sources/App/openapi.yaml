@@ -5746,7 +5746,8 @@ paths:
       description: >-
         Requires `group:manage` on the organization. Users that are not members of the owning
         organization are skipped rather than failing the request, so a 200 does
-        not guarantee every id in `userIds` was added.
+        not guarantee every id in `userIds` was added. Returns 409 for a group synced over SCIM,
+        and for people whose sign-in provider fills the group.
       tags: [Groups]
       requestBody:
         required: true
@@ -5761,10 +5762,11 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
     delete:
       operationId: removeGroupMembers
       summary: Remove members from a group
-      description: Requires `group:manage` on the organization. Removals are idempotent — ids that are not members are ignored.
+      description: Requires `group:manage` on the organization. Removals are idempotent — ids that are not members are ignored. Returns 409, and removes nobody, when a provider that fills the group added one of them.
       tags: [Groups]
       requestBody:
         required: true
@@ -5779,6 +5781,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/organizations/{organizationID}/groups/{groupID}/members/{userID}:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -5787,7 +5790,7 @@ paths:
     delete:
       operationId: removeGroupMember
       summary: Remove one member from a group
-      description: Requires `group:manage` on the organization. Idempotent — removing a non-member still returns 200.
+      description: Requires `group:manage` on the organization. Idempotent — removing a non-member still returns 200. Returns 409 when a provider that fills the group added them.
       tags: [Groups]
       responses:
         "200":
@@ -5796,6 +5799,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/organizations/{organizationID}/groups/{groupID}/machines:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -17317,6 +17321,8 @@ components:
           type: integer
           nullable: true
           description: How many service accounts, VMs, sandboxes and other workloads are in it.
+        managedBy:
+          $ref: "#/components/schemas/GroupManager"
         createdAt:
           type: string
           format: date-time
@@ -17339,6 +17345,26 @@ components:
         description:
           type: string
 
+    GroupManager:
+      type: object
+      description: What fills a group from outside Strato.
+      required: [type, active]
+      properties:
+        type:
+          type: string
+          description: >-
+            `scim` for a group synced over SCIM, `sign_in` for one that a sign-in provider maps a
+            claim to.
+          enum: [scim, sign_in]
+        provider:
+          type: string
+          description: The name of the sign-in provider.
+        active:
+          type: boolean
+          description: >-
+            Whether it still can. When the organization has no working SCIM token, or the sign-in
+            provider is off, every member can be changed here.
+
     GroupMember:
       type: object
       required: [username, displayName, email]
@@ -17352,6 +17378,12 @@ components:
           type: string
         email:
           type: string
+        source:
+          type: string
+          description: >-
+            Who added them: somebody by hand, SCIM, or a sign-in. Absent when that wasn't written
+            down, as for members from before this field and not named by the provider since.
+          enum: [manual, scim, sign_in]
         joinedAt:
           type: string
           format: date-time

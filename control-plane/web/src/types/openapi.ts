@@ -3758,12 +3758,12 @@ export interface paths {
         put?: never;
         /**
          * Add members to a group
-         * @description Requires `group:manage` on the organization. Users that are not members of the owning organization are skipped rather than failing the request, so a 200 does not guarantee every id in `userIds` was added.
+         * @description Requires `group:manage` on the organization. Users that are not members of the owning organization are skipped rather than failing the request, so a 200 does not guarantee every id in `userIds` was added. Returns 409 for a group synced over SCIM, and for people whose sign-in provider fills the group.
          */
         post: operations["addGroupMembers"];
         /**
          * Remove members from a group
-         * @description Requires `group:manage` on the organization. Removals are idempotent — ids that are not members are ignored.
+         * @description Requires `group:manage` on the organization. Removals are idempotent — ids that are not members are ignored. Returns 409, and removes nobody, when a provider that fills the group added one of them.
          */
         delete: operations["removeGroupMembers"];
         options?: never;
@@ -3790,7 +3790,7 @@ export interface paths {
         post?: never;
         /**
          * Remove one member from a group
-         * @description Requires `group:manage` on the organization. Idempotent — removing a non-member still returns 200.
+         * @description Requires `group:manage` on the organization. Idempotent — removing a non-member still returns 200. Returns 409 when a provider that fills the group added them.
          */
         delete: operations["removeGroupMember"];
         options?: never;
@@ -9758,6 +9758,7 @@ export interface components {
             memberCount?: number | null;
             /** @description How many service accounts, VMs, sandboxes and other workloads are in it. */
             machineCount?: number | null;
+            managedBy?: components["schemas"]["GroupManager"];
             /** Format: date-time */
             createdAt?: string;
         };
@@ -9770,12 +9771,29 @@ export interface components {
             name?: string;
             description?: string;
         };
+        /** @description What fills a group from outside Strato. */
+        GroupManager: {
+            /**
+             * @description `scim` for a group synced over SCIM, `sign_in` for one that a sign-in provider maps a claim to.
+             * @enum {string}
+             */
+            type: "scim" | "sign_in";
+            /** @description The name of the sign-in provider. */
+            provider?: string;
+            /** @description Whether it still can. When the organization has no working SCIM token, or the sign-in provider is off, every member can be changed here. */
+            active: boolean;
+        };
         GroupMember: {
             /** Format: uuid */
             id?: string;
             username: string;
             displayName: string;
             email: string;
+            /**
+             * @description Who added them: somebody by hand, SCIM, or a sign-in. Absent when that wasn't written down, as for members from before this field and not named by the provider since.
+             * @enum {string}
+             */
+            source?: "manual" | "scim" | "sign_in";
             /** Format: date-time */
             joinedAt?: string;
         };
@@ -20450,6 +20468,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     removeGroupMembers: {
@@ -20481,6 +20500,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     removeGroupMember: {
@@ -20510,6 +20530,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listGroupMachines: {
