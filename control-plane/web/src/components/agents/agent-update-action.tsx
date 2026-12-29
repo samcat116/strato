@@ -161,9 +161,9 @@ export function AgentUpdateButton({ agent, compact, allowCustom = false }: Agent
                   </li>
                 </ul>
                 <p>
-                  If the check fails, the current version stays. After an
-                  update, the old one is kept as <code>.prev</code>, so you can
-                  roll back by hand.
+                  If the check fails, the current version stays. If the new
+                  version doesn&apos;t start, connect or work as before, the
+                  host goes back to the current one.
                 </p>
               </div>
             </DialogDescription>

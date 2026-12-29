@@ -70,6 +70,8 @@ public enum AgentUpdateError: Error, CustomStringConvertible, Equatable {
     case checksumMismatch(expected: String, actual: String)
     case extractionFailed(String)
     case probeFailed(String)
+    /// The new version would work less well on this host than this one does.
+    case hostNotReady([HostRequirementReport.Problem])
     case swapFailed(String)
 
     public var description: String {
@@ -91,6 +93,9 @@ public enum AgentUpdateError: Error, CustomStringConvertible, Equatable {
             return "artifact extraction failed: \(detail)"
         case .probeFailed(let detail):
             return "staged binary failed its execution probe: \(detail)"
+        case .hostNotReady(let problems):
+            return "this host isn't ready for the new version, so the current one stays: "
+                + problems.map(\.message).joined(separator: "; ")
         case .swapFailed(let detail):
             return "binary swap failed: \(detail)"
         }
@@ -140,8 +145,12 @@ public struct AgentUpdater: Sendable {
     private let download: Downloader
     private let probe: BinaryProbe?
     private let runSubprocess: SubprocessRunner
+    private let hostCheck: AgentUpdateHostCheck?
+    private let rollback: AgentUpdateRollback?
     /// Replaced by tests that check what reaches the disk before the swap.
     var durableFiles = DurableFileWriter()
+    /// Replaced by tests.
+    var hostCheckRetryDelay: Duration = .seconds(5)
 
     public init(
         logger: Logger,
@@ -149,13 +158,17 @@ public struct AgentUpdater: Sendable {
         binaryPath: String? = nil,
         download: Downloader? = nil,
         probe: BinaryProbe? = nil,
-        runSubprocess: SubprocessRunner? = nil
+        runSubprocess: SubprocessRunner? = nil,
+        hostCheck: AgentUpdateHostCheck? = nil,
+        rollback: AgentUpdateRollback? = nil
     ) {
         self.logger = logger
         self.installMode = installMode
         self.binaryPathOverride = binaryPath
         self.download = download ?? AgentUpdater.defaultDownload
         self.probe = probe
+        self.hostCheck = hostCheck
+        self.rollback = rollback
         // Apple Swift 6.4 can crash when async callbacks are emitted as default
         // arguments across modules. Construct them here; the default-download
         // and default-probe tests exercise these real callback paths.
@@ -253,21 +266,28 @@ public struct AgentUpdater: Sendable {
         // not that the file is a working binary for this host — a wrong-arch
         // or truncated artifact would otherwise crash-loop under the
         // supervisor. Require the staged binary to actually execute.
-        if let probe {
-            try await probe(stagedBinary)
-        } else {
-            let result: ProcessResult
-            do {
-                result = try await runSubprocess(URL(fileURLWithPath: stagedBinary), ["--version"], .updateProbe)
-            } catch {
-                retainWorkspace = SubprocessBudget.preserveStaging(after: error)
-                if retainWorkspace { throw error }
-                throw AgentUpdateError.probeFailed("could not execute staged binary: \(error)")
+        var contract = AgentUpdateContract.none
+        do {
+            if let probe {
+                try await probe(stagedBinary)
+            } else {
+                let result = try await runStaged(stagedBinary, ["--version"])
+                guard result.terminationStatus == 0 else {
+                    throw AgentUpdateError.probeFailed(
+                        "--version exited \(result.terminationStatus): \(result.combinedOutput)")
+                }
             }
-            guard result.terminationStatus == 0 else {
-                throw AgentUpdateError.probeFailed(
-                    "--version exited \(result.terminationStatus): \(result.combinedOutput)")
+            if hostCheck != nil || rollback != nil { contract = try await self.contract(of: stagedBinary) }
+            if let hostCheck {
+                if contract.checksHost {
+                    try await check(hostCheck, with: stagedBinary)
+                } else {
+                    logger.notice("The new version is too old to check this host before it takes over")
+                }
             }
+        } catch {
+            retainWorkspace = SubprocessBudget.preserveStaging(after: error)
+            throw error
         }
 
         // The rename below can reach the disk before the bytes it names. A
@@ -296,6 +316,24 @@ public struct AgentUpdater: Sendable {
             }
         }
 
+        // From here on something else than the new build has to be able to undo
+        // this, so it watches before there is anything to undo (#2132).
+        let rollback = contract.recordsProgress ? rollback : nil
+        if let rollback {
+            do {
+                try await rollback.prepare(
+                    stagedBinary: stagedBinary, artifactSHA256: sha256, binaryPath: binaryPath,
+                    previousPath: previousPath)
+            } catch {
+                try? FileManager.default.removeItem(atPath: previousPath)
+                throw error
+            }
+        } else {
+            logger.notice(
+                "Nothing goes back to this version by itself if the new one doesn't work",
+                metadata: ["previousBinaryPath": .string(previousPath)])
+        }
+
         // Raw rename(2): atomic replacement of an existing destination on
         // both Linux and macOS.
         let renameResult = stagedBinary.withCString { staged in
@@ -307,6 +345,7 @@ public struct AgentUpdater: Sendable {
             let detail = String(cString: strerror(errno))
             // The swap never happened; drop the redundant .prev so a retry
             // starts from the pre-attempt state.
+            await rollback?.cancel()
             try? FileManager.default.removeItem(atPath: previousPath)
             throw AgentUpdateError.swapFailed("rename to \(binaryPath): \(detail)")
         }
@@ -328,6 +367,53 @@ public struct AgentUpdater: Sendable {
                 "previousBinaryPath": .string(previousPath),
             ])
         return AgentUpdateOutcome(binaryPath: binaryPath, previousBinaryPath: previousPath)
+    }
+
+    // MARK: - Asking the staged binary
+
+    private func runStaged(
+        _ binary: String, _ arguments: [String], budget: SubprocessBudget = .updateProbe
+    ) async throws -> ProcessResult {
+        do {
+            return try await runSubprocess(URL(fileURLWithPath: binary), arguments, budget)
+        } catch {
+            if SubprocessBudget.preserveStaging(after: error) { throw error }
+            throw AgentUpdateError.probeFailed("could not execute staged binary: \(error)")
+        }
+    }
+
+    /// What the staged agent can do for this one.
+    private func contract(of binary: String) async throws -> AgentUpdateContract {
+        let result = try await runStaged(binary, ["update-contract"])
+        // What an agent says about a command that it doesn't have (EX_USAGE).
+        if result.terminationStatus == 64 { return .none }
+        guard result.terminationStatus == 0,
+            let contract = try? JSONDecoder().decode(AgentUpdateContract.self, from: result.standardOutput)
+        else {
+            throw AgentUpdateError.probeFailed(
+                "update-contract exited \(result.terminationStatus): \(result.combinedOutput)")
+        }
+        return contract
+    }
+
+    /// Lets the staged agent compare its own list with this host (#2131).
+    private func check(_ hostCheck: AgentUpdateHostCheck, with binary: String) async throws {
+        var newProblems: [HostRequirementReport.Problem] = []
+        // Twice, so that a service that is just restarting doesn't stop a rollout.
+        for attempt in 1...2 {
+            if attempt > 1 { try await Task.sleep(for: hostCheckRetryDelay) }
+            let result = try await runStaged(binary, ["check-host"] + hostCheck.options, budget: .hostCheck)
+            guard result.terminationStatus == 0,
+                let report = try? JSONDecoder().decode(HostRequirementReport.self, from: result.standardOutput)
+            else {
+                throw AgentUpdateError.probeFailed(
+                    "check-host exited \(result.terminationStatus): \(result.combinedOutput)")
+            }
+            if report.problems.isEmpty { return }
+            newProblems = report.problems(notIn: await hostCheck.currentReport())
+            if newProblems.isEmpty { return }
+        }
+        throw AgentUpdateError.hostNotReady(newProblems)
     }
 
     // MARK: - Helpers
