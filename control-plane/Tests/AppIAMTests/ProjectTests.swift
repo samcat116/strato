@@ -54,8 +54,7 @@ final class ProjectTests {
             // Add user to organization as admin
             let userOrg = UserOrganization(
                 userID: testUser.id!,
-                organizationID: testOrganization.id!,
-                roleID: IAMRole.admin.seededID
+                organizationID: testOrganization.id!
             )
             try await userOrg.save(on: app.db)
 
@@ -407,7 +406,7 @@ final class ProjectTests {
                 displayName: "Bare Member", isSystemAdmin: false)
             try await member.save(on: app.db)
             try await UserOrganization(
-                userID: member.id!, organizationID: testOrganization.id!, roleID: nil
+                userID: member.id!, organizationID: testOrganization.id!
             ).save(on: app.db)
             // One explicit project binding — the only project they may read.
             try await RoleBindingService.grant(
@@ -576,8 +575,7 @@ final class ProjectTests {
             try await destinationOrg.save(on: app.db)
             try await UserOrganization(
                 userID: testUser.id!,
-                organizationID: destinationOrg.id!,
-                roleID: IAMRole.admin.seededID
+                organizationID: destinationOrg.id!
             ).save(on: app.db)
             try await RoleBindingService.grant(
                 principalType: .user, principalID: testUser.id!, role: .admin,
@@ -848,8 +846,7 @@ final class ProjectTests {
             try await destinationOrg.save(on: app.db)
             try await UserOrganization(
                 userID: testUser.id!,
-                organizationID: destinationOrg.id!,
-                roleID: nil
+                organizationID: destinationOrg.id!
             ).save(on: app.db)
 
             // The user holds no admin binding on the destination org (only a

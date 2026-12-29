@@ -10,23 +10,29 @@ import { warnAboutGrantCeilings } from "@/lib/grant-ceilings";
 import { ApiError } from "@/lib/api/client";
 import { errorMessage } from "@/lib/errors";
 import { useAddOrganizationMember, useInvitableAccount } from "@/lib/hooks";
-import type { IAMBindableRole } from "@/types/api";
+import type { OrganizationAccess } from "@/types/api";
 
-/** Invite an existing user to the organization, with or without a role on it. */
+const ACCESS: { value: OrganizationAccess; label: string }[] = [
+  { value: "viewer", label: "Viewer" },
+  { value: "operator", label: "Operator" },
+  { value: "editor", label: "Editor" },
+  { value: "admin", label: "Admin" },
+];
+
+/** Invite an existing user to the organization, with or without access to it. */
 export function AddOrganizationMemberDialog({
   orgId,
-  roles,
+  canGiveAccess,
   onClose,
 }: {
   orgId: string;
-  /** Roles that can be granted on the organization. */
-  roles: IAMBindableRole[];
+  /** Whether the viewer may make the policy that a new member starts with. */
+  canGiveAccess: boolean;
   onClose: () => void;
 }) {
   const add = useAddOrganizationMember(orgId);
   const [email, setEmail] = useState("");
-  const [roleId, setRoleId] = useState("");
-  const role = roles.find((candidate) => candidate.id === roleId);
+  const [access, setAccess] = useState<OrganizationAccess | "">("");
   const userEmail = email.trim();
   const { data: account, error: accountError } = useInvitableAccount(orgId, userEmail);
 
@@ -45,10 +51,10 @@ export function AddOrganizationMemberDialog({
           userEmail,
           username: account.username,
           accountID: account.accountID,
-          role: roleId || null,
+          access: access || undefined,
         });
-        if (role) {
-          warnAboutGrantCeilings(result, `${account.username}'s proposed ${role.name} role`);
+        if (access) {
+          warnAboutGrantCeilings(result, `${account.username}'s ${access} access`);
         }
       }}
       successMessage={`Invited ${account?.username} (${userEmail})`}
@@ -89,28 +95,26 @@ export function AddOrganizationMemberDialog({
           </p>
         )}
       </div>
-      <Field
-        id="org-member-role"
-        label="Role"
-        info={
-          role
-            ? "Applies to every folder and project in the organization."
-            : "Without a role, they only have the access you give them on folders and projects."
-        }
-      >
-        <NativeSelect
-          id="org-member-role"
-          value={roleId}
-          onChange={(event) => setRoleId(event.target.value)}
+      {canGiveAccess && (
+        <Field
+          id="org-member-access"
+          label="Access"
+          info="For every folder and project in the organization, as a policy that you can change later. Without it, they can do what other policies let them do."
         >
-          <option value="">No organization role</option>
-          {roles.map((candidate) => (
-            <option key={candidate.id} value={candidate.id}>
-              {candidate.name}
-            </option>
-          ))}
-        </NativeSelect>
-      </Field>
+          <NativeSelect
+            id="org-member-access"
+            value={access}
+            onChange={(event) => setAccess(event.target.value as typeof access)}
+          >
+            <option value="">None</option>
+            {ACCESS.map(({ value, label }) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </NativeSelect>
+        </Field>
+      )}
     </FormDialog>
   );
 }

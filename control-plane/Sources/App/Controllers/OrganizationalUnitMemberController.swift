@@ -25,7 +25,8 @@ import Vapor
 /// `GuardrailWriteReport` for the write-time ceiling report.
 struct OrganizationalUnitMemberController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
-        let folder = routes.grouped("api", "organizations", ":organizationID", "ous", ":ouID")
+        let folder = routes.grouped(DeprecatedEndpointMiddleware())
+            .grouped("api", "organizations", ":organizationID", "ous", ":ouID")
 
         let members = folder.grouped("members")
         members.get(use: list)

@@ -57,9 +57,13 @@ authorization model:
 |---|---|
 | `groupsClaim` | The ID-token claim holding group or role values (for example `groups`). Unset disables claim mapping. |
 | `groupMappings` | `{claimValue, groupID}` pairs. Mapped groups are IdP-managed: every login adds or removes the user to match the token. Groups in no mapping are never touched. |
-| `adminClaimValues` | Claim values that grant the org `admin` role. When set, the IdP is authoritative for the org role on every login. The last admin is never demoted, so a misconfigured IdP cannot lock the org out. |
+| `adminClaimValues` | Claim values that make someone an administrator of the organization. Every login gives or takes this. The last admin is never demoted, so a misconfigured IdP cannot lock the org out. |
 | `roleMappings` | `{claimValue, roleID}` pairs that grant other org roles, including custom ones, from IdP claims. |
 | `defaultRoleID` | Role for just-in-time provisioned users when no claim matches. Unset means bare organization membership. |
+
+Login makes a policy for the role, and the Policies page shows it as made by
+sign-in. Later logins change only that policy. Access that somebody gave by hand
+stays, also when the person loses the group at the IdP.
 
 Setting any of the last four, and every later change to a provider that has one,
 takes `iam:setPolicy` on the organization on top of `org:update`. The built-in
@@ -102,7 +106,8 @@ From the organization's Members page, invite an existing account by email.
 - Invitations expire after seven days; periodic maintenance removes expired
   ones.
 - Acceptance checks the inviter's current authority and grants the membership
-  and optional role together.
+  and the access in the invitation together. The access is a policy, which
+  admins can change later.
 
 ![A pending organization invitation in Profile with Accept and Decline actions](./organization-invitation.png)
 
@@ -187,6 +192,24 @@ reports that look for those.
 
 You can update one control plane server after another. Servers that aren't
 updated yet keep reading and writing roles.
+
+Three things work differently from then on:
+
+- **Login no longer takes away what it didn't give.** With a role mapping, a login
+  used to replace whatever role somebody had in the organization. Now it changes
+  only the policy that login made. To find access that people gave by hand, open
+  **Policies** and look for those without "Made by sign-in". Roles from before the
+  update count as made by sign-in when nobody is recorded as having given them and
+  their person signs in through a provider that maps roles.
+- **Giving access takes the permission to do so.** A custom role that has
+  `org:update` without `iam:setPolicy` can still invite people, but only without
+  access.
+- **The endpoints and commands that give one role are deprecated** and stop
+  working after the next release: members and groups of projects and folders,
+  `workload-grants`, `resource-bindings`, `project-role` of service accounts,
+  `project-grant` of VMs, and roles of organization members. They answer with a
+  `Deprecation` header, and `strato` prints a warning. Use
+  [policies](../guide/cli.md#give-access-with-policies) instead.
 
 ## Programmatic credentials
 

@@ -260,8 +260,7 @@ struct UserController: RouteCollection {
             if let orgID = assignedOrgID {
                 let membership = UserOrganization(
                     userID: try user.requireID(),
-                    organizationID: orgID,
-                    roleID: assignedRoleID
+                    organizationID: orgID
                 )
                 try await membership.save(on: db)
 

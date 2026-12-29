@@ -79,15 +79,16 @@ extension OrgCommand {
         @Argument(help: "Org id.") var org: String
         @Option(
             name: .long,
-            help:
-                "AddOrganizationMemberRequest JSON file. Supply userEmail and role (a UUID or null for bare membership)."
+            help: """
+                AddOrganizationMemberRequest JSON file. Supply userEmail, and access (viewer, operator, editor or \
+                admin) for a policy on the organization.
+                """
         )
         var file: String
-        var requiredNullableIDs: [String] { ["role"] }
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await client.addOrganizationMember(
                 path: .init(organizationID: org),
-                body: .json(requestDocument(file, requiredNullableIDs: requiredNullableIDs))
+                body: .json(requestDocument(file, optionalNullableIDs: ["role"]))
             )
             .created.body.json
         }
@@ -107,7 +108,7 @@ extension OrgCommand {
 
     struct MemberUpdate: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "member-update", abstract: "Change a member's organization role.")
+            commandName: "member-update", abstract: "Change a member's organization role (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Org id.") var org: String
         @Argument(help: "User id.") var user: String

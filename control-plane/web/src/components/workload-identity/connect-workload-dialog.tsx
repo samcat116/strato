@@ -7,15 +7,16 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { ApiError } from "@/lib/api/client";
+import { accessPoliciesApi } from "@/lib/api/access-policies";
 import { serviceAccountsApi, type ServiceAccount } from "@/lib/api/platform-services";
-import type { ServiceAccountRole } from "@/lib/hooks/use-project-integrations";
 import { useInvalidatingMutation } from "@/lib/hooks/use-invalidating-mutation";
 import type { Project } from "@/lib/api/projects";
+import type { AccessPolicyCreateRequest } from "@/types/api";
 import { roleLabel, seededRoles } from "./identity";
 
 /**
- * Lets something outside Strato act in it: a service account with a SPIFFE ID
- * and a role, which are three requests. When one fails, the dialog stays open and
+ * Lets something outside Strato act in it: a service account, a SPIFFE ID for it
+ * and a policy that names it, which are three requests. When one fails, the dialog stays open and
  * the next try goes on from there instead of making a second account.
  */
 export function ConnectWorkloadDialog({
@@ -29,14 +30,16 @@ export function ConnectWorkloadDialog({
 }) {
   const [name, setName] = useState("");
   const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
-  // The viewer can lose the right to give out roles there while this is open.
+  // The viewer can lose the right to give access there while this is open.
   const isOffered = projects.some((project) => project.id === projectId);
-  const [role, setRole] = useState<ServiceAccountRole>("viewer");
+  const [access, setAccess] = useState<(typeof seededRoles)[number]>("viewer");
   const [spiffeId, setSpiffeId] = useState("");
   const [account, setAccount] = useState<ServiceAccount>();
   const [isNamed, setIsNamed] = useState(false);
   /** Set once the SPIFFE ID may be on the account, so that no second one is added. */
   const [mayBeNamed, setMayBeNamed] = useState(false);
+  /** Set once the policy may exist, so that no second one is made. */
+  const [mayHaveAccess, setMayHaveAccess] = useState(false);
   /** The account an earlier try asked for without hearing whether it was made. */
   const [unanswered, setUnanswered] = useState<{ projectId: string; name: string }>();
 
@@ -59,7 +62,7 @@ export function ConnectWorkloadDialog({
         // has to look before a SPIFFE ID is added to it.
         void queryClient.invalidateQueries({ queryKey: ["workload-identities"] });
         throw new Error(
-          `${wanted.name} exists, maybe from your last try. If it is yours, open it in the list and add the SPIFFE ID and role there.`
+          `${wanted.name} exists, maybe from your last try. If it is yours, open it in the list and add the SPIFFE ID and a policy there.`
         );
       }
       throw error;
@@ -84,16 +87,37 @@ export function ConnectWorkloadDialog({
     }
   };
 
+  const giveAccess = async ({ id, name }: ServiceAccount) => {
+    if (mayHaveAccess) {
+      // An earlier try may have got this far without hearing back.
+      const policies = await accessPoliciesApi.list({ who: `service_account/${id}` });
+      if (policies.some(({ who }) => who.length === 1 && who[0].id === id)) return;
+      setMayHaveAccess(false);
+    }
+    const project = projects.find((project) => project.id === projectId)?.name ?? "";
+    try {
+      await createPolicy(`${name}-${access}-${project}`, {
+        effect: "allow",
+        permissions: [access],
+        who: [{ type: "service_account", id }],
+        where: [{ type: "project", id: projectId }],
+      });
+    } catch (error) {
+      if (isUnanswered(error)) setMayHaveAccess(true);
+      throw error;
+    }
+  };
+
   const connect = useInvalidatingMutation(
     async () => {
       const created = account ?? (await createAccount());
       setAccount(created);
-      // The role comes last, so that nothing has access before all of it worked.
+      // The policy comes last, so that nothing has access before all of it worked.
       if (!isNamed) {
         await nameAccount(created.id);
         setIsNamed(true);
       }
-      await serviceAccountsApi.setProjectRole(created.id, role);
+      await giveAccess(created);
       return created;
     },
     () => [["workload-identities"], ["service-accounts"], ["access-policies"]]
@@ -104,7 +128,7 @@ export function ConnectWorkloadDialog({
       open
       onOpenChange={onOpenChange}
       title="Connect a Workload"
-      info="For software that runs outside Strato, such as a CI job. It signs in with its SPIFFE ID and may do what its role allows. VMs and sandboxes already have an identity."
+      info="For software that runs outside Strato, such as a CI job. It signs in with its SPIFFE ID, and a policy gives it access to the project. VMs and sandboxes already have an identity."
       submitLabel={account ? "Try Again" : "Connect Workload"}
       pendingLabel="Connecting…"
       disabled={!isOffered}
@@ -155,11 +179,12 @@ export function ConnectWorkloadDialog({
             ))}
           </NativeSelect>
         </Field>
-        <Field id="workload-role" label="Role">
+        <Field id="workload-access" label="Access">
           <NativeSelect
-            id="workload-role"
-            value={role}
-            onChange={(event) => setRole(event.target.value as ServiceAccountRole)}
+            id="workload-access"
+            value={access}
+            onChange={(event) => setAccess(event.target.value as typeof access)}
+            disabled={mayHaveAccess}
           >
             {seededRoles.map((value) => (
               <option key={value} value={value}>
@@ -172,7 +197,11 @@ export function ConnectWorkloadDialog({
       {account && (
         <p className="text-sm text-warning">
           The service account {account.name} exists, but{" "}
-          {isNamed || mayBeNamed ? "it has no role yet." : "nothing can use it yet."}
+          {mayHaveAccess
+            ? "it may have no access yet."
+            : isNamed || mayBeNamed
+              ? "it has no access yet."
+              : "nothing can use it yet."}
         </p>
       )}
     </FormDialog>
@@ -182,6 +211,19 @@ export function ConnectWorkloadDialog({
 /** Whether a request may have worked although it failed: no answer, or a gateway's. */
 function isUnanswered(error: unknown): boolean {
   return !(error instanceof ApiError) || error.status >= 500;
+}
+
+/** Creates a policy under the first free name. Names are unique in an organization. */
+async function createPolicy(name: string, policy: Omit<AccessPolicyCreateRequest, "name">) {
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-|-$/g, "");
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const suffix = attempt > 1 ? `-${attempt}` : "";
+      return await accessPoliciesApi.create({ ...policy, name: base + suffix });
+    } catch (error) {
+      if (attempt === 9 || !(error instanceof ApiError) || error.status !== 409) throw error;
+    }
+  }
 }
 
 /** The registry keeps an ID that is only a trust domain with a slash at the end. */

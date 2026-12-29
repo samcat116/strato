@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { organizationsApi } from "@/lib/api/organizations";
+import type { AddOrganizationMemberRequest } from "@/types/api";
 import { useInvalidatingMutation } from "./use-invalidating-mutation";
 
 export function useOrganizationMembers(orgId: string) {
@@ -33,8 +34,7 @@ export function useInvitableAccount(orgId: string, email: string) {
 
 export function useAddOrganizationMember(orgId: string) {
   return useInvalidatingMutation(
-    ({ role, ...invitee }: { userEmail: string; username: string; accountID: string; role: string | null }) =>
-      organizationsApi.addMember(orgId, invitee, role),
+    (invitee: AddOrganizationMemberRequest) => organizationsApi.addMember(orgId, invitee),
     () => [["organization-invitations", orgId]]
   );
 }

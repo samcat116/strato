@@ -54,7 +54,7 @@ export default function ProjectIntegrationsPage() {
         key={`accounts:${projectId}`}
         projectId={projectId}
         canCreate={permissions.createServiceAccount}
-        canManageAccess={permissions.setPolicy}
+        canManageIdentities={permissions.setPolicy}
       />
     </PageShell>
   );

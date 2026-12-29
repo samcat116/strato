@@ -23,7 +23,7 @@ struct OrganizationController: RouteCollection {
             org.post("invitations", ":invitationID", "accept", use: acceptInvitation)
             org.delete("invitations", ":invitationID", use: cancelInvitation)
             org.delete("members", ":userID", use: removeMember)
-            org.patch("members", ":userID", use: updateMemberRole)
+            org.grouped(DeprecatedEndpointMiddleware()).patch("members", ":userID", use: updateMemberRole)
         }
     }
 
@@ -52,7 +52,7 @@ struct OrganizationController: RouteCollection {
         let organizations =
             readable.isEmpty
             ? [] : try await Organization.query(on: req.db).filter(\.$id ~~ readable).sort(\.$name).all()
-        let roles = try await Self.memberRoles(of: req.actingUserID, in: readable, on: req.db)
+        let roles = try await OrganizationRoles.of(req.actingUserID, in: readable, on: req.db)
 
         return organizations.map { organization in
             OrganizationResponse(
@@ -70,27 +70,11 @@ struct OrganizationController: RouteCollection {
         }
 
         // Authorization goes through the Cedar evaluator (via
-        // OrganizationAccessService). The membership row survives only to
-        // display the caller's role — nil for a system admin who isn't a member.
+        // OrganizationAccessService).
         try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
 
-        let roles = try await Self.memberRoles(of: req.actingUserID, in: [organizationID], on: req.db)
+        let roles = try await OrganizationRoles.of(req.actingUserID, in: [organizationID], on: req.db)
         return OrganizationResponse(from: organization, userRole: roles[organizationID])
-    }
-
-    /// The role a person's membership shows in each organization. Empty for a
-    /// machine, which is no member of any.
-    private static func memberRoles(
-        of userID: UUID?, in organizationIDs: [UUID], on db: any Database
-    ) async throws -> [UUID: UUID] {
-        guard let userID, !organizationIDs.isEmpty else { return [:] }
-        let memberships = try await UserOrganization.query(on: db)
-            .filter(\.$user.$id == userID)
-            .filter(\.$organization.$id ~~ organizationIDs)
-            .all()
-        return memberships.reduce(into: [:]) { roles, membership in
-            roles[membership.$organization.id] = membership.roleID
-        }
     }
 
     func create(req: Request) async throws -> OrganizationResponse {
@@ -140,8 +124,7 @@ struct OrganizationController: RouteCollection {
             // authoritative role binding.
             try await UserOrganization(
                 userID: userID,
-                organizationID: organizationID,
-                roleID: IAMRole.admin.seededID
+                organizationID: organizationID
             ).save(on: db)
             try await RoleBindingService.grant(
                 principalType: .user,
@@ -468,16 +451,18 @@ struct OrganizationController: RouteCollection {
             .with(\.$user)
             .all()
 
-        let displayNames = try await RoleDisplayNames.forRoleIDs(members.compactMap(\.roleID), on: req.db)
+        let roles = try await OrganizationRoles.ofMembers(of: organizationID, on: req.db)
+        let displayNames = try await RoleDisplayNames.forRoleIDs(Array(roles.values), on: req.db)
 
         return members.map { userOrg in
-            OrganizationMemberResponse(
+            let role = roles[userOrg.$user.id]
+            return OrganizationMemberResponse(
                 id: userOrg.user.id,
                 username: userOrg.user.username,
                 displayName: userOrg.user.displayName,
                 email: userOrg.user.email,
-                role: userOrg.roleID,
-                roleDisplayName: userOrg.roleID.map(displayNames.displayName(forRoleID:)),
+                role: role,
+                roleDisplayName: role.map(displayNames.displayName(forRoleID:)),
                 joinedAt: userOrg.createdAt
             )
         }
@@ -499,11 +484,19 @@ struct OrganizationController: RouteCollection {
             let username: String?
             /// Immutable identity returned by the account lookup.
             let accountID: UUID?
+            /// What the invitee may do in the organization from the start. A
+            /// policy gives it to them when they accept.
+            let access: IAMRole?
+            /// The older way to say it, by the ID of a role.
             let role: UUID?
         }
 
         let addRequest = try req.content.decode(AddMemberRequest.self)
-        if addRequest.role != nil {
+        guard addRequest.access == nil || addRequest.role == nil else {
+            throw Abort(.badRequest, reason: "Send either 'access' or 'role', not both")
+        }
+        let wanted = addRequest.access?.seededID ?? addRequest.role
+        if wanted != nil {
             try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
         }
 
@@ -518,7 +511,7 @@ struct OrganizationController: RouteCollection {
         let actorID = try currentUser.requireID()
         let node = IAMNode(type: .organization, id: organizationID)
         let resolved: MemberRoleResolver.Resolved?
-        if let roleID = addRequest.role {
+        if let roleID = wanted {
             resolved = try await MemberRoleResolver.resolve(roleID, scopeNode: node, on: req.db)
         } else {
             resolved = nil
@@ -552,7 +545,9 @@ struct OrganizationController: RouteCollection {
             )
         }
 
-        return try await report(for: proposed, req: req).encodeResponse(status: .created, for: req)
+        let response = try await report(for: proposed, req: req).encodeResponse(status: .created, for: req)
+        if addRequest.role != nil { DeprecatedEndpointMiddleware.mark(response) }
+        return response
     }
 
     /// The ceiling report for a binding this write created, or the empty one
@@ -654,10 +649,10 @@ struct OrganizationController: RouteCollection {
         let actorID = req.actingUserID
         try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, userID), on: req.db) { db in
             guard
-                let membership = try await UserOrganization.query(on: db)
+                try await UserOrganization.query(on: db)
                     .filter(\.$user.$id == userID)
                     .filter(\.$organization.$id == organizationID)
-                    .first()
+                    .first() != nil
             else {
                 throw Abort(.notFound, reason: "User is not a member of this organization")
             }
@@ -669,8 +664,6 @@ struct OrganizationController: RouteCollection {
             {
                 throw Abort(.badRequest, reason: "Cannot change role of the last admin")
             }
-            membership.roleID = resolved?.id
-            try await membership.save(on: db)
             try await RoleBindingService.setExclusiveGrant(
                 principalType: .user, principalID: userID, roleID: resolved?.id,
                 node: node, createdBy: actorID, on: db)

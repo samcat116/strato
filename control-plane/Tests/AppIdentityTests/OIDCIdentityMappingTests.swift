@@ -210,7 +210,7 @@ final class OIDCIdentityMappingTests {
                 .filter(\.$user.$id == user.id!)
                 .filter(\.$organization.$id == org.id!)
                 .first()
-            #expect(membership?.roleID == IAMRole.admin.seededID)
+            #expect(try await membership?.shownRole(on: app.db) == IAMRole.admin.seededID)
 
             // The admin role binding is written alongside the membership row —
             // without it the new user authenticates but every check denies.
@@ -234,7 +234,7 @@ final class OIDCIdentityMappingTests {
             let adminMembership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == admin.id!)
                 .first()
-            #expect(adminMembership?.roleID == IAMRole.admin.seededID)
+            #expect(try await adminMembership?.shownRole(on: app.db) == IAMRole.admin.seededID)
 
             let member = try await service.resolveUser(
                 userInfo: userInfo(subject: "sub-b", email: "b@example.com"),
@@ -242,7 +242,7 @@ final class OIDCIdentityMappingTests {
             let memberMembership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == member.id!)
                 .first()
-            #expect(memberMembership?.roleID == nil)
+            #expect(try await memberMembership?.shownRole(on: app.db) == nil)
         }
     }
 
@@ -579,7 +579,7 @@ final class OIDCIdentityMappingTests {
             #expect(stillMember)
             let membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(membership?.roleID == IAMRole.admin.seededID)
+            #expect(try await membership?.shownRole(on: app.db) == IAMRole.admin.seededID)
         }
     }
 
@@ -650,7 +650,7 @@ final class OIDCIdentityMappingTests {
                 user: user, provider: provider, organizationID: org.id!, groupValues: ["strato-admins"])
             let promoted = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(promoted?.roleID == IAMRole.admin.seededID)
+            #expect(try await promoted?.shownRole(on: app.db) == IAMRole.admin.seededID)
 
             // The admin binding is written alongside the mirror-row update.
             let bindingsAfterPromotion = try await adminBindingCount()
@@ -660,7 +660,7 @@ final class OIDCIdentityMappingTests {
                 user: user, provider: provider, organizationID: org.id!, groupValues: [])
             let demoted = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(demoted?.roleID == nil)
+            #expect(try await demoted?.shownRole(on: app.db) == nil)
 
             // Demotion revokes the binding again (bare membership has none).
             let bindingsAfterDemotion = try await adminBindingCount()
@@ -680,7 +680,7 @@ final class OIDCIdentityMappingTests {
 
             let membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(membership?.roleID == IAMRole.admin.seededID)
+            #expect(try await membership?.shownRole(on: app.db) == IAMRole.admin.seededID)
         }
     }
 
@@ -689,7 +689,9 @@ final class OIDCIdentityMappingTests {
         try await withIdentityTestApp(adminClaimValues: ["strato-admins"]) { app, org, provider, service in
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(username: "lastadmin", email: "last@example.com")
-            try await builder.addUserToOrganization(user: user, organization: org, role: "admin")
+            try await builder.addUserToOrganization(user: user, organization: org, role: "member")
+            try await service.reconcileOrganizationRole(
+                user: user, provider: provider, organizationID: org.id!, groupValues: ["strato-admins"])
 
             // Other admins exist but none can sign in: one disabled by SSF,
             // one deactivated via SCIM. They must not count as available
@@ -710,7 +712,7 @@ final class OIDCIdentityMappingTests {
 
             let membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(membership?.roleID == IAMRole.admin.seededID)
+            #expect(try await membership?.shownRole(on: app.db) == IAMRole.admin.seededID)
 
             // With a usable second admin, the demotion proceeds.
             let usable = try await builder.createUser(username: "usableadmin", email: "usable@example.com")
@@ -719,7 +721,64 @@ final class OIDCIdentityMappingTests {
                 user: user, provider: provider, organizationID: org.id!, groupValues: [])
             let demoted = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(demoted?.roleID == nil)
+            #expect(try await demoted?.shownRole(on: app.db) == nil)
+        }
+    }
+
+    @Test("Sign-in leaves what someone gave a person by hand")
+    func manualAccessStays() async throws {
+        try await withIdentityTestApp(adminClaimValues: ["strato-admins"]) { app, org, provider, service in
+            let builder = TestDataBuilder(db: app.db)
+            let standing = try await builder.createUser(username: "standing", email: "standing@example.com")
+            try await builder.addUserToOrganization(user: standing, organization: org, role: "admin")
+            let user = try await builder.createUser(username: "both", email: "both@example.com")
+            try await builder.addUserToOrganization(user: user, organization: org, role: "viewer")
+
+            for (groups, roles) in [
+                (["strato-admins"], [IAMRole.admin, .viewer]), ([], [.viewer]), (["strato-admins"], [.admin, .viewer]),
+            ] {
+                for _ in 1...2 {
+                    try await service.reconcileOrganizationRole(
+                        user: user, provider: provider, organizationID: org.id!, groupValues: groups)
+                    #expect(
+                        try await Set(orgBindingRoles(user.id!, org.id!, on: app.db)) == Set(roles.map(\.seededID)))
+                }
+            }
+            let made = try await AccessPolicy.query(on: app.db).filter(\.$origin == .signIn).all()
+            #expect(made.map(\.originRef) == [provider.id!.uuidString])
+        }
+    }
+
+    @Test("A role from before policies counts as sign-in's when its person signs in through a mapping provider")
+    func rolesFromBeforePolicies() async throws {
+        try await withIdentityTestApp(adminClaimValues: ["strato-admins"]) { app, org, provider, service in
+            let builder = TestDataBuilder(db: app.db)
+            let giver = try await builder.createUser(username: "giver", email: "giver@example.com")
+            let linked = User(
+                username: "linked", email: "linked@example.com", displayName: "Linked",
+                isSystemAdmin: false, oidcProviderID: provider.id!, oidcSubject: "sub-linked")
+            try await linked.save(on: app.db)
+            let local = try await builder.createUser(username: "local", email: "local@example.com")
+            func add(_ user: User, _ role: IAMRole, by creator: User?) async throws -> RoleBinding {
+                let binding = RoleBinding(
+                    principalType: .user, principalID: user.id!, roleID: role.seededID, nodeType: .organization,
+                    nodeID: org.id!, createdBy: creator?.id)
+                try await binding.save(on: app.db)
+                return binding
+            }
+            let mapped = try await add(linked, .admin, by: nil)
+            let given = try await add(linked, .viewer, by: giver)
+            let bootstrapped = try await add(local, .admin, by: nil)
+            #expect(try await PolicyLinker.linkBindings(on: app.db, logger: app.logger) == 3)
+
+            func policy(of binding: RoleBinding) async throws -> AccessPolicy {
+                let row = try #require(try await RoleBinding.find(binding.id, on: app.db))
+                return try #require(try await AccessPolicy.find(row.policyID, on: app.db))
+            }
+            let signIn = try await policy(of: mapped)
+            #expect(signIn.origin == .signIn && signIn.originRef == provider.id!.uuidString)
+            #expect(try await policy(of: given).origin == .manual)
+            #expect(try await policy(of: bootstrapped).origin == .manual)
         }
     }
 
@@ -740,7 +799,7 @@ final class OIDCIdentityMappingTests {
             // Membership metadata and the authoritative binding name the same role id.
             let membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(membership?.roleID == auditorID)
+            #expect(try await membership?.shownRole(on: app.db) == auditorID)
             let bindings = try await orgBindingRoles(user.id!, org.id!, on: app.db)
             #expect(bindings == [auditorID])
         }
@@ -759,7 +818,7 @@ final class OIDCIdentityMappingTests {
 
             let membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(membership?.roleID == auditorID)
+            #expect(try await membership?.shownRole(on: app.db) == auditorID)
             let bindings = try await orgBindingRoles(user.id!, org.id!, on: app.db)
             #expect(bindings == [auditorID])
         }
@@ -782,7 +841,7 @@ final class OIDCIdentityMappingTests {
                 user: user, provider: provider, organizationID: org.id!, groupValues: ["idp-auditors"])
             var membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(membership?.roleID == auditorID)
+            #expect(try await membership?.shownRole(on: app.db) == auditorID)
             #expect(try await orgBindingRoles(user.id!, org.id!, on: app.db) == [auditorID])
 
             // Claim lost → reset to the provider default (bare "member"), binding revoked.
@@ -790,7 +849,7 @@ final class OIDCIdentityMappingTests {
                 user: user, provider: provider, organizationID: org.id!, groupValues: [])
             membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(membership?.roleID == nil)
+            #expect(try await membership?.shownRole(on: app.db) == nil)
             #expect(try await orgBindingRoles(user.id!, org.id!, on: app.db).isEmpty)
         }
     }
@@ -811,7 +870,7 @@ final class OIDCIdentityMappingTests {
 
             let membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(membership?.roleID == IAMRole.admin.seededID)
+            #expect(try await membership?.shownRole(on: app.db) == IAMRole.admin.seededID)
             #expect(try await orgBindingRoles(user.id!, org.id!, on: app.db) == [IAMRole.admin.seededID])
         }
     }
@@ -827,7 +886,7 @@ final class OIDCIdentityMappingTests {
             // Fell back to bare membership; no binding, and no crash.
             let membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(membership?.roleID == nil)
+            #expect(try await membership?.shownRole(on: app.db) == nil)
             #expect(try await orgBindingRoles(user.id!, org.id!, on: app.db).isEmpty)
         }
     }

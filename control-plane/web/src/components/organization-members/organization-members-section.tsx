@@ -21,7 +21,6 @@ import { usePermissions } from "@/lib/hooks/use-permissions";
 import { errorMessage } from "@/lib/errors";
 import { formatDate } from "@/lib/format-time";
 import {
-  useBindableRoles,
   useLeaveOrganization,
   useOrganizationMembers,
   useRemoveOrganizationMember,
@@ -50,7 +49,7 @@ export function OrganizationMembersSection({
   const { refresh, switchOrg } = useOrganization();
   const query = useOrganizationMembers(orgId);
   const members = query.data ?? [];
-  // Inviting and removing people is one permission, their roles another.
+  // Inviting people is one permission, giving and taking access another.
   const { permissions } = usePermissions([
     {
       key: "set_policy",
@@ -58,12 +57,7 @@ export function OrganizationMembersSection({
       node: { type: "organization", id: orgId },
     },
   ]);
-  const canSetRoles = canManage && (permissions.set_policy ?? false);
-  // Only offered to admins, so nobody else needs the list.
-  const { data: roles = [] } = useBindableRoles(
-    "organization",
-    canSetRoles ? orgId : ""
-  );
+  const canSetAccess = canManage && (permissions.set_policy ?? false);
   const removeMember = useRemoveOrganizationMember(orgId);
   const leaveOrganization = useLeaveOrganization(orgId);
   const list = useResourceList(members, searchText);
@@ -132,11 +126,11 @@ export function OrganizationMembersSection({
       )}
       <CardContent>
         {canManage && <OrganizationInvitations orgId={orgId} />}
-        {!canSetRoles && (
+        {!canSetAccess && (
           <p className="mb-4 text-sm text-muted-foreground">
             {canManage
-              ? "You can invite people without a role. Removing members needs the organization admin role."
-              : "You need the organization admin role to add or remove members."}
+              ? "You can invite people without access. Only administrators can give access and remove members."
+              : "Only administrators can invite and remove members."}
           </p>
         )}
         <QueryErrorNotice
@@ -169,7 +163,7 @@ export function OrganizationMembersSection({
                 </TableCell>
                 <TableCell className="text-right">
                   <PoliciesAction type="user" id={member.id} name={memberName(member)} />
-                  {canSetRoles && (
+                  {canSetAccess && (
                     <RowAction
                       icon={UserMinus}
                       label={`Remove ${memberName(member)}`}
@@ -193,7 +187,7 @@ export function OrganizationMembersSection({
       {addOpen && (
         <AddOrganizationMemberDialog
           orgId={orgId}
-          roles={roles}
+          canGiveAccess={canSetAccess}
           onClose={() => setAddOpen(false)}
         />
       )}

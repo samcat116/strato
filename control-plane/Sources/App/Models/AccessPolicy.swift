@@ -12,20 +12,13 @@ enum AccessPolicyEffect: String, Codable, Sendable, CaseIterable {
 enum AccessPolicyOrigin: String, Codable, Sendable, CaseIterable {
     /// A person or machine, through the API.
     case manual
-    /// The role mapping of a sign-in provider. `origin_ref` is the provider.
+    /// The role mapping of a sign-in provider. `origin_ref` is the provider's ID
+    /// (`SignInPolicies`).
     case signIn = "sign_in"
     /// An accepted invitation. From then on it is a policy like any other.
     case invitation
     /// A set of policy files. `origin_ref` is the name of the set.
     case files
-
-    /// Whether people change it directly. The others change at their source.
-    var isEditable: Bool {
-        switch self {
-        case .manual, .invitation: true
-        case .signIn, .files: false
-        }
-    }
 }
 
 /// A policy: what it allows or blocks, for whom, where, and until when (#2002).

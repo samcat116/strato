@@ -117,6 +117,7 @@ struct AccessPolicyWriter {
     func requireControl(of current: Current) async throws {
         switch current.policy.origin {
         case .signIn:
+            guard try await SignInPolicies.kept(among: [current.policy], on: req.db).contains(current.id) else { break }
             throw Abort(
                 .conflict,
                 reason: "Sign-in made this policy and keeps it up to date. Change the provider's role mapping instead")
@@ -446,6 +447,10 @@ struct AccessPolicyWriter {
             if let set {
                 policy.origin = .files
                 policy.originRef = set
+            } else if policy.origin == .signIn {
+                // No provider keeps it, so now it is whoever's changed it.
+                policy.origin = .manual
+                policy.originRef = nil
             }
             try await namingConflicts(draft.name) { try await policy.save(on: db) }
             try await AccessPolicyStore.replaceNames(of: policy, with: draft.names, on: db)

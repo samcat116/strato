@@ -71,7 +71,8 @@ struct ServiceAccountCommand: AsyncParsableCommand {
 
     struct SetRole: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "set-role", abstract: "Grant the service account a role on its project.")
+            commandName: "set-role",
+            abstract: "Grant the service account a role on its project (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Service account id.") var serviceAccount: String
         @Option(name: .long, help: "SetSeededRoleRequest JSON file. Required fields include role.")
@@ -85,7 +86,8 @@ struct ServiceAccountCommand: AsyncParsableCommand {
 
     struct ClearRole: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "clear-role", abstract: "Revoke the service account's role on its project.")
+            commandName: "clear-role",
+            abstract: "Revoke the service account's role on its project (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Service account id.") var serviceAccount: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {

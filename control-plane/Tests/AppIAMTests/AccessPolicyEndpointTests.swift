@@ -298,15 +298,39 @@ struct AccessPolicyEndpointTests {
                 try await RoleBinding.query(on: fixture.app.db).filter(\.$policyID == policy.id).first())
             #expect(row.roleID == IAMRole.editor.seededID && row.condition == nil)
 
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: fixture.member.user.requireID(), role: .viewer,
-                nodeType: .project, nodeID: fixture.project.requireID(), createdBy: nil, origin: .signIn,
-                on: fixture.app.db)
-            let signIn = try #require(
-                try await AccessPolicy.query(on: fixture.app.db).filter(\.$origin == .signIn).first())
-            let id = try signIn.requireID()
-            #expect(try await fixture.send(.PATCH, "/\(id)", ["revision": 1, "name": "x"]).status == .conflict)
+        }
+    }
+
+    @Test("A policy that sign-in keeps can't be changed, and one that no provider keeps can")
+    func signInPolicies() async throws {
+        try await withFixture { fixture in
+            let app = fixture.app
+            let organization = try fixture.organization.requireID()
+            let provider = OIDCProvider(
+                organizationID: organization, name: "IdP", clientID: "client", clientSecret: "secret",
+                groupsClaim: "groups", adminClaimValues: ["admins"])
+            try await provider.save(on: app.db)
+            #expect(
+                try await SignInPolicies.set(
+                    roleID: IAMRole.viewer.seededID, for: fixture.member.user.requireID(),
+                    organizationID: organization, provider: provider.requireID(), on: app.db))
+            let id = try #require(try await AccessPolicy.query(on: app.db).filter(\.$origin == .signIn).first())
+                .requireID()
+            func shown() async throws -> Policy {
+                try await fixture.send(.GET, "/\(id)").content.decode(Policy.self)
+            }
+            let change: [String: Any] = ["revision": 1, "permissions": ["editor"]]
+            #expect(try await !shown().canChange)
+            #expect(try await fixture.send(.PATCH, "/\(id)", change).status == .conflict)
             #expect(try await fixture.send(.DELETE, "/\(id)").status == .conflict)
+
+            // The provider stops mapping groups to roles, so nobody else would change it.
+            provider.adminClaimValues = []
+            try await provider.save(on: app.db)
+            #expect(try await shown().canChange)
+            #expect(try await fixture.send(.PATCH, "/\(id)", change).status == .ok)
+            let changed = try await shown()
+            #expect(changed.origin == .manual && changed.originRef == nil && changed.permissions == ["editor"])
         }
     }
 

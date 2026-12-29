@@ -2,26 +2,26 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServiceAccountsSection } from "./service-accounts-section";
 
-const { setRole, updateAccount, register, permissions, toastError } = vi.hoisted(() => ({
-  setRole: vi.fn(),
+const { push, updateAccount, register, permissions, toastError } = vi.hoisted(() => ({
+  push: vi.fn(),
   updateAccount: vi.fn(),
   register: vi.fn(),
   permissions: {} as Record<string, boolean>,
   toastError: vi.fn(),
 }));
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: toastError } }));
 vi.mock("@/lib/hooks", () => ({ usePermissions: () => ({ permissions }) }));
 vi.mock("@/lib/hooks/use-project-integrations", () => ({
   useServiceAccounts: () => ({
     data: [
-      { id: "sa-1", name: "deploy-bot", description: "Deploys", projectId: "p-1", projectRoles: ["viewer"] },
+      { id: "sa-1", name: "deploy-bot", description: "Deploys", projectId: "p-1", projectRoles: [] },
     ],
   }),
   useUpdateServiceAccount: () => ({ mutateAsync: updateAccount }),
   useDeleteServiceAccount: () => ({ isPending: false }),
   useCreateServiceAccount: () => ({ mutateAsync: vi.fn() }),
-  useSetServiceAccountRole: () => ({ mutateAsync: setRole, isPending: false }),
   useServiceAccountRegistrations: () => ({ data: [] }),
   useCreateServiceAccountRegistration: () => ({
     mutateAsync: register,
@@ -30,12 +30,12 @@ vi.mock("@/lib/hooks/use-project-integrations", () => ({
   useDeleteServiceAccountRegistration: () => ({ isPending: false }),
 }));
 
-function openAccess() {
+function openIdentities() {
   render(
-    <ServiceAccountsSection projectId="p-1" canCreate canManageAccess />
+    <ServiceAccountsSection projectId="p-1" canCreate canManageIdentities />
   );
   fireEvent.click(
-    screen.getByRole("button", { name: "Manage access for deploy-bot" })
+    screen.getByRole("button", { name: "SPIFFE IDs of deploy-bot" })
   );
 }
 
@@ -57,17 +57,18 @@ describe("ServiceAccountsSection", () => {
       <ServiceAccountsSection
         projectId="p-1"
         canCreate={false}
-        canManageAccess={false}
+        canManageIdentities={false}
       />
     );
     expect(screen.getByText("deploy-bot")).toBeTruthy();
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
-    expect(screen.queryByText("Actions")).toBeNull();
+    expect(
+      screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))
+    ).toEqual(["Policies for deploy-bot"]);
   });
 
   it("edits the description and can clear it", async () => {
     updateAccount.mockResolvedValue(undefined);
-    render(<ServiceAccountsSection projectId="p-1" canCreate canManageAccess />);
+    render(<ServiceAccountsSection projectId="p-1" canCreate canManageIdentities />);
     fireEvent.click(screen.getByRole("button", { name: "Edit deploy-bot" }));
     expect(screen.getByLabelText<HTMLInputElement>("Name").readOnly).toBe(true);
     fireEvent.change(screen.getByLabelText("Description (optional)"), {
@@ -79,19 +80,15 @@ describe("ServiceAccountsSection", () => {
     );
   });
 
-  it("starts from the current role and can clear it", async () => {
-    setRole.mockResolvedValue(undefined);
-    openAccess();
-    const role = screen.getByLabelText<HTMLSelectElement>("Project role");
-    expect(role.value).toBe("viewer");
-    fireEvent.change(role, { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Role" }));
-    await waitFor(() => expect(setRole).toHaveBeenCalledWith(null));
+  it("opens the policies that name an account", () => {
+    render(<ServiceAccountsSection projectId="p-1" canCreate canManageIdentities />);
+    fireEvent.click(screen.getByRole("button", { name: "Policies for deploy-bot" }));
+    expect(push).toHaveBeenCalledWith("/access/policies?who=service_account/sa-1");
   });
 
   it("keeps a SPIFFE ID that was refused", async () => {
     register.mockRejectedValue(new Error("Already registered"));
-    openAccess();
+    openIdentities();
     const input = screen.getByLabelText<HTMLInputElement>("SPIFFE ID");
     fireEvent.change(input, { target: { value: "spiffe://acme.test/api" } });
     fireEvent.click(screen.getByRole("button", { name: "Register" }));

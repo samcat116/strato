@@ -433,14 +433,6 @@ struct AccessPolicyTests {
                 #expect(res.status == .conflict)
             }
             #expect(try await RoleBinding.query(on: app.db).filter(\.$policyID == policy.requireID()).count() == 2)
-
-            // Sign-in sets the role of its provider next to it.
-            try await RoleBindingService.setExclusiveGrant(
-                principalType: .user, principalID: tree.personID.id, roleID: IAMRole.editor.seededID,
-                node: tree.projectNode, createdBy: nil, origin: .signIn, keepingSharedPolicies: true, on: app.db)
-            #expect(try await RoleBinding.query(on: app.db).filter(\.$policyID == policy.requireID()).count() == 2)
-            #expect(try await tree.allows(tree.personID, "vm:delete", tree.vmNode))
-            #expect(try await AccessPolicy.query(on: app.db).filter(\.$origin == .signIn).count() == 1)
         }
     }
 

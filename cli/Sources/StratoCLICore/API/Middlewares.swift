@@ -87,7 +87,7 @@ struct ExplicitNullMiddleware: ClientMiddleware {
     ) async throws -> (HTTPResponse, HTTPBody?) {
         let nullable: [String]
         switch operationID {
-        case "addOrganizationMember", "updateOrganizationMemberRole": nullable = ["role"]
+        case "updateOrganizationMemberRole": nullable = ["role"]
         case "moveFolder": nullable = ["newParentOuId"]
         case "updateVM": nullable = ["balloonTarget"]
         case "updateAccessPolicy": nullable = ["description", "until", "when"]
@@ -107,6 +107,21 @@ struct ExplicitNullMiddleware: ClientMiddleware {
         var updated = request
         updated.headerFields[.contentLength] = String(data.count)
         return try await next(updated, HTTPBody(data), baseURL)
+    }
+}
+
+/// Notices when the server says that an endpoint is going away (RFC 9745).
+struct DeprecationMiddleware: ClientMiddleware {
+    private static let header = HTTPField.Name("Deprecation")!
+    let onDeprecated: @Sendable () -> Void
+
+    func intercept(
+        _ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String,
+        next: @concurrent @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
+    ) async throws -> (HTTPResponse, HTTPBody?) {
+        let (response, body) = try await next(request, body, baseURL)
+        if response.headerFields[Self.header] != nil { onDeprecated() }
+        return (response, body)
     }
 }
 

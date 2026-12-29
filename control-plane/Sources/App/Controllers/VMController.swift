@@ -116,7 +116,7 @@ struct VMController: RouteCollection {
         vms.post(use: create).supportsIdempotency()
         vms.group(":vmID") { vm in
             vm.get(use: show)
-            vm.get("project-grant", use: projectGrant)
+            vm.grouped(DeprecatedEndpointMiddleware()).get("project-grant", use: projectGrant)
             vm.get("guest-config", use: guestConfiguration)
             vm.on(.PUT, "guest-config", body: .collect(maxSize: "8mb"), use: replaceGuestConfiguration)
                 .supportsIdempotency()

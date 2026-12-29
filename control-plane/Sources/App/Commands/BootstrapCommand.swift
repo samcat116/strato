@@ -188,8 +188,7 @@ struct BootstrapCommand: AsyncCommand {
             try await organization.save(on: db)
             let orgID = try organization.requireID()
 
-            let membership = UserOrganization(
-                userID: userID, organizationID: orgID, roleID: IAMRole.admin.seededID)
+            let membership = UserOrganization(userID: userID, organizationID: orgID)
             try await membership.save(on: db)
             try await RoleBindingService.grant(
                 principalType: .user,

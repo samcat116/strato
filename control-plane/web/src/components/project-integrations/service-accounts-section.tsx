@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
+import { Fingerprint, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { PoliciesAction } from "@/components/policies";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
@@ -20,28 +21,27 @@ import { selectedServiceAccountForProject } from "@/lib/service-account-selectio
 import { confirmAction } from "@/providers/confirmation-provider";
 import { CreateServiceAccountDialog } from "./create-service-account-dialog";
 import { EditServiceAccountDialog } from "./edit-service-account-dialog";
-import { ServiceAccountAccessDialog } from "./service-account-access-dialog";
+import { ServiceAccountIdentitiesDialog } from "./service-account-identities-dialog";
 
 export function ServiceAccountsSection({
   projectId,
   canCreate,
-  canManageAccess,
+  canManageIdentities,
 }: {
   projectId: string;
   canCreate: boolean;
-  /** Whether the user may change the accounts' roles and SPIFFE IDs. */
-  canManageAccess: boolean;
+  /** Whether the user may change the accounts' SPIFFE IDs. */
+  canManageIdentities: boolean;
 }) {
   const [createOpen, setCreateOpen] = useState(false);
-  const [accessAccountId, setAccessAccountId] = useState("");
+  const [openAccountId, setOpenAccountId] = useState("");
   const [editing, setEditing] = useState<ServiceAccount | null>(null);
   const query = useServiceAccounts(projectId);
   const remove = useDeleteServiceAccount();
   const accounts = query.data ?? [];
-  // Read from the list, so the dialog shows a role change as soon as it lands.
-  const accessAccount = selectedServiceAccountForProject(
+  const openAccount = selectedServiceAccountForProject(
     query.data,
-    accessAccountId,
+    openAccountId,
     projectId
   );
   const { permissions } = usePermissions(
@@ -53,12 +53,6 @@ export function ServiceAccountsSection({
       }))
     )
   );
-  const hasActions =
-    canManageAccess ||
-    accounts.some(
-      (account) =>
-        permissions[`update:${account.id}`] || permissions[`delete:${account.id}`]
-    );
 
   const handleDelete = async (account: ServiceAccount) => {
     const confirmed = await confirmAction({
@@ -97,8 +91,7 @@ export function ServiceAccountsSection({
         />
         {(!query.isError || query.data) && (
           <ResourceTable
-            columns={["Name", "Description", "Project Role"]}
-            hasActions={hasActions}
+            columns={["Name", "Description"]}
             isLoading={query.isLoading}
             isEmpty={accounts.length === 0}
             emptyMessage="No service accounts."
@@ -109,18 +102,19 @@ export function ServiceAccountsSection({
                 <TableCell className="max-w-md whitespace-normal text-muted-foreground">
                   {account.description || "—"}
                 </TableCell>
-                <TableCell className="text-foreground/80 capitalize">
-                  {account.projectRoles.join(", ") || "None"}
-                </TableCell>
-                {hasActions && (
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
-                      {canManageAccess && (
+                      <PoliciesAction
+                        type="service_account"
+                        id={account.id}
+                        name={account.name}
+                      />
+                      {canManageIdentities && (
                         <RowAction
-                          icon={KeyRound}
-                          label={`Manage access for ${account.name}`}
-                          title="Manage role and SPIFFE IDs"
-                          onClick={() => setAccessAccountId(account.id)}
+                          icon={Fingerprint}
+                          label={`SPIFFE IDs of ${account.name}`}
+                          title="SPIFFE IDs"
+                          onClick={() => setOpenAccountId(account.id)}
                         />
                       )}
                       {permissions[`update:${account.id}`] && (
@@ -145,7 +139,6 @@ export function ServiceAccountsSection({
                       )}
                     </div>
                   </TableCell>
-                )}
               </TableRow>
             ))}
           </ResourceTable>
@@ -165,11 +158,11 @@ export function ServiceAccountsSection({
           onOpenChange={(open) => !open && setEditing(null)}
         />
       )}
-      {accessAccount && canManageAccess && (
-        <ServiceAccountAccessDialog
-          key={accessAccount.id}
-          account={accessAccount}
-          onOpenChange={(open) => !open && setAccessAccountId("")}
+      {openAccount && canManageIdentities && (
+        <ServiceAccountIdentitiesDialog
+          key={openAccount.id}
+          account={openAccount}
+          onOpenChange={(open) => !open && setOpenAccountId("")}
         />
       )}
     </Card>

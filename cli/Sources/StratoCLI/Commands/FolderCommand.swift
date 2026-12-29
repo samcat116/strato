@@ -139,7 +139,7 @@ struct FolderCommand: AsyncParsableCommand {
 
     struct Members: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "members", abstract: "List a folder's user and group role grants.")
+            commandName: "members", abstract: "List a folder's user and group role grants (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Org id.") var org: String
         @Argument(help: "Folder id.") var folder: String
@@ -150,7 +150,7 @@ struct FolderCommand: AsyncParsableCommand {
 
     struct MemberGrant: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "member-grant", abstract: "Grant a user a role on a folder.")
+            commandName: "member-grant", abstract: "Grant a user a role on a folder (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Org id.") var org: String
         @Argument(help: "Folder id.") var folder: String
@@ -169,7 +169,7 @@ struct FolderCommand: AsyncParsableCommand {
 
     struct MemberUpdate: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "member-update", abstract: "Change a user's role on a folder.")
+            commandName: "member-update", abstract: "Change a user's role on a folder (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Org id.") var org: String
         @Argument(help: "Folder id.") var folder: String
@@ -185,7 +185,7 @@ struct FolderCommand: AsyncParsableCommand {
 
     struct MemberRevoke: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "member-revoke", abstract: "Revoke a user's role on a folder.")
+            commandName: "member-revoke", abstract: "Revoke a user's role on a folder (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Org id.") var org: String
         @Argument(help: "Folder id.") var folder: String
@@ -199,7 +199,7 @@ struct FolderCommand: AsyncParsableCommand {
 
     struct GroupGrant: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "group-grant", abstract: "Grant a group a role on a folder.")
+            commandName: "group-grant", abstract: "Grant a group a role on a folder (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Org id.") var org: String
         @Argument(help: "Folder id.") var folder: String
@@ -214,7 +214,7 @@ struct FolderCommand: AsyncParsableCommand {
 
     struct GroupRevoke: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "group-revoke", abstract: "Revoke a group's role on a folder.")
+            commandName: "group-revoke", abstract: "Revoke a group's role on a folder (deprecated, use policy).")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Org id.") var org: String
         @Argument(help: "Folder id.") var folder: String

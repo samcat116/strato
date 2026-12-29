@@ -142,10 +142,6 @@ export const serviceAccountsApi = {
   update: (id: string, data: { description: string }) =>
     api.patch<ServiceAccount>(`/api/service-accounts/${id}`, data),
   delete: (id: string) => api.delete<void>(`/api/service-accounts/${id}`),
-  setProjectRole: (id: string, role: "viewer" | "operator" | "editor" | "admin") =>
-    api.put(`/api/service-accounts/${id}/project-role`, { role }),
-  clearProjectRole: (id: string) =>
-    api.delete<void>(`/api/service-accounts/${id}/project-role`),
   listRegistrations: (id: string, signal?: AbortSignal) =>
     api.get<WorkloadRegistration[]>(`/api/service-accounts/${id}/registrations`, undefined, signal),
   createRegistration: (id: string, spiffeId: string) =>

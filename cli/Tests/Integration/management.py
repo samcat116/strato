@@ -113,13 +113,18 @@ def check(binary, server, home):
         ("POST", ["org", "member-add", ORG], {"userEmail": "sam@example.invalid"}, 201),
         ("PATCH", ["org", "member-update", ORG, USER], {}, 200),
     ]:
-        for bad in [{}, {"rol": None}, {"role": None, "rol": None}, {"role": "typo"}]:
+        for bad in [{"rol": None}, {"role": None, "rol": None}, {"role": "typo"}]:
             run(args, body=dict(base, **bad), invalid=True)
         duplicate = json.dumps(dict(base, role=ROLE))[:-1] + ', "role": null}'
         run(args, body=duplicate, invalid=True)
-        for role in [None, ROLE]:
-            run(args, {"ceilings": []}, status, body=dict(base, role=role))
-            assert server.calls[0][0] == verb
+        run(args, {"ceilings": []}, status, body=dict(base, role=ROLE))
+        assert server.calls[0][0] == verb
+    run(args, body={}, invalid=True)
+    run(args, {"ceilings": []}, body={"role": None})
+    invite = ["org", "member-add", ORG]
+    run(invite, body=dict(userEmail="sam@example.invalid", access="owner"), invalid=True)
+    for access in [{}, {"access": "editor"}]:
+        run(invite, {"ceilings": []}, 201, body=dict(userEmail="sam@example.invalid", **access))
     move = ["folder", "move", ORG, USER]
     folder = dict(name="child", description="", organizationId=ORG, path="/child", depth=0)
     for bad in [{}, {"newParentOuID": None}, {"newParentOuId": None, "other": None}]:

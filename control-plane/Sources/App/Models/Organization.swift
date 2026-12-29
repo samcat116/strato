@@ -77,10 +77,8 @@ final class UserOrganization: Model, @unchecked Sendable {
     @Parent(key: "organization_id")
     var organization: Organization
 
-    /// The canonical role mirrored for this membership, or nil for bare
-    /// membership. Authorization always reads the corresponding RoleBinding.
-    @OptionalField(key: "role_id")
-    var roleID: UUID?
+    // `role_id` stays in the table for one release, for servers that still show
+    // it. What a member may do is in the policies.
 
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
@@ -90,13 +88,11 @@ final class UserOrganization: Model, @unchecked Sendable {
     init(
         id: UUID? = nil,
         userID: UUID,
-        organizationID: UUID,
-        roleID: UUID? = nil
+        organizationID: UUID
     ) {
         self.id = id
         self.$user.id = userID
         self.$organization.id = organizationID
-        self.roleID = roleID
     }
 }
 

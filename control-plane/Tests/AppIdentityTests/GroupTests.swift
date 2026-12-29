@@ -77,8 +77,7 @@ final class GroupTests: BaseTestCase {
 
             let memberOrg = UserOrganization(
                 userID: memberUser.id!,
-                organizationID: testOrganization.id!,
-                roleID: nil
+                organizationID: testOrganization.id!
             )
             try await memberOrg.save(on: app.db)
 
@@ -165,8 +164,7 @@ final class GroupTests: BaseTestCase {
             for user in [user1, user2] {
                 let userOrg = UserOrganization(
                     userID: user.id!,
-                    organizationID: testOrganization.id!,
-                    roleID: nil
+                    organizationID: testOrganization.id!
                 )
                 try await userOrg.save(on: app.db)
             }
@@ -210,8 +208,7 @@ final class GroupTests: BaseTestCase {
 
             let userOrg = UserOrganization(
                 userID: user.id!,
-                organizationID: testOrganization.id!,
-                roleID: nil
+                organizationID: testOrganization.id!
             )
             try await userOrg.save(on: app.db)
 
