@@ -1,7 +1,7 @@
 "use client";
 
 import { Card, CardContent } from "@/components/ui/card";
-import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
+import { ResourceListControls, useLabeledResourceList } from "@/components/ui/resource-list-controls";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
@@ -22,7 +22,7 @@ export default function ImagesPage() {
   const { data: images, isLoading: imagesLoading } = imagesQuery;
   const invalidateImages = useInvalidateImages(projectId);
   const { permissions } = usePermissions(projectId ? [{ key: "create", action: "image:create", node: { type: "project", id: projectId } }] : []);
-  const list = useResourceList(images ?? [], (image) => `${image.name} ${image.description ?? ""} ${image.filename ?? ""} ${image.status}`);
+  const list = useLabeledResourceList(images ?? [], (image) => `${image.name} ${image.description ?? ""} ${image.filename ?? ""} ${image.status}`);
 
   return (
     <PageShell>
@@ -60,6 +60,7 @@ export default function ImagesPage() {
               <ResourceListControls label="images" {...list.controls} />
               <ImageTable
                 images={list.pageItems}
+                allItems={list.filteredItems}
                 projectId={projectId}
                 isLoading={imagesLoading || projectsLoading}
                 onRefresh={invalidateImages}

@@ -5,7 +5,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
+import { ResourceListControls, useLabeledResourceList } from "@/components/ui/resource-list-controls";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { VolumeTable, CreateVolumeDialog } from "@/components/volumes";
@@ -24,7 +24,7 @@ export default function VolumesPage() {
       ? [{ key: "create", action: "volume:create", node: { type: "project", id: currentProject.id } }]
       : []
   );
-  const list = useResourceList(volumes, (volume) => `${volume.name} ${volume.description ?? ""} ${volume.status} ${volume.volumeType}`);
+  const list = useLabeledResourceList(volumes, (volume) => `${volume.name} ${volume.description ?? ""} ${volume.status} ${volume.volumeType}`);
 
   return (
     <PageShell>
@@ -61,6 +61,7 @@ export default function VolumesPage() {
               <ResourceListControls label="volumes" {...list.controls} />
               <VolumeTable
                 volumes={list.pageItems}
+                allItems={list.filteredItems}
                 vms={vms}
                 isLoading={isLoading || projectsLoading}
                 onRefresh={invalidateVolumes}

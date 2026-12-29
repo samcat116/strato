@@ -11,6 +11,7 @@ struct ProjectCommand: AsyncParsableCommand {
             List.self, Get.self, Create.self, Delete.self, Update.self, Stats.self, Path.self, Transfer.self,
             EnvironmentAdd.self, EnvironmentRemove.self, Members.self, MemberGrant.self, MemberUpdate.self,
             MemberRevoke.self, GroupGrant.self, GroupRevoke.self, VmPrincipals.self,
+            LabelsCommand<ProjectMetadataTarget>.self,
         ],
         defaultSubcommand: List.self
     )
@@ -19,11 +20,13 @@ struct ProjectCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List projects you can access.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
 
         func run() async throws {
             try await runHandlingCLIErrors {
                 let environment = try CLIEnvironment.resolve(global)
-                let projects = try await environment.makeClient().listProjects().ok.body.json
+                let projects = try await environment.makeClient().listProjects(query: .init(filter: filters.query)).ok
+                    .body.json
                 try printResult(projects, format: global.output) {
                     var table = TextTable(headers: ["id", "name", "path", "environments", "vms"])
                     for project in projects {
@@ -64,6 +67,8 @@ struct ProjectCommand: AsyncParsableCommand {
                     table.addRow(["default environment", project.defaultEnvironment])
                     table.addRow(["environments", project.environments.joined(separator: ", ")])
                     table.addRow(["organization", project.organizationId ?? ""])
+                    table.addRow(["labels", formatMetadata(project.labels?.additionalProperties)])
+                    table.addRow(["annotations", formatMetadata(project.annotations?.additionalProperties)])
                     table.addRow(["created", formatDate(project.createdAt)])
                     return table
                 }
@@ -75,6 +80,7 @@ struct ProjectCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Create a project in an organization.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var metadataOptions: NewMetadataOptions
 
         @Argument(help: "Project name.")
         var name: String
@@ -99,7 +105,8 @@ struct ProjectCommand: AsyncParsableCommand {
                     path: .init(organizationID: organizationId),
                     body: .json(
                         .init(
-                            name: name, description: description ?? "",
+                            name: name, description: description ?? "", labels: try metadataOptions.labels,
+                            annotations: try metadataOptions.annotations,
                             defaultEnvironment: environment))
                 ).ok.body.json
                 switch global.output {
@@ -138,6 +145,7 @@ struct OrgCommand: AsyncParsableCommand {
             List.self, Get.self, Create.self, Switch.self, ListAll.self, Update.self, Delete.self, Members.self,
             MemberAdd.self,
             MemberRemove.self, MemberUpdate.self, Hierarchy.self, Resources.self, Summary.self, Projects.self,
+            LabelsCommand<OrganizationMetadataTarget>.self,
         ],
         defaultSubcommand: List.self
     )
@@ -146,11 +154,14 @@ struct OrgCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List your organizations.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
 
         func run() async throws {
             try await runHandlingCLIErrors {
                 let environment = try CLIEnvironment.resolve(global)
-                let organizations = try await environment.makeClient().listOrganizations().ok.body.json
+                let organizations = try await environment.makeClient().listOrganizations(
+                    query: .init(filter: filters.query)
+                ).ok.body.json
                 try printResult(organizations, format: global.output) {
                     var table = TextTable(headers: ["id", "name", "role", "created"])
                     for organization in organizations {
@@ -184,6 +195,8 @@ struct OrgCommand: AsyncParsableCommand {
                     table.addRow(["name", organization.name])
                     table.addRow(["description", organization.description])
                     table.addRow(["your role", organization.userRole ?? ""])
+                    table.addRow(["labels", formatMetadata(organization.labels?.additionalProperties)])
+                    table.addRow(["annotations", formatMetadata(organization.annotations?.additionalProperties)])
                     table.addRow(["created", formatDate(organization.createdAt)])
                     return table
                 }

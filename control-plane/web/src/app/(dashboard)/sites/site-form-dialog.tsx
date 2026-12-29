@@ -1,8 +1,7 @@
 "use client";
 
 import type { Dispatch, FormEventHandler, SetStateAction } from "react";
-import { Plus, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { MetadataFields, type MetadataDraft } from "@/components/metadata";
 import {
   Dialog,
   DialogContent,
@@ -13,7 +12,7 @@ import {
 import { DialogForm } from "@/components/ui/dialog-form";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { Field } from "@/components/ui/field";
-import { InfoTip, WithInfo } from "@/components/ui/info-tip";
+import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
@@ -25,7 +24,9 @@ interface SiteFormDialogProps {
   onOpen: () => void;
   onClose: () => void;
   editingSite: Site | null;
+  organizationId?: string;
   organizationName?: string;
+  metadata: MetadataDraft;
   form: SiteFormState;
   setForm: Dispatch<SetStateAction<SiteFormState>>;
   mutationPending: boolean;
@@ -39,7 +40,9 @@ export function SiteFormDialog({
   onOpen,
   onClose,
   editingSite,
+  organizationId,
   organizationName,
+  metadata,
   form,
   setForm,
   mutationPending,
@@ -232,98 +235,19 @@ export function SiteFormDialog({
               </div>
             </fieldset>
           )}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              <WithInfo
-                label="Annotations"
-                info="Notes about the site. They never decide access. Keys and values are saved exactly as entered."
-              >
-                <p className="text-sm font-medium">
-                  Annotations{" "}
-                  {form.annotations.length === 0 && (
-                    <span className="text-xs font-normal text-muted-foreground">
-                      None configured.
-                    </span>
-                  )}
-                </p>
-              </WithInfo>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  setForm((current) => ({
-                    ...current,
-                    annotations: [...current.annotations, { key: "", value: "" }],
-                  }))
-                }
-                disabled={mutationPending}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add Annotation
-              </Button>
-            </div>
-            {form.annotations.length > 0 && (
-              <div className="space-y-2">
-                {form.annotations.map((annotation, index) => (
-                  <div
-                    key={index}
-                    className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2"
-                  >
-                    <Input
-                      aria-label={`Annotation ${index + 1} key`}
-                      placeholder="Key"
-                      value={annotation.key}
-                      onChange={(event) =>
-                        setForm((current) => ({
-                          ...current,
-                          annotations: current.annotations.map((item, itemIndex) =>
-                            itemIndex === index
-                              ? { ...item, key: event.target.value }
-                              : item
-                          ),
-                        }))
-                      }
-                      disabled={mutationPending}
-                    />
-                    <Input
-                      aria-label={`Annotation ${index + 1} value`}
-                      placeholder="Value"
-                      value={annotation.value}
-                      onChange={(event) =>
-                        setForm((current) => ({
-                          ...current,
-                          annotations: current.annotations.map((item, itemIndex) =>
-                            itemIndex === index
-                              ? { ...item, value: event.target.value }
-                              : item
-                          ),
-                        }))
-                      }
-                      disabled={mutationPending}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Remove annotation ${index + 1}`}
-                      onClick={() =>
-                        setForm((current) => ({
-                          ...current,
-                          annotations: current.annotations.filter(
-                            (_, itemIndex) => itemIndex !== index
-                          ),
-                        }))
-                      }
-                      disabled={mutationPending}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <MetadataFields
+            columns
+            draft={metadata}
+            node={
+              editingSite
+                ? { type: "site", id: editingSite.id }
+                : organizationId
+                  ? { type: "organization", id: organizationId }
+                  : undefined
+            }
+            place={organizationId ? { type: "organization", id: organizationId } : undefined}
+            labels={editingSite?.labels}
+          />
         </DialogForm>
       </DialogContent>
     </Dialog>

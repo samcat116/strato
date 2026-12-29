@@ -167,12 +167,12 @@ struct NetworkLabelsTests {
             let serviceAccount = ServiceAccount(name: "ci", projectID: projectID)
             try await serviceAccount.save(on: app.db)
 
-            try await test(
-                Fixture(
-                    app: app, organization: organization, project: project, pool: pool, network: network,
-                    floatingIP: floatingIP, loadBalancer: loadBalancer, securityGroup: securityGroup, zone: zone,
-                    record: record, serviceAccount: serviceAccount, site: site, agentID: agentID,
-                    admin: tokens[0], editor: tokens[1], infrastructure: tokens[2]))
+            let fixture = Fixture(
+                app: app, organization: organization, project: project, pool: pool, network: network,
+                floatingIP: floatingIP, loadBalancer: loadBalancer, securityGroup: securityGroup, zone: zone,
+                record: record, serviceAccount: serviceAccount, site: site, agentID: agentID,
+                admin: tokens[0], editor: tokens[1], infrastructure: tokens[2])
+            try await withLabelHistoryChecked(app) { try await test(fixture) }
         }
     }
 
@@ -282,6 +282,23 @@ struct NetworkLabelsTests {
                 _ = try await fixture.update(kind, as: fixture.admin, Body(name: "renamed"))
                 #expect(await registry.ringCount > before)
             }
+        }
+    }
+
+    // MARK: - Finding
+
+    @Test("Every list finds resources by their labels and annotations", arguments: Kind.allCases)
+    func listsAreFiltered(kind: Kind) async throws {
+        try await withFixture { fixture in
+            _ = try await fixture.update(
+                kind, as: fixture.admin, Body(labels: metadataFilterLabels, annotations: metadataFilterAnnotations))
+            let item = try fixture.path(kind)
+            let id = try #require(item.split(separator: "/").last.flatMap { UUID(uuidString: String($0)) })
+            let list =
+                kind == .serviceAccount
+                ? "/api/projects/\(try fixture.project.requireID())/service-accounts"
+                : item.split(separator: "/").dropLast().map { "/\($0)" }.joined()
+            try await expectMetadataFilters(fixture.app, list: list, find: id, as: fixture.admin)
         }
     }
 

@@ -8,7 +8,7 @@ struct FloatingIPCommand: AsyncParsableCommand {
         commandName: "floating-ip", abstract: "Manage floating addresses and their pools.",
         subcommands: [
             Pools.self, PoolCreate.self, PoolGet.self, PoolUpdate.self, PoolDelete.self, List.self, Allocate.self,
-            Get.self, Release.self, Attach.self, Detach.self,
+            Get.self, Release.self, Attach.self, Detach.self, LabelsCommand<FloatingIPMetadataTarget>.self,
         ])
 
     struct Pools: APIResultCommand {
@@ -84,12 +84,13 @@ struct FloatingIPCommand: AsyncParsableCommand {
     struct List: APIResultCommand {
         static let configuration = CommandConfiguration(commandName: "list", abstract: "List floating IPs.")
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @OptionGroup var paging: ListOptions
         @Option(name: .long, help: "Project UUID.", transform: listFilterID) var project: String?
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await paging.collect(id: { $0.id }) { limit, offset in
                 let page = try await client.listFloatingIPs(
-                    query: .init(projectId: project, limit: limit, offset: offset)
+                    query: .init(filter: filters.query, projectId: project, limit: limit, offset: offset)
                 ).ok.body.json
                 return (page.items, page.total, page.offset)
             }
@@ -99,7 +100,11 @@ struct FloatingIPCommand: AsyncParsableCommand {
     struct Allocate: APIResultCommand {
         static let configuration = CommandConfiguration(commandName: "allocate", abstract: "Allocate a floating IP.")
         @OptionGroup var global: GlobalOptions
-        @Option(name: .long, help: "CreateFloatingIPRequest JSON file. Required fields include poolId, projectId.")
+        @Option(
+            name: .long,
+            help:
+                "CreateFloatingIPRequest JSON file. Required fields include poolId, projectId. Optional fields include labels, annotations."
+        )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await client.allocateFloatingIP(body: .json(requestDocument(file))).ok.body.json

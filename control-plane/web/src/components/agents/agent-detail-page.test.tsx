@@ -24,6 +24,7 @@ const agent: Agent = {
   dependencyObservations: [], siteId: "site-1", updateAvailable: false, autoUpdate: false,
 };
 
+vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: {} }) }));
 vi.mock("@/lib/hooks", () => ({
   useAgent: () => ({ data: agent, isLoading: false, error: null, refetch: vi.fn() }),
   useVMs: () => ({ data: [] }),
