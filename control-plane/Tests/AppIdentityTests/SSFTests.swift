@@ -807,9 +807,8 @@ final class UserSecurityMiddlewareTests {
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "epoch0", email: "e0@example.com")
             let res = try await self.respond(app) { req in
-                req.auth.login(user)
+                try await req.beginSession(for: user)
                 req.session.authenticate(user)
-                req.stampSessionEpoch(for: user)
             }
             #expect(res.status == .ok)
         }
@@ -821,9 +820,8 @@ final class UserSecurityMiddlewareTests {
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "epoch1", email: "e1@example.com")
             let res = try await self.respond(app) { req in
-                req.auth.login(user)
+                try await req.beginSession(for: user)
                 req.session.authenticate(user)
-                req.stampSessionEpoch(for: user)
                 // The signal handler bumps the epoch after login.
                 user.sessionEpoch += 1
                 try await user.save(on: app.db)
@@ -877,9 +875,8 @@ final class UserSecurityMiddlewareTests {
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "keyed", email: "k@example.com")
             let res = try await self.respond(app) { req in
-                req.auth.login(user)
+                try await req.beginSession(for: user)
                 req.session.authenticate(user)
-                req.stampSessionEpoch(for: user)
                 user.sessionEpoch = 3
                 try await user.save(on: app.db)
                 req.apiKey = APIKey()  // marks the request bearer-authenticated
@@ -898,9 +895,8 @@ final class UserSecurityMiddlewareTests {
             // A logged-in browser session established before the signal passes.
             let user = fixture.user
             let ok = try await self.respond(app) { req in
-                req.auth.login(user)
+                try await req.beginSession(for: user)
                 req.session.authenticate(user)
-                req.stampSessionEpoch(for: user)
             }
             #expect(ok.status == .ok)
 

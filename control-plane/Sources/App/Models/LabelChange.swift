@@ -1,6 +1,7 @@
 import Fluent
 import Foundation
 import SQLKit
+import Vapor
 
 /// One label that was added, changed or removed (issue #1839).
 ///
@@ -64,10 +65,12 @@ final class LabelChange: Model, @unchecked Sendable {
 
     /// Names `actor` as whoever changes labels in the rest of this transaction.
     ///
-    /// `db` has to be a transaction: anywhere else the name is gone before the
+    /// Refused outside a transaction, where the name would be gone before the
     /// change is saved. Prefer `save(labelsBy:on:)` where the save is at hand.
     static func attribute(to actor: MutationActor, on db: any Database) async throws {
-        assert(db.inTransaction, "Naming who changes labels takes a transaction")
+        guard db.inTransaction else {
+            throw Abort(.internalServerError, reason: "Naming who changes labels takes a transaction")
+        }
         guard let sql = db as? any SQLDatabase else { preconditionFailure("SQL required") }
         let value = [actor.type.rawValue, actor.id?.uuidString].compactMap(\.self).joined(separator: ":")
         try await sql.raw("SELECT set_config('strato.label_actor', \(bind: value), true)").run()

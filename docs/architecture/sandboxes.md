@@ -627,7 +627,8 @@ have: that one, and any that other commands wrote at almost the same moment.
   prefixes each binary output frame with `0x01` for stdout or `0x02` for stderr.
 - `GET /api/sandboxes/:id/exec/:sessionId/attach` — WebSocket upgrade,
   modeled on the VM console tunnel (in-handler `exec` re-check through the
-  evaluator, same-user binding to the pending session). Browser→CP: binary frames are
+  evaluator, same-user binding to the pending session). The check is repeated
+  every 15 seconds while the session is open ([open sessions](./iam.md#identity)). Browser→CP: binary frames are
   stdin, text frames carry JSON `resize` or `stdin_eof`. CP→browser: binary
   frames use the selected output mode; text frames carry JSON
   `ready`/`exit`/`error` controls.
@@ -791,8 +792,9 @@ The gauge `strato_sandbox_streams` counts the open ones, and
 
 **Lifetime.** Open connections count as activity: the sandbox neither expires
 by TTL nor is suspended as idle while there are any. Stopping, suspending or
-snapshotting it follows the rules for exec sessions. Permission is checked when
-a connection opens, not again while it lasts.
+snapshotting it follows the rules for exec sessions. A connection ends within
+about 15 seconds when its caller loses the permission or the sign-in it was
+opened with ([open sessions](./iam.md#identity)).
 
 ### Previews in the browser
 

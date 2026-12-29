@@ -118,7 +118,8 @@ struct ResourceAdmissionTests {
             #expect(capacity.memory == f.agent.availableMemory - 16384)
             // The production placement view uses the same durable deduction.
             await app.agentService.refreshAgentPresenceIfNeeded(agentKey: f.agent.identity.key, force: true)
-            let candidates = await app.workloadPlacement.schedulableAgentsFromDatabase()
+            let candidates = await app.workloadPlacement.schedulableAgentsFromDatabase(
+                serving: f.vm.$project.id)
             let candidate = try #require(candidates.first { $0.id == f.agent.id?.uuidString })
             #expect(candidate.availableCPUMicroUnits == capacity.cpuMicroUnits)
             #expect(candidate.availableMemory == capacity.memory)

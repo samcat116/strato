@@ -396,8 +396,14 @@ struct NetworkController: RouteCollection {
             requestedPrimaryZoneName = nil
             network.$primaryDNSZone.id = nil
         } else if let zoneID = request.primaryDnsZoneId {
-            guard let zone = try await DNSZone.find(zoneID, on: req.db) else {
-                throw Abort(.badRequest, reason: "DNS zone \(zoneID) does not exist")
+            // One answer for a missing zone and a forbidden one, and before
+            // anything that names the zone: it may be another tenant's.
+            guard let zone = try await DNSZone.find(zoneID, on: req.db),
+                try await req.can("dns:update", on: IAMNode(type: .dnsZone, id: zoneID))
+            else {
+                throw Abort(
+                    .forbidden,
+                    reason: "DNS zone \(zoneID) does not exist, or you don't have permission to modify it")
             }
             requestedPrimaryZoneName = zone.name
             let attached = try await DNSZoneNetwork.query(on: req.db)
@@ -408,10 +414,6 @@ struct NetworkController: RouteCollection {
                 throw Abort(
                     .conflict,
                     reason: "DNS zone '\(zone.name)' is not attached to this network; attach it first")
-            }
-            let allowed = try await req.can("dns:update", on: IAMNode(type: .dnsZone, id: zoneID))
-            guard allowed else {
-                throw Abort(.forbidden, reason: "You don't have permission to modify this DNS zone")
             }
             try await DNSZoneService.assertPrimaryZoneAssignable(
                 zone: zone, networkID: networkID, on: req.db)

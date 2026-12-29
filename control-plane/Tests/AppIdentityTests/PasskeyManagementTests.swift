@@ -26,7 +26,7 @@ final class PasskeyManagementTests: BaseTestCase {
     // MARK: - Helpers
 
     /// Mint a browser session for `user` and return it as a cookie header
-    /// value. Mirrors what `req.auth.login` + `stampSessionEpoch` write on a
+    /// value. Mirrors what `req.beginSession` writes on a
     /// real passkey login, so session-only routes can be exercised without
     /// driving a WebAuthn ceremony.
     private func sessionCookie(for user: User, on app: Application) async throws -> HTTPCookies {

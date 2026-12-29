@@ -17,6 +17,7 @@ import {
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
+import { usePermissions } from "@/lib/hooks/use-permissions";
 import { errorMessage } from "@/lib/errors";
 import { formatDate } from "@/lib/format-time";
 import { warnAboutGrantCeilings } from "@/lib/grant-ceilings";
@@ -53,10 +54,19 @@ export function OrganizationMembersSection({
   const { refresh, switchOrg } = useOrganization();
   const query = useOrganizationMembers(orgId);
   const members = query.data ?? [];
+  // Inviting and removing people is one permission, their roles another.
+  const { permissions } = usePermissions([
+    {
+      key: "set_policy",
+      action: "iam:setPolicy",
+      node: { type: "organization", id: orgId },
+    },
+  ]);
+  const canSetRoles = canManage && (permissions.set_policy ?? false);
   // Only offered to admins, so nobody else needs the list.
   const { data: roles = [] } = useBindableRoles(
     "organization",
-    canManage ? orgId : ""
+    canSetRoles ? orgId : ""
   );
   const updateRole = useUpdateOrganizationMemberRole(orgId);
   const removeMember = useRemoveOrganizationMember(orgId);
@@ -161,10 +171,11 @@ export function OrganizationMembersSection({
       )}
       <CardContent>
         {canManage && <OrganizationInvitations orgId={orgId} />}
-        {!canManage && (
+        {!canSetRoles && (
           <p className="mb-4 text-sm text-muted-foreground">
-            You need the organization admin role to add or remove members and
-            change their roles.
+            {canManage
+              ? "You can invite people without a role. Changing roles and removing members needs the organization admin role."
+              : "You need the organization admin role to add or remove members and change their roles."}
           </p>
         )}
         <QueryErrorNotice
@@ -179,7 +190,7 @@ export function OrganizationMembersSection({
           isLoading={query.isLoading}
           isEmpty={list.pageItems.length === 0}
           emptyMessage="No members match your search."
-          hasActions={canManage}
+          hasActions={canSetRoles}
         >
           {list.pageItems.map((member) => {
             // A role that can't be granted here any more still has to show.
@@ -197,7 +208,7 @@ export function OrganizationMembersSection({
                   </div>
                 </TableCell>
                 <TableCell>
-                  {canManage ? (
+                  {canSetRoles ? (
                     <NativeSelect
                       aria-label={`Role of ${memberName(member)}`}
                       className="w-52"
@@ -230,7 +241,7 @@ export function OrganizationMembersSection({
                 <TableCell className="text-muted-foreground">
                   {member.joinedAt ? formatDate(member.joinedAt) : "—"}
                 </TableCell>
-                {canManage && (
+                {canSetRoles && (
                   <TableCell className="text-right">
                     <RowAction
                       icon={UserMinus}
