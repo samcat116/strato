@@ -93,30 +93,8 @@ struct OrganizationalUnitController: RouteCollection {
 
         let createRequest = try req.content.decodeValidated(CreateOrganizationalUnitRequest.self)
 
-        // Gate on the organization first, so a caller without the action learns
-        // nothing about the parent id they named.
-        try await OrganizationAccessService.requireOrganizationAction(
-            "folder:create", organizationID: organizationID, on: req)
-
-        // Validate parent OU if specified
-        if let parentOUID = createRequest.parentOuId {
-            guard let parent = try await OrganizationalUnit.find(parentOUID, on: req.db) else {
-                throw Abort(.badRequest, reason: "Parent folder not found")
-            }
-
-            // Verify parent belongs to same organization
-            if parent.$organization.id != organizationID {
-                throw Abort(.badRequest, reason: "Parent folder must belong to the same organization")
-            }
-
-            try await OrganizationAccessService.requireFolderAction(
-                "folder:create", organizationID: organizationID,
-                target: IAMNode(type: .organizationalUnit, id: parentOUID), on: req)
-        }
-
-        let container =
-            createRequest.parentOuId.map { IAMNode(type: .organizationalUnit, id: $0) }
-            ?? IAMNode(type: .organization, id: organizationID)
+        let container = try await Self.requireCreate(
+            in: createRequest.parentOuId, organizationID: organizationID, on: req)
         let labels = try await req.authorizedInitialLabels(createRequest.labels, in: container)
 
         let ou = try await FolderTreeService.create(
@@ -134,21 +112,7 @@ struct OrganizationalUnitController: RouteCollection {
 
         let updateRequest = try req.content.decodeValidated(UpdateOrganizationalUnitRequest.self)
 
-        try await OrganizationAccessService.requireOrganizationAction(
-            "folder:update", organizationID: organizationID, on: req)
-
-        guard let ou = try await OrganizationalUnit.find(ouID, on: req.db) else {
-            throw Abort(.notFound, reason: "Folder not found")
-        }
-
-        // Verify OU belongs to organization
-        if ou.$organization.id != organizationID {
-            throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
-        }
-
-        try await OrganizationAccessService.requireFolderAction(
-            "folder:update", organizationID: organizationID,
-            target: IAMNode(type: .organizationalUnit, id: ouID), on: req)
+        let ou = try await Self.requireFolder(ouID, organizationID: organizationID, allowing: "folder:update", on: req)
 
         let labels = try await req.authorizedLabelChange(
             updateRequest.labels, of: ou, at: IAMNode(type: .organizationalUnit, id: ouID))
@@ -205,21 +169,7 @@ struct OrganizationalUnitController: RouteCollection {
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or folder ID")
         let ouID = try req.requireUUIDParameter("ouID", reason: "Invalid organization or folder ID")
 
-        try await OrganizationAccessService.requireOrganizationAction(
-            "folder:delete", organizationID: organizationID, on: req)
-
-        guard let ou = try await OrganizationalUnit.find(ouID, on: req.db) else {
-            throw Abort(.notFound, reason: "Folder not found")
-        }
-
-        // Verify OU belongs to organization
-        if ou.$organization.id != organizationID {
-            throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
-        }
-
-        try await OrganizationAccessService.requireFolderAction(
-            "folder:delete", organizationID: organizationID,
-            target: IAMNode(type: .organizationalUnit, id: ouID), on: req)
+        let ou = try await Self.requireFolder(ouID, organizationID: organizationID, allowing: "folder:delete", on: req)
 
         // Check for dependent resources
         let childOUCount = try await OrganizationalUnit.query(on: req.db)
@@ -290,44 +240,29 @@ struct OrganizationalUnitController: RouteCollection {
 
         let moveRequest = try req.content.decode(MoveOrganizationalUnitRequest.self)
 
-        try await OrganizationAccessService.requireOrganizationAction(
-            "folder:update", organizationID: organizationID, on: req)
-
-        guard let ou = try await OrganizationalUnit.find(ouID, on: req.db) else {
-            throw Abort(.notFound, reason: "Folder not found")
-        }
-
-        // Verify OU belongs to the organization
-        if ou.$organization.id != organizationID {
-            throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
-        }
-
-        try await OrganizationAccessService.requireFolderAction(
-            "folder:update", organizationID: organizationID,
-            target: IAMNode(type: .organizationalUnit, id: ouID), on: req)
-
-        // Validate new parent
-        if let newParentID = moveRequest.newParentOuId {
-            guard let parent = try await OrganizationalUnit.find(newParentID, on: req.db) else {
-                throw Abort(.badRequest, reason: "New parent folder not found")
-            }
-
-            // Verify new parent belongs to same organization
-            if parent.$organization.id != organizationID {
-                throw Abort(.badRequest, reason: "New parent folder must belong to the same organization")
-            }
-        }
+        let ou = try await Self.requireFolder(
+            ouID, organizationID: organizationID, allowing: "folder:update", on: req)
 
         // Moving a folder under a parent places it there, so the destination is
         // asked the same question a create under it would be.
-        try await OrganizationAccessService.requireFolderAction(
-            "folder:create", organizationID: organizationID,
-            target: moveRequest.newParentOuId.map { IAMNode(type: .organizationalUnit, id: $0) }
-                ?? IAMNode(type: .organization, id: organizationID),
-            on: req)
+        let destination = try await Self.requireCreate(
+            in: moveRequest.newParentOuId, organizationID: organizationID, on: req)
+
+        // A folder inherits grants and guardrails from every place above it. A
+        // role on the folder alone is therefore not enough to take it out: its
+        // admin could move it out from under a guardrail set above them. The
+        // same goes for each place it won't be below any longer.
+        let source = Self.node(ou.$parentOU.id, organizationID: organizationID)
+        let route = FolderTreeService.Route(
+            from: try await IAMResourceTree.ancestors(of: source, on: req.db),
+            to: try await IAMResourceTree.ancestors(of: destination, on: req.db))
+        for place in Set(route.left).union([source]) {
+            try await OrganizationAccessService.requireFolderAction("folder:update", on: place, req: req)
+        }
 
         let moved = try await FolderTreeService.move(
-            folderID: ouID, organizationID: organizationID, under: moveRequest.newParentOuId, on: req.db)
+            folderID: ouID, organizationID: organizationID, under: moveRequest.newParentOuId, checked: route,
+            on: req.db)
 
         // Get counts for response
         let childOuCount = try await OrganizationalUnit.query(on: req.db)
@@ -380,25 +315,8 @@ struct OrganizationalUnitController: RouteCollection {
 
         let createRequest = try req.content.decodeValidated(CreateOrganizationalUnitRequest.self)
 
-        try await OrganizationAccessService.requireOrganizationAction(
-            "folder:create", organizationID: organizationID, on: req)
-
-        // Validate parent OU exists and belongs to organization
-        guard let parentOU = try await OrganizationalUnit.find(parentOUID, on: req.db) else {
-            throw Abort(.badRequest, reason: "Parent folder not found")
-        }
-
-        // Verify parent belongs to same organization
-        if parentOU.$organization.id != organizationID {
-            throw Abort(.badRequest, reason: "Parent folder must belong to the same organization")
-        }
-
-        try await OrganizationAccessService.requireFolderAction(
-            "folder:create", organizationID: organizationID,
-            target: IAMNode(type: .organizationalUnit, id: parentOUID), on: req)
-
-        let labels = try await req.authorizedInitialLabels(
-            createRequest.labels, in: IAMNode(type: .organizationalUnit, id: parentOUID))
+        let container = try await Self.requireCreate(in: parentOUID, organizationID: organizationID, on: req)
+        let labels = try await req.authorizedInitialLabels(createRequest.labels, in: container)
 
         let ou = try await FolderTreeService.create(
             name: createRequest.name, description: createRequest.description,
@@ -408,6 +326,53 @@ struct OrganizationalUnitController: RouteCollection {
     }
 
     // MARK: - Helper Methods
+
+    /// The place a folder sits in: another folder, or the organization itself.
+    private static func node(_ folderID: UUID?, organizationID: UUID) -> IAMNode {
+        folderID.map { IAMNode(type: .organizationalUnit, id: $0) }
+            ?? IAMNode(type: .organization, id: organizationID)
+    }
+
+    /// The folder to change, once the caller is known to hold `action` on it.
+    ///
+    /// A role on the folder is enough; none is needed on the organization. A
+    /// caller from outside the organization hears nothing about which folder
+    /// ids exist, or where.
+    private static func requireFolder(
+        _ folderID: UUID, organizationID: UUID, allowing action: String, on req: Request
+    ) async throws -> OrganizationalUnit {
+        let folder = try await OrganizationalUnit.find(folderID, on: req.db)
+        guard let folder, folder.$organization.id == organizationID else {
+            try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
+            guard folder == nil else {
+                throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
+            }
+            throw Abort(.notFound, reason: "Folder not found")
+        }
+        try await OrganizationAccessService.requireFolderAction(
+            action, on: IAMNode(type: .organizationalUnit, id: folderID), req: req)
+        return folder
+    }
+
+    /// Requires `folder:create` on the place a folder is about to go: the
+    /// parent folder, or the organization for the top level.
+    private static func requireCreate(
+        in parentID: UUID?, organizationID: UUID, on req: Request
+    ) async throws -> IAMNode {
+        let place = node(parentID, organizationID: organizationID)
+        if let parentID {
+            let parent = try await OrganizationalUnit.find(parentID, on: req.db)
+            guard let parent, parent.$organization.id == organizationID else {
+                try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
+                guard parent == nil else {
+                    throw Abort(.badRequest, reason: "Parent folder must belong to the same organization")
+                }
+                throw Abort(.badRequest, reason: "Parent folder not found")
+            }
+        }
+        try await OrganizationAccessService.requireFolderAction("folder:create", on: place, req: req)
+        return place
+    }
 
     /// The folders the caller may read, decided in one batch.
     ///

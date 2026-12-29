@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ActionCheckItem } from "@/types/api";
@@ -34,7 +34,9 @@ vi.mock("@/lib/hooks", () => ({
       checks.map((check) => [check.key, mocks.allowed.has(`${check.action}@${check.node.id}`)])
     ),
   }),
+  useCreateFolder: () => ({ mutateAsync: vi.fn() }),
   useDeleteFolder: () => ({ mutateAsync: vi.fn() }),
+  useUpdateFolder: () => ({ mutateAsync: vi.fn() }),
 }));
 
 const renderAs = (...allowed: string[]) => {
@@ -46,21 +48,37 @@ const button = (name: string) => screen.queryByRole("button", { name });
 describe("FoldersPage", () => {
   afterEach(cleanup);
 
-  it("offers a change only when both the organization and the folder allow it", () => {
+  it("lets a folder's admin change it without a role on the organization", () => {
     renderAs(
-      "folder:update@org",
+      "folder:create@hidden",
       "folder:update@hidden",
-      "folder:delete@hidden",
-      "folder:create@org"
+      "folder:delete@hidden"
     );
 
     expect(button("Edit hidden")).toBeInTheDocument();
-    expect(button("Move hidden")).toBeInTheDocument();
+    expect(button("Delete hidden")).toBeInTheDocument();
+    expect(button("Create folder in hidden")).toBeInTheDocument();
     expect(button("Edit full")).not.toBeInTheDocument();
-    expect(button("Delete hidden")).not.toBeInTheDocument();
-    // The top level is the organization itself, so its answer is enough there.
-    expect(button("Create Folder")).toBeInTheDocument();
-    expect(button("Create folder in hidden")).not.toBeInTheDocument();
+    // The top level is the organization's: neither add to it nor take from it.
+    expect(button("Create Folder")).not.toBeInTheDocument();
+    expect(button("Move hidden")).not.toBeInTheDocument();
+  });
+
+  it("offers a move when the current location allows it too", () => {
+    renderAs("folder:update@org", "folder:update@hidden");
+
+    expect(button("Move hidden")).toBeInTheDocument();
+    expect(button("Move full")).not.toBeInTheDocument();
+  });
+
+  it("offers only locations that take a new folder", () => {
+    renderAs("folder:create@org", "folder:create@full");
+    fireEvent.click(button("Create Folder")!);
+
+    const places = screen
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(places).toEqual(["Acme (top level)", "full"]);
   });
 
   it("is read-only without folder permissions", () => {
@@ -72,7 +90,7 @@ describe("FoldersPage", () => {
   });
 
   it("doesn't call a folder empty when its contents may be hidden", () => {
-    renderAs("folder:delete@org", "folder:delete@hidden", "folder:delete@full");
+    renderAs("folder:delete@hidden", "folder:delete@full");
 
     expect(screen.getByText("Nothing you can see")).toBeInTheDocument();
     expect(button("Delete hidden")).toBeEnabled();
