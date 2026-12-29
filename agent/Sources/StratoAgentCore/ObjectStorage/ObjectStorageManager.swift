@@ -24,7 +24,7 @@ public actor ObjectStorageManager {
     typealias TransportFactory = @Sendable (DesiredObjectStorage) throws -> any ObjectGatewayTransport
 
     private let makeTransport: TransportFactory
-    private let now: @Sendable () -> ContinuousClock.Instant
+    let now: @Sendable () -> ContinuousClock.Instant
     private let onChange: @Sendable () async -> Void
     private let logger: Logger
 
@@ -65,10 +65,12 @@ public actor ObjectStorageManager {
         self.onChange = onChange
     }
 
-    /// Called on every sync. A gateway that doesn't answer takes a while to give
-    /// up on, so the work goes on in the background.
-    public func apply(_ desired: DesiredObjectStorage?) {
-        syncedAt = now()
+    /// Called on every sync, with the time it arrived. Other parts of it may have
+    /// taken long since, and nothing starts on orders that are too old by now. A
+    /// gateway that doesn't answer takes a while to give up on, so the work goes on
+    /// in the background.
+    public func apply(_ desired: DesiredObjectStorage?, heardAt time: ContinuousClock.Instant) {
+        syncedAt = max(syncedAt ?? time, time)
         if self.desired != desired {
             if self.desired.map(Self.settings) != desired.map(Self.settings) {
                 // They were about other settings.

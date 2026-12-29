@@ -22,27 +22,8 @@ public struct UplinkFirewallRules: Sendable, Equatable {
     }
 }
 
-public enum UplinkFirewallError: Error, Equatable, CustomStringConvertible, LocalizedError {
-    case unavailable(String)
-    case commandFailed(String)
-    /// The rules loaded, and were gone or different right after.
-    case notKept
-
-    public var description: String {
-        switch self {
-        case .unavailable(let reason): reason
-        case .commandFailed(let output): "Could not set the firewall rules that keep VMs away from this host: \(output)"
-        case .notKept: "Something removes the firewall rules that keep VMs away from this host as soon as they are set"
-        }
-    }
-    public var errorDescription: String? { description }
-}
-
 extension UplinkFirewallRules {
-    /// A table of its own, so that Docker's, firewalld's and an operator's rules
-    /// stay as they are. A packet has to pass every table: these rules can only
-    /// take away what the others allow, and nothing there can undo a drop here.
-    public static let table = "strato_uplink"
+    static let table = HostFirewallTable.uplink.name
 
     /// Input for `nft -f`, which applies all of it or nothing.
     ///
