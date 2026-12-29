@@ -312,6 +312,24 @@ describe("the use of a policy", () => {
     expect(api.update).not.toHaveBeenCalled();
   });
 
+  it("doesn't suggest what was right for an older revision", async () => {
+    api.usage.mockResolvedValue(usage);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+    const open = (revision: number) =>
+      render(
+        <QueryClientProvider client={client}>
+          <PolicyEditor organizationId="org" policy={policy({ permissions: ["vm:editor"], revision })} />
+        </QueryClientProvider>
+      );
+    open(3);
+    expect(await screen.findByRole("button", { name: "Take Out the Unused" })).toBeInTheDocument();
+    cleanup();
+    api.usage.mockResolvedValue({ ...usage, enoughHistory: false, unused: [], withoutUnused: undefined });
+    open(4);
+    expect(await screen.findByText(/Permissions are compared 90 days after/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Take Out the Unused" })).not.toBeInTheDocument();
+  });
+
   it("says what to change in the file of a policy that comes from files", async () => {
     api.usage.mockResolvedValue(usage);
     show(<PolicyEditor organizationId="org" policy={policy({ canChange: false, origin: "files", originRef: "infra" })} />);
@@ -346,12 +364,13 @@ describe("the list of policies", () => {
       policy({ id: "5", name: "never", usageSince: ago(100) }),
       policy({ id: "6", name: "long-ago", usageSince: ago(200), lastUsed: ago(95).slice(0, 10) }),
       policy({ id: "7", name: "busy", usageSince: ago(200), lastUsed: ago(1).slice(0, 10) }),
+      policy({ id: "8", name: "just-in-time", usageSince: ago(200), lastUsed: ago(90).slice(0, 10) }),
     ]);
     show(<PolicyList organizationId="org" />);
     expect(await screen.findByText("Not yet")).toBeInTheDocument();
     expect(screen.getByText(/^Not since/)).toBeInTheDocument();
     type(screen.getByRole("combobox", { name: "Show" }), "unused");
-    const names = screen.getAllByRole("link", { name: /^(new|never|long-ago|busy)$/ });
+    const names = screen.getAllByRole("link", { name: /^(new|never|long-ago|busy|just-in-time)$/ });
     expect(names.map((link) => link.textContent)).toEqual(["never", "long-ago"]);
   });
 

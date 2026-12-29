@@ -305,8 +305,9 @@ export function endText(until: string): string {
 /** How many days a policy goes without use before it is called unused. The server says the same. */
 export const DAYS_UNTIL_UNUSED = 90;
 
-const isLongAgo = (time: string) =>
-  Date.now() - new Date(time).getTime() >= DAYS_UNTIL_UNUSED * 86_400_000;
+const daysUntilUnusedAgo = () => new Date(Date.now() - DAYS_UNTIL_UNUSED * 86_400_000);
+
+const isLongAgo = (time: string) => new Date(time) <= daysUntilUnusedAgo();
 
 /** A day such as `2026-12-29`, which is one in UTC, for people to read. */
 export const dayText = (day: string) =>
@@ -314,7 +315,9 @@ export const dayText = (day: string) =>
 
 /** Whether nobody used a policy for long enough to wonder if it is needed. */
 export function isUnused({ lastUsed, usageSince }: AccessPolicy): boolean {
-  return !!usageSince && isLongAgo(usageSince) && (!lastUsed || isLongAgo(lastUsed));
+  if (!usageSince || !isLongAgo(usageSince)) return false;
+  // A day in UTC, all of which counts, since nothing says when on that day it was.
+  return !lastUsed || lastUsed < daysUntilUnusedAgo().toISOString().slice(0, 10);
 }
 
 /** When a policy last allowed or blocked something. */

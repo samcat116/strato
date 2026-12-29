@@ -19,7 +19,7 @@ export function PolicyUse({
   /** Puts these permissions in the form. Left out if the viewer can't change the policy. */
   onReduce?: (permissions: string[]) => void;
 }) {
-  const { data, error, refetch } = useAccessPolicyUsage(policy.id);
+  const { data, error, refetch } = useAccessPolicyUsage(policy);
   const less = data?.withoutUnused;
 
   return (

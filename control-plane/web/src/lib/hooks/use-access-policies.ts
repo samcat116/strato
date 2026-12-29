@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { accessPoliciesApi, type AccessPolicyScope } from "@/lib/api/access-policies";
 import type {
+  AccessPolicy,
   AccessPolicyCreateRequest,
   AccessPolicyPreviewRequest,
   AccessPolicyUpdateRequest,
@@ -33,9 +34,10 @@ export function useAccessPolicy(id: string) {
   });
 }
 
-export function useAccessPolicyUsage(id: string) {
+/** What was used of a policy. Each revision has its own answer, which suggests an edit of it. */
+export function useAccessPolicyUsage({ id, revision }: Pick<AccessPolicy, "id" | "revision">) {
   return useQuery({
-    queryKey: ["access-policies", "usage", id],
+    queryKey: ["access-policies", "usage", id, revision],
     queryFn: ({ signal }) => accessPoliciesApi.usage(id, signal),
   });
 }
