@@ -366,6 +366,8 @@ extension Application {
         migrations.add(LockPoliciesLosingNames())
         // #2039: when each policy was last used.
         migrations.add(CreatePolicyUsage())
+        // #2009: sign-in takes back only what it gave.
+        migrations.add(MarkSignInPolicies())
         // #2007: machines in groups.
         migrations.add(CreateGroupMachines())
     }
