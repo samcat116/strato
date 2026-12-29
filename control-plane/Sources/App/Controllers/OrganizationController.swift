@@ -476,6 +476,9 @@ struct OrganizationController: RouteCollection {
         }
 
         let addRequest = try req.content.decode(AddMemberRequest.self)
+        if addRequest.role != nil {
+            try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
+        }
 
         guard
             let targetUser = try await User.query(on: req.db)
@@ -538,8 +541,10 @@ struct OrganizationController: RouteCollection {
 
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
 
-        // Org-admin check through the Cedar evaluator.
+        // Org-admin check through the Cedar evaluator. The member also loses
+        // every role they hold anywhere in the organization.
         try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
 
         guard
             try await UserOrganization.query(on: req.db)
@@ -582,6 +587,7 @@ struct OrganizationController: RouteCollection {
 
         // Org-admin check through the Cedar evaluator.
         try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
 
         struct UpdateRoleRequest: Content {
             let role: UUID?
@@ -645,5 +651,13 @@ struct OrganizationController: RouteCollection {
         }
 
         return try await report(for: proposed, req: req).encodeResponse(status: .ok, for: req)
+    }
+
+    /// Granting, changing and removing a role is `iam:setPolicy`, as on every
+    /// other route that writes role bindings. `org:update` alone would let its
+    /// holder make themselves an admin (#1948).
+    private static func requireRoleAdministration(organizationID: UUID, on req: Request) async throws {
+        try await OrganizationAccessService.requireOrganizationAction(
+            "iam:setPolicy", organizationID: organizationID, on: req)
     }
 }

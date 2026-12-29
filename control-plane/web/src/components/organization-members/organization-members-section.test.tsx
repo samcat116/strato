@@ -17,6 +17,9 @@ vi.mock("@/components/layout/org-access-page", () => ({
 }));
 vi.mock("@/providers/confirmation-provider", () => ({ confirmAction: vi.fn() }));
 
+const permissions = vi.hoisted(() => ({ set_policy: true }));
+vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions }) }));
+
 const confirm = vi.mocked(confirmAction);
 
 function renderSection(canManage = true) {
@@ -41,6 +44,7 @@ const invite = {
 describe("OrganizationMembersSection", () => {
   beforeEach(() => {
     confirm.mockReset().mockResolvedValue(true);
+    permissions.set_policy = true;
     vi.spyOn(organizationsApi, "listInvitations").mockResolvedValue([]);
     vi.spyOn(organizationsApi, "listMembers").mockResolvedValue([
       { id: "me", username: "me", displayName: "Me", email: "me@example.com", role: "admin", roleDisplayName: "admin" },
@@ -153,6 +157,18 @@ describe("OrganizationMembersSection", () => {
     await waitFor(() => expect(removeMember).toHaveBeenCalledWith("org", "ana"));
     await waitFor(() => expect(organizationsApi.listMembers).toHaveBeenCalledTimes(2));
     expect(organization.switchOrg).not.toHaveBeenCalled();
+  });
+
+  it("offers only invitations without a role to someone who can't set roles", async () => {
+    permissions.set_policy = false;
+    renderSection();
+
+    expect(await screen.findByText("ana@example.com")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Role of Ana" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove Ana" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Invite Member" }));
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toContain("No organization role");
+    expect(iamApi.listBindableRoles).not.toHaveBeenCalled();
   });
 
   it("is read-only for a viewer who can't manage the organization", async () => {
