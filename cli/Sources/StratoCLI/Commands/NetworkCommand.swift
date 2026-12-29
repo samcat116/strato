@@ -3,6 +3,11 @@ import Foundation
 import StratoAPIClient
 import StratoCLICore
 
+private let privateObjectStorageHelp: ArgumentHelp = """
+    Let guests reach the site's S3 gateway through their host, also without external access. Needs the \
+    built-in resolver. Off by default.
+    """
+
 struct NetworkCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "network",
@@ -79,6 +84,12 @@ struct NetworkCommand: AsyncParsableCommand {
                             network.resolverEnabled ? "upstream forwarders" : "dns servers",
                             network.dnsServers.joined(separator: ", "),
                         ])
+                    table.addRow([
+                        "private object storage", network.privateObjectStorage ? "enabled" : "disabled",
+                    ])
+                    if let warning = network.privateObjectStorageWarning {
+                        table.addRow(["object storage", warning])
+                    }
                     table.addRow(["domain name", network.domainName ?? ""])
                     table.addRow(["primary dns zone", network.primaryDnsZoneId ?? ""])
                     // Only rendered when there is one: an empty row here would
@@ -190,6 +201,9 @@ struct NetworkCommand: AsyncParsableCommand {
                 """)
         var resolver: Bool?
 
+        @Flag(name: .long, inversion: .prefixedNo, help: privateObjectStorageHelp)
+        var privateObjectStorage: Bool?
+
         func validate() throws {
             if connectivity.gateway6 != nil && connectivity.subnet6 == nil {
                 throw ValidationError("--gateway6 requires --subnet6 when creating a network.")
@@ -208,7 +222,8 @@ struct NetworkCommand: AsyncParsableCommand {
                             projectId: try resolveProject(project, environment: env), dhcpEnabled: dhcp,
                             dnsServers: dnsServers.isEmpty ? nil : dnsServers, domainName: domainName,
                             leaseTime: connectivity.leaseTime, externalAccess: connectivity.externalAccess,
-                            metadataEnabled: metadata, resolverEnabled: resolver, siteId: site,
+                            metadataEnabled: metadata, resolverEnabled: resolver,
+                            privateObjectStorage: privateObjectStorage, siteId: site,
                             labels: try metadataOptions.labels, annotations: try metadataOptions.annotations))
                 ).ok.body.json
                 switch global.output {
@@ -278,6 +293,9 @@ struct NetworkCommand: AsyncParsableCommand {
             help: "Give guests a built-in DNS resolver at a link-local address of the network's own.")
         var resolver: Bool?
 
+        @Flag(name: .long, inversion: .prefixedNo, help: privateObjectStorageHelp)
+        var privateObjectStorage: Bool?
+
         func validate() throws {
             if clearDnsServers && !dnsServers.isEmpty {
                 throw ValidationError("--clear-dns-servers cannot be combined with --dns-server.")
@@ -302,6 +320,7 @@ struct NetworkCommand: AsyncParsableCommand {
                             externalAccess: connectivity.externalAccess,
                             metadataEnabled: metadata,
                             resolverEnabled: resolver,
+                            privateObjectStorage: privateObjectStorage,
                             primaryDnsZoneId: primaryDnsZone,
                             clearPrimaryDnsZone: clearPrimaryDnsZone ? true : nil,
                             expectedPrimaryDnsZoneId: expectedPrimaryDnsZone))

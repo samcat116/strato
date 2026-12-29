@@ -846,6 +846,12 @@ spire:
   # SVID TTLs
   svidTTL: "1h"
   jwtSvidTTL: "5m"
+  # What workloads' tokens name as their issuer (`iss`). Services that take the
+  # tokens, such as a Ceph Object Gateway, read the public keys from there, so
+  # they must be able to reach it. Empty means /api/public/identity of
+  # strato.baseUrl, which the control plane serves. Another URL must end the
+  # same and lead to the control plane.
+  jwtIssuer: ""
 
   # Database configuration (uses the same PostgreSQL as control plane).
   # With the bundled Postgres the chart provisions the `spire` database and

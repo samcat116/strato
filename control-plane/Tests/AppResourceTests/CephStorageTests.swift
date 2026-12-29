@@ -86,7 +86,7 @@ final class CephStorageTests {
                 do {
                     _ = try await CephStorageController().getCluster(req: req)
                     Issue.record("Expected Ceph authorization or cluster lookup error")
-                } catch let abort as Abort {
+                } catch let abort as any AbortError {
                     #expect(abort.status == status)
                     #expect(abort.reason == reason)
                 }
@@ -105,7 +105,7 @@ final class CephStorageTests {
                         _ = try await CephStorageController().deleteCluster(req: req)
                     }
                     Issue.record("Expected Ceph management denial")
-                } catch let abort as Abort {
+                } catch let abort as any AbortError {
                     #expect(abort.status == .forbidden)
                     #expect(abort.reason == "Insufficient permissions for this operation")
                 }

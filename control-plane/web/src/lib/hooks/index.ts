@@ -138,7 +138,6 @@ export {
   useOrganizationMembers,
   useAddOrganizationMember,
   useInvitableAccount,
-  useUpdateOrganizationMemberRole,
   useRemoveOrganizationMember,
   useLeaveOrganization,
 } from "./use-organization-members";
@@ -179,24 +178,6 @@ export { usePermissions } from "./use-permissions";
 export { useCurrentOrgAccess } from "./use-current-org-access";
 export { useInvalidatingMutation } from "./use-invalidating-mutation";
 export {
-  useProjectMembers,
-  useProjectVMPrincipals,
-  useVMProjectGrant,
-  useSetProjectWorkloadRole,
-  useRevokeProjectWorkload,
-  projectMemberErrorMessage,
-} from "./use-project-members";
-export {
-  grantScopeNodeType,
-  useGrantUserRole,
-  useUpdateUserRole,
-  useRevokeUserRole,
-  useGrantGroupRole,
-  useRevokeGroupRole,
-  roleGrantErrorMessage,
-} from "./use-role-grants";
-export {
-  useFolderMembers,
   useCreateFolder,
   useUpdateFolder,
   useMoveFolder,
@@ -218,3 +199,12 @@ export {
   useDetachSecurityGroup,
 } from "./use-security-groups";
 export { useAuditEvents, auditErrorMessage } from "./use-audit-events";
+export {
+  useAccessPolicies,
+  useAccessPolicy,
+  useAccessPolicyPreview,
+  useCreateAccessPolicy,
+  useDeleteAccessPolicy,
+  useDetachAccessPolicy,
+  useUpdateAccessPolicy,
+} from "./use-access-policies";

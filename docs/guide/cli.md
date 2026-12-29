@@ -122,14 +122,71 @@ strato security-group create --file group.json
 strato security-group list --project "$PROJECT"
 ```
 
+## Give access with policies
+
+A policy says what is allowed or blocked, for whom, where and until when. Name people, machines and places by type and name:
+
+```bash
+strato policy create billing-viewers --allow viewer --allow vm:restart \
+  --who vm/web-1 --who group/payments --where project/billing
+strato policy create bob-on-web-1 --allow vm:editor \
+  --who user/bob@example.com --where vm/web-1 --until 30d
+strato policy create no-deletes --block vm:delete --who everyone \
+  --except group/platform --where folder/production --dry-run
+```
+
+`--dry-run` says who gains or loses what, and saves nothing. When a name fits more than one thing, put its project or folder in front, such as `vm/billing/web-1`, or use the ID. `--until` takes a length (`12h`, `30d`, `2w`), a day, which still counts in full, or an ISO 8601 time.
+
+`strato policy update` changes only what you pass. A list you pass replaces the whole list. It refuses if someone else changed the policy since it was read.
+
+### Keep policies in Git
+
+A folder holds one YAML file for each policy. The web interface shows the same text under "File".
+
+```yaml
+# policies/billing-viewers.yaml
+name: billing-viewers
+allow:
+  - viewer
+  - vm:restart
+who:
+  - vm: billing/web-1
+  - group: payments
+where:
+  - project: billing
+until: 2027-01-31
+```
+
+```bash
+strato policy export policies          # write the policies you have as files
+strato policy plan policies            # show what applying the folder would change
+strato policy apply policies           # ask, then make all of the changes or none
+```
+
+A plan lists each policy that changes, and who gains or loses which permissions. It exits with 0 when nothing would change, 2 when something would, and 1 when the files can't be applied, so a pipeline can tell them apart. In a pipeline, pass the fingerprint of the plan that was reviewed: `strato policy apply policies --expect FINGERPRINT` refuses if the plan changed since. `--yes` applies whatever the plan is now. A policy that blocks and reads labels in `when` also locks those labels where it applies, which the plan shows as `locked labels`.
+
+Removing a file removes its policy with the next apply. Policies that weren't made from these files are left alone. The folder's name says which policies belong together, so give two repositories different names with `--set`.
+
+A policy from files can't be changed in the web interface or with `strato policy update`. To change that, run `strato policy detach NAME` and remove its file.
+
+In a file, a day in `until` counts in full in UTC, so that it means the same on every computer.
+
+### Custom policies
+
+Policies written in Cedar are under `strato custom-policy`. Before this release that command was `strato policy`, so update scripts that call `strato policy validate` or `strato policy create --file`.
+
+## Find and change settings
+
 Use the following commands to find the relevant scope and inspect existing settings before a change.
 
 | Task | Examples |
 | --- | --- |
 | Network access | `strato network acl "$NETWORK"`, `strato floating-ip pools`, `strato load-balancer list --project "$PROJECT"` |
+| Object storage | `strato object-storage list --project "$PROJECT"`, `strato bucket list --project "$PROJECT"`, `strato bucket key list --site "$SITE" --project "$PROJECT"`, `strato vm buckets grant "$VM" "$BUCKET"` |
 | Tenant resources | `strato org projects "$ORG"`, `strato folder list "$ORG"`, `strato group list "$ORG"`, `strato project members "$PROJECT"` |
 | Quotas | `strato quota project-list "$PROJECT"`, `strato quota usage "$QUOTA"` |
-| Roles and policy | `strato role list --owner-type project --owner "$PROJECT"`, `strato policy validate --file policy.json`, `strato iam actions` |
+| Access | `strato policy list --where project/billing --inherited`, `strato policy list --who user/bob@example.com`, `strato iam actions` |
+| Custom roles and Cedar | `strato role list --owner-type project --owner "$PROJECT"`, `strato custom-policy validate --file policy.json` |
 | Identities and events | `strato service-account list "$PROJECT"`, `strato audit org "$ORG" --limit 20`, `strato webhook list "$ORG"` |
 | Infrastructure | `strato agent enrollments`, `strato site uplink "$SITE"`, `strato storage-device list --site "$SITE"`, `strato ceph get "$SITE"` |
 

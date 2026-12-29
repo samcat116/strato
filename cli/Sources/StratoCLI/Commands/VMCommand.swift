@@ -14,6 +14,7 @@ struct VMCommand: AsyncParsableCommand {
             Migrate.self, Migrations.self, CancelMigration.self, Exec.self, Run.self,
             RunResults.self, Update.self, Logs.self, Status.self, OperationsHistory.self, RetryPlacement.self,
             Interfaces.self, Metadata.self, Sessions.self, Snapshot.self, LabelsCommand<VMMetadataTarget>.self,
+            Buckets.self,
         ],
         defaultSubcommand: List.self
     )

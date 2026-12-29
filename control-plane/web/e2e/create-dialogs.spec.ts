@@ -55,6 +55,19 @@ const sites = [
     { kind: "burstable", siteID: site.id, classID: BURSTABLE, revision: 2, cpuAllocationRatio: 4, memoryAllocationRatio: 1, cpuWeight: 100, memoryHighPercent: 80 },
   ],
 }));
+const spaces = [{ projectId: "e2e-project", siteId: sites[0].id, reservedGB: 100, status: "ready", endpoint: "https://s3.example.com" }];
+const buckets = ["assets", "backups", "logs"].map((name) => ({
+  id: `bucket-${name}`,
+  name,
+  projectId: "e2e-project",
+  siteId: sites[0].id,
+  endpoint: "https://s3.example.com",
+  tenant: "strato-tenant",
+  status: "ready",
+  versioning: false,
+  objectLock: false,
+  publicRead: false,
+}));
 const organization = { id: "e2e-org", name: "Dialog tests", description: "", userRole: "admin" };
 
 async function fixture(page: Page) {
@@ -92,6 +105,8 @@ async function fixture(page: Page) {
     else if (url.pathname.endsWith("/projects")) {
       items = [{ id: "e2e-project", name: "platform", organizationId: "e2e-org", environments: ["development", "production"], defaultEnvironment: "development" }];
     } else if (url.pathname === "/api/sites") items = sites;
+    else if (url.pathname.endsWith("/object-storage")) items = spaces;
+    else if (url.pathname === "/api/buckets") items = buckets;
     else if (url.pathname.endsWith("/networks")) items = networks;
     else if (url.pathname.endsWith("/images")) items = images;
     else if (url.pathname.endsWith("/security-groups")) items = securityGroups;
@@ -127,6 +142,9 @@ test.describe("in a 1280×720 window", () => {
     { path: "/sandboxes", button: "Create Sandbox" },
     { path: "/networks", button: "Create Network" },
     { path: "/storage/volumes", button: "Create Volume" },
+    { path: "/storage/buckets", button: "Create Bucket" },
+    { path: "/storage/buckets", button: "Create Access Key" },
+    { path: "/storage/buckets", button: "Reserve Space" },
     { path: "/sites", button: "Create Site" },
     { path: "/projects", button: "Create Project" },
     { path: "/settings/api-keys", button: "Create API Key", submit: "Create Key" },

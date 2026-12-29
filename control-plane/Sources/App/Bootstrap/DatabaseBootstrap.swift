@@ -364,5 +364,14 @@ extension Application {
         migrations.add(RecordLabelChanges())
         migrations.add(CreateLabelKeyLocks())
         migrations.add(LockPoliciesLosingNames())
+        // #1676: the S3 gateways of sites.
+        migrations.add(CreateObjectStorageGateways())
+        migrations.add(CreateObjectStorageAccounts())
+        migrations.add(CreateObjectStorageBuckets())
+        migrations.add(CreateObjectStorageKeys())
+        migrations.add(CreateObjectStorageRoles())
+        migrations.add(AddObjectStorageUsage())
+        migrations.add(AddPrivateObjectStorage())
+        migrations.add(AddManagedObjectStorageGateways())
     }
 }

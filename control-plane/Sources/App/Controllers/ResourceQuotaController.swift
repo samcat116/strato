@@ -195,11 +195,12 @@ struct ResourceQuotaController: RouteCollection {
         let quotaID = try quota.requireID()
         if quota.environment != nil,
             updateRequest.maxNetworks != nil || updateRequest.maxLoadBalancers != nil
+                || updateRequest.maxObjectStorageGB != nil
         {
             throw Abort(
                 .badRequest,
                 reason:
-                    "Environment-scoped quotas cannot set network or load-balancer limits because those resources are project-wide"
+                    "Environment-scoped quotas cannot set network, load-balancer or object storage limits because those resources are project-wide"
             )
         }
 
@@ -314,6 +315,19 @@ struct ResourceQuotaController: RouteCollection {
             quota.maxLoadBalancers = maxLoadBalancers
         }
 
+        if let maxObjectStorageGB = updateRequest.maxObjectStorageGB {
+            guard let bytes = maxObjectStorageGB.gbToBytes else {
+                throw Abort(.badRequest, reason: "Object storage limit is too large")
+            }
+            if bytes != 0, bytes < quota.reservedObjectStorage {
+                throw Abort(
+                    .badRequest,
+                    reason: "New object storage limit (\(maxObjectStorageGB)GiB) cannot be below what is reserved "
+                        + "(\(quota.reservedObjectStorage.bytesToGB)GiB)")
+            }
+            quota.maxObjectStorage = bytes == 0 ? nil : bytes
+        }
+
         if let isEnabled = updateRequest.isEnabled {
             quota.isEnabled = isEnabled
         }
@@ -351,7 +365,7 @@ struct ResourceQuotaController: RouteCollection {
         let usage = try await QuotaUsageAggregator.measure(quota: quota, on: req.db)
         if usage.vcpus > 0 || usage.memoryBytes > 0 || usage.storageBytes > 0 || usage.vmCount > 0
             || usage.sandboxCount > 0 || usage.volumeCount > 0 || usage.networkCount > 0
-            || usage.loadBalancerCount > 0
+            || usage.loadBalancerCount > 0 || usage.objectStorageBytes > 0
         {
             throw Abort(.conflict, reason: "Cannot delete quota with active resource reservations")
         }
@@ -567,13 +581,14 @@ struct ResourceQuotaController: RouteCollection {
     /// inventory the hierarchy endpoints filter per row, in scalar form, from
     /// the one route nothing had narrowed.
     private func verifyQuotaAccess(quota: ResourceQuota, on req: Request) async throws {
-        guard QuotaVisibility.measuredNode(of: quota) != nil else {
+        guard let node = QuotaVisibility.measuredNode(of: quota) else {
             // A scopeless row measures nothing and belongs to no organization.
             try await req.requirePlatformAction("quota:read", Self.scopelessQuotaReason)
             return
         }
         guard try await QuotaVisibility.canRead(quota, on: req) else {
-            throw Abort(.forbidden, reason: "Insufficient permissions for this operation")
+            throw try await req.refusal(
+                of: "quota:read", on: node, "Insufficient permissions for this operation")
         }
     }
 
@@ -671,11 +686,12 @@ struct ResourceQuotaController: RouteCollection {
     ) async throws -> ResourceQuota {
         if createRequest.environment != nil,
             createRequest.maxNetworks != nil || createRequest.maxLoadBalancers != nil
+                || createRequest.maxObjectStorageGB != nil
         {
             throw Abort(
                 .badRequest,
                 reason:
-                    "Environment-scoped quotas cannot set network or load-balancer limits because those resources are project-wide"
+                    "Environment-scoped quotas cannot set network, load-balancer or object storage limits because those resources are project-wide"
             )
         }
 
@@ -684,6 +700,12 @@ struct ResourceQuotaController: RouteCollection {
         }
         guard let maxStorageBytes = createRequest.maxStorageGB.gbToBytes else {
             throw Abort(.badRequest, reason: "Storage limit is too large")
+        }
+        let maxObjectStorageBytes = try createRequest.maxObjectStorageGB.map {
+            guard let bytes = $0.gbToBytes else {
+                throw Abort(.badRequest, reason: "Object storage limit is too large")
+            }
+            return bytes
         }
 
         let quota = ResourceQuota(
@@ -699,6 +721,7 @@ struct ResourceQuotaController: RouteCollection {
             maxVolumes: createRequest.maxVolumes,
             maxNetworks: createRequest.maxNetworks ?? 10,
             maxLoadBalancers: createRequest.maxLoadBalancers,
+            maxObjectStorage: maxObjectStorageBytes,
             environment: createRequest.environment,
             isEnabled: createRequest.isEnabled ?? true
         )

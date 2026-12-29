@@ -7620,6 +7620,33 @@ public nonisolated struct Strato_Agent_V1_DesiredStateMessage: @unchecked Sendab
   /// Clears the value of `vacatedNetworkSiteID`. Subsequent reads from it will return its default value.
   public mutating func clearVacatedNetworkSiteID() {_uniqueStorage()._vacatedNetworkSiteID = nil}
 
+  /// The S3 gateway of the agent's site, for the one agent that manages it (ADR
+  /// 0014). Sent only to an agent that agreed to `storage/object-storage-v5`.
+  /// Absence means this agent has no gateway to manage. It never means that
+  /// something at a gateway should be removed.
+  /// Optional:
+  public var objectStorage: Strato_Agent_V1_DesiredObjectStorage {
+    get {_storage._objectStorage ?? Strato_Agent_V1_DesiredObjectStorage()}
+    set {_uniqueStorage()._objectStorage = newValue}
+  }
+  /// Returns true if `objectStorage` has been explicitly set.
+  public var hasObjectStorage: Bool {_storage._objectStorage != nil}
+  /// Clears the value of `objectStorage`. Subsequent reads from it will return its default value.
+  public mutating func clearObjectStorage() {_uniqueStorage()._objectStorage = nil}
+
+  /// The networks whose guests reach the site's S3 gateway at their resolver's
+  /// address (ADR 0024). Every host does its own guests' part, so each agent gets
+  /// the networks that it knows. Absence means none.
+  /// Optional:
+  public var privateObjectStorage: Strato_Agent_V1_DesiredPrivateObjectStorage {
+    get {_storage._privateObjectStorage ?? Strato_Agent_V1_DesiredPrivateObjectStorage()}
+    set {_uniqueStorage()._privateObjectStorage = newValue}
+  }
+  /// Returns true if `privateObjectStorage` has been explicitly set.
+  public var hasPrivateObjectStorage: Bool {_storage._privateObjectStorage != nil}
+  /// Clears the value of `privateObjectStorage`. Subsequent reads from it will return its default value.
+  public mutating func clearPrivateObjectStorage() {_uniqueStorage()._privateObjectStorage = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -8208,7 +8235,7 @@ public nonisolated struct Strato_Agent_V1_DesiredCephCluster: Sendable {
   fileprivate var _isExcluded: Bool? = nil
 }
 
-public nonisolated struct Strato_Agent_V1_DesiredCephController: Sendable {
+public nonisolated struct Strato_Agent_V1_DesiredCephController: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
@@ -8216,119 +8243,269 @@ public nonisolated struct Strato_Agent_V1_DesiredCephController: Sendable {
   /// The container image that Ceph's daemons run from.
   /// Required:
   public var containerImage: String {
-    get {_containerImage ?? String()}
-    set {_containerImage = newValue}
+    get {_storage._containerImage ?? String()}
+    set {_uniqueStorage()._containerImage = newValue}
   }
   /// Returns true if `containerImage` has been explicitly set.
-  public var hasContainerImage: Bool {self._containerImage != nil}
+  public var hasContainerImage: Bool {_storage._containerImage != nil}
   /// Clears the value of `containerImage`. Subsequent reads from it will return its default value.
-  public mutating func clearContainerImage() {self._containerImage = nil}
+  public mutating func clearContainerImage() {_uniqueStorage()._containerImage = nil}
 
   /// The network in CIDR notation that OSDs copy data to each other on. Absent
   /// means the same one that clients use. It can only be set at bootstrap.
   /// Optional:
   public var clusterNetwork: String {
-    get {_clusterNetwork ?? String()}
-    set {_clusterNetwork = newValue}
+    get {_storage._clusterNetwork ?? String()}
+    set {_uniqueStorage()._clusterNetwork = newValue}
   }
   /// Returns true if `clusterNetwork` has been explicitly set.
-  public var hasClusterNetwork: Bool {self._clusterNetwork != nil}
+  public var hasClusterNetwork: Bool {_storage._clusterNetwork != nil}
   /// Clears the value of `clusterNetwork`. Subsequent reads from it will return its default value.
-  public mutating func clearClusterNetwork() {self._clusterNetwork = nil}
+  public mutating func clearClusterNetwork() {_uniqueStorage()._clusterNetwork = nil}
 
   /// Whether the cluster has yet to be created. False once the control plane has
   /// seen it, so that a host that takes over as storage controller never creates
   /// a second cluster under the same identity.
   /// Required:
   public var needsBootstrap: Bool {
-    get {_needsBootstrap ?? false}
-    set {_needsBootstrap = newValue}
+    get {_storage._needsBootstrap ?? false}
+    set {_uniqueStorage()._needsBootstrap = newValue}
   }
   /// Returns true if `needsBootstrap` has been explicitly set.
-  public var hasNeedsBootstrap: Bool {self._needsBootstrap != nil}
+  public var hasNeedsBootstrap: Bool {_storage._needsBootstrap != nil}
   /// Clears the value of `needsBootstrap`. Subsequent reads from it will return its default value.
-  public mutating func clearNeedsBootstrap() {self._needsBootstrap = nil}
+  public mutating func clearNeedsBootstrap() {_uniqueStorage()._needsBootstrap = nil}
 
   /// The hosts that belong to the cluster. One that is in neither this list nor
   /// `departures` stays as it is.
   /// Required:
   public var hosts: Strato_Agent_V1_DesiredCephControllerHostsSection {
-    get {_hosts ?? Strato_Agent_V1_DesiredCephControllerHostsSection()}
-    set {_hosts = newValue}
+    get {_storage._hosts ?? Strato_Agent_V1_DesiredCephControllerHostsSection()}
+    set {_uniqueStorage()._hosts = newValue}
   }
   /// Returns true if `hosts` has been explicitly set.
-  public var hasHosts: Bool {self._hosts != nil}
+  public var hasHosts: Bool {_storage._hosts != nil}
   /// Clears the value of `hosts`. Subsequent reads from it will return its default value.
-  public mutating func clearHosts() {self._hosts = nil}
+  public mutating func clearHosts() {_uniqueStorage()._hosts = nil}
 
   /// The pool that holds volumes. Absent until enough hosts have disks.
   /// Optional:
   public var pool: Strato_Agent_V1_DesiredCephPool {
-    get {_pool ?? Strato_Agent_V1_DesiredCephPool()}
-    set {_pool = newValue}
+    get {_storage._pool ?? Strato_Agent_V1_DesiredCephPool()}
+    set {_uniqueStorage()._pool = newValue}
   }
   /// Returns true if `pool` has been explicitly set.
-  public var hasPool: Bool {self._pool != nil}
+  public var hasPool: Bool {_storage._pool != nil}
   /// Clears the value of `pool`. Subsequent reads from it will return its default value.
-  public mutating func clearPool() {self._pool = nil}
+  public mutating func clearPool() {_uniqueStorage()._pool = nil}
 
   /// The projects' identities. One of Strato's own that isn't listed is removed.
   /// Required:
   public var clients: Strato_Agent_V1_DesiredCephControllerClientsSection {
-    get {_clients ?? Strato_Agent_V1_DesiredCephControllerClientsSection()}
-    set {_clients = newValue}
+    get {_storage._clients ?? Strato_Agent_V1_DesiredCephControllerClientsSection()}
+    set {_uniqueStorage()._clients = newValue}
   }
   /// Returns true if `clients` has been explicitly set.
-  public var hasClients: Bool {self._clients != nil}
+  public var hasClients: Bool {_storage._clients != nil}
   /// Clears the value of `clients`. Subsequent reads from it will return its default value.
-  public mutating func clearClients() {self._clients = nil}
+  public mutating func clearClients() {_uniqueStorage()._clients = nil}
 
   /// The hosts that are to leave the cluster.
   /// Optional:
   public var departures: Strato_Agent_V1_DesiredCephControllerDeparturesSection {
-    get {_departures ?? Strato_Agent_V1_DesiredCephControllerDeparturesSection()}
-    set {_departures = newValue}
+    get {_storage._departures ?? Strato_Agent_V1_DesiredCephControllerDeparturesSection()}
+    set {_uniqueStorage()._departures = newValue}
   }
   /// Returns true if `departures` has been explicitly set.
-  public var hasDepartures: Bool {self._departures != nil}
+  public var hasDepartures: Bool {_storage._departures != nil}
   /// Clears the value of `departures`. Subsequent reads from it will return its default value.
-  public mutating func clearDepartures() {self._departures = nil}
+  public mutating func clearDepartures() {_uniqueStorage()._departures = nil}
 
   /// The OSDs that are to go, apart from those of the hosts in `departures`.
   /// Optional:
   public var osdRemovals: Strato_Agent_V1_DesiredCephControllerOsdRemovalsSection {
-    get {_osdRemovals ?? Strato_Agent_V1_DesiredCephControllerOsdRemovalsSection()}
-    set {_osdRemovals = newValue}
+    get {_storage._osdRemovals ?? Strato_Agent_V1_DesiredCephControllerOsdRemovalsSection()}
+    set {_uniqueStorage()._osdRemovals = newValue}
   }
   /// Returns true if `osdRemovals` has been explicitly set.
-  public var hasOsdRemovals: Bool {self._osdRemovals != nil}
+  public var hasOsdRemovals: Bool {_storage._osdRemovals != nil}
   /// Clears the value of `osdRemovals`. Subsequent reads from it will return its default value.
-  public mutating func clearOsdRemovals() {self._osdRemovals = nil}
+  public mutating func clearOsdRemovals() {_uniqueStorage()._osdRemovals = nil}
 
   /// Absent unless Ceph is to change its version.
   /// Optional:
   public var upgrade: Strato_Agent_V1_DesiredCephUpgrade {
-    get {_upgrade ?? Strato_Agent_V1_DesiredCephUpgrade()}
-    set {_upgrade = newValue}
+    get {_storage._upgrade ?? Strato_Agent_V1_DesiredCephUpgrade()}
+    set {_uniqueStorage()._upgrade = newValue}
   }
   /// Returns true if `upgrade` has been explicitly set.
-  public var hasUpgrade: Bool {self._upgrade != nil}
+  public var hasUpgrade: Bool {_storage._upgrade != nil}
   /// Clears the value of `upgrade`. Subsequent reads from it will return its default value.
-  public mutating func clearUpgrade() {self._upgrade = nil}
+  public mutating func clearUpgrade() {_uniqueStorage()._upgrade = nil}
+
+  /// The S3 gateway to run on the hosts with a monitor. Absent when the cluster is
+  /// to have none, and one that Strato set up is then stopped. Its data stays.
+  /// Optional:
+  public var objectGateway: Strato_Agent_V1_DesiredCephObjectGateway {
+    get {_storage._objectGateway ?? Strato_Agent_V1_DesiredCephObjectGateway()}
+    set {_uniqueStorage()._objectGateway = newValue}
+  }
+  /// Returns true if `objectGateway` has been explicitly set.
+  public var hasObjectGateway: Bool {_storage._objectGateway != nil}
+  /// Clears the value of `objectGateway`. Subsequent reads from it will return its default value.
+  public mutating func clearObjectGateway() {_uniqueStorage()._objectGateway = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
-  fileprivate var _containerImage: String? = nil
-  fileprivate var _clusterNetwork: String? = nil
-  fileprivate var _needsBootstrap: Bool? = nil
-  fileprivate var _hosts: Strato_Agent_V1_DesiredCephControllerHostsSection? = nil
-  fileprivate var _pool: Strato_Agent_V1_DesiredCephPool? = nil
-  fileprivate var _clients: Strato_Agent_V1_DesiredCephControllerClientsSection? = nil
-  fileprivate var _departures: Strato_Agent_V1_DesiredCephControllerDeparturesSection? = nil
-  fileprivate var _osdRemovals: Strato_Agent_V1_DesiredCephControllerOsdRemovalsSection? = nil
-  fileprivate var _upgrade: Strato_Agent_V1_DesiredCephUpgrade? = nil
+  fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// An S3 gateway on each of the cluster's hosts with a monitor, behind an address
+/// that moves to another of them when its host fails.
+public nonisolated struct Strato_Agent_V1_DesiredCephObjectGateway: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The name that S3 clients use.
+  /// Required:
+  public var hostname: String {
+    get {_hostname ?? String()}
+    set {_hostname = newValue}
+  }
+  /// Returns true if `hostname` has been explicitly set.
+  public var hasHostname: Bool {self._hostname != nil}
+  /// Clears the value of `hostname`. Subsequent reads from it will return its default value.
+  public mutating func clearHostname() {self._hostname = nil}
+
+  /// Required:
+  public var port: Int64 {
+    get {_port ?? 0}
+    set {_port = newValue}
+  }
+  /// Returns true if `port` has been explicitly set.
+  public var hasPort: Bool {self._port != nil}
+  /// Clears the value of `port`. Subsequent reads from it will return its default value.
+  public mutating func clearPort() {self._port = nil}
+
+  /// The address that moves, with the length of its network's prefix, such as
+  /// `10.0.0.50/24`. Every host has an address in that network.
+  /// Required:
+  public var virtualAddress: String {
+    get {_virtualAddress ?? String()}
+    set {_virtualAddress = newValue}
+  }
+  /// Returns true if `virtualAddress` has been explicitly set.
+  public var hasVirtualAddress: Bool {self._virtualAddress != nil}
+  /// Clears the value of `virtualAddress`. Subsequent reads from it will return its default value.
+  public mutating func clearVirtualAddress() {self._virtualAddress = nil}
+
+  /// The certificate for `hostname` and those between it and its authority, then
+  /// the private key, all as PEM.
+  /// Required:
+  public var certificateAndKey: String {
+    get {_certificateAndKey ?? String()}
+    set {_certificateAndKey = newValue}
+  }
+  /// Returns true if `certificateAndKey` has been explicitly set.
+  public var hasCertificateAndKey: Bool {self._certificateAndKey != nil}
+  /// Clears the value of `certificateAndKey`. Subsequent reads from it will return its default value.
+  public mutating func clearCertificateAndKey() {self._certificateAndKey = nil}
+
+  /// The gateway's administrator, whom the agent creates.
+  /// Required:
+  public var accessKey: String {
+    get {_accessKey ?? String()}
+    set {_accessKey = newValue}
+  }
+  /// Returns true if `accessKey` has been explicitly set.
+  public var hasAccessKey: Bool {self._accessKey != nil}
+  /// Clears the value of `accessKey`. Subsequent reads from it will return its default value.
+  public mutating func clearAccessKey() {self._accessKey = nil}
+
+  /// Required:
+  public var secretKey: String {
+    get {_secretKey ?? String()}
+    set {_secretKey = newValue}
+  }
+  /// Returns true if `secretKey` has been explicitly set.
+  public var hasSecretKey: Bool {self._secretKey != nil}
+  /// Clears the value of `secretKey`. Subsequent reads from it will return its default value.
+  public mutating func clearSecretKey() {self._secretKey = nil}
+
+  /// How objects are spread over hosts. Absent means copies, as many as the
+  /// cluster keeps of volumes. It can't change once there are objects.
+  /// Optional:
+  public var erasureCode: Strato_Agent_V1_DesiredCephErasureCode {
+    get {_erasureCode ?? Strato_Agent_V1_DesiredCephErasureCode()}
+    set {_erasureCode = newValue}
+  }
+  /// Returns true if `erasureCode` has been explicitly set.
+  public var hasErasureCode: Bool {self._erasureCode != nil}
+  /// Clears the value of `erasureCode`. Subsequent reads from it will return its default value.
+  public mutating func clearErasureCode() {self._erasureCode = nil}
+
+  /// Stands for these settings of this gateway. It never comes back, also not for
+  /// another gateway on the same cluster. Only the control plane reads it.
+  /// Required:
+  public var revision: String {
+    get {_revision ?? String()}
+    set {_revision = newValue}
+  }
+  /// Returns true if `revision` has been explicitly set.
+  public var hasRevision: Bool {self._revision != nil}
+  /// Clears the value of `revision`. Subsequent reads from it will return its default value.
+  public mutating func clearRevision() {self._revision = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _hostname: String? = nil
+  fileprivate var _port: Int64? = nil
+  fileprivate var _virtualAddress: String? = nil
+  fileprivate var _certificateAndKey: String? = nil
+  fileprivate var _accessKey: String? = nil
+  fileprivate var _secretKey: String? = nil
+  fileprivate var _erasureCode: Strato_Agent_V1_DesiredCephErasureCode? = nil
+  fileprivate var _revision: String? = nil
+}
+
+/// Splits each object into parts on different hosts. Any `data_parts` of them are
+/// enough to read it.
+public nonisolated struct Strato_Agent_V1_DesiredCephErasureCode: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  public var dataParts: Int64 {
+    get {_dataParts ?? 0}
+    set {_dataParts = newValue}
+  }
+  /// Returns true if `dataParts` has been explicitly set.
+  public var hasDataParts: Bool {self._dataParts != nil}
+  /// Clears the value of `dataParts`. Subsequent reads from it will return its default value.
+  public mutating func clearDataParts() {self._dataParts = nil}
+
+  /// Required:
+  public var codingParts: Int64 {
+    get {_codingParts ?? 0}
+    set {_codingParts = newValue}
+  }
+  /// Returns true if `codingParts` has been explicitly set.
+  public var hasCodingParts: Bool {self._codingParts != nil}
+  /// Clears the value of `codingParts`. Subsequent reads from it will return its default value.
+  public mutating func clearCodingParts() {self._codingParts = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _dataParts: Int64? = nil
+  fileprivate var _codingParts: Int64? = nil
 }
 
 /// Collection presence is separate from its contents; the enclosing field
@@ -8920,11 +9097,96 @@ public nonisolated struct Strato_Agent_V1_ObservedCephController: @unchecked Sen
   /// Clears the value of `upgrade`. Subsequent reads from it will return its default value.
   public mutating func clearUpgrade() {_uniqueStorage()._upgrade = nil}
 
+  /// Absent when `DesiredCephController.object_gateway` is.
+  /// Optional:
+  public var objectGateway: Strato_Agent_V1_ObservedCephObjectGateway {
+    get {_storage._objectGateway ?? Strato_Agent_V1_ObservedCephObjectGateway()}
+    set {_uniqueStorage()._objectGateway = newValue}
+  }
+  /// Returns true if `objectGateway` has been explicitly set.
+  public var hasObjectGateway: Bool {_storage._objectGateway != nil}
+  /// Clears the value of `objectGateway`. Subsequent reads from it will return its default value.
+  public mutating func clearObjectGateway() {_uniqueStorage()._objectGateway = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+public nonisolated struct Strato_Agent_V1_ObservedCephObjectGateway: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Whether it was set up as wanted, and runs on one host at least.
+  /// Required:
+  public var isRunning: Bool {
+    get {_isRunning ?? false}
+    set {_isRunning = newValue}
+  }
+  /// Returns true if `isRunning` has been explicitly set.
+  public var hasIsRunning: Bool {self._isRunning != nil}
+  /// Clears the value of `isRunning`. Subsequent reads from it will return its default value.
+  public mutating func clearIsRunning() {self._isRunning = nil}
+
+  /// The hosts whose gateway runs.
+  /// Required:
+  public var hostnames: Strato_Agent_V1_ObservedCephObjectGatewayHostnamesSection {
+    get {_hostnames ?? Strato_Agent_V1_ObservedCephObjectGatewayHostnamesSection()}
+    set {_hostnames = newValue}
+  }
+  /// Returns true if `hostnames` has been explicitly set.
+  public var hasHostnames: Bool {self._hostnames != nil}
+  /// Clears the value of `hostnames`. Subsequent reads from it will return its default value.
+  public mutating func clearHostnames() {self._hostnames = nil}
+
+  /// Why it couldn't be set up.
+  /// Optional:
+  public var lastError: String {
+    get {_lastError ?? String()}
+    set {_lastError = newValue}
+  }
+  /// Returns true if `lastError` has been explicitly set.
+  public var hasLastError: Bool {self._lastError != nil}
+  /// Clears the value of `lastError`. Subsequent reads from it will return its default value.
+  public mutating func clearLastError() {self._lastError = nil}
+
+  /// The `DesiredCephObjectGateway.revision` that this is about.
+  /// Required:
+  public var revision: String {
+    get {_revision ?? String()}
+    set {_revision = newValue}
+  }
+  /// Returns true if `revision` has been explicitly set.
+  public var hasRevision: Bool {self._revision != nil}
+  /// Clears the value of `revision`. Subsequent reads from it will return its default value.
+  public mutating func clearRevision() {self._revision = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _isRunning: Bool? = nil
+  fileprivate var _hostnames: Strato_Agent_V1_ObservedCephObjectGatewayHostnamesSection? = nil
+  fileprivate var _lastError: String? = nil
+  fileprivate var _revision: String? = nil
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_ObservedCephObjectGatewayHostnamesSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 public nonisolated struct Strato_Agent_V1_ObservedCephUpgrade: Sendable {
@@ -9424,6 +9686,1283 @@ public nonisolated struct Strato_Agent_V1_ObservedCephObserver: Sendable {
   fileprivate var _clusterID: String? = nil
   fileprivate var _status: Strato_Agent_V1_ObservedCephStatus? = nil
   fileprivate var _lastError: String? = nil
+}
+
+/// A private way to the site's S3 gateway for guests on some networks.
+public nonisolated struct Strato_Agent_V1_DesiredPrivateObjectStorage: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The URL that S3 clients use. Its host is a name, never an address.
+  /// Required:
+  public var endpoint: String {
+    get {_endpoint ?? String()}
+    set {_endpoint = newValue}
+  }
+  /// Returns true if `endpoint` has been explicitly set.
+  public var hasEndpoint: Bool {self._endpoint != nil}
+  /// Clears the value of `endpoint`. Subsequent reads from it will return its default value.
+  public mutating func clearEndpoint() {self._endpoint = nil}
+
+  /// Required:
+  /// Format: uuid.
+  public var networkIds: Strato_Agent_V1_DesiredPrivateObjectStorageNetworkIdsSection {
+    get {_networkIds ?? Strato_Agent_V1_DesiredPrivateObjectStorageNetworkIdsSection()}
+    set {_networkIds = newValue}
+  }
+  /// Returns true if `networkIds` has been explicitly set.
+  public var hasNetworkIds: Bool {self._networkIds != nil}
+  /// Clears the value of `networkIds`. Subsequent reads from it will return its default value.
+  public mutating func clearNetworkIds() {self._networkIds = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _endpoint: String? = nil
+  fileprivate var _networkIds: Strato_Agent_V1_DesiredPrivateObjectStorageNetworkIdsSection? = nil
+}
+
+public nonisolated struct Strato_Agent_V1_DesiredPrivateObjectStorageNetworkIdsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// A Ceph Object Gateway (RGW) that this agent manages for its site.
+public nonisolated struct Strato_Agent_V1_DesiredObjectStorage: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  /// Format: uuid.
+  public var gatewayID: String {
+    get {_gatewayID ?? String()}
+    set {_gatewayID = newValue}
+  }
+  /// Returns true if `gatewayID` has been explicitly set.
+  public var hasGatewayID: Bool {self._gatewayID != nil}
+  /// Clears the value of `gatewayID`. Subsequent reads from it will return its default value.
+  public mutating func clearGatewayID() {self._gatewayID = nil}
+
+  /// The URL that S3 clients use.
+  /// Required:
+  public var endpoint: String {
+    get {_endpoint ?? String()}
+    set {_endpoint = newValue}
+  }
+  /// Returns true if `endpoint` has been explicitly set.
+  public var hasEndpoint: Bool {self._endpoint != nil}
+  /// Clears the value of `endpoint`. Subsequent reads from it will return its default value.
+  public mutating func clearEndpoint() {self._endpoint = nil}
+
+  /// The URL of the Admin Ops API, without its `/admin` path.
+  /// Required:
+  public var adminEndpoint: String {
+    get {_adminEndpoint ?? String()}
+    set {_adminEndpoint = newValue}
+  }
+  /// Returns true if `adminEndpoint` has been explicitly set.
+  public var hasAdminEndpoint: Bool {self._adminEndpoint != nil}
+  /// Clears the value of `adminEndpoint`. Subsequent reads from it will return its default value.
+  public mutating func clearAdminEndpoint() {self._adminEndpoint = nil}
+
+  /// PEM certificates to trust for both URLs, besides the host's own.
+  /// Optional:
+  public var caCertificates: String {
+    get {_caCertificates ?? String()}
+    set {_caCertificates = newValue}
+  }
+  /// Returns true if `caCertificates` has been explicitly set.
+  public var hasCaCertificates: Bool {self._caCertificates != nil}
+  /// Clears the value of `caCertificates`. Subsequent reads from it will return its default value.
+  public mutating func clearCaCertificates() {self._caCertificates = nil}
+
+  /// The gateway's administrator. The secret key must not be logged.
+  /// Required:
+  public var accessKey: String {
+    get {_accessKey ?? String()}
+    set {_accessKey = newValue}
+  }
+  /// Returns true if `accessKey` has been explicitly set.
+  public var hasAccessKey: Bool {self._accessKey != nil}
+  /// Clears the value of `accessKey`. Subsequent reads from it will return its default value.
+  public mutating func clearAccessKey() {self._accessKey = nil}
+
+  /// Required:
+  public var secretKey: String {
+    get {_secretKey ?? String()}
+    set {_secretKey = newValue}
+  }
+  /// Returns true if `secretKey` has been explicitly set.
+  public var hasSecretKey: Bool {self._secretKey != nil}
+  /// Clears the value of `secretKey`. Subsequent reads from it will return its default value.
+  public mutating func clearSecretKey() {self._secretKey = nil}
+
+  /// Which settings these are. Every change of them raises it.
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  /// The Ceph cluster that has the accounts below. The agent leaves another one
+  /// alone. Absent until an agent has seen it.
+  /// Optional:
+  public var clusterID: String {
+    get {_clusterID ?? String()}
+    set {_clusterID = newValue}
+  }
+  /// Returns true if `clusterID` has been explicitly set.
+  public var hasClusterID: Bool {self._clusterID != nil}
+  /// Clears the value of `clusterID`. Subsequent reads from it will return its default value.
+  public mutating func clearClusterID() {self._clusterID = nil}
+
+  /// The accounts of projects. One that isn't listed stays as it is.
+  /// Optional:
+  public var accounts: Strato_Agent_V1_DesiredObjectStorageAccountsSection {
+    get {_accounts ?? Strato_Agent_V1_DesiredObjectStorageAccountsSection()}
+    set {_accounts = newValue}
+  }
+  /// Returns true if `accounts` has been explicitly set.
+  public var hasAccounts: Bool {self._accounts != nil}
+  /// Clears the value of `accounts`. Subsequent reads from it will return its default value.
+  public mutating func clearAccounts() {self._accounts = nil}
+
+  /// Who signs the identity tokens that VMs use their roles with. The gateway
+  /// reads the keys from there. Absent if the installation publishes none.
+  /// Optional:
+  public var identityIssuer: String {
+    get {_identityIssuer ?? String()}
+    set {_identityIssuer = newValue}
+  }
+  /// Returns true if `identityIssuer` has been explicitly set.
+  public var hasIdentityIssuer: Bool {self._identityIssuer != nil}
+  /// Clears the value of `identityIssuer`. Subsequent reads from it will return its default value.
+  public mutating func clearIdentityIssuer() {self._identityIssuer = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _gatewayID: String? = nil
+  fileprivate var _endpoint: String? = nil
+  fileprivate var _adminEndpoint: String? = nil
+  fileprivate var _caCertificates: String? = nil
+  fileprivate var _accessKey: String? = nil
+  fileprivate var _secretKey: String? = nil
+  fileprivate var _generation: Int64? = nil
+  fileprivate var _clusterID: String? = nil
+  fileprivate var _accounts: Strato_Agent_V1_DesiredObjectStorageAccountsSection? = nil
+  fileprivate var _identityIssuer: String? = nil
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_DesiredObjectStorageAccountsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_DesiredObjectAccount] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// The space of one project on a gateway.
+public nonisolated struct Strato_Agent_V1_DesiredObjectAccount: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// `RGW` and 17 digits.
+  /// Required:
+  public var accountID: String {
+    get {_accountID ?? String()}
+    set {_accountID = newValue}
+  }
+  /// Returns true if `accountID` has been explicitly set.
+  public var hasAccountID: Bool {self._accountID != nil}
+  /// Clears the value of `accountID`. Subsequent reads from it will return its default value.
+  public mutating func clearAccountID() {self._accountID = nil}
+
+  /// The Ceph tenant of the project's organization.
+  /// Required:
+  public var tenant: String {
+    get {_tenant ?? String()}
+    set {_tenant = newValue}
+  }
+  /// Returns true if `tenant` has been explicitly set.
+  public var hasTenant: Bool {self._tenant != nil}
+  /// Clears the value of `tenant`. Subsequent reads from it will return its default value.
+  public mutating func clearTenant() {self._tenant = nil}
+
+  /// What the gateway shows to its operator.
+  /// Required:
+  public var name: String {
+    get {_name ?? String()}
+    set {_name = newValue}
+  }
+  /// Returns true if `name` has been explicitly set.
+  public var hasName: Bool {self._name != nil}
+  /// Clears the value of `name`. Subsequent reads from it will return its default value.
+  public mutating func clearName() {self._name = nil}
+
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  /// Required:
+  public var maxBytes: Int64 {
+    get {_maxBytes ?? 0}
+    set {_maxBytes = newValue}
+  }
+  /// Returns true if `maxBytes` has been explicitly set.
+  public var hasMaxBytes: Bool {self._maxBytes != nil}
+  /// Clears the value of `maxBytes`. Subsequent reads from it will return its default value.
+  public mutating func clearMaxBytes() {self._maxBytes = nil}
+
+  /// The gateway must not have the account.
+  /// Required:
+  public var isDeleted: Bool {
+    get {_isDeleted ?? false}
+    set {_isDeleted = newValue}
+  }
+  /// Returns true if `isDeleted` has been explicitly set.
+  public var hasIsDeleted: Bool {self._isDeleted != nil}
+  /// Clears the value of `isDeleted`. Subsequent reads from it will return its default value.
+  public mutating func clearIsDeleted() {self._isDeleted = nil}
+
+  /// One that isn't listed stays as it is.
+  /// Optional:
+  public var buckets: Strato_Agent_V1_DesiredObjectAccountBucketsSection {
+    get {_buckets ?? Strato_Agent_V1_DesiredObjectAccountBucketsSection()}
+    set {_buckets = newValue}
+  }
+  /// Returns true if `buckets` has been explicitly set.
+  public var hasBuckets: Bool {self._buckets != nil}
+  /// Clears the value of `buckets`. Subsequent reads from it will return its default value.
+  public mutating func clearBuckets() {self._buckets = nil}
+
+  /// One that isn't listed stays as it is.
+  /// Optional:
+  public var keys: Strato_Agent_V1_DesiredObjectAccountKeysSection {
+    get {_keys ?? Strato_Agent_V1_DesiredObjectAccountKeysSection()}
+    set {_keys = newValue}
+  }
+  /// Returns true if `keys` has been explicitly set.
+  public var hasKeys: Bool {self._keys != nil}
+  /// Clears the value of `keys`. Subsequent reads from it will return its default value.
+  public mutating func clearKeys() {self._keys = nil}
+
+  /// The gateway must not have a VM's role that isn't listed.
+  /// Optional:
+  public var roles: Strato_Agent_V1_DesiredObjectAccountRolesSection {
+    get {_roles ?? Strato_Agent_V1_DesiredObjectAccountRolesSection()}
+    set {_roles = newValue}
+  }
+  /// Returns true if `roles` has been explicitly set.
+  public var hasRoles: Bool {self._roles != nil}
+  /// Clears the value of `roles`. Subsequent reads from it will return its default value.
+  public mutating func clearRoles() {self._roles = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _accountID: String? = nil
+  fileprivate var _tenant: String? = nil
+  fileprivate var _name: String? = nil
+  fileprivate var _generation: Int64? = nil
+  fileprivate var _maxBytes: Int64? = nil
+  fileprivate var _isDeleted: Bool? = nil
+  fileprivate var _buckets: Strato_Agent_V1_DesiredObjectAccountBucketsSection? = nil
+  fileprivate var _keys: Strato_Agent_V1_DesiredObjectAccountKeysSection? = nil
+  fileprivate var _roles: Strato_Agent_V1_DesiredObjectAccountRolesSection? = nil
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_DesiredObjectAccountRolesSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_DesiredObjectRole] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// What one VM may do with the account's buckets, without an access key.
+public nonisolated struct Strato_Agent_V1_DesiredObjectRole: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// A VM that gets access again after it had none has another role, because
+  /// credentials for the earlier one never work again.
+  /// Required:
+  /// Format: uuid.
+  public var roleID: String {
+    get {_roleID ?? String()}
+    set {_roleID = newValue}
+  }
+  /// Returns true if `roleID` has been explicitly set.
+  public var hasRoleID: Bool {self._roleID != nil}
+  /// Clears the value of `roleID`. Subsequent reads from it will return its default value.
+  public mutating func clearRoleID() {self._roleID = nil}
+
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  /// The only one that may use the role. Absent once the VM has no identity, and
+  /// then nobody may.
+  /// Optional:
+  public var spiffeID: String {
+    get {_spiffeID ?? String()}
+    set {_spiffeID = newValue}
+  }
+  /// Returns true if `spiffeID` has been explicitly set.
+  public var hasSpiffeID: Bool {self._spiffeID != nil}
+  /// Clears the value of `spiffeID`. Subsequent reads from it will return its default value.
+  public mutating func clearSpiffeID() {self._spiffeID = nil}
+
+  /// The names of the buckets of which the VM may read the objects.
+  /// Required:
+  public var reads: Strato_Agent_V1_DesiredObjectRoleReadsSection {
+    get {_reads ?? Strato_Agent_V1_DesiredObjectRoleReadsSection()}
+    set {_reads = newValue}
+  }
+  /// Returns true if `reads` has been explicitly set.
+  public var hasReads: Bool {self._reads != nil}
+  /// Clears the value of `reads`. Subsequent reads from it will return its default value.
+  public mutating func clearReads() {self._reads = nil}
+
+  /// The names of the buckets of which it may also change them.
+  /// Required:
+  public var writes: Strato_Agent_V1_DesiredObjectRoleWritesSection {
+    get {_writes ?? Strato_Agent_V1_DesiredObjectRoleWritesSection()}
+    set {_writes = newValue}
+  }
+  /// Returns true if `writes` has been explicitly set.
+  public var hasWrites: Bool {self._writes != nil}
+  /// Clears the value of `writes`. Subsequent reads from it will return its default value.
+  public mutating func clearWrites() {self._writes = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _roleID: String? = nil
+  fileprivate var _generation: Int64? = nil
+  fileprivate var _spiffeID: String? = nil
+  fileprivate var _reads: Strato_Agent_V1_DesiredObjectRoleReadsSection? = nil
+  fileprivate var _writes: Strato_Agent_V1_DesiredObjectRoleWritesSection? = nil
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_DesiredObjectRoleReadsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_DesiredObjectRoleWritesSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_DesiredObjectAccountKeysSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_DesiredObjectKey] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// An access key for clients, which only opens the buckets named here.
+public nonisolated struct Strato_Agent_V1_DesiredObjectKey: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  /// Format: uuid.
+  public var keyID: String {
+    get {_keyID ?? String()}
+    set {_keyID = newValue}
+  }
+  /// Returns true if `keyID` has been explicitly set.
+  public var hasKeyID: Bool {self._keyID != nil}
+  /// Clears the value of `keyID`. Subsequent reads from it will return its default value.
+  public mutating func clearKeyID() {self._keyID = nil}
+
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  /// The gateway must not know the key.
+  /// Required:
+  public var isDeleted: Bool {
+    get {_isDeleted ?? false}
+    set {_isDeleted = newValue}
+  }
+  /// Returns true if `isDeleted` has been explicitly set.
+  public var hasIsDeleted: Bool {self._isDeleted != nil}
+  /// Clears the value of `isDeleted`. Subsequent reads from it will return its default value.
+  public mutating func clearIsDeleted() {self._isDeleted = nil}
+
+  /// Required:
+  public var accessKey: String {
+    get {_accessKey ?? String()}
+    set {_accessKey = newValue}
+  }
+  /// Returns true if `accessKey` has been explicitly set.
+  public var hasAccessKey: Bool {self._accessKey != nil}
+  /// Clears the value of `accessKey`. Subsequent reads from it will return its default value.
+  public mutating func clearAccessKey() {self._accessKey = nil}
+
+  /// Only until the gateway has the key. It must not be logged.
+  /// Optional:
+  public var secretKey: String {
+    get {_secretKey ?? String()}
+    set {_secretKey = newValue}
+  }
+  /// Returns true if `secretKey` has been explicitly set.
+  public var hasSecretKey: Bool {self._secretKey != nil}
+  /// Clears the value of `secretKey`. Subsequent reads from it will return its default value.
+  public mutating func clearSecretKey() {self._secretKey = nil}
+
+  /// The key may change objects, not just read them.
+  /// Required:
+  public var writes: Bool {
+    get {_writes ?? false}
+    set {_writes = newValue}
+  }
+  /// Returns true if `writes` has been explicitly set.
+  public var hasWrites: Bool {self._writes != nil}
+  /// Clears the value of `writes`. Subsequent reads from it will return its default value.
+  public mutating func clearWrites() {self._writes = nil}
+
+  /// The names of the buckets. Without any, the key opens nothing.
+  /// Required:
+  public var buckets: Strato_Agent_V1_DesiredObjectKeyBucketsSection {
+    get {_buckets ?? Strato_Agent_V1_DesiredObjectKeyBucketsSection()}
+    set {_buckets = newValue}
+  }
+  /// Returns true if `buckets` has been explicitly set.
+  public var hasBuckets: Bool {self._buckets != nil}
+  /// Clears the value of `buckets`. Subsequent reads from it will return its default value.
+  public mutating func clearBuckets() {self._buckets = nil}
+
+  /// The gateway refuses the key from then on.
+  /// Optional:
+  public var expiresAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_expiresAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_expiresAt = newValue}
+  }
+  /// Returns true if `expiresAt` has been explicitly set.
+  public var hasExpiresAt: Bool {self._expiresAt != nil}
+  /// Clears the value of `expiresAt`. Subsequent reads from it will return its default value.
+  public mutating func clearExpiresAt() {self._expiresAt = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _keyID: String? = nil
+  fileprivate var _generation: Int64? = nil
+  fileprivate var _isDeleted: Bool? = nil
+  fileprivate var _accessKey: String? = nil
+  fileprivate var _secretKey: String? = nil
+  fileprivate var _writes: Bool? = nil
+  fileprivate var _buckets: Strato_Agent_V1_DesiredObjectKeyBucketsSection? = nil
+  fileprivate var _expiresAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_DesiredObjectKeyBucketsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_DesiredObjectAccountBucketsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_DesiredObjectBucket] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Strato_Agent_V1_DesiredObjectBucket: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Strato's own ID. A later bucket with the same name has another one.
+  /// Required:
+  public var bucketID: String {
+    get {_bucketID ?? String()}
+    set {_bucketID = newValue}
+  }
+  /// Returns true if `bucketID` has been explicitly set.
+  public var hasBucketID: Bool {self._bucketID != nil}
+  /// Clears the value of `bucketID`. Subsequent reads from it will return its default value.
+  public mutating func clearBucketID() {self._bucketID = nil}
+
+  /// Unique within the account's tenant.
+  /// Required:
+  public var name: String {
+    get {_name ?? String()}
+    set {_name = newValue}
+  }
+  /// Returns true if `name` has been explicitly set.
+  public var hasName: Bool {self._name != nil}
+  /// Clears the value of `name`. Subsequent reads from it will return its default value.
+  public mutating func clearName() {self._name = nil}
+
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  /// The gateway must not have the bucket. It refuses while there are objects in
+  /// it.
+  /// Required:
+  public var isDeleted: Bool {
+    get {_isDeleted ?? false}
+    set {_isDeleted = newValue}
+  }
+  /// Returns true if `isDeleted` has been explicitly set.
+  public var hasIsDeleted: Bool {self._isDeleted != nil}
+  /// Clears the value of `isDeleted`. Subsequent reads from it will return its default value.
+  public mutating func clearIsDeleted() {self._isDeleted = nil}
+
+  /// Objects can be protected from deletion. Never changes.
+  /// Required:
+  public var objectLock: Bool {
+    get {_objectLock ?? false}
+    set {_objectLock = newValue}
+  }
+  /// Returns true if `objectLock` has been explicitly set.
+  public var hasObjectLock: Bool {self._objectLock != nil}
+  /// Clears the value of `objectLock`. Subsequent reads from it will return its default value.
+  public mutating func clearObjectLock() {self._objectLock = nil}
+
+  /// Required:
+  public var versioning: Bool {
+    get {_versioning ?? false}
+    set {_versioning = newValue}
+  }
+  /// Returns true if `versioning` has been explicitly set.
+  public var hasVersioning: Bool {self._versioning != nil}
+  /// Clears the value of `versioning`. Subsequent reads from it will return its default value.
+  public mutating func clearVersioning() {self._versioning = nil}
+
+  /// Anyone may read an object whose name they know.
+  /// Required:
+  public var publicRead: Bool {
+    get {_publicRead ?? false}
+    set {_publicRead = newValue}
+  }
+  /// Returns true if `publicRead` has been explicitly set.
+  public var hasPublicRead: Bool {self._publicRead != nil}
+  /// Clears the value of `publicRead`. Subsequent reads from it will return its default value.
+  public mutating func clearPublicRead() {self._publicRead = nil}
+
+  /// Days after which objects are deleted.
+  /// Optional:
+  public var expirationDays: Int32 {
+    get {_expirationDays ?? 0}
+    set {_expirationDays = newValue}
+  }
+  /// Returns true if `expirationDays` has been explicitly set.
+  public var hasExpirationDays: Bool {self._expirationDays != nil}
+  /// Clears the value of `expirationDays`. Subsequent reads from it will return its default value.
+  public mutating func clearExpirationDays() {self._expirationDays = nil}
+
+  /// Days after which replaced and deleted versions are gone for good.
+  /// Optional:
+  public var noncurrentExpirationDays: Int32 {
+    get {_noncurrentExpirationDays ?? 0}
+    set {_noncurrentExpirationDays = newValue}
+  }
+  /// Returns true if `noncurrentExpirationDays` has been explicitly set.
+  public var hasNoncurrentExpirationDays: Bool {self._noncurrentExpirationDays != nil}
+  /// Clears the value of `noncurrentExpirationDays`. Subsequent reads from it will return its default value.
+  public mutating func clearNoncurrentExpirationDays() {self._noncurrentExpirationDays = nil}
+
+  /// Goes up with each request to delete everything in the bucket.
+  /// Optional:
+  public var emptying: Int64 {
+    get {_emptying ?? 0}
+    set {_emptying = newValue}
+  }
+  /// Returns true if `emptying` has been explicitly set.
+  public var hasEmptying: Bool {self._emptying != nil}
+  /// Clears the value of `emptying`. Subsequent reads from it will return its default value.
+  public mutating func clearEmptying() {self._emptying = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _bucketID: String? = nil
+  fileprivate var _name: String? = nil
+  fileprivate var _generation: Int64? = nil
+  fileprivate var _isDeleted: Bool? = nil
+  fileprivate var _objectLock: Bool? = nil
+  fileprivate var _versioning: Bool? = nil
+  fileprivate var _publicRead: Bool? = nil
+  fileprivate var _expirationDays: Int32? = nil
+  fileprivate var _noncurrentExpirationDays: Int32? = nil
+  fileprivate var _emptying: Int64? = nil
+}
+
+/// What `DesiredObjectStorage` led to. Without `last_error`, the gateway works.
+public nonisolated struct Strato_Agent_V1_ObservedObjectStorage: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  /// Format: uuid.
+  public var gatewayID: String {
+    get {_gatewayID ?? String()}
+    set {_gatewayID = newValue}
+  }
+  /// Returns true if `gatewayID` has been explicitly set.
+  public var hasGatewayID: Bool {self._gatewayID != nil}
+  /// Clears the value of `gatewayID`. Subsequent reads from it will return its default value.
+  public mutating func clearGatewayID() {self._gatewayID = nil}
+
+  /// The Ceph release that the gateway says it is, such as `tentacle`.
+  /// Optional:
+  public var release: String {
+    get {_release ?? String()}
+    set {_release = newValue}
+  }
+  /// Returns true if `release` has been explicitly set.
+  public var hasRelease: Bool {self._release != nil}
+  /// Clears the value of `release`. Subsequent reads from it will return its default value.
+  public mutating func clearRelease() {self._release = nil}
+
+  /// Why the gateway can't be used.
+  /// Optional:
+  public var lastError: String {
+    get {_lastError ?? String()}
+    set {_lastError = newValue}
+  }
+  /// Returns true if `lastError` has been explicitly set.
+  public var hasLastError: Bool {self._lastError != nil}
+  /// Clears the value of `lastError`. Subsequent reads from it will return its default value.
+  public mutating func clearLastError() {self._lastError = nil}
+
+  /// The settings that this was found with.
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  /// The Ceph cluster that the gateway belongs to.
+  /// Optional:
+  public var clusterID: String {
+    get {_clusterID ?? String()}
+    set {_clusterID = newValue}
+  }
+  /// Returns true if `clusterID` has been explicitly set.
+  public var hasClusterID: Bool {self._clusterID != nil}
+  /// Clears the value of `clusterID`. Subsequent reads from it will return its default value.
+  public mutating func clearClusterID() {self._clusterID = nil}
+
+  /// The accounts that the agent got to since it was told of them.
+  /// Optional:
+  public var accounts: Strato_Agent_V1_ObservedObjectStorageAccountsSection {
+    get {_accounts ?? Strato_Agent_V1_ObservedObjectStorageAccountsSection()}
+    set {_accounts = newValue}
+  }
+  /// Returns true if `accounts` has been explicitly set.
+  public var hasAccounts: Bool {self._accounts != nil}
+  /// Clears the value of `accounts`. Subsequent reads from it will return its default value.
+  public mutating func clearAccounts() {self._accounts = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _gatewayID: String? = nil
+  fileprivate var _release: String? = nil
+  fileprivate var _lastError: String? = nil
+  fileprivate var _generation: Int64? = nil
+  fileprivate var _clusterID: String? = nil
+  fileprivate var _accounts: Strato_Agent_V1_ObservedObjectStorageAccountsSection? = nil
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_ObservedObjectStorageAccountsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_ObservedObjectAccount] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// One account. Without `last_error`, the gateway has it as `generation` wants it.
+public nonisolated struct Strato_Agent_V1_ObservedObjectAccount: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  public var accountID: String {
+    get {_accountID ?? String()}
+    set {_accountID = newValue}
+  }
+  /// Returns true if `accountID` has been explicitly set.
+  public var hasAccountID: Bool {self._accountID != nil}
+  /// Clears the value of `accountID`. Subsequent reads from it will return its default value.
+  public mutating func clearAccountID() {self._accountID = nil}
+
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  /// Optional:
+  public var lastError: String {
+    get {_lastError ?? String()}
+    set {_lastError = newValue}
+  }
+  /// Returns true if `lastError` has been explicitly set.
+  public var hasLastError: Bool {self._lastError != nil}
+  /// Clears the value of `lastError`. Subsequent reads from it will return its default value.
+  public mutating func clearLastError() {self._lastError = nil}
+
+  /// The buckets that the agent got to since it was told of them.
+  /// Optional:
+  public var buckets: Strato_Agent_V1_ObservedObjectAccountBucketsSection {
+    get {_buckets ?? Strato_Agent_V1_ObservedObjectAccountBucketsSection()}
+    set {_buckets = newValue}
+  }
+  /// Returns true if `buckets` has been explicitly set.
+  public var hasBuckets: Bool {self._buckets != nil}
+  /// Clears the value of `buckets`. Subsequent reads from it will return its default value.
+  public mutating func clearBuckets() {self._buckets = nil}
+
+  /// The keys that the agent got to since it was told of them.
+  /// Optional:
+  public var keys: Strato_Agent_V1_ObservedObjectAccountKeysSection {
+    get {_keys ?? Strato_Agent_V1_ObservedObjectAccountKeysSection()}
+    set {_keys = newValue}
+  }
+  /// Returns true if `keys` has been explicitly set.
+  public var hasKeys: Bool {self._keys != nil}
+  /// Clears the value of `keys`. Subsequent reads from it will return its default value.
+  public mutating func clearKeys() {self._keys = nil}
+
+  /// The roles that the agent got to since it was told of them.
+  /// Optional:
+  public var roles: Strato_Agent_V1_ObservedObjectAccountRolesSection {
+    get {_roles ?? Strato_Agent_V1_ObservedObjectAccountRolesSection()}
+    set {_roles = newValue}
+  }
+  /// Returns true if `roles` has been explicitly set.
+  public var hasRoles: Bool {self._roles != nil}
+  /// Clears the value of `roles`. Subsequent reads from it will return its default value.
+  public mutating func clearRoles() {self._roles = nil}
+
+  /// What the gateway last said is in the account. Reports repeat it until the
+  /// agent asks again.
+  /// Optional:
+  public var usage: Strato_Agent_V1_ObservedObjectAccountUsage {
+    get {_usage ?? Strato_Agent_V1_ObservedObjectAccountUsage()}
+    set {_usage = newValue}
+  }
+  /// Returns true if `usage` has been explicitly set.
+  public var hasUsage: Bool {self._usage != nil}
+  /// Clears the value of `usage`. Subsequent reads from it will return its default value.
+  public mutating func clearUsage() {self._usage = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _accountID: String? = nil
+  fileprivate var _generation: Int64? = nil
+  fileprivate var _lastError: String? = nil
+  fileprivate var _buckets: Strato_Agent_V1_ObservedObjectAccountBucketsSection? = nil
+  fileprivate var _keys: Strato_Agent_V1_ObservedObjectAccountKeysSection? = nil
+  fileprivate var _roles: Strato_Agent_V1_ObservedObjectAccountRolesSection? = nil
+  fileprivate var _usage: Strato_Agent_V1_ObservedObjectAccountUsage? = nil
+}
+
+/// What is in an account, as its quota counts it.
+public nonisolated struct Strato_Agent_V1_ObservedObjectAccountUsage: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// By the agent's clock, which the gateway takes no requests from when it is
+  /// far off.
+  /// Required:
+  public var measuredAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_measuredAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_measuredAt = newValue}
+  }
+  /// Returns true if `measuredAt` has been explicitly set.
+  public var hasMeasuredAt: Bool {self._measuredAt != nil}
+  /// Clears the value of `measuredAt`. Subsequent reads from it will return its default value.
+  public mutating func clearMeasuredAt() {self._measuredAt = nil}
+
+  /// Required:
+  public var bytes: Int64 {
+    get {_bytes ?? 0}
+    set {_bytes = newValue}
+  }
+  /// Returns true if `bytes` has been explicitly set.
+  public var hasBytes: Bool {self._bytes != nil}
+  /// Clears the value of `bytes`. Subsequent reads from it will return its default value.
+  public mutating func clearBytes() {self._bytes = nil}
+
+  /// Required:
+  public var objects: Int64 {
+    get {_objects ?? 0}
+    set {_objects = newValue}
+  }
+  /// Returns true if `objects` has been explicitly set.
+  public var hasObjects: Bool {self._objects != nil}
+  /// Clears the value of `objects`. Subsequent reads from it will return its default value.
+  public mutating func clearObjects() {self._objects = nil}
+
+  /// Absent when the gateway keeps no usage log, or doesn't show it.
+  /// Optional:
+  public var traffic: Strato_Agent_V1_ObservedObjectAccountTraffic {
+    get {_traffic ?? Strato_Agent_V1_ObservedObjectAccountTraffic()}
+    set {_traffic = newValue}
+  }
+  /// Returns true if `traffic` has been explicitly set.
+  public var hasTraffic: Bool {self._traffic != nil}
+  /// Clears the value of `traffic`. Subsequent reads from it will return its default value.
+  public mutating func clearTraffic() {self._traffic = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _measuredAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _bytes: Int64? = nil
+  fileprivate var _objects: Int64? = nil
+  fileprivate var _traffic: Strato_Agent_V1_ObservedObjectAccountTraffic? = nil
+}
+
+/// What clients did with an account's objects in the last 24 hours.
+public nonisolated struct Strato_Agent_V1_ObservedObjectAccountTraffic: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  public var requests: Int64 {
+    get {_requests ?? 0}
+    set {_requests = newValue}
+  }
+  /// Returns true if `requests` has been explicitly set.
+  public var hasRequests: Bool {self._requests != nil}
+  /// Clears the value of `requests`. Subsequent reads from it will return its default value.
+  public mutating func clearRequests() {self._requests = nil}
+
+  /// Required:
+  public var receivedBytes: Int64 {
+    get {_receivedBytes ?? 0}
+    set {_receivedBytes = newValue}
+  }
+  /// Returns true if `receivedBytes` has been explicitly set.
+  public var hasReceivedBytes: Bool {self._receivedBytes != nil}
+  /// Clears the value of `receivedBytes`. Subsequent reads from it will return its default value.
+  public mutating func clearReceivedBytes() {self._receivedBytes = nil}
+
+  /// Required:
+  public var sentBytes: Int64 {
+    get {_sentBytes ?? 0}
+    set {_sentBytes = newValue}
+  }
+  /// Returns true if `sentBytes` has been explicitly set.
+  public var hasSentBytes: Bool {self._sentBytes != nil}
+  /// Clears the value of `sentBytes`. Subsequent reads from it will return its default value.
+  public mutating func clearSentBytes() {self._sentBytes = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _requests: Int64? = nil
+  fileprivate var _receivedBytes: Int64? = nil
+  fileprivate var _sentBytes: Int64? = nil
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_ObservedObjectAccountRolesSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_ObservedObjectRole] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// One role. Without `last_error`, the gateway has it as `generation` wants it.
+public nonisolated struct Strato_Agent_V1_ObservedObjectRole: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  /// Format: uuid.
+  public var roleID: String {
+    get {_roleID ?? String()}
+    set {_roleID = newValue}
+  }
+  /// Returns true if `roleID` has been explicitly set.
+  public var hasRoleID: Bool {self._roleID != nil}
+  /// Clears the value of `roleID`. Subsequent reads from it will return its default value.
+  public mutating func clearRoleID() {self._roleID = nil}
+
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  /// Optional:
+  public var lastError: String {
+    get {_lastError ?? String()}
+    set {_lastError = newValue}
+  }
+  /// Returns true if `lastError` has been explicitly set.
+  public var hasLastError: Bool {self._lastError != nil}
+  /// Clears the value of `lastError`. Subsequent reads from it will return its default value.
+  public mutating func clearLastError() {self._lastError = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _roleID: String? = nil
+  fileprivate var _generation: Int64? = nil
+  fileprivate var _lastError: String? = nil
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_ObservedObjectAccountKeysSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_ObservedObjectKey] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// One key. Without `last_error`, the gateway has it as `generation` wants it.
+public nonisolated struct Strato_Agent_V1_ObservedObjectKey: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  /// Format: uuid.
+  public var keyID: String {
+    get {_keyID ?? String()}
+    set {_keyID = newValue}
+  }
+  /// Returns true if `keyID` has been explicitly set.
+  public var hasKeyID: Bool {self._keyID != nil}
+  /// Clears the value of `keyID`. Subsequent reads from it will return its default value.
+  public mutating func clearKeyID() {self._keyID = nil}
+
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  /// Optional:
+  public var lastError: String {
+    get {_lastError ?? String()}
+    set {_lastError = newValue}
+  }
+  /// Returns true if `lastError` has been explicitly set.
+  public var hasLastError: Bool {self._lastError != nil}
+  /// Clears the value of `lastError`. Subsequent reads from it will return its default value.
+  public mutating func clearLastError() {self._lastError = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _keyID: String? = nil
+  fileprivate var _generation: Int64? = nil
+  fileprivate var _lastError: String? = nil
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_ObservedObjectAccountBucketsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_ObservedObjectBucket] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// One bucket. Without `last_error` and `holds_objects`, the gateway has it as
+/// `generation` wants it.
+public nonisolated struct Strato_Agent_V1_ObservedObjectBucket: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  public var bucketID: String {
+    get {_bucketID ?? String()}
+    set {_bucketID = newValue}
+  }
+  /// Returns true if `bucketID` has been explicitly set.
+  public var hasBucketID: Bool {self._bucketID != nil}
+  /// Clears the value of `bucketID`. Subsequent reads from it will return its default value.
+  public mutating func clearBucketID() {self._bucketID = nil}
+
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  /// Optional:
+  public var lastError: String {
+    get {_lastError ?? String()}
+    set {_lastError = newValue}
+  }
+  /// Returns true if `lastError` has been explicitly set.
+  public var hasLastError: Bool {self._lastError != nil}
+  /// Clears the value of `lastError`. Subsequent reads from it will return its default value.
+  public mutating func clearLastError() {self._lastError = nil}
+
+  /// The bucket could not be deleted because there are objects in it.
+  /// Optional:
+  public var holdsObjects: Bool {
+    get {_holdsObjects ?? false}
+    set {_holdsObjects = newValue}
+  }
+  /// Returns true if `holdsObjects` has been explicitly set.
+  public var hasHoldsObjects: Bool {self._holdsObjects != nil}
+  /// Clears the value of `holdsObjects`. Subsequent reads from it will return its default value.
+  public mutating func clearHoldsObjects() {self._holdsObjects = nil}
+
+  /// The last `emptying` that is over.
+  /// Optional:
+  public var emptied: Int64 {
+    get {_emptied ?? 0}
+    set {_emptied = newValue}
+  }
+  /// Returns true if `emptied` has been explicitly set.
+  public var hasEmptied: Bool {self._emptied != nil}
+  /// Clears the value of `emptied`. Subsequent reads from it will return its default value.
+  public mutating func clearEmptied() {self._emptied = nil}
+
+  /// Why there are still objects after it.
+  /// Optional:
+  public var emptyingError: String {
+    get {_emptyingError ?? String()}
+    set {_emptyingError = newValue}
+  }
+  /// Returns true if `emptyingError` has been explicitly set.
+  public var hasEmptyingError: Bool {self._emptyingError != nil}
+  /// Clears the value of `emptyingError`. Subsequent reads from it will return its default value.
+  public mutating func clearEmptyingError() {self._emptyingError = nil}
+
+  /// What was in it at the account's `usage.measured_at`.
+  /// Optional:
+  public var usage: Strato_Agent_V1_ObservedObjectBucketUsage {
+    get {_usage ?? Strato_Agent_V1_ObservedObjectBucketUsage()}
+    set {_usage = newValue}
+  }
+  /// Returns true if `usage` has been explicitly set.
+  public var hasUsage: Bool {self._usage != nil}
+  /// Clears the value of `usage`. Subsequent reads from it will return its default value.
+  public mutating func clearUsage() {self._usage = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _bucketID: String? = nil
+  fileprivate var _generation: Int64? = nil
+  fileprivate var _lastError: String? = nil
+  fileprivate var _holdsObjects: Bool? = nil
+  fileprivate var _emptied: Int64? = nil
+  fileprivate var _emptyingError: String? = nil
+  fileprivate var _usage: Strato_Agent_V1_ObservedObjectBucketUsage? = nil
+}
+
+/// What is in a bucket, with old versions and unfinished uploads.
+public nonisolated struct Strato_Agent_V1_ObservedObjectBucketUsage: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  public var bytes: Int64 {
+    get {_bytes ?? 0}
+    set {_bytes = newValue}
+  }
+  /// Returns true if `bytes` has been explicitly set.
+  public var hasBytes: Bool {self._bytes != nil}
+  /// Clears the value of `bytes`. Subsequent reads from it will return its default value.
+  public mutating func clearBytes() {self._bytes = nil}
+
+  /// Required:
+  public var objects: Int64 {
+    get {_objects ?? 0}
+    set {_objects = newValue}
+  }
+  /// Returns true if `objects` has been explicitly set.
+  public var hasObjects: Bool {self._objects != nil}
+  /// Clears the value of `objects`. Subsequent reads from it will return its default value.
+  public mutating func clearObjects() {self._objects = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _bytes: Int64? = nil
+  fileprivate var _objects: Int64? = nil
 }
 
 /// Ceph's own account of a cluster, from `ceph status`.
@@ -14103,11 +15642,71 @@ public nonisolated struct Strato_Agent_V1_InstanceMetadata: @unchecked Sendable 
   /// Clears the value of `guestIdentityRelease`. Subsequent reads from it will return its default value.
   public mutating func clearGuestIdentityRelease() {_uniqueStorage()._guestIdentityRelease = nil}
 
+  /// Where the host gets the VM's temporary S3 credentials, which the service
+  /// serves like EC2's of an instance profile. Absent while the VM may use no
+  /// bucket. Never a credential itself.
+  /// Optional:
+  public var bucketAccess: Strato_Agent_V1_InstanceBucketAccess {
+    get {_storage._bucketAccess ?? Strato_Agent_V1_InstanceBucketAccess()}
+    set {_uniqueStorage()._bucketAccess = newValue}
+  }
+  /// Returns true if `bucketAccess` has been explicitly set.
+  public var hasBucketAccess: Bool {_storage._bucketAccess != nil}
+  /// Clears the value of `bucketAccess`. Subsequent reads from it will return its default value.
+  public mutating func clearBucketAccess() {_uniqueStorage()._bucketAccess = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// The role of a VM on its site's S3 gateway.
+public nonisolated struct Strato_Agent_V1_InstanceBucketAccess: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The URL that S3 clients use.
+  /// Required:
+  public var endpoint: String {
+    get {_endpoint ?? String()}
+    set {_endpoint = newValue}
+  }
+  /// Returns true if `endpoint` has been explicitly set.
+  public var hasEndpoint: Bool {self._endpoint != nil}
+  /// Clears the value of `endpoint`. Subsequent reads from it will return its default value.
+  public mutating func clearEndpoint() {self._endpoint = nil}
+
+  /// PEM certificates to trust for it, besides the host's own.
+  /// Optional:
+  public var caCertificates: String {
+    get {_caCertificates ?? String()}
+    set {_caCertificates = newValue}
+  }
+  /// Returns true if `caCertificates` has been explicitly set.
+  public var hasCaCertificates: Bool {self._caCertificates != nil}
+  /// Clears the value of `caCertificates`. Subsequent reads from it will return its default value.
+  public mutating func clearCaCertificates() {self._caCertificates = nil}
+
+  /// Required:
+  public var roleArn: String {
+    get {_roleArn ?? String()}
+    set {_roleArn = newValue}
+  }
+  /// Returns true if `roleArn` has been explicitly set.
+  public var hasRoleArn: Bool {self._roleArn != nil}
+  /// Clears the value of `roleArn`. Subsequent reads from it will return its default value.
+  public mutating func clearRoleArn() {self._roleArn = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _endpoint: String? = nil
+  fileprivate var _caCertificates: String? = nil
+  fileprivate var _roleArn: String? = nil
 }
 
 public nonisolated struct Strato_Agent_V1_GuestConfigItemFailure: Sendable {
@@ -16309,6 +17908,18 @@ public nonisolated struct Strato_Agent_V1_ObservedStateReport: @unchecked Sendab
   public var hasCephObserver: Bool {_storage._cephObserver != nil}
   /// Clears the value of `cephObserver`. Subsequent reads from it will return its default value.
   public mutating func clearCephObserver() {_uniqueStorage()._cephObserver = nil}
+
+  /// What the agent last saw at the gateway in
+  /// `DesiredStateMessage.object_storage`. Absent before the first look.
+  /// Optional:
+  public var objectStorage: Strato_Agent_V1_ObservedObjectStorage {
+    get {_storage._objectStorage ?? Strato_Agent_V1_ObservedObjectStorage()}
+    set {_uniqueStorage()._objectStorage = newValue}
+  }
+  /// Returns true if `objectStorage` has been explicitly set.
+  public var hasObjectStorage: Bool {_storage._objectStorage != nil}
+  /// Clears the value of `objectStorage`. Subsequent reads from it will return its default value.
+  public mutating func clearObjectStorage() {_uniqueStorage()._objectStorage = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -25072,7 +26683,7 @@ nonisolated extension Strato_Agent_V1_DesiredSnapshotState: SwiftProtobuf.Messag
 
 nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredStateMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}sync_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}networks\0\u{3}networks_authoritative\0\u{3}desired_agent_update\0\u{3}security_groups\0\u{1}tombstones\0\u{1}volumes\0\u{1}snapshots\0\u{3}ceph_credential_revocations\0\u{3}dns_zones\0\u{3}network_controller_epoch\0\u{1}migrations\0\u{3}site_uplink\0\u{3}ceph_cluster\0\u{3}ceph_observer\0\u{3}request_traces\0\u{3}network_site_id\0\u{3}vacated_network_site_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}sync_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}networks\0\u{3}networks_authoritative\0\u{3}desired_agent_update\0\u{3}security_groups\0\u{1}tombstones\0\u{1}volumes\0\u{1}snapshots\0\u{3}ceph_credential_revocations\0\u{3}dns_zones\0\u{3}network_controller_epoch\0\u{1}migrations\0\u{3}site_uplink\0\u{3}ceph_cluster\0\u{3}ceph_observer\0\u{3}request_traces\0\u{3}network_site_id\0\u{3}vacated_network_site_id\0\u{3}object_storage\0\u{3}private_object_storage\0")
 
   fileprivate class _StorageClass {
     var _requestID: String? = nil
@@ -25097,6 +26708,8 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
     var _requestTraces: Strato_Agent_V1_DesiredStateMessageRequestTracesSection? = nil
     var _networkSiteID: String? = nil
     var _vacatedNetworkSiteID: String? = nil
+    var _objectStorage: Strato_Agent_V1_DesiredObjectStorage? = nil
+    var _privateObjectStorage: Strato_Agent_V1_DesiredPrivateObjectStorage? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -25129,6 +26742,8 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
       _requestTraces = source._requestTraces
       _networkSiteID = source._networkSiteID
       _vacatedNetworkSiteID = source._vacatedNetworkSiteID
+      _objectStorage = source._objectStorage
+      _privateObjectStorage = source._privateObjectStorage
     }
   }
 
@@ -25169,6 +26784,8 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
         case 20: try { try decoder.decodeSingularMessageField(value: &_storage._requestTraces) }()
         case 21: try { try decoder.decodeSingularStringField(value: &_storage._networkSiteID) }()
         case 22: try { try decoder.decodeSingularStringField(value: &_storage._vacatedNetworkSiteID) }()
+        case 23: try { try decoder.decodeSingularMessageField(value: &_storage._objectStorage) }()
+        case 24: try { try decoder.decodeSingularMessageField(value: &_storage._privateObjectStorage) }()
         default: break
         }
       }
@@ -25247,6 +26864,12 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
       try { if let v = _storage._vacatedNetworkSiteID {
         try visitor.visitSingularStringField(value: v, fieldNumber: 22)
       } }()
+      try { if let v = _storage._objectStorage {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 23)
+      } }()
+      try { if let v = _storage._privateObjectStorage {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 24)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -25278,6 +26901,8 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
         if _storage._requestTraces != rhs_storage._requestTraces {return false}
         if _storage._networkSiteID != rhs_storage._networkSiteID {return false}
         if _storage._vacatedNetworkSiteID != rhs_storage._vacatedNetworkSiteID {return false}
+        if _storage._objectStorage != rhs_storage._objectStorage {return false}
+        if _storage._privateObjectStorage != rhs_storage._privateObjectStorage {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -25788,7 +27413,140 @@ nonisolated extension Strato_Agent_V1_DesiredCephCluster: SwiftProtobuf.Message,
 
 nonisolated extension Strato_Agent_V1_DesiredCephController: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredCephController"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}container_image\0\u{3}cluster_network\0\u{3}needs_bootstrap\0\u{1}hosts\0\u{1}pool\0\u{1}clients\0\u{1}departures\0\u{3}osd_removals\0\u{1}upgrade\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}container_image\0\u{3}cluster_network\0\u{3}needs_bootstrap\0\u{1}hosts\0\u{1}pool\0\u{1}clients\0\u{1}departures\0\u{3}osd_removals\0\u{1}upgrade\0\u{3}object_gateway\0")
+
+  fileprivate class _StorageClass {
+    var _containerImage: String? = nil
+    var _clusterNetwork: String? = nil
+    var _needsBootstrap: Bool? = nil
+    var _hosts: Strato_Agent_V1_DesiredCephControllerHostsSection? = nil
+    var _pool: Strato_Agent_V1_DesiredCephPool? = nil
+    var _clients: Strato_Agent_V1_DesiredCephControllerClientsSection? = nil
+    var _departures: Strato_Agent_V1_DesiredCephControllerDeparturesSection? = nil
+    var _osdRemovals: Strato_Agent_V1_DesiredCephControllerOsdRemovalsSection? = nil
+    var _upgrade: Strato_Agent_V1_DesiredCephUpgrade? = nil
+    var _objectGateway: Strato_Agent_V1_DesiredCephObjectGateway? = nil
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _containerImage = source._containerImage
+      _clusterNetwork = source._clusterNetwork
+      _needsBootstrap = source._needsBootstrap
+      _hosts = source._hosts
+      _pool = source._pool
+      _clients = source._clients
+      _departures = source._departures
+      _osdRemovals = source._osdRemovals
+      _upgrade = source._upgrade
+      _objectGateway = source._objectGateway
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._containerImage) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._clusterNetwork) }()
+        case 3: try { try decoder.decodeSingularBoolField(value: &_storage._needsBootstrap) }()
+        case 4: try { try decoder.decodeSingularMessageField(value: &_storage._hosts) }()
+        case 5: try { try decoder.decodeSingularMessageField(value: &_storage._pool) }()
+        case 6: try { try decoder.decodeSingularMessageField(value: &_storage._clients) }()
+        case 7: try { try decoder.decodeSingularMessageField(value: &_storage._departures) }()
+        case 8: try { try decoder.decodeSingularMessageField(value: &_storage._osdRemovals) }()
+        case 9: try { try decoder.decodeSingularMessageField(value: &_storage._upgrade) }()
+        case 10: try { try decoder.decodeSingularMessageField(value: &_storage._objectGateway) }()
+        default: break
+        }
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      try { if let v = _storage._containerImage {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+      } }()
+      try { if let v = _storage._clusterNetwork {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+      } }()
+      try { if let v = _storage._needsBootstrap {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 3)
+      } }()
+      try { if let v = _storage._hosts {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+      } }()
+      try { if let v = _storage._pool {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+      } }()
+      try { if let v = _storage._clients {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 6)
+      } }()
+      try { if let v = _storage._departures {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+      } }()
+      try { if let v = _storage._osdRemovals {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 8)
+      } }()
+      try { if let v = _storage._upgrade {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+      } }()
+      try { if let v = _storage._objectGateway {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
+      } }()
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredCephController, rhs: Strato_Agent_V1_DesiredCephController) -> Bool {
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._containerImage != rhs_storage._containerImage {return false}
+        if _storage._clusterNetwork != rhs_storage._clusterNetwork {return false}
+        if _storage._needsBootstrap != rhs_storage._needsBootstrap {return false}
+        if _storage._hosts != rhs_storage._hosts {return false}
+        if _storage._pool != rhs_storage._pool {return false}
+        if _storage._clients != rhs_storage._clients {return false}
+        if _storage._departures != rhs_storage._departures {return false}
+        if _storage._osdRemovals != rhs_storage._osdRemovals {return false}
+        if _storage._upgrade != rhs_storage._upgrade {return false}
+        if _storage._objectGateway != rhs_storage._objectGateway {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredCephObjectGateway: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredCephObjectGateway"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}hostname\0\u{1}port\0\u{3}virtual_address\0\u{3}certificate_and_key\0\u{3}access_key\0\u{3}secret_key\0\u{3}erasure_code\0\u{1}revision\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -25796,15 +27554,14 @@ nonisolated extension Strato_Agent_V1_DesiredCephController: SwiftProtobuf.Messa
       // allocates stack space for every case branch when no optimizations are
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self._containerImage) }()
-      case 2: try { try decoder.decodeSingularStringField(value: &self._clusterNetwork) }()
-      case 3: try { try decoder.decodeSingularBoolField(value: &self._needsBootstrap) }()
-      case 4: try { try decoder.decodeSingularMessageField(value: &self._hosts) }()
-      case 5: try { try decoder.decodeSingularMessageField(value: &self._pool) }()
-      case 6: try { try decoder.decodeSingularMessageField(value: &self._clients) }()
-      case 7: try { try decoder.decodeSingularMessageField(value: &self._departures) }()
-      case 8: try { try decoder.decodeSingularMessageField(value: &self._osdRemovals) }()
-      case 9: try { try decoder.decodeSingularMessageField(value: &self._upgrade) }()
+      case 1: try { try decoder.decodeSingularStringField(value: &self._hostname) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._port) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._virtualAddress) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self._certificateAndKey) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self._accessKey) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self._secretKey) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._erasureCode) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self._revision) }()
       default: break
       }
     }
@@ -25815,46 +27572,81 @@ nonisolated extension Strato_Agent_V1_DesiredCephController: SwiftProtobuf.Messa
     // allocates stack space for every if/case branch local when no optimizations
     // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
     // https://github.com/apple/swift-protobuf/issues/1182
-    try { if let v = self._containerImage {
+    try { if let v = self._hostname {
       try visitor.visitSingularStringField(value: v, fieldNumber: 1)
     } }()
-    try { if let v = self._clusterNetwork {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    try { if let v = self._port {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
     } }()
-    try { if let v = self._needsBootstrap {
-      try visitor.visitSingularBoolField(value: v, fieldNumber: 3)
+    try { if let v = self._virtualAddress {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
     } }()
-    try { if let v = self._hosts {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+    try { if let v = self._certificateAndKey {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 4)
     } }()
-    try { if let v = self._pool {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+    try { if let v = self._accessKey {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 5)
     } }()
-    try { if let v = self._clients {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 6)
+    try { if let v = self._secretKey {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 6)
     } }()
-    try { if let v = self._departures {
+    try { if let v = self._erasureCode {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
     } }()
-    try { if let v = self._osdRemovals {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 8)
-    } }()
-    try { if let v = self._upgrade {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+    try { if let v = self._revision {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 8)
     } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
-  public static func ==(lhs: Strato_Agent_V1_DesiredCephController, rhs: Strato_Agent_V1_DesiredCephController) -> Bool {
-    if lhs._containerImage != rhs._containerImage {return false}
-    if lhs._clusterNetwork != rhs._clusterNetwork {return false}
-    if lhs._needsBootstrap != rhs._needsBootstrap {return false}
-    if lhs._hosts != rhs._hosts {return false}
-    if lhs._pool != rhs._pool {return false}
-    if lhs._clients != rhs._clients {return false}
-    if lhs._departures != rhs._departures {return false}
-    if lhs._osdRemovals != rhs._osdRemovals {return false}
-    if lhs._upgrade != rhs._upgrade {return false}
+  public static func ==(lhs: Strato_Agent_V1_DesiredCephObjectGateway, rhs: Strato_Agent_V1_DesiredCephObjectGateway) -> Bool {
+    if lhs._hostname != rhs._hostname {return false}
+    if lhs._port != rhs._port {return false}
+    if lhs._virtualAddress != rhs._virtualAddress {return false}
+    if lhs._certificateAndKey != rhs._certificateAndKey {return false}
+    if lhs._accessKey != rhs._accessKey {return false}
+    if lhs._secretKey != rhs._secretKey {return false}
+    if lhs._erasureCode != rhs._erasureCode {return false}
+    if lhs._revision != rhs._revision {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredCephErasureCode: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredCephErasureCode"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}data_parts\0\u{3}coding_parts\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt64Field(value: &self._dataParts) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._codingParts) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._dataParts {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._codingParts {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredCephErasureCode, rhs: Strato_Agent_V1_DesiredCephErasureCode) -> Bool {
+    if lhs._dataParts != rhs._dataParts {return false}
+    if lhs._codingParts != rhs._codingParts {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -26345,7 +28137,7 @@ nonisolated extension Strato_Agent_V1_ObservedCephCluster: SwiftProtobuf.Message
 
 nonisolated extension Strato_Agent_V1_ObservedCephController: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedCephController"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}orchestrator_key\0\u{3}mon_endpoints\0\u{1}status\0\u{1}fsid\0\u{1}hosts\0\u{1}osds\0\u{1}pool\0\u{1}clients\0\u{1}version\0\u{1}upgrade\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}orchestrator_key\0\u{3}mon_endpoints\0\u{1}status\0\u{1}fsid\0\u{1}hosts\0\u{1}osds\0\u{1}pool\0\u{1}clients\0\u{1}version\0\u{1}upgrade\0\u{3}object_gateway\0")
 
   fileprivate class _StorageClass {
     var _orchestratorKey: String? = nil
@@ -26358,6 +28150,7 @@ nonisolated extension Strato_Agent_V1_ObservedCephController: SwiftProtobuf.Mess
     var _clients: Strato_Agent_V1_ObservedCephControllerClientsSection? = nil
     var _version: String? = nil
     var _upgrade: Strato_Agent_V1_ObservedCephUpgrade? = nil
+    var _objectGateway: Strato_Agent_V1_ObservedCephObjectGateway? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -26378,6 +28171,7 @@ nonisolated extension Strato_Agent_V1_ObservedCephController: SwiftProtobuf.Mess
       _clients = source._clients
       _version = source._version
       _upgrade = source._upgrade
+      _objectGateway = source._objectGateway
     }
   }
 
@@ -26406,6 +28200,7 @@ nonisolated extension Strato_Agent_V1_ObservedCephController: SwiftProtobuf.Mess
         case 8: try { try decoder.decodeSingularMessageField(value: &_storage._clients) }()
         case 9: try { try decoder.decodeSingularStringField(value: &_storage._version) }()
         case 10: try { try decoder.decodeSingularMessageField(value: &_storage._upgrade) }()
+        case 11: try { try decoder.decodeSingularMessageField(value: &_storage._objectGateway) }()
         default: break
         }
       }
@@ -26448,6 +28243,9 @@ nonisolated extension Strato_Agent_V1_ObservedCephController: SwiftProtobuf.Mess
       try { if let v = _storage._upgrade {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
       } }()
+      try { if let v = _storage._objectGateway {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -26467,10 +28265,90 @@ nonisolated extension Strato_Agent_V1_ObservedCephController: SwiftProtobuf.Mess
         if _storage._clients != rhs_storage._clients {return false}
         if _storage._version != rhs_storage._version {return false}
         if _storage._upgrade != rhs_storage._upgrade {return false}
+        if _storage._objectGateway != rhs_storage._objectGateway {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedCephObjectGateway: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedCephObjectGateway"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}is_running\0\u{1}hostnames\0\u{3}last_error\0\u{1}revision\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self._isRunning) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._hostnames) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._lastError) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self._revision) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._isRunning {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._hostnames {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._lastError {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._revision {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 4)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedCephObjectGateway, rhs: Strato_Agent_V1_ObservedCephObjectGateway) -> Bool {
+    if lhs._isRunning != rhs._isRunning {return false}
+    if lhs._hostnames != rhs._hostnames {return false}
+    if lhs._lastError != rhs._lastError {return false}
+    if lhs._revision != rhs._revision {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedCephObjectGatewayHostnamesSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedCephObjectGatewayHostnamesSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedCephObjectGatewayHostnamesSection, rhs: Strato_Agent_V1_ObservedCephObjectGatewayHostnamesSection) -> Bool {
+    if lhs.values != rhs.values {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -26945,6 +28823,1167 @@ nonisolated extension Strato_Agent_V1_ObservedCephObserver: SwiftProtobuf.Messag
     if lhs._clusterID != rhs._clusterID {return false}
     if lhs._status != rhs._status {return false}
     if lhs._lastError != rhs._lastError {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredPrivateObjectStorage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredPrivateObjectStorage"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}endpoint\0\u{3}network_ids\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._endpoint) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._networkIds) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._endpoint {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._networkIds {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredPrivateObjectStorage, rhs: Strato_Agent_V1_DesiredPrivateObjectStorage) -> Bool {
+    if lhs._endpoint != rhs._endpoint {return false}
+    if lhs._networkIds != rhs._networkIds {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredPrivateObjectStorageNetworkIdsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredPrivateObjectStorageNetworkIdsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredPrivateObjectStorageNetworkIdsSection, rhs: Strato_Agent_V1_DesiredPrivateObjectStorageNetworkIdsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectStorage"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}gateway_id\0\u{1}endpoint\0\u{3}admin_endpoint\0\u{3}ca_certificates\0\u{3}access_key\0\u{3}secret_key\0\u{1}generation\0\u{3}cluster_id\0\u{1}accounts\0\u{3}identity_issuer\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._gatewayID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._endpoint) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._adminEndpoint) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self._caCertificates) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self._accessKey) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self._secretKey) }()
+      case 7: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self._clusterID) }()
+      case 9: try { try decoder.decodeSingularMessageField(value: &self._accounts) }()
+      case 10: try { try decoder.decodeSingularStringField(value: &self._identityIssuer) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._gatewayID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._endpoint {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._adminEndpoint {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._caCertificates {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._accessKey {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._secretKey {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 6)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 7)
+    } }()
+    try { if let v = self._clusterID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 8)
+    } }()
+    try { if let v = self._accounts {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+    } }()
+    try { if let v = self._identityIssuer {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 10)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectStorage, rhs: Strato_Agent_V1_DesiredObjectStorage) -> Bool {
+    if lhs._gatewayID != rhs._gatewayID {return false}
+    if lhs._endpoint != rhs._endpoint {return false}
+    if lhs._adminEndpoint != rhs._adminEndpoint {return false}
+    if lhs._caCertificates != rhs._caCertificates {return false}
+    if lhs._accessKey != rhs._accessKey {return false}
+    if lhs._secretKey != rhs._secretKey {return false}
+    if lhs._generation != rhs._generation {return false}
+    if lhs._clusterID != rhs._clusterID {return false}
+    if lhs._accounts != rhs._accounts {return false}
+    if lhs._identityIssuer != rhs._identityIssuer {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectStorageAccountsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectStorageAccountsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectStorageAccountsSection, rhs: Strato_Agent_V1_DesiredObjectStorageAccountsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectAccount: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectAccount"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}account_id\0\u{1}tenant\0\u{1}name\0\u{1}generation\0\u{3}max_bytes\0\u{3}is_deleted\0\u{1}buckets\0\u{1}keys\0\u{1}roles\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._accountID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._tenant) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._name) }()
+      case 4: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      case 5: try { try decoder.decodeSingularInt64Field(value: &self._maxBytes) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self._isDeleted) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._buckets) }()
+      case 8: try { try decoder.decodeSingularMessageField(value: &self._keys) }()
+      case 9: try { try decoder.decodeSingularMessageField(value: &self._roles) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._accountID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._tenant {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._name {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._maxBytes {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._isDeleted {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 6)
+    } }()
+    try { if let v = self._buckets {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
+    try { if let v = self._keys {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 8)
+    } }()
+    try { if let v = self._roles {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectAccount, rhs: Strato_Agent_V1_DesiredObjectAccount) -> Bool {
+    if lhs._accountID != rhs._accountID {return false}
+    if lhs._tenant != rhs._tenant {return false}
+    if lhs._name != rhs._name {return false}
+    if lhs._generation != rhs._generation {return false}
+    if lhs._maxBytes != rhs._maxBytes {return false}
+    if lhs._isDeleted != rhs._isDeleted {return false}
+    if lhs._buckets != rhs._buckets {return false}
+    if lhs._keys != rhs._keys {return false}
+    if lhs._roles != rhs._roles {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectAccountRolesSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectAccountRolesSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectAccountRolesSection, rhs: Strato_Agent_V1_DesiredObjectAccountRolesSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectRole: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectRole"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}role_id\0\u{1}generation\0\u{3}spiffe_id\0\u{1}reads\0\u{1}writes\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._roleID) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._spiffeID) }()
+      case 4: try { try decoder.decodeSingularMessageField(value: &self._reads) }()
+      case 5: try { try decoder.decodeSingularMessageField(value: &self._writes) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._roleID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._spiffeID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._reads {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._writes {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectRole, rhs: Strato_Agent_V1_DesiredObjectRole) -> Bool {
+    if lhs._roleID != rhs._roleID {return false}
+    if lhs._generation != rhs._generation {return false}
+    if lhs._spiffeID != rhs._spiffeID {return false}
+    if lhs._reads != rhs._reads {return false}
+    if lhs._writes != rhs._writes {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectRoleReadsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectRoleReadsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectRoleReadsSection, rhs: Strato_Agent_V1_DesiredObjectRoleReadsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectRoleWritesSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectRoleWritesSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectRoleWritesSection, rhs: Strato_Agent_V1_DesiredObjectRoleWritesSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectAccountKeysSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectAccountKeysSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectAccountKeysSection, rhs: Strato_Agent_V1_DesiredObjectAccountKeysSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectKey: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectKey"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}key_id\0\u{1}generation\0\u{3}is_deleted\0\u{3}access_key\0\u{3}secret_key\0\u{1}writes\0\u{1}buckets\0\u{3}expires_at\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._keyID) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self._isDeleted) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self._accessKey) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self._secretKey) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self._writes) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._buckets) }()
+      case 8: try { try decoder.decodeSingularMessageField(value: &self._expiresAt) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._keyID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._isDeleted {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._accessKey {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._secretKey {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._writes {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 6)
+    } }()
+    try { if let v = self._buckets {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
+    try { if let v = self._expiresAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 8)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectKey, rhs: Strato_Agent_V1_DesiredObjectKey) -> Bool {
+    if lhs._keyID != rhs._keyID {return false}
+    if lhs._generation != rhs._generation {return false}
+    if lhs._isDeleted != rhs._isDeleted {return false}
+    if lhs._accessKey != rhs._accessKey {return false}
+    if lhs._secretKey != rhs._secretKey {return false}
+    if lhs._writes != rhs._writes {return false}
+    if lhs._buckets != rhs._buckets {return false}
+    if lhs._expiresAt != rhs._expiresAt {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectKeyBucketsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectKeyBucketsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectKeyBucketsSection, rhs: Strato_Agent_V1_DesiredObjectKeyBucketsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectAccountBucketsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectAccountBucketsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectAccountBucketsSection, rhs: Strato_Agent_V1_DesiredObjectAccountBucketsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectBucket: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectBucket"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}bucket_id\0\u{1}name\0\u{1}generation\0\u{3}is_deleted\0\u{3}object_lock\0\u{1}versioning\0\u{3}public_read\0\u{3}expiration_days\0\u{3}noncurrent_expiration_days\0\u{1}emptying\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._bucketID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._name) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self._isDeleted) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self._objectLock) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self._versioning) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self._publicRead) }()
+      case 8: try { try decoder.decodeSingularInt32Field(value: &self._expirationDays) }()
+      case 9: try { try decoder.decodeSingularInt32Field(value: &self._noncurrentExpirationDays) }()
+      case 10: try { try decoder.decodeSingularInt64Field(value: &self._emptying) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._bucketID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._name {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._isDeleted {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._objectLock {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._versioning {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 6)
+    } }()
+    try { if let v = self._publicRead {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 7)
+    } }()
+    try { if let v = self._expirationDays {
+      try visitor.visitSingularInt32Field(value: v, fieldNumber: 8)
+    } }()
+    try { if let v = self._noncurrentExpirationDays {
+      try visitor.visitSingularInt32Field(value: v, fieldNumber: 9)
+    } }()
+    try { if let v = self._emptying {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 10)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectBucket, rhs: Strato_Agent_V1_DesiredObjectBucket) -> Bool {
+    if lhs._bucketID != rhs._bucketID {return false}
+    if lhs._name != rhs._name {return false}
+    if lhs._generation != rhs._generation {return false}
+    if lhs._isDeleted != rhs._isDeleted {return false}
+    if lhs._objectLock != rhs._objectLock {return false}
+    if lhs._versioning != rhs._versioning {return false}
+    if lhs._publicRead != rhs._publicRead {return false}
+    if lhs._expirationDays != rhs._expirationDays {return false}
+    if lhs._noncurrentExpirationDays != rhs._noncurrentExpirationDays {return false}
+    if lhs._emptying != rhs._emptying {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectStorage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectStorage"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}gateway_id\0\u{1}release\0\u{3}last_error\0\u{1}generation\0\u{3}cluster_id\0\u{1}accounts\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._gatewayID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._release) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._lastError) }()
+      case 4: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self._clusterID) }()
+      case 6: try { try decoder.decodeSingularMessageField(value: &self._accounts) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._gatewayID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._release {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._lastError {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._clusterID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._accounts {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 6)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectStorage, rhs: Strato_Agent_V1_ObservedObjectStorage) -> Bool {
+    if lhs._gatewayID != rhs._gatewayID {return false}
+    if lhs._release != rhs._release {return false}
+    if lhs._lastError != rhs._lastError {return false}
+    if lhs._generation != rhs._generation {return false}
+    if lhs._clusterID != rhs._clusterID {return false}
+    if lhs._accounts != rhs._accounts {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectStorageAccountsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectStorageAccountsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectStorageAccountsSection, rhs: Strato_Agent_V1_ObservedObjectStorageAccountsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectAccount: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectAccount"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}account_id\0\u{1}generation\0\u{3}last_error\0\u{1}buckets\0\u{1}keys\0\u{1}roles\0\u{1}usage\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._accountID) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._lastError) }()
+      case 4: try { try decoder.decodeSingularMessageField(value: &self._buckets) }()
+      case 5: try { try decoder.decodeSingularMessageField(value: &self._keys) }()
+      case 6: try { try decoder.decodeSingularMessageField(value: &self._roles) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._usage) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._accountID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._lastError {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._buckets {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._keys {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._roles {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 6)
+    } }()
+    try { if let v = self._usage {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectAccount, rhs: Strato_Agent_V1_ObservedObjectAccount) -> Bool {
+    if lhs._accountID != rhs._accountID {return false}
+    if lhs._generation != rhs._generation {return false}
+    if lhs._lastError != rhs._lastError {return false}
+    if lhs._buckets != rhs._buckets {return false}
+    if lhs._keys != rhs._keys {return false}
+    if lhs._roles != rhs._roles {return false}
+    if lhs._usage != rhs._usage {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectAccountUsage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectAccountUsage"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}measured_at\0\u{1}bytes\0\u{1}objects\0\u{1}traffic\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._measuredAt) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._bytes) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self._objects) }()
+      case 4: try { try decoder.decodeSingularMessageField(value: &self._traffic) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._measuredAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._bytes {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._objects {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._traffic {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectAccountUsage, rhs: Strato_Agent_V1_ObservedObjectAccountUsage) -> Bool {
+    if lhs._measuredAt != rhs._measuredAt {return false}
+    if lhs._bytes != rhs._bytes {return false}
+    if lhs._objects != rhs._objects {return false}
+    if lhs._traffic != rhs._traffic {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectAccountTraffic: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectAccountTraffic"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}requests\0\u{3}received_bytes\0\u{3}sent_bytes\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt64Field(value: &self._requests) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._receivedBytes) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self._sentBytes) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._requests {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._receivedBytes {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._sentBytes {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 3)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectAccountTraffic, rhs: Strato_Agent_V1_ObservedObjectAccountTraffic) -> Bool {
+    if lhs._requests != rhs._requests {return false}
+    if lhs._receivedBytes != rhs._receivedBytes {return false}
+    if lhs._sentBytes != rhs._sentBytes {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectAccountRolesSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectAccountRolesSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectAccountRolesSection, rhs: Strato_Agent_V1_ObservedObjectAccountRolesSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectRole: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectRole"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}role_id\0\u{1}generation\0\u{3}last_error\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._roleID) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._lastError) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._roleID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._lastError {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectRole, rhs: Strato_Agent_V1_ObservedObjectRole) -> Bool {
+    if lhs._roleID != rhs._roleID {return false}
+    if lhs._generation != rhs._generation {return false}
+    if lhs._lastError != rhs._lastError {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectAccountKeysSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectAccountKeysSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectAccountKeysSection, rhs: Strato_Agent_V1_ObservedObjectAccountKeysSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectKey: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectKey"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}key_id\0\u{1}generation\0\u{3}last_error\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._keyID) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._lastError) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._keyID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._lastError {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectKey, rhs: Strato_Agent_V1_ObservedObjectKey) -> Bool {
+    if lhs._keyID != rhs._keyID {return false}
+    if lhs._generation != rhs._generation {return false}
+    if lhs._lastError != rhs._lastError {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectAccountBucketsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectAccountBucketsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectAccountBucketsSection, rhs: Strato_Agent_V1_ObservedObjectAccountBucketsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectBucket: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectBucket"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}bucket_id\0\u{1}generation\0\u{3}last_error\0\u{3}holds_objects\0\u{1}emptied\0\u{3}emptying_error\0\u{1}usage\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._bucketID) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._lastError) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self._holdsObjects) }()
+      case 5: try { try decoder.decodeSingularInt64Field(value: &self._emptied) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self._emptyingError) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._usage) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._bucketID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._lastError {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._holdsObjects {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._emptied {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._emptyingError {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 6)
+    } }()
+    try { if let v = self._usage {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectBucket, rhs: Strato_Agent_V1_ObservedObjectBucket) -> Bool {
+    if lhs._bucketID != rhs._bucketID {return false}
+    if lhs._generation != rhs._generation {return false}
+    if lhs._lastError != rhs._lastError {return false}
+    if lhs._holdsObjects != rhs._holdsObjects {return false}
+    if lhs._emptied != rhs._emptied {return false}
+    if lhs._emptyingError != rhs._emptyingError {return false}
+    if lhs._usage != rhs._usage {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedObjectBucketUsage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedObjectBucketUsage"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}bytes\0\u{1}objects\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt64Field(value: &self._bytes) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._objects) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._bytes {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._objects {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedObjectBucketUsage, rhs: Strato_Agent_V1_ObservedObjectBucketUsage) -> Bool {
+    if lhs._bytes != rhs._bytes {return false}
+    if lhs._objects != rhs._objects {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -30504,7 +33543,7 @@ nonisolated extension Strato_Agent_V1_ImageInfo: SwiftProtobuf.Message, SwiftPro
 
 nonisolated extension Strato_Agent_V1_InstanceMetadata: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".InstanceMetadata"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}instance_id\0\u{1}hostname\0\u{3}project_id\0\u{1}environment\0\u{1}region\0\u{3}availability_zone\0\u{1}nics\0\u{3}ssh_authorized_keys\0\u{3}user_data\0\u{3}vendor_data\0\u{3}guest_agent_release\0\u{1}tags\0\u{1}identity\0\u{3}no_cloud_seed_token\0\u{3}service_enabled\0\u{3}guest_identity_release\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}instance_id\0\u{1}hostname\0\u{3}project_id\0\u{1}environment\0\u{1}region\0\u{3}availability_zone\0\u{1}nics\0\u{3}ssh_authorized_keys\0\u{3}user_data\0\u{3}vendor_data\0\u{3}guest_agent_release\0\u{1}tags\0\u{1}identity\0\u{3}no_cloud_seed_token\0\u{3}service_enabled\0\u{3}guest_identity_release\0\u{3}bucket_access\0")
 
   fileprivate class _StorageClass {
     var _instanceID: String? = nil
@@ -30523,6 +33562,7 @@ nonisolated extension Strato_Agent_V1_InstanceMetadata: SwiftProtobuf.Message, S
     var _noCloudSeedToken: String? = nil
     var _serviceEnabled: Bool? = nil
     var _guestIdentityRelease: String? = nil
+    var _bucketAccess: Strato_Agent_V1_InstanceBucketAccess? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -30549,6 +33589,7 @@ nonisolated extension Strato_Agent_V1_InstanceMetadata: SwiftProtobuf.Message, S
       _noCloudSeedToken = source._noCloudSeedToken
       _serviceEnabled = source._serviceEnabled
       _guestIdentityRelease = source._guestIdentityRelease
+      _bucketAccess = source._bucketAccess
     }
   }
 
@@ -30583,6 +33624,7 @@ nonisolated extension Strato_Agent_V1_InstanceMetadata: SwiftProtobuf.Message, S
         case 14: try { try decoder.decodeSingularStringField(value: &_storage._noCloudSeedToken) }()
         case 15: try { try decoder.decodeSingularBoolField(value: &_storage._serviceEnabled) }()
         case 16: try { try decoder.decodeSingularStringField(value: &_storage._guestIdentityRelease) }()
+        case 17: try { try decoder.decodeSingularMessageField(value: &_storage._bucketAccess) }()
         default: break
         }
       }
@@ -30643,6 +33685,9 @@ nonisolated extension Strato_Agent_V1_InstanceMetadata: SwiftProtobuf.Message, S
       try { if let v = _storage._guestIdentityRelease {
         try visitor.visitSingularStringField(value: v, fieldNumber: 16)
       } }()
+      try { if let v = _storage._bucketAccess {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 17)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -30668,10 +33713,55 @@ nonisolated extension Strato_Agent_V1_InstanceMetadata: SwiftProtobuf.Message, S
         if _storage._noCloudSeedToken != rhs_storage._noCloudSeedToken {return false}
         if _storage._serviceEnabled != rhs_storage._serviceEnabled {return false}
         if _storage._guestIdentityRelease != rhs_storage._guestIdentityRelease {return false}
+        if _storage._bucketAccess != rhs_storage._bucketAccess {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_InstanceBucketAccess: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".InstanceBucketAccess"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}endpoint\0\u{3}ca_certificates\0\u{3}role_arn\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._endpoint) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._caCertificates) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._roleArn) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._endpoint {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._caCertificates {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._roleArn {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_InstanceBucketAccess, rhs: Strato_Agent_V1_InstanceBucketAccess) -> Bool {
+    if lhs._endpoint != rhs._endpoint {return false}
+    if lhs._caCertificates != rhs._caCertificates {return false}
+    if lhs._roleArn != rhs._roleArn {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -32090,7 +35180,7 @@ nonisolated extension Strato_Agent_V1_ObservedSnapshotState: SwiftProtobuf.Messa
 
 nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedStateReport"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}agent_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}resources\0\u{3}resource_enforcement\0\u{3}host_resource_telemetry\0\u{3}agent_update_status\0\u{1}unrecognized\0\u{3}teardown_refusal\0\u{3}manifest_status\0\u{1}volumes\0\u{1}snapshots\0\u{3}load_balancers\0\u{1}networks\0\u{3}security_groups\0\u{3}port_memberships\0\u{3}storage_devices\0\u{3}confirmed_absences\0\u{1}migrations\0\u{3}ceph_cluster\0\u{3}ceph_observer\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}agent_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}resources\0\u{3}resource_enforcement\0\u{3}host_resource_telemetry\0\u{3}agent_update_status\0\u{1}unrecognized\0\u{3}teardown_refusal\0\u{3}manifest_status\0\u{1}volumes\0\u{1}snapshots\0\u{3}load_balancers\0\u{1}networks\0\u{3}security_groups\0\u{3}port_memberships\0\u{3}storage_devices\0\u{3}confirmed_absences\0\u{1}migrations\0\u{3}ceph_cluster\0\u{3}ceph_observer\0\u{3}object_storage\0")
 
   fileprivate class _StorageClass {
     var _requestID: String? = nil
@@ -32116,6 +35206,7 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
     var _migrations: Strato_Agent_V1_ObservedStateReportMigrationsSection? = nil
     var _cephCluster: Strato_Agent_V1_ObservedCephCluster? = nil
     var _cephObserver: Strato_Agent_V1_ObservedCephObserver? = nil
+    var _objectStorage: Strato_Agent_V1_ObservedObjectStorage? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -32149,6 +35240,7 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
       _migrations = source._migrations
       _cephCluster = source._cephCluster
       _cephObserver = source._cephObserver
+      _objectStorage = source._objectStorage
     }
   }
 
@@ -32190,6 +35282,7 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
         case 21: try { try decoder.decodeSingularMessageField(value: &_storage._migrations) }()
         case 22: try { try decoder.decodeSingularMessageField(value: &_storage._cephCluster) }()
         case 23: try { try decoder.decodeSingularMessageField(value: &_storage._cephObserver) }()
+        case 24: try { try decoder.decodeSingularMessageField(value: &_storage._objectStorage) }()
         default: break
         }
       }
@@ -32271,6 +35364,9 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
       try { if let v = _storage._cephObserver {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 23)
       } }()
+      try { if let v = _storage._objectStorage {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 24)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -32303,6 +35399,7 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
         if _storage._migrations != rhs_storage._migrations {return false}
         if _storage._cephCluster != rhs_storage._cephCluster {return false}
         if _storage._cephObserver != rhs_storage._cephObserver {return false}
+        if _storage._objectStorage != rhs_storage._objectStorage {return false}
         return true
       }
       if !storagesAreEqual {return false}

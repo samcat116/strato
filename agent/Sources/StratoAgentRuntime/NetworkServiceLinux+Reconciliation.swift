@@ -4,6 +4,7 @@ import StratoShared
 import StratoAgentCore
 
 #if os(Linux)
+import NIOPosix
 import SwiftOVN
 #endif
 
@@ -77,6 +78,7 @@ extension NetworkServiceLinux {
 
         #if os(Linux)
         guard isConnected else {
+            await protectResolverPorts()
             // Removing the process for an explicitly empty host-local resolver
             // set does not require a connection to OVN/OVS. Drain its DNS even
             // if the host-side network feet cannot yet be removed.
@@ -288,8 +290,12 @@ extension NetworkServiceLinux {
         _ resolverNetworks: [ResolverNetworkConfig]?, dnsZones: [DesiredDNSZone]?
     ) async {
         #if os(Linux)
-        guard let resolverNetworks else { return }
+        guard let resolverNetworks else {
+            await protectResolverPorts()
+            return
+        }
         guard let resolverSupervisor else {
+            await protectResolverPorts()
             if !resolverNetworks.isEmpty {
                 logger.debug(
                     "Networks want a resolver but this host has no usable CoreDNS; skipping",
@@ -298,14 +304,41 @@ extension NetworkServiceLinux {
             return
         }
 
+        let ipv6 = ResolverSupervisionPolicy.supportsIPv6()
+        var routes: [UUID: ObjectGatewayProxy.Route] = [:]
+        for network in resolverNetworks {
+            guard let gateway = network.objectGateway,
+                let address = network.addresses.first(where: IPFamily.ipv4.matches)
+            else { continue }
+            routes[network.networkId] = ObjectGatewayProxy.Route(address: address, gateway: gateway)
+        }
+        // Before the interfaces, so that no guest gets there first.
+        if resolverNetworks.isEmpty {
+            await protectResolverPorts()
+        } else {
+            let rules = ResolverFirewallRules(
+                objectStorage: routes.map {
+                    .init(
+                        interface: resolverHostInterfaceName(networkId: $0.uuidString), address: $1.address,
+                        port: $1.gateway.port)
+                })
+            // Without the rules, nothing leads guests to the proxy.
+            if await !changeResolverFirewall({ try await $0.install(rules.script) }) { routes = [:] }
+        }
+
         // The host-namespace foot for each network, converged before the
         // process: CoreDNS binds these addresses, and `bind` naming one that
         // does not exist makes it refuse to start — for every network at once,
         // now that one process serves them all.
         let builtPorts = await reconcileResolverHostPorts(resolverNetworks)
+        if resolverNetworks.isEmpty, !Self.hasResolverPorts() {
+            await changeResolverFirewall { try await $0.remove() }
+        }
+
+        // Before the names, so that they lead to something.
+        let served = await reconcileObjectGatewayProxy(routes)
 
         let zones = dnsZones ?? []
-        let ipv6 = ResolverSupervisionPolicy.supportsIPv6()
         let networks = resolverNetworks.map { network in
             CoreDNSZoneRenderer.Network(
                 networkId: network.networkId,
@@ -313,12 +346,60 @@ extension NetworkServiceLinux {
                     network.addresses, ipv6Available: ipv6),
                 zones: zones.filter { $0.networkIds.values.contains { UUID(uuidString: $0) == network.networkId } },
                 upstreams: network.upstreams,
-                searchDomain: network.searchDomain)
+                searchDomain: network.searchDomain,
+                objectGatewayHost: served.contains(network.networkId) ? network.objectGateway?.host : nil)
         }
         await resolverSupervisor.reconcile(
             ResolverRenderRequest(networks: networks), addressesAppeared: builtPorts)
         #endif
     }
+
+    #if os(Linux)
+    /// Keeps guests away from this host at resolver ports that are there already,
+    /// also while OVN or CoreDNS isn't: an earlier agent process may have made them
+    /// without rules.
+    func protectResolverPorts() async {
+        guard Self.hasResolverPorts() else { return }
+        await changeResolverFirewall { try await $0.keep(orInstall: ResolverFirewallRules().script) }
+    }
+
+    /// Without the rules the resolvers still run: a host without `nft` would
+    /// otherwise leave all its guests without names.
+    ///
+    /// Returns whether the change was made.
+    @discardableResult
+    private func changeResolverFirewall(_ change: (HostFirewall) async throws -> Void) async -> Bool {
+        do {
+            try await change(resolverFirewall)
+            resolverFirewallFailure = nil
+            return true
+        } catch {
+            guard resolverFirewallFailure != "\(error)" else { return false }
+            resolverFirewallFailure = "\(error)"
+            logger.error("Guests may be able to reach this host's services at their resolver's address: \(error)")
+            return false
+        }
+    }
+
+    private func reconcileObjectGatewayProxy(_ routes: [UUID: ObjectGatewayProxy.Route]) async -> Set<UUID> {
+        if objectGatewayProxy == nil {
+            guard !routes.isEmpty else { return [] }
+            // Its own thread, so that guests moving much data don't slow the agent.
+            objectGatewayProxy = ObjectGatewayProxy(
+                group: MultiThreadedEventLoopGroup(numberOfThreads: 1), logger: logger)
+        }
+        return await objectGatewayProxy?.converge(routes) ?? []
+    }
+
+    /// Asks the kernel, because the ports carry traffic whether or not Open vSwitch
+    /// answers. Also true when it can't tell.
+    private static func hasResolverPorts() -> Bool {
+        guard let interfaces = try? FileManager.default.contentsOfDirectory(atPath: "/sys/class/net") else {
+            return true
+        }
+        return interfaces.contains(where: isResolverHostInterfaceName)
+    }
+    #endif
 
     /// Converge the host-namespace interface that terminates each network's
     /// resolver localport, plus its policy routing and rate limit. Returns
@@ -362,7 +443,13 @@ extension NetworkServiceLinux {
                     ipBinaryPath: ipBinaryPath)
             }
         }
-        await restoreResolverRateLimits(on: limited)
+        let gatewayPorts = Dictionary(
+            desired.compactMap { network in
+                network.objectGateway.map {
+                    (resolverHostInterfaceName(networkId: network.networkId.uuidString), $0.port)
+                }
+            }, uniquingKeysWith: { first, _ in first })
+        await restoreResolverRateLimits(on: limited, gatewayPorts: gatewayPorts)
         return builtPort
         #else
         return false
@@ -373,7 +460,10 @@ extension NetworkServiceLinux {
     /// Put back the limits that Open vSwitch took away since they were set (see
     /// `IngressRateLimit.limitedDevices`), and try the ones again that could not
     /// be set. The ports themselves stay up.
-    func restoreResolverRateLimits(on interfaces: Set<String>) async {
+    ///
+    /// Connections to the S3 gateway, whose ports are `gatewayPorts`, aren't
+    /// limited: a rate for DNS queries would make them crawl.
+    func restoreResolverRateLimits(on interfaces: Set<String>, gatewayPorts: [String: Int] = [:]) async {
         guard let tcBinaryPath, linkLocalServiceRatePPS > 0, !interfaces.isEmpty else { return }
         let limited: Set<String>
         do {
@@ -386,12 +476,17 @@ extension NetworkServiceLinux {
         }
         // A limit that failed at its second command left the discipline behind,
         // so the discipline alone doesn't prove that there is a limit.
-        let missing = interfaces.filter { !limited.contains($0) || missingRateLimits[$0] != nil }
+        let missing = interfaces.filter {
+            !limited.contains($0) || missingRateLimits[$0] != nil || gatewayPorts[$0] != unlimitedGatewayPorts[$0]
+        }
         for interface in missing.sorted() {
+            let port = gatewayPorts[interface]
             await apply(
                 IngressRateLimit(
-                    device: interface, ratePPS: linkLocalServiceRatePPS, tcBinaryPath: tcBinaryPath),
+                    device: interface, ratePPS: linkLocalServiceRatePPS, unlimitedTCPPort: port,
+                    startingOver: port != nil || unlimitedGatewayPorts[interface] != nil, tcBinaryPath: tcBinaryPath),
                 to: interface)
+            unlimitedGatewayPorts[interface] = missingRateLimits[interface] == nil ? port : nil
         }
     }
 
@@ -490,6 +585,7 @@ extension NetworkServiceLinux {
                 try await runNetnsCommand(command)
             }
             await apply(plan.rateLimit, to: plan.interfaceName)
+            unlimitedGatewayPorts[plan.interfaceName] = nil
             logger.info(
                 "Realized resolver host port",
                 metadata: [
@@ -521,6 +617,7 @@ extension NetworkServiceLinux {
         quiet: Bool = false
     ) async {
         missingRateLimits[interfaceName] = nil
+        unlimitedGatewayPorts[interfaceName] = nil
         let removal = ResolverHostPortPlan.teardownPlan(
             networkId: networkId, interfaceName: interfaceName, addresses: addresses,
             ipBinaryPath: ipBinaryPath, bridge: Self.ovnIntegrationBridge,

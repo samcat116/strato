@@ -1970,6 +1970,26 @@ extension Strato_Agent_V1_DesiredStateMessage {
             }
         }
     }
+    var _jsonObjectStorage: Strato_Agent_V1_DesiredObjectStorage? {
+        get { hasObjectStorage ? (objectStorage) : nil }
+        set {
+            if let value = newValue {
+                self.objectStorage = value
+            } else {
+                clearObjectStorage()
+            }
+        }
+    }
+    var _jsonPrivateObjectStorage: Strato_Agent_V1_DesiredPrivateObjectStorage? {
+        get { hasPrivateObjectStorage ? (privateObjectStorage) : nil }
+        set {
+            if let value = newValue {
+                self.privateObjectStorage = value
+            } else {
+                clearPrivateObjectStorage()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {
@@ -3977,6 +3997,16 @@ extension Strato_Agent_V1_InstanceMetadata {
             }
         }
     }
+    var _jsonBucketAccess: Strato_Agent_V1_InstanceBucketAccess? {
+        get { hasBucketAccess ? (bucketAccess) : nil }
+        set {
+            if let value = newValue {
+                self.bucketAccess = value
+            } else {
+                clearBucketAccess()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_MachineProfile {
@@ -5311,6 +5341,16 @@ extension Strato_Agent_V1_ObservedStateReport {
                 self.cephObserver = value
             } else {
                 clearCephObserver()
+            }
+        }
+    }
+    var _jsonObjectStorage: Strato_Agent_V1_ObservedObjectStorage? {
+        get { hasObjectStorage ? (objectStorage) : nil }
+        set {
+            if let value = newValue {
+                self.objectStorage = value
+            } else {
+                clearObjectStorage()
             }
         }
     }

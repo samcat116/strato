@@ -578,7 +578,9 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         dnsZones: [DesiredDNSZone]? = nil,
         siteUplink: DesiredSiteUplink? = nil,
         cephCluster: DesiredCephCluster? = nil,
-        cephObserver: DesiredCephObserver? = nil
+        cephObserver: DesiredCephObserver? = nil,
+        objectStorage: DesiredObjectStorage? = nil,
+        privateObjectStorage: DesiredPrivateObjectStorage? = nil
     ) {
         self.init()
         self._jsonRequestId = requestId
@@ -601,6 +603,8 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         self.optionalSiteUplink = siteUplink
         self.optionalCephCluster = cephCluster
         self.optionalCephObserver = cephObserver
+        self.optionalObjectStorage = objectStorage
+        self.optionalPrivateObjectStorage = privateObjectStorage
     }
 
 }

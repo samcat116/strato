@@ -15,7 +15,7 @@ vi.mock("next/dynamic", () => ({ default: () => function Terminal() {
 } }));
 vi.mock("@/components/vms", () => ({
   VMStatusBadge: () => null, VMActions: () => null, LogViewer: () => null,
-  VMVolumesCard: () => null, VMNetworkCard: () => null, VMSnapshotsCard: () => null,
+  VMVolumesCard: () => null, VMBucketsCard: () => null, VMNetworkCard: () => null, VMSnapshotsCard: () => null,
   VMMovesCard: () => null,
   VMMetadataCard: () => null, VMIdentityCard: () => null,
 }));

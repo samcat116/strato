@@ -280,6 +280,23 @@ read is not found.
 All places of a policy are in one organization. An allow can't become a block.
 Policies from sign-in or files are changed only there.
 
+**Files.** `POST /api/policies/plan` and `/apply` take a whole set of policy files
+(`PolicyFileSet`). A set has a name, and each of its policies keeps it
+(`origin = files`, `origin_ref`). An apply adds, changes and removes only policies
+of its own set, all in one transaction. A file that says exactly the same as a
+policy made by hand takes that one over. Any other policy of the same name is a
+conflict. If none of the set's policies is in the files, they are refused, because
+that is what two repositories with one name look like. The caller must control
+every place that the set reaches.
+
+A plan has a `fingerprint` of the files and of each policy's `revision`. An apply
+needs it, and refuses when it would do something else than that plan. `access` in
+the plan is taken over the whole set, so moving a permission from one file to
+another shows nothing there. It doesn't look at policies outside the set.
+`GET /api/policies/export` gives the policies in the form that a plan takes, with
+the reason for each one that files can't say. `POST /api/policies/:id/detach` stops
+managing one from files.
+
 `POST /api/policies/lookup` turns names such as `vm/billing/web-1` into IDs, for
 the command line and for files. It finds only what the caller may read, and
 answers for anything else as if it didn't exist. A name that fits several things
@@ -356,7 +373,7 @@ to no organization.
   `ResourceBindingCleanup` for nodes that cascade:
   - VMs and sandboxes take their snapshots.
   - A project takes its images, networks, security groups, floating IPs, DNS
-    zones and records, volumes and snapshots, and service accounts.
+    zones and records, volumes and snapshots, buckets, and service accounts.
   - A folder or organization takes the projects under it.
   - Cascading *principals* are handled the same way: a project takes its
     service accounts, an organization its groups and directly registered
@@ -409,7 +426,7 @@ organization as well, so an admin of the folder alone cannot raise the limit the
 organization set.
 
 **Labels and annotations.** Organizations, folders, projects, VMs, sandboxes,
-images, volumes, all snapshots, networks, floating IPs, load balancers, security
+images, volumes, all snapshots, buckets, networks, floating IPs, load balancers, security
 groups, DNS zones and records, service accounts, sites, and agents each carry
 both, as string maps with at most 64 entries. Neither is inherited. An agent
 enrolls without any, and gets them through `PATCH /api/agents/:id`.
@@ -516,7 +533,7 @@ anything below, setting that label, changing it, or removing it also takes
 - **Saving a policy that blocks locks the keys that its condition newly reads**,
   at each organization and folder it applies to, and at a place it gets later.
   `lockLabelKeys` works as for a guardrail, and a preview says which keys would be
-  locked. An allow locks nothing unless asked, because an admin below who relabels
+  locked. Policy files have no such choice: a plan lists the keys as `locked labels`. An allow locks nothing unless asked, because an admin below who relabels
   something to let it in could allow the same there. The exception is an allow
   with one of the `systemAdminOnlyActions`, which locks like a block.
 - Deleting a rule leaves its locks.
@@ -1178,6 +1195,9 @@ fast path.
   `IAMDecisionEngine` without recording. A disabled or nonexistent principal
   answers `false`. A *group*, which never makes a request, answers from its
   bindings minus the matcher guardrails that can name one.
+- With `explain`, each answer comes with the cause and the policies that allow
+  or block it, as in a refusal. **Check Access** on a resource's Access tab
+  shows it.
 
 **`who-can`** enumerates from `role_bindings` and the resource tree — an
 ancestor walk (`IAMResourceTree`) and a group expansion. `IAMDecisionEngine`
@@ -1275,8 +1295,22 @@ Every registered route falls into exactly one class:
   caller, admins included.
 - Shared helpers: `Request.authorizedResource` looks up and authorizes one
   resource; `Request.authorizedSite` wraps it for site and Ceph site routes.
-  A denial is a `403` with the reason
-  `Insufficient permissions for this operation`.
+- **A denial is a `403` that names the permission** (#2038). Handlers refuse
+  through `Request.authorize(_:on:_:hint:)`, or `Request.refusal(of:on:_:)`
+  where something else asked. The body's `refusal` has the permission, a cause
+  and the policies behind it, and `reason` says the same in a sentence:
+
+  | Cause | When |
+  | --- | --- |
+  | `no_policy` | No policy allows it. |
+  | `blocked` | A policy or guardrail blocks it. Named only to a caller who may read the policies there. |
+  | `credential` | The API key or CLI session doesn't cover it. |
+  | `system_administrator` | Only a system administrator may do it. |
+
+  A caller who may not read the resource gets the handler's general text and no
+  `refusal`, so a denial never confirms what exists. The same goes for
+  `platform-agent-foreign-workloads`. The questions behind the explanation are
+  not logged: decision rows are for what the caller tried.
 
 **What remains outside the evaluator:**
 
@@ -1460,7 +1494,7 @@ Only `platform-system-admin` permits anything on this node:
     `IAMRoleRegistry.agentForeignWorkloadGuardedActions` — the same constant
     the policy's action list is built from. The forbid guards its read with
     `has`.
-  - The denial is a generic `403`. The decision log names
+  - The denial is a general `403` without a `refusal`. The decision log names
     `platform-agent-foreign-workloads` as the determining policy.
 - **`agent:updateArtifact`** — overriding an agent update's artifact URL. That
   binary is installed and run as the agent on the hypervisor host, a strictly

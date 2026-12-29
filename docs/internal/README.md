@@ -50,3 +50,5 @@ deleting it.
 | [0021](./adr/0021-export-volume-snapshots-as-rbd-diffs.md) | Volume snapshots are exported as RBD diffs, through the control plane |
 | [0022](./adr/0022-sandbox-previews-on-their-own-origin.md) | Sandbox previews have their own origin and always need sign-in |
 | [0023](./adr/0023-host-software-catalog-and-ownership.md) | Host software has one catalog and explicit ownership |
+| [0024](./adr/0024-private-object-storage-through-the-host.md) | Guests reach object storage through their host |
+| [0025](./adr/0025-s3-gateways-on-managed-ceph-clusters.md) | S3 gateways on Ceph clusters that Strato runs |

@@ -1,0 +1,250 @@
+import type {
+  AccessPolicy,
+  AccessPolicyCreateRequest,
+  AccessPolicyEffect,
+  AccessPolicyNameType,
+  AccessPolicyUpdateRequest,
+  IAMNodeType,
+} from "@/types/api";
+import { changedFields } from "@/lib/changed-fields";
+import { formatDetailedDateTime, formatShortDate } from "@/lib/format-time";
+import { NODE_TYPE_LABELS } from "@/components/governance/iam-nodes";
+
+/** Someone or somewhere a policy names, with what people call it. */
+export interface Named<Type extends string = string> {
+  type: Type;
+  id: string;
+  name?: string;
+  /** The project it is in, which tells two of one name apart. */
+  project?: string;
+}
+
+export type Principal = Named<AccessPolicyNameType>;
+export type Place = Named<IAMNodeType>;
+
+/** A policy as the form and the file edit it. */
+export interface PolicyDraft {
+  name: string;
+  description: string;
+  effect: AccessPolicyEffect;
+  permissions: string[];
+  everyone: boolean;
+  who: Principal[];
+  except: Principal[];
+  where: Place[];
+  /** An ISO timestamp, or null for no end. */
+  until: string | null;
+  /** A Cedar expression, or null for none. */
+  when: string | null;
+}
+
+export function emptyDraft(where: Place[] = [], who: Principal[] = []): PolicyDraft {
+  return {
+    name: "",
+    description: "",
+    effect: "allow",
+    permissions: [],
+    everyone: false,
+    who,
+    except: [],
+    where,
+    until: null,
+    when: null,
+  };
+}
+
+export function draftOf(policy: AccessPolicy): PolicyDraft {
+  return {
+    name: policy.name,
+    description: policy.description ?? "",
+    effect: policy.effect,
+    permissions: policy.permissions,
+    everyone: policy.everyone,
+    who: policy.who,
+    except: policy.except,
+    where: policy.where,
+    until: policy.until ?? null,
+    when: policy.when ?? null,
+  };
+}
+
+const ids = <Type extends string>(named: Named<Type>[]) =>
+  named.map(({ type, id }) => ({ type, id }));
+
+export function createRequest(draft: PolicyDraft): AccessPolicyCreateRequest {
+  const blocks = draft.effect === "block";
+  return {
+    name: draft.name,
+    ...(draft.description && { description: draft.description }),
+    effect: draft.effect,
+    permissions: draft.permissions,
+    everyone: blocks && draft.everyone,
+    who: blocks && draft.everyone ? [] : ids(draft.who),
+    except: blocks ? ids(draft.except) : [],
+    where: ids(draft.where),
+    ...(draft.until && { until: draft.until }),
+    ...(draft.when?.trim() && { when: draft.when.trim() }),
+  };
+}
+
+/** Only what changed, so that nobody else's edit is undone. Null when nothing did. */
+export function updateRequest(
+  policy: AccessPolicy,
+  initial: PolicyDraft,
+  draft: PolicyDraft
+): AccessPolicyUpdateRequest | null {
+  const fields = (value: PolicyDraft) => ({
+    name: value.name,
+    description: value.description || null,
+    permissions: value.permissions,
+    everyone: value.everyone,
+    who: value.everyone ? [] : ids(value.who),
+    except: ids(value.except),
+    where: ids(value.where),
+    until: value.until,
+    when: value.when?.trim() || null,
+  });
+  const changes = changedFields(fields(initial), fields(draft));
+  return Object.keys(changes).length === 0
+    ? null
+    : { revision: policy.revision, ...changes };
+}
+
+/** What still keeps a draft from being saved, or null. The server checks the rest. */
+export function missingPart(draft: PolicyDraft): string | null {
+  if (draft.permissions.length === 0) return "Add at least one permission.";
+  if (draft.who.length === 0 && !(draft.effect === "block" && draft.everyone)) {
+    return "Add who it is for.";
+  }
+  if (draft.where.length === 0) return "Add where it applies.";
+  return null;
+}
+
+// MARK: Words
+
+const PRINCIPAL_LABELS: Record<AccessPolicyNameType, string> = {
+  user: "Person",
+  group: "Group",
+  service_account: "Service account",
+  virtual_machine: "VM",
+  sandbox: "Sandbox",
+  workload: "Workload",
+};
+
+export function typeLabel(type: string): string {
+  if (type === "virtual_machine") return "VM";
+  return (
+    PRINCIPAL_LABELS[type as AccessPolicyNameType] ??
+    NODE_TYPE_LABELS[type as IAMNodeType] ??
+    type
+  );
+}
+
+/** A type in the middle of a sentence. */
+export function typeName(type: string): string {
+  const label = typeLabel(type);
+  return /^[A-Z]{2}/.test(label) ? label : label.toLowerCase();
+}
+
+/** The short type names that the command line and the files use. */
+const SHORT_TYPES: Record<string, string> = {
+  virtual_machine: "vm",
+  organizational_unit: "folder",
+};
+const LONG_TYPES = Object.fromEntries(
+  Object.entries(SHORT_TYPES).map(([long, short]) => [short, long])
+);
+
+export const shortType = (type: string) => SHORT_TYPES[type] ?? type;
+export const longType = (type: string) => LONG_TYPES[type] ?? type;
+
+/** What a file calls it: `billing/web-1`, or the ID of something without a name. */
+export function pathOf({ id, name, project }: Named): string {
+  if (!name) return id;
+  return project ? `${project}/${name}` : name;
+}
+
+/** The services of the action catalog, as headings and in sentences. */
+const SERVICES: Record<string, string> = {
+  vm: "VMs",
+  sandbox: "sandboxes",
+  volume: "volumes",
+  image: "images",
+  network: "networks",
+  floatingip: "floating IPs",
+  loadbalancer: "load balancers",
+  securitygroup: "security groups",
+  dns: "DNS",
+  site: "sites",
+  agent: "agents",
+  serviceaccount: "service accounts",
+  org: "the organization",
+  folder: "folders",
+  project: "projects",
+  group: "groups",
+  user: "users",
+  iam: "access",
+  quota: "quotas",
+  webhook: "webhooks",
+  audit: "the audit log",
+  label: "labels",
+  operation: "operations",
+  registrycredential: "registry credentials",
+  scim: "SCIM",
+  ssf: "shared signals",
+};
+
+export const serviceLabel = (service: string) => SERVICES[service] ?? service;
+
+export const SHORTCUTS = ["viewer", "operator", "editor", "admin"] as const;
+
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** `vm:runCommand` as "Run command: VMs", and `vm:editor` as "Editor on VMs". */
+export function permissionLabel(permission: string): string {
+  if (permission === "*") return "Everything";
+  const [service, verb] = permission.split(":");
+  if (!verb) return capitalized(service);
+  if (verb === "*") return `Everything on ${serviceLabel(service)}`;
+  if ((SHORTCUTS as readonly string[]).includes(verb)) {
+    return `${capitalized(verb)} on ${serviceLabel(service)}`;
+  }
+  const words = verb.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  return `${capitalized(words)}: ${serviceLabel(service)}`;
+}
+
+/** The last day a policy applies, for people to read. An end at midnight is the day before. */
+export function lastDay(until: string): string {
+  return formatShortDate(new Date(until).getTime() - 1);
+}
+
+/** When a policy ends, to the minute unless it applies for the whole last day. */
+export function endText(until: string): string {
+  const end = new Date(until);
+  const next = new Date(end.getTime() + 1000);
+  const wholeDay =
+    end.getTime() % 86_400_000 === 0 || next.getHours() * 60 + next.getMinutes() === 0;
+  return wholeDay ? `the end of ${lastDay(until)}` : formatDetailedDateTime(until);
+}
+
+/** Where a policy that people can't change here comes from, or null. */
+export function sourceLabel(policy: AccessPolicy): string | null {
+  switch (policy.origin) {
+    case "files":
+      return `From files in ${policy.originRef ?? "a repository"}`;
+    case "sign_in":
+      return "Made by sign-in";
+    case "invitation":
+      return "From an invitation";
+    default:
+      return null;
+  }
+}
+
+/** The person's own words for a permission entry of a policy made from a custom role. */
+export function permissionsOf(policy: AccessPolicy): string[] {
+  if (policy.customRoleId) {
+    return [`Custom role ${policy.customRoleName ?? policy.customRoleId}`];
+  }
+  return policy.permissions.map(permissionLabel);
+}

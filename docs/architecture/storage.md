@@ -651,6 +651,142 @@ The seeded `default` local pool is unrestricted. While a volume is attached,
 `local` and `ceph` with these backings are the only supported configurations. A database upgrade
 stops if a pool row has any other mode or backing; resolve such rows by hand.
 
+## Object storage gateways
+
+A site can have one S3 gateway (`object_storage_gateways`): a Ceph Object Gateway that an operator
+[registered](../deployment/object-storage.md), or one that the site's own Ceph cluster
+[runs](#gateways-that-strato-runs). Projects get accounts on it, which own their buckets.
+
+One agent of the site manages the gateway, over HTTP alone, so it needs no Ceph software.
+`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v5`. The number
+goes up whenever agents are asked for more, because one that doesn't know of it would say nothing.
+Only this agent's desired state carries the administrator's key. It looks at the gateway every minute, and
+its report becomes the gateway's `health`, which is `unknown` once the last look is 15 minutes old.
+
+The gateway can't tell an agent with old orders from one with new ones, so two must never work on
+it at the same time:
+
+- The choice is kept while the agent is online. Another one takes over only after the control plane
+  has not heard from it for five minutes. An agent that is forced offline or removed gets no shorter
+  time; `managed_until` keeps it for one whose row is gone.
+- An agent stops working on the gateway four minutes after the last sync, or the last poll that
+  brought nothing new. It checks this before each change.
+
+### Gateways that Strato runs
+
+A `managed` gateway is a part of the site's managed Ceph cluster, so its storage controller sets it
+up (`CephClusterConfigurator+Gateway.swift`, ADR 0025). Projects' accounts and buckets on it are managed as on any other, by the agent that
+`ObjectStorageAuthority` picks.
+
+- **Desired state.** The cluster's plan has the gateway's ID and the generation of its settings, so a
+  change raises the cluster's generation. `ManagedCephCluster.desired` adds the settings and the keys.
+  If one of those can't be read, the whole cluster is left out of the message: a gateway that is
+  missing from it is one to stop.
+- **Services.** cephadm runs `rgw.strato` and `ingress.strato` (HAProxy and Keepalived) on the hosts
+  with monitors. The agent keeps a digest of the settings it applied in the cluster's
+  `strato/object-gateway` key, and applies them again when that or the hosts differ.
+- **Start.** Nobody is told to manage the gateway before the storage controller has seen it running once
+  (`deployed_at`). Running daemons aren't enough for that, as they may still have earlier settings: the
+  controller also asks the gateway at its address, and looks at its certificate and name.
+- **Pools.** `default.rgw.buckets.data` is made before the first gateway starts, because Ceph can't change
+  how a pool keeps objects. No code path deletes the gateway's pools.
+- **Lock order.** The cluster's row, the site's membership, then the gateway's row.
+
+### Accounts
+
+A project that reserves space at a site gets one RGW account there (`object_storage_accounts`), in
+the Ceph tenant of its organization (`object_storage_tenants`). Strato generates the account's number
+and the tenant's name, and neither ever changes.
+
+- **Desired state.** Each account has a generation, which every change of its size and its deletion
+  raise. The agent makes, resizes or deletes the account and reports the generation it reached. The
+  control plane ignores a report about an earlier generation.
+- **Drift.** An account that is as wanted is checked again every ten minutes.
+- **Deletion.** The row stays until the agent reports the account gone. Only then is the quota
+  released.
+- **Foreign accounts.** The agent only touches an account whose name and tenant are the ones Strato
+  gave it.
+- **The right cluster.** The first report records the Ceph cluster's ID, and the agent makes no account
+  before the control plane has sent that ID back. It leaves the gateway's accounts alone if the address
+  ever leads to another cluster.
+- **Quota.** `ResourceQuota` counts the reserved size, not what is stored, and only in quotas without
+  an environment. The gateway enforces the size for each account. A size that shrank counts in full
+  (`allowed_bytes`) until the agent reports the smaller one as done, and it can't go below what was last
+  measured, because the gateway would keep what is stored.
+- **Usage** is measured every five minutes for a whole account, from the statistics that the gateway
+  keeps of its buckets, and the last 24 hours of its usage log. Reports repeat the last measurement with
+  its time, so the control plane stores only newer ones.
+- **A full cluster.** New buckets and larger reservations are refused by the same rule as new volumes
+  (`CephCapacityAdmission`), if a known cluster has the ID that the gateway reported.
+- **Lock order.** The projects' network locks, the gateway's row, the account's row, its buckets, then
+  the quotas.
+
+### Buckets
+
+A bucket (`object_storage_buckets`) is a resource of its own in IAM, with the project as its parent.
+It has a generation like an account, and its account's desired state carries it.
+
+- **Strato's user.** Only somebody of the account can change its buckets. The agent makes a root user
+  in each account, `strato-` and the end of the account's number, whose key the gateway makes and
+  keeps. The agent asks for the key when it needs it, and it never reaches the control plane.
+- **Drift.** The bucket's policy, versioning and lifecycle rules are checked with the bucket, every ten
+  minutes. A lifecycle rule that has the wanted values is left alone, because setting it again makes the
+  gateway start over with the bucket.
+- **Public read** is a bucket policy that allows `s3:GetObject` to everyone. ACLs that would open more
+  are always blocked. On private buckets, public policies are blocked too.
+- **Deletion** goes through S3, which refuses it for a bucket with objects. The Admin Ops API could
+  delete the objects too, even those that object lock protects, so the agent never uses it for that.
+  A refused deletion is called off, so that a bucket doesn't vanish on the day it becomes empty.
+- **Emptying** is a numbered request. The agent deletes page by page, for up to 20 seconds in each
+  look, and reports the number once it is through. The control plane then stops sending it. An agent
+  remembers what it has carried out, because by then there may be new objects. If it restarts before the
+  control plane has heard, or another agent takes over, it goes through the bucket again. That is why
+  `isEmptying` means that new objects may be deleted too, until it is false.
+
+### Access keys
+
+An access key (`object_storage_keys`) belongs to the account and names its buckets. Strato decides who
+may hand one out, and the gateway enforces what it can do.
+
+- **A user for each key.** The gateway knows a key as the user `key-<id>` of the account with one
+  inline policy, which lists the actions and buckets and, if the key expires, the time. A user of an
+  account may do nothing else.
+- **The secret** is made by the control plane, stored encrypted and sent to the agent that manages the
+  gateway, until it reports that the gateway has the key. After that nobody can read it from Strato. A
+  key that the gateway lost can't be made again, which its `lastError` says.
+- **Reused names.** A policy names buckets, not their IDs. When a bucket is gone, the keys lose it, and
+  the agent makes no new bucket in the account until all its keys are as wanted. So an old key never
+  opens a new bucket of the same name.
+- **Revoking** deletes the user. The row stays until the gateway has done it. A deleted account's keys
+  go before the account, which the gateway wouldn't delete otherwise.
+- **Expiry** is enforced by the gateway's own clock. A sweep then revokes the key.
+- **History.** Creation, revocation and expiry are audit events (`object_storage.key_*`), never with
+  the secret.
+
+### VMs without keys
+
+A VM's access to buckets (`object_storage_roles`, with a row for each bucket in
+`object_storage_role_buckets`) is a role in the account, `vm-<id>`. Its trust policy takes only
+[identity tokens](./guest-identity.md#jwt-svids) of this VM that are meant for the audience
+`strato-object-storage`. Its inline policy is made like that of a key.
+
+- **Setting up.** The agent that manages the gateway makes the role, and makes the account trust
+  Strato's issuer. The control plane tells the VM's host of the role only once the gateway has had it.
+- **Credentials.** The host gets a token for the VM from the control plane, and trades it for
+  credentials with `AssumeRoleWithWebIdentity`. They are good for an hour, and the host renews them half an
+  hour before they end. The metadata service hands them out at
+  `/latest/meta-data/iam/security-credentials/`, behind its session token. The host keeps them only in
+  memory.
+- **The audience** is never given to the guest itself, and the control plane signs tokens for it only
+  while the VM has a bucket. So `GUEST_IDENTITY_AUDIENCES` doesn't have to name it.
+- **Taking away.** The role's policy decides at each request, so a change also applies to credentials
+  that are already out. When the last bucket is taken away, the row stays without buckets until the
+  gateway has deleted the role. A deleted VM's row goes at once, and the agent deletes every `vm-` role
+  that it isn't told of.
+- **Reused names** work as with keys: no new bucket before all roles are as wanted.
+- **History.** `object_storage.vm_access_granted` and `object_storage.vm_access_revoked` in the audit
+  log.
+
 ## Subprocess budgets
 
 Storage and provisioning commands run through `SubprocessRunner` with a `SubprocessBudget`: a

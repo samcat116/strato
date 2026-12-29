@@ -315,12 +315,24 @@ struct LabelHistoryTests {
                 WHERE table_schema = 'public' AND column_name = 'labels' AND data_type = 'jsonb'
                 """
             ).all(decodingColumn: "table_name", as: String.self)
-            #expect(Set(labeled) == Set(RecordLabelChanges.tables.map(\.name)))
+            #expect(Set(labeled) == Set(LabeledTables.all.map(\.name)))
 
+            try await AddManagedObjectStorageGateways().revert(on: fixture.app.db)
+            try await AddPrivateObjectStorage().revert(on: fixture.app.db)
+            try await AddObjectStorageUsage().revert(on: fixture.app.db)
+            try await CreateObjectStorageRoles().revert(on: fixture.app.db)
+            try await CreateObjectStorageKeys().revert(on: fixture.app.db)
+            try await CreateObjectStorageBuckets().revert(on: fixture.app.db)
             try await RecordLabelChanges().revert(on: fixture.app.db)
             fixture.project.labels = ["team": "web", "tier": "prod"]
             try await fixture.project.save(on: fixture.app.db)
             try await RecordLabelChanges().prepare(on: fixture.app.db)
+            try await CreateObjectStorageBuckets().prepare(on: fixture.app.db)
+            try await CreateObjectStorageKeys().prepare(on: fixture.app.db)
+            try await CreateObjectStorageRoles().prepare(on: fixture.app.db)
+            try await AddObjectStorageUsage().prepare(on: fixture.app.db)
+            try await AddPrivateObjectStorage().prepare(on: fixture.app.db)
+            try await AddManagedObjectStorageGateways().prepare(on: fixture.app.db)
             let page = try #require(await fixture.history().page)
             #expect(Set(page.items.map(\.key)) == ["team", "tier"])
             #expect(page.items.allSatisfy { $0.oldValue == nil && $0.actorType == "system" })

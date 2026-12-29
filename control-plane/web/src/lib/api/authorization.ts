@@ -1,17 +1,15 @@
 // Authorization ("can I?") API endpoint
 
-import type { components } from "@/types/openapi";
 import { api } from "./client";
 import type {
+  AccessExplanation,
+  AccessPolicyName,
   ActionCheckItem,
   ActionCheckResponse,
 } from "@/types/api";
 
-// The Swift IAM registry also supports service accounts and workloads.
-export type CheckPrincipal = {
-  type: components["schemas"]["IAMPrincipalType"] | "service_account" | "workload";
-  id: string;
-};
+/** Whose access to check. A VM or sandbox goes by its own ID. */
+export type CheckPrincipal = AccessPolicyName;
 
 export const authorizationApi = {
   /**
@@ -31,6 +29,20 @@ export const authorizationApi = {
       },
       signal
     );
+  },
+
+  /** One answer about somebody else, with the policies behind it. */
+  async explain(
+    check: ActionCheckItem,
+    principal: CheckPrincipal,
+    signal?: AbortSignal
+  ): Promise<{ allowed: boolean; explanation?: AccessExplanation }> {
+    const { results, explanations } = await api.post<ActionCheckResponse>(
+      "/api/authorization/check",
+      { checks: [check], principal, explain: true },
+      signal
+    );
+    return { allowed: results[check.key] ?? false, explanation: explanations?.[check.key] };
   },
 
   /** The API caps one decision batch at 50; split larger tables transparently. */

@@ -166,6 +166,44 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
                 {"name":"fresh","subnet":"10.9.0.0/24","projectId":"{emptyProject}","siteId":"{site}"}
                 """)),
         .init(
+            .init("DELETE /api/projects/{emptyProject}"),
+            .init("PUT /api/projects/{emptyProject}/object-storage/{externalSite}", #"{"reservedGB":5}"#)),
+        .init(
+            .init("DELETE /api/sites/{externalSite}/object-storage"),
+            .init("PUT /api/projects/{emptyProject}/object-storage/{externalSite}", #"{"reservedGB":5}"#),
+            before:
+                "DELETE FROM object_storage_keys; DELETE FROM object_storage_buckets; DELETE FROM object_storage_accounts"
+        ),
+        .init(
+            .init("DELETE /api/projects/{project}/object-storage/{externalSite}"),
+            .init("PUT /api/projects/{project}/object-storage/{externalSite}", #"{"reservedGB":7}"#),
+            before: "DELETE FROM object_storage_keys; DELETE FROM object_storage_buckets"),
+        .init(
+            .init("DELETE /api/projects/{project}/object-storage/{externalSite}"),
+            .init("POST /api/buckets", #"{"name":"fresh","projectId":"{project}","siteId":"{externalSite}"}"#),
+            before: "DELETE FROM object_storage_keys; DELETE FROM object_storage_buckets"),
+        .init(
+            .init("DELETE /api/buckets/{bucket}"),
+            .init("PUT /api/buckets/{bucket}", #"{"versioning":true}"#)),
+        .init(.init("DELETE /api/buckets/{bucket}"), .init("POST /api/buckets/{bucket}/empty")),
+        .init(
+            .init("DELETE /api/buckets/{bucket}"),
+            .init(
+                "POST /api/projects/{project}/object-storage/{externalSite}/keys",
+                #"{"name":"fresh","access":"read","bucketIds":["{bucket}"]}"#)),
+        .init(
+            .init("DELETE /api/projects/{project}/object-storage/{externalSite}/keys/{storageKey}"),
+            .init("POST /api/projects/{project}/object-storage/{externalSite}/keys/{storageKey}/rotate", "{}")),
+        .init(
+            .init("DELETE /api/buckets/{bucket}"),
+            .init("PUT /api/vms/{runningVM}/buckets/{bucket}", #"{"access":"read"}"#)),
+        .init(
+            .init("DELETE /api/vms/{stoppedVM}"),
+            .init("PUT /api/vms/{stoppedVM}/buckets/{bucket}", #"{"access":"readWrite"}"#)),
+        .init(
+            .init("DELETE /api/vms/{stoppedVM}/buckets/{bucket}"),
+            .init("PUT /api/vms/{stoppedVM}/buckets/{bucket}", #"{"access":"readWrite"}"#)),
+        .init(
             .init("DELETE /api/organizations/{org}/ous/{emptyFolder}"),
             .init("POST /api/organizations/{org}/ous/{emptyFolder}/projects", #"{"name":"Late","description":""}"#)),
         .init(

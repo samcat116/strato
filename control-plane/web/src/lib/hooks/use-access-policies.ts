@@ -1,0 +1,66 @@
+import { useQuery } from "@tanstack/react-query";
+
+import { accessPoliciesApi, type AccessPolicyScope } from "@/lib/api/access-policies";
+import type {
+  AccessPolicyCreateRequest,
+  AccessPolicyPreviewRequest,
+  AccessPolicyUpdateRequest,
+} from "@/types/api";
+import { useInvalidatingMutation } from "./use-invalidating-mutation";
+
+/** Policies decide what the viewer may do, so a change can move every check. */
+const affected = () => [["access-policies"], ["permissions"]];
+
+export function useAccessPolicies(scope: AccessPolicyScope | null) {
+  return useQuery({
+    queryKey: ["access-policies", "list", scope],
+    queryFn: ({ signal }) => accessPoliciesApi.list(scope!, signal),
+    enabled: !!scope,
+  });
+}
+
+/** One policy to edit. An edit must start from the latest one, so it isn't kept. */
+export function useAccessPolicy(id: string) {
+  return useQuery({
+    queryKey: ["access-policies", "detail", id],
+    queryFn: ({ signal }) => accessPoliciesApi.get(id, signal),
+    enabled: !!id,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useAccessPolicyPreview(request: AccessPolicyPreviewRequest | null) {
+  return useQuery({
+    queryKey: ["access-policies", "preview", request],
+    queryFn: ({ signal }) => accessPoliciesApi.preview(request!, signal),
+    enabled: !!request,
+    // A refusal is the answer here, not something to try again.
+    retry: false,
+    // The old answer stays while the new one loads, so the panel doesn't jump.
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useCreateAccessPolicy() {
+  return useInvalidatingMutation(
+    (data: AccessPolicyCreateRequest) => accessPoliciesApi.create(data),
+    affected
+  );
+}
+
+export function useUpdateAccessPolicy() {
+  return useInvalidatingMutation(
+    ({ id, data }: { id: string; data: AccessPolicyUpdateRequest }) =>
+      accessPoliciesApi.update(id, data),
+    affected
+  );
+}
+
+export function useDeleteAccessPolicy() {
+  return useInvalidatingMutation((id: string) => accessPoliciesApi.delete(id), affected);
+}
+
+export function useDetachAccessPolicy() {
+  return useInvalidatingMutation((id: string) => accessPoliciesApi.detach(id), affected);
+}

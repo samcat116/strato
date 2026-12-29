@@ -364,7 +364,8 @@ Each service has two halves with different owners:
 
 Guests may send at most `[resolver] rate_limit_pps` packets per second (default
 1024) to each service interface, policed on ingress with `tc`. A port whose limit
-can't be set stays up without it, with a warning in the agent's log.
+can't be set stays up without it, with a warning in the agent's log. Connections
+to the S3 gateway don't count.
 
 ### Instance metadata
 
@@ -424,6 +425,18 @@ One host-wide CoreDNS binds a server block per network address pair. See
 - The port is fenced: forwarding off for both families (for IPv6 also an
   `ip -6 rule`, because the kernel uses the host-wide setting), loose
   `rp_filter`, `arp_ignore=1` / `arp_announce=2`, and `accept_ra=0`.
+- The nftables table `inet strato_resolver` drops everything guests send to the
+  host over these ports except DNS, ping, and neighbor discovery. Without it a
+  guest could connect, at its resolver's address, to whatever on the host listens
+  on all addresses, such as SSH. The agent loads the table before it creates the
+  first port, removes it after the last one, and keeps it loaded as it does
+  [at routed sites](#keeping-vms-away-from-the-hosts), from
+  `/var/lib/strato/resolver-firewall.nft`. A host without `nft` runs its
+  resolvers without the table and logs an error.
+- On networks with `privateObjectStorage`, the same table leads connections to
+  the S3 gateway's port to a proxy in the agent, which passes them on. CoreDNS
+  answers the gateway's name with the resolver's IPv4 address. See
+  [object storage](../deployment/object-storage.md#reach-it-from-networks-without-external-access).
 - Loose `rp_filter` only works when `net.ipv4.conf.all.rp_filter` is not `1`.
   Agent preflight reports that; it does not change it.
 - `external_ids:strato-resolver-addresses` records the addresses the interface
@@ -643,7 +656,8 @@ The drop group carries six tier-0 `allow-related` egress ACLs at priority 1003:
 
 Every managed port is a member of the drop group, so these apply whatever
 security groups a NIC has, and no rule can override them. Tightening the
-`default` group's egress does not cut off metadata or DNS.
+`default` group's egress does not cut off metadata or DNS. Private object storage
+has no such allow and needs a rule.
 
 - **Egress only and stateful.** Replies return on connection-tracking state.
   There is no standing `to-lport` allow, which would admit unsolicited traffic

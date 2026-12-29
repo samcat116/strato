@@ -16,10 +16,14 @@ struct AccessPolicyController: RouteCollection {
         policies.post(use: create)
         policies.post("preview", use: preview)
         policies.post("lookup", use: lookup)
+        policies.on(.POST, "plan", body: .collect(maxSize: "4mb"), use: plan)
+        policies.on(.POST, "apply", body: .collect(maxSize: "4mb"), use: apply)
+        policies.get("export", use: export)
         policies.group(":policyID") { policy in
             policy.get(use: get)
             policy.patch(use: update)
             policy.delete(use: delete)
+            policy.post("detach", use: detach)
         }
     }
 
@@ -221,6 +225,8 @@ struct AccessPolicyController: RouteCollection {
         let originRef: String?
         /// Whether the caller may change or remove it.
         let canChange: Bool
+        /// Whether the caller may stop managing it from files.
+        let canDetach: Bool
         let revision: Int
         let createdBy: UUID?
         let createdAt: Date?
@@ -372,6 +378,15 @@ struct AccessPolicyController: RouteCollection {
         return .noContent
     }
 
+    /// POST /api/policies/:policyID/detach
+    ///
+    /// Stops managing a policy from files. It stays as it is.
+    func detach(req: Request) async throws -> Policy {
+        let current = try await find(req)
+        try await AccessPolicyWriter(req: req).detach(current)
+        return try await show(current.id, req: req)
+    }
+
     /// POST /api/policies/preview
     ///
     /// Refuses whatever saving would refuse.
@@ -387,7 +402,9 @@ struct AccessPolicyController: RouteCollection {
         let writer = AccessPolicyWriter(req: req)
         let checked = try await writer.check(draft, replacing: current)
         try await writer.requireFreeName(checked, replacing: current)
-        if let current { try await writer.requireAdministrator(after: checked, replacing: current) }
+        if let current {
+            try await writer.requireAdministrator(after: [.update(current, checked)], in: checked.organizationID)
+        }
 
         let report = try await AccessPolicyReport.make(
             for: checked.draft, id: current?.id, organizationID: checked.organizationID, on: req.db)
@@ -438,7 +455,7 @@ struct AccessPolicyController: RouteCollection {
         return .init(policy: policy, names: names, id: id, revision: policy.revision)
     }
 
-    private func show(_ id: UUID, locked: [String], req: Request) async throws -> Policy {
+    private func show(_ id: UUID, locked: [String] = [], req: Request) async throws -> Policy {
         guard let policy = try await AccessPolicy.find(id, on: req.db) else {
             throw Abort(.notFound, reason: "Policy not found")
         }
@@ -460,7 +477,7 @@ struct AccessPolicyController: RouteCollection {
         current.names.places.subtracting(try await readable([current.names], known: [], req: req))
     }
 
-    private static func readable(
+    static func readable(
         _ names: some Collection<AccessPolicyStore.Names>, known: Set<IAMNode>, req: Request
     ) async throws -> Set<IAMNode> {
         let places = names.reduce(into: Set<IAMNode>()) { $0.formUnion($1.places) }.subtracting(known)
@@ -520,6 +537,7 @@ struct AccessPolicyController: RouteCollection {
                 ended: policy.endsAt.map { $0 <= Date() } ?? false, when: policy.condition,
                 origin: policy.origin, originRef: policy.originRef,
                 canChange: policy.origin.isEditable && own.places.isSubset(of: changeable),
+                canDetach: policy.origin == .files && own.places.isSubset(of: changeable),
                 revision: policy.revision,
                 createdBy: policy.createdBy, createdAt: policy.createdAt, updatedAt: policy.updatedAt)
         }
@@ -544,7 +562,7 @@ struct AccessPolicyController: RouteCollection {
     /// Who acts for each name. A VM or sandbox acts through the registration of its
     /// identity. One without any keeps its own ID, which no registration has, so
     /// the save check refuses it like any ID that nobody has.
-    private static func principals(_ names: [Name], on db: any Database) async throws -> [Name: IAMPrincipal] {
+    static func principals(_ names: [Name], on db: any Database) async throws -> [Name: IAMPrincipal] {
         let vms = try await GuestIdentity.registrations(
             forVMs: names.filter { $0.type == .virtualMachine }.map(\.id), on: db)
         let sandboxes = try await GuestIdentity.registrations(
@@ -563,7 +581,7 @@ struct AccessPolicyController: RouteCollection {
     }
 
     /// The workloads among these that are a VM or a sandbox, under that name.
-    private static func guests(
+    static func guests(
         among principals: Set<IAMPrincipal>, on db: any Database
     ) async throws -> [IAMPrincipal: Name] {
         let ids = principals.filter { $0.type == .workload }.map(\.id)

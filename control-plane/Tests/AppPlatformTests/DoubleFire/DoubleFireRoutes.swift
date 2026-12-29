@@ -100,6 +100,8 @@ extension DoubleFireRequest {
             "DELETE /api/vms/{runningVM}/interfaces/{runningVMInterface}": action,
             "PUT /api/sites/{cephSite}/ceph-cluster/upgrade": "asks the cluster again for the same release",
             "POST /api/organizations/{org}/webhooks/{webhook}/test": "sends another test event",
+            "PUT /api/sites/{emptySite}/object-storage": update,
+            "PUT /api/sites/{cephSite}/object-storage/managed": update,
             "PUT /api/load-balancers/{loadBalancer}": update,
             "PUT /api/load-balancers/{loadBalancer}/listeners/{listener}": update,
             "POST /api/floating-ips": "without a key, a second address is a valid request",
@@ -127,6 +129,7 @@ extension DoubleFireRequest {
         "POST /api/authorization/who-can": "a read that takes a body",
         "POST /api/policies/preview": "a read that takes a body",
         "POST /api/policies/lookup": "a read that takes a body",
+        "POST /api/policies/plan": "a read that takes a body",
         "POST /api/iam/policies/validate": "a read that takes a body",
         "POST /api/iam/roles/validate": "a read that takes a body",
         "POST /agent/sandboxes/:sandboxID/idle-admission": "a read that takes a body",
@@ -447,6 +450,39 @@ extension DoubleFireRequest {
                 DELETE FROM vm_migrations; DELETE FROM volumes WHERE name LIKE 'root-%';
                 """),
         .init(
+            "PUT /api/sites/{emptySite}/object-storage",
+            #"{"endpoint":"https://s3.example.com","accessKey":"admin","secretKey":"secret"}"#),
+        .init(
+            "PUT /api/sites/{cephSite}/object-storage/managed",
+            """
+            {"hostname":"s3.example.com","virtualAddress":"10.0.0.250","certificate":"{gatewayCertificate}",
+             "privateKey":"{gatewayCertificateKey}"}
+            """),
+        .init(
+            "DELETE /api/sites/{externalSite}/object-storage",
+            before:
+                "DELETE FROM object_storage_keys; DELETE FROM object_storage_buckets; DELETE FROM object_storage_accounts"
+        ),
+        .init("PUT /api/projects/{project}/object-storage/{externalSite}", #"{"reservedGB":7}"#),
+        .init(
+            "DELETE /api/projects/{project}/object-storage/{externalSite}",
+            before: "DELETE FROM object_storage_keys; DELETE FROM object_storage_buckets"),
+        .init(
+            "POST /api/buckets",
+            #"{"name":"fresh","projectId":"{project}","siteId":"{externalSite}","publicRead":true}"#),
+        .init("PUT /api/buckets/{bucket}", #"{"versioning":true,"expirationDays":7,"labels":{"tier":"prod"}}"#),
+        .init("DELETE /api/buckets/{bucket}"),
+        .init("POST /api/buckets/{bucket}/empty"),
+        .init(
+            "POST /api/projects/{project}/object-storage/{externalSite}/keys",
+            #"{"name":"fresh","access":"readWrite","bucketIds":["{bucket}"]}"#),
+        .init("DELETE /api/projects/{project}/object-storage/{externalSite}/keys/{storageKey}"),
+        .init(
+            "POST /api/projects/{project}/object-storage/{externalSite}/keys/{storageKey}/rotate",
+            #"{"overlapHours":1}"#),
+        .init("PUT /api/vms/{runningVM}/buckets/{bucket}", #"{"access":"readWrite"}"#),
+        .init("DELETE /api/vms/{stoppedVM}/buckets/{bucket}"),
+        .init(
             "PUT /api/sites/{cephSite}/ceph-cluster/storage-controller",
             #"{"storageControllerAgentId":"{cephMonitorHost}"}"#),
         .init("PUT /api/sites/{cephSite}/ceph-cluster/hosts/{cephHost}"),
@@ -675,5 +711,17 @@ extension DoubleFireRequest {
             """, note: "a block"),
         .init("PATCH /api/policies/{accessPolicy}", #"{"revision":1,"permissions":["vm:read"]}"#),
         .init("DELETE /api/policies/{accessPolicy}"),
+        .init(
+            "POST /api/policies/{accessPolicy}/detach",
+            before: "UPDATE policies SET origin = 'files', origin_ref = 'crew' WHERE id = '{accessPolicy}'"),
+        .init(
+            "POST /api/policies/apply",
+            #"{"fingerprint":"{filesPlan}",\#(policyFiles)}"#),
     ]
+
+    /// A set of one policy file, which the world has planned.
+    static let policyFiles = """
+        "organizationId":"{org}","set":"infra","policies":[{"name":"from-files","effect":"allow",\
+        "permissions":["viewer"],"who":["group/{spareGroup}"],"where":["project/{project}"]}]
+        """
 }

@@ -41,6 +41,24 @@ struct DesiredStateDerivationsTests {
                     sandboxId: "00000000-0000-0000-0000-000000000001", nicIndex: 0))
     }
 
+    @Test("Only the networks that asked for it get the way to the S3 gateway")
+    func privateObjectStorage() throws {
+        func spec(_ id: UUID) -> NetworkSpec {
+            NetworkSpec(
+                network: "n", networkId: id, resolverEnabled: true, resolverAddresses: ["169.254.1.1"])
+        }
+        var message = DesiredStateMessage(
+            vms: [],
+            sandboxes: [sandbox(id: UUID(), network: spec(networkA)), sandbox(id: UUID(), network: spec(networkB))])
+        #expect(try DesiredStateDerivations(message: message).resolverNetworks?.map(\.objectGateway) == [nil, nil])
+
+        message.privateObjectStorage = DesiredPrivateObjectStorage(
+            endpoint: "https://s3.example.com", networkIds: [networkB])
+        #expect(
+            try DesiredStateDerivations(message: message).resolverNetworks?.map(\.objectGateway)
+                == [nil, ObjectGatewayAddress(host: "s3.example.com", port: 443)])
+    }
+
     @Test("A VM about to arrive by live migration has its networks served before it does")
     func arrivingVM() throws {
         let vmId = UUID(uuidString: "00000000-0000-0000-0000-000000000009")!

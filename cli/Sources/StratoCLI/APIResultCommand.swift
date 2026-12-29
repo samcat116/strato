@@ -16,7 +16,9 @@ extension APIResultCommand {
     var requiredNullableIDs: [String] { [] }
     var tableColumns: [String]? { nil }
 
-    func run() async throws {
+    func run() async throws { try await printResult() }
+
+    func printResult() async throws {
         try await runHandlingCLIErrors {
             let client = try CLIEnvironment.resolve(global).makeClient(explicitNulls: requiredNullableIDs)
             let value = try await request(client)
@@ -25,6 +27,20 @@ extension APIResultCommand {
             case .table: print(try resourceTable(value, columns: tableColumns).render())
             }
         }
+    }
+}
+
+/// Commands for roles, guardrails and custom policies, which policies replace
+/// (#2009, #2011). Each run says so, on standard error so that scripts still read
+/// clean output.
+protocol SupersededByPolicies: APIResultCommand {}
+
+let supersededByPolicies = "'strato policy' replaces this command, which a later release removes."
+
+extension SupersededByPolicies {
+    func run() async throws {
+        FileHandle.standardError.write(Data("Note: \(supersededByPolicies)\n".utf8))
+        try await printResult()
     }
 }
 
@@ -58,7 +74,13 @@ func resourceTable(_ value: some Encodable, columns: [String]? = nil) throws -> 
         ].filter(keys.contains)
         let headers = columns ?? (preferred + keys.subtracting(preferred).sorted().prefix(max(0, 6 - preferred.count)))
         var table = TextTable(headers: headers.isEmpty ? ["No results"] : headers)
-        for row in rows { table.addRow(try headers.map { try cell(row[$0]) }) }
+        for row in rows {
+            // "usage.bytes" is a field of a field.
+            table.addRow(
+                try headers.map { header in
+                    try cell(header.split(separator: ".").reduce(row) { ($0 as? [String: Any])?[String($1)] })
+                })
+        }
         return table
     }
     var table = TextTable(headers: ["field", "value"])

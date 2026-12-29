@@ -286,6 +286,17 @@ extension AgentService {
                     metadata: ["strato.agent.id": .string(report.agentID)])
             }
         }
+        if let storage = report.optionalObjectStorage {
+            do {
+                if try await ObjectStorageSync.record(storage, from: agent, at: instant, on: db) {
+                    await syncDesiredState(agentId: report.agentID)
+                }
+            } catch {
+                app.logger.error(
+                    "Failed to record what an agent reported about its site's object storage: \(error)",
+                    metadata: ["strato.agent.id": .string(report.agentID)])
+            }
+        }
 
         do {
             let outcome = try await app.observedStateApplier.apply(report, at: instant, on: db)

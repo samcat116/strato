@@ -522,6 +522,10 @@ extension Agent {
         // heartbeats, and reconciliation consume only the last completed cache.
         startResourceTelemetryObservation()
         try await startDependencyObservation()
+        if !isSimulationMode {
+            objectStorage = ObjectStorageManager(
+                logger: logger, onChange: { [weak self] in await self?.sendObservedStateReport() })
+        }
 
         // Needs an identity to talk to the other host with, and the drivers.
         await self.liveMigrations?.resume()
@@ -670,6 +674,10 @@ extension Agent {
         desiredStatePoller = nil
         // Its journal carries whatever was under way into the next process.
         await liveMigrations?.stop()
+        await objectStorage?.stop()
+        objectStorage = nil
+        await bucketCredentials?.stop()
+        bucketCredentials = nil
 
         // Before anything else that can block: the listeners are separate
         // processes, and one left running would keep answering guests with

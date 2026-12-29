@@ -98,6 +98,9 @@ final class DoubleFireOutside: Sendable {
         app.clients.use { [sent] in DoubleFireInternet(on: $0.eventLoopGroup.next(), sent: sent) }
         DoubleFireSPIREServer.install(spire, on: app)
         app.guestCertificateAuthority = DoubleFireCertificateAuthority()
+        app.identityTokenIssuer = try IdentityTokenIssuer(
+            issuer: "https://strato.example.com/api/public/identity", source: StaticJWTAuthoritySource(),
+            logger: app.logger)
         app.agentArtifactResolver = AgentArtifactResolver { _, _, _ in
             ResolvedAgentArtifact(
                 url: "https://releases.example.com/agent.tar.gz", sha256: String(repeating: "a", count: 64),
@@ -579,6 +582,8 @@ final class DoubleFireWorldBuilder {
             {"name":"spare-readers","effect":"allow","permissions":["viewer"],
              "who":[{"type":"group","id":"{spareGroup}"}],"where":[{"type":"project","id":"{project}"}]}
             """, as: "accessPolicy")
+        try await api(
+            .POST, "/api/policies/plan", "{\(DoubleFireRequest.policyFiles)}", as: "filesPlan", id: "fingerprint")
     }
 
     // MARK: - Signing in
@@ -722,6 +727,18 @@ final class DoubleFireWorldBuilder {
              caps osd = \\"profile rbd pool=rbd namespace=p\\"\\n",
              "storagePoolName":"external","cephPoolName":"rbd","namespace":"p"}
             """)
+        try await api(
+            .PUT, "/api/sites/{externalSite}/object-storage",
+            #"{"endpoint":"http://10.0.0.1:7480","accessKey":"admin","secretKey":"secret"}"#)
+        try await api(
+            .PUT, "/api/projects/{project}/object-storage/{externalSite}", #"{"reservedGB":5}"#)
+        try await api(
+            .POST, "/api/buckets", #"{"name":"assets","projectId":"{project}","siteId":"{externalSite}"}"#,
+            as: "bucket")
+        try await api(
+            .POST, "/api/projects/{project}/object-storage/{externalSite}/keys",
+            #"{"name":"backup","access":"read","bucketIds":["{bucket}"]}"#, as: "storageKey")
+        try await api(.PUT, "/api/vms/{stoppedVM}/buckets/{bucket}", #"{"access":"read"}"#)
         for name in ["movableVM", "movingVM"] { try await buildMovable(name) }
         try await api(
             .POST, "/api/vms/{movingVM}/migrate", #"{"targetAgentId":"{target}"}"#, as: "migration")
@@ -737,7 +754,11 @@ final class DoubleFireWorldBuilder {
             app: app, builder: builder, site: try await Site.find(id("cephSite"), on: db)!,
             project: try await Project.find(id("project"), on: db)!, token: values["adminToken"]!, memberToken: "")
         var agents: [String: UUID] = [:]
-        for number in 1...4 { agents["storage-\(number)"] = try await ceph.addAgent("storage-\(number)") }
+        for number in 1...4 {
+            agents["storage-\(number)"] = try await ceph.addAgent(
+                "storage-\(number)",
+                capabilities: [AgentProtocolCompatibility.cephCluster, AgentProtocolCompatibility.cephObjectGateway])
+        }
         let controller = try await ceph.createWithMembers(agents)
         var osds: [ObservedCephOsd] = []
         for (name, agent) in agents.sorted(by: { $0.key < $1.key }) {
@@ -750,6 +771,10 @@ final class DoubleFireWorldBuilder {
         try await ceph.reportController(controller, name: "storage-1", osds: osds)
         set("cephHost", agents["storage-4"])
         set("cephMonitorHost", agents["storage-2"])
+        // As it stands in a JSON string.
+        let certificate = try TestCertificate(for: ["s3.example.com"])
+        values["gatewayCertificate"] = certificate.chain.replacing("\n", with: #"\n"#)
+        values["gatewayCertificateKey"] = certificate.privateKey.replacing("\n", with: #"\n"#)
         try await api(
             .PUT, "/api/sites/{cephSite}/ceph-cluster/projects/{storageProject}/managed", #"{"storagePoolName":"m"}"#)
     }

@@ -1,5 +1,6 @@
 "use client";
 
+import { AccessAction } from "@/components/policies";
 import { RowAction } from "@/components/ui/row-action";
 import {
   LabelBadges,
@@ -215,6 +216,16 @@ export function NetworkTable({
                     {network.zoneResolutionWarning}
                   </div>
                 )}
+                {network.privateObjectStorage &&
+                  (network.privateObjectStorageWarning ? (
+                    <div className="text-xs text-warning max-w-xs text-pretty">
+                      {network.privateObjectStorageWarning}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-muted-foreground">
+                      private object storage
+                    </div>
+                  ))}
                 {network.uplinkAddress && (
                   <div className="text-xs text-muted-foreground font-mono">
                     uplink{" "}
@@ -236,6 +247,7 @@ export function NetworkTable({
             </TableCell>
             <TableCell className="text-right">
               <MetadataRowAction target={metadataTargets.network(network)} />
+              <AccessAction type="network" id={network.id} name={network.name} />
               {permissions[`read:${network.id}`] && (
                 <RowAction
                   icon={Shield}

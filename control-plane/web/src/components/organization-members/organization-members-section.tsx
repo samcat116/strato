@@ -5,10 +5,10 @@ import { Plus, UserMinus } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageActions } from "@/components/layout/org-access-page";
+import { PoliciesAction } from "@/components/policies";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { NativeSelect } from "@/components/ui/native-select";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import {
   ResourceListControls,
@@ -20,13 +20,11 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import { usePermissions } from "@/lib/hooks/use-permissions";
 import { errorMessage } from "@/lib/errors";
 import { formatDate } from "@/lib/format-time";
-import { warnAboutGrantCeilings } from "@/lib/grant-ceilings";
 import {
   useBindableRoles,
   useLeaveOrganization,
   useOrganizationMembers,
   useRemoveOrganizationMember,
-  useUpdateOrganizationMemberRole,
 } from "@/lib/hooks";
 import { useAuth, useOrganization } from "@/providers";
 import { confirmAction } from "@/providers/confirmation-provider";
@@ -34,15 +32,13 @@ import type { OrganizationMember } from "@/types/api";
 import { OrganizationInvitations } from "./organization-invitations";
 import { AddOrganizationMemberDialog } from "./add-organization-member-dialog";
 
-const NO_ROLE_LABEL = "No organization role";
-
 const memberName = (member: OrganizationMember) =>
   member.displayName || member.username;
 
 const searchText = (member: OrganizationMember) =>
-  `${member.displayName} ${member.username} ${member.email} ${member.roleDisplayName ?? ""}`;
+  `${member.displayName} ${member.username} ${member.email}`;
 
-/** The people in an organization and the role each holds on it. */
+/** The people in an organization. What they may do is in the policies. */
 export function OrganizationMembersSection({
   orgId,
   canManage,
@@ -68,7 +64,6 @@ export function OrganizationMembersSection({
     "organization",
     canSetRoles ? orgId : ""
   );
-  const updateRole = useUpdateOrganizationMemberRole(orgId);
   const removeMember = useRemoveOrganizationMember(orgId);
   const leaveOrganization = useLeaveOrganization(orgId);
   const list = useResourceList(members, searchText);
@@ -77,44 +72,10 @@ export function OrganizationMembersSection({
 
   const isSelf = (member: OrganizationMember) => member.id === user?.id;
 
-  const changeRole = async (member: OrganizationMember, roleId: string) => {
-    const role = roles.find((candidate) => candidate.id === roleId);
-    if (
-      isSelf(member) &&
-      !(await confirmAction(
-        "Change your own role? You may lose the right to manage this organization."
-      ))
-    ) {
-      return;
-    }
-    setBusyId(member.id);
-    try {
-      const result = await updateRole.mutateAsync({
-        userId: member.id,
-        role: roleId || null,
-      });
-      toast.success(
-        role
-          ? `${memberName(member)} now has the ${role.name} role`
-          : `Removed ${memberName(member)}'s organization role`
-      );
-      if (role) {
-        warnAboutGrantCeilings(
-          result,
-          `${memberName(member)}'s ${role.name} role`
-        );
-      }
-    } catch (error) {
-      toast.error(errorMessage(error, "Failed to change role"));
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const leave = async (member: OrganizationMember) => {
     if (
       !(await confirmAction(
-        "Leave this organization? You lose your groups and every role you hold in it."
+        "Leave this organization? You lose your groups and leave every policy in it."
       ))
     ) {
       return;
@@ -143,7 +104,7 @@ export function OrganizationMembersSection({
   const remove = async (member: OrganizationMember) => {
     if (
       !(await confirmAction(
-        `Remove ${memberName(member)} from this organization? They lose their groups and every role they hold in it.`
+        `Remove ${memberName(member)} from this organization? They lose their groups and leave every policy in it.`
       ))
     ) {
       return;
@@ -174,8 +135,8 @@ export function OrganizationMembersSection({
         {!canSetRoles && (
           <p className="mb-4 text-sm text-muted-foreground">
             {canManage
-              ? "You can invite people without a role. Changing roles and removing members needs the organization admin role."
-              : "You need the organization admin role to add or remove members and change their roles."}
+              ? "You can invite people without a role. Removing members needs the organization admin role."
+              : "You need the organization admin role to add or remove members."}
           </p>
         )}
         <QueryErrorNotice
@@ -186,16 +147,12 @@ export function OrganizationMembersSection({
         />
         <ResourceListControls label="members" {...list.controls} />
         <ResourceTable
-          columns={["User", "Role", "Joined"]}
+          columns={["User", "Joined"]}
           isLoading={query.isLoading}
           isEmpty={list.pageItems.length === 0}
           emptyMessage="No members match your search."
-          hasActions={canSetRoles}
         >
           {list.pageItems.map((member) => {
-            // A role that can't be granted here any more still has to show.
-            const isListed =
-              !member.role || roles.some((role) => role.id === member.role);
             return (
               <TableRow key={member.id}>
                 <TableCell>
@@ -207,42 +164,12 @@ export function OrganizationMembersSection({
                     {member.email}
                   </div>
                 </TableCell>
-                <TableCell>
-                  {canSetRoles ? (
-                    <NativeSelect
-                      aria-label={`Role of ${memberName(member)}`}
-                      className="w-52"
-                      value={member.role ?? ""}
-                      disabled={busyId === member.id}
-                      onChange={(event) =>
-                        void changeRole(member, event.target.value)
-                      }
-                    >
-                      <option value="">{NO_ROLE_LABEL}</option>
-                      {!isListed && (
-                        <option value={member.role ?? ""}>
-                          {member.roleDisplayName ?? member.role}
-                        </option>
-                      )}
-                      {roles.map((role) => (
-                        <option key={role.id} value={role.id}>
-                          {role.name}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                  ) : member.roleDisplayName ? (
-                    <Badge variant="secondary">{member.roleDisplayName}</Badge>
-                  ) : (
-                    <span className="text-muted-foreground">
-                      {NO_ROLE_LABEL}
-                    </span>
-                  )}
-                </TableCell>
                 <TableCell className="text-muted-foreground">
                   {member.joinedAt ? formatDate(member.joinedAt) : "—"}
                 </TableCell>
-                {canSetRoles && (
-                  <TableCell className="text-right">
+                <TableCell className="text-right">
+                  <PoliciesAction type="user" id={member.id} name={memberName(member)} />
+                  {canSetRoles && (
                     <RowAction
                       icon={UserMinus}
                       label={`Remove ${memberName(member)}`}
@@ -255,8 +182,8 @@ export function OrganizationMembersSection({
                         void (isSelf(member) ? leave(member) : remove(member))
                       }
                     />
-                  </TableCell>
-                )}
+                  )}
+                </TableCell>
               </TableRow>
             );
           })}

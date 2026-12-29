@@ -3,6 +3,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useState } from "react";
 import {
+  Archive,
   ChevronLeft,
   ChevronRight,
   Database,
@@ -15,6 +16,7 @@ import {
   Tags,
   Trash2,
 } from "lucide-react";
+import { AccessAction } from "@/components/policies";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -63,6 +65,7 @@ interface SitesTableProps {
   onCreate: () => void;
   onEdit: (site: Site) => void;
   onCephStorage: (site: Site) => void;
+  onObjectStorage: (site: Site) => void;
   onUplink: (site: Site) => void;
   onUplinkAddresses: (site: Site) => void;
   onDelete: (site: Site) => void;
@@ -85,6 +88,7 @@ export function SitesTable({
   onCreate,
   onEdit,
   onCephStorage,
+  onObjectStorage,
   onUplink,
   onUplinkAddresses,
   onDelete,
@@ -217,6 +221,7 @@ export function SitesTable({
                     <span className="rounded-full bg-muted px-2 py-1 font-mono text-[10.5px] capitalize text-foreground/75">{site.status}</span>
                   </TableCell>
                   <TableCell className="pr-3 text-right">
+                    <AccessAction type="site" id={site.id} name={site.name} />
                     {canManage(site) && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -233,6 +238,9 @@ export function SitesTable({
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => onCephStorage(site)}>
                             <Database className="h-4 w-4" />Ceph storage
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => onObjectStorage(site)}>
+                            <Archive className="h-4 w-4" />S3 gateway
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => onUplink(site)}>
                             <Router className="h-4 w-4" />Uplink

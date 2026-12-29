@@ -133,6 +133,7 @@ let package = Package(
                 // Streams download bodies to disk off the cooperative pool.
                 // NonBlockingFileIO is deprecated in favor of this.
                 .product(name: "_NIOFileSystem", package: "swift-nio"),
+                .product(name: "NIOFoundationCompat", package: "swift-nio"),
                 .product(name: "NIOSSL", package: "swift-nio-ssl"),
                 .product(name: "AsyncHTTPClient", package: "async-http-client"),
                 // The libvirt driver's *pure* layer lives here — domain-state
@@ -300,11 +301,15 @@ let package = Package(
             name: "StratoAgentPlatformTests",
             dependencies: [
                 "StratoAgentCore",
+                "StratoAgentSPIFFETestSupport",
                 "StratoAgentTestSupport",
                 .product(name: "StratoShared", package: "shared"),
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOSSL", package: "swift-nio-ssl"),
+                // Signs identity tokens for a real S3 gateway.
+                .product(name: "CryptoExtras", package: "swift-crypto"),
             ],
             swiftSettings: swiftSettings
         ),

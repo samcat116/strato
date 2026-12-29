@@ -3,89 +3,293 @@ import Foundation
 import StratoAPIClient
 import StratoCLICore
 
-/// Platform defaults are available from role bindable, not the owner-scoped APIs.
-enum PolicyOwnerType: String, ExpressibleByArgument {
-    case organization, project
-}
-
+/// Policies: what is allowed or blocked, for whom, where and until when (#2006).
 struct PolicyCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "policy", abstract: "Manage IAM policies.",
-        subcommands: [List.self, Create.self, Validate.self, Get.self, Update.self, Delete.self])
+        commandName: "policy", abstract: "Allow or block what people and machines do.",
+        discussion: """
+            Name who and where by type and name or ID, such as user/bob@example.com, group/payments,
+            project/billing or vm/billing/web-1. Put the project in front when a name fits more than one.
 
-    struct List: APIResultCommand {
+            Custom policies written in Cedar moved to 'strato custom-policy'.
+            """,
+        subcommands: [
+            List.self, Get.self, Create.self, Update.self, Delete.self, Plan.self, Apply.self, Export.self,
+            Detach.self,
+        ])
+
+    struct Scope: ParsableArguments {
+        @OptionGroup var global: GlobalOptions
+        @Option(name: .long, help: "Organization id (defaults to the context's organization).") var org: String?
+
+        func client(clearing fields: [String] = []) throws -> PolicyClient {
+            let env = try CLIEnvironment.resolve(global)
+            return PolicyClient(
+                client: env.makeClient(explicitNulls: fields), organization: org ?? env.context.organization)
+        }
+    }
+
+    static func date(_ date: Date) -> String { formatDate(date) }
+
+    struct List: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
-            commandName: "list", abstract: "List the authored policies an owner defines.")
-        @OptionGroup var global: GlobalOptions
-        @Option(name: .long, help: "Owner type (organization or project).") var ownerType: PolicyOwnerType
-        @Option(name: .long, help: "Owner UUID.", transform: listFilterID) var owner: String
-        func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.listPolicies(
-                query: .init(ownerType: try listFilterValue(ownerType.rawValue), ownerId: owner)
-            ).ok
-                .body.json
+            commandName: "list", abstract: "List policies of the organization, of a place or of someone.")
+        @OptionGroup var scope: Scope
+        @OptionGroup var paging: ListOptions
+        @Option(name: .customLong("where"), help: "Policies set at this place, such as project/billing.")
+        var place: String?
+        @Flag(name: .long, help: "With --where, also those set above it.") var inherited = false
+        @Option(name: .long, help: "Policies that reach someone, such as user/bob@example.com or vm/web-1.")
+        var who: String?
+
+        func validate() throws {
+            guard place == nil || who == nil else { throw ValidationError("Use either --where or --who.") }
+            guard !inherited || place != nil else { throw ValidationError("--inherited needs --where.") }
+        }
+
+        func run() async throws {
+            try await runHandlingCLIErrors {
+                let policies = try scope.client()
+                let names = try await policies.names(
+                    who: who.map { [$0] } ?? [], except: [], places: place.map { [$0] } ?? [])
+                let node = names.places.first.map { "\($0._type.rawValue)/\($0.id)" }
+                let principal = names.who.first.map { "\($0._type.rawValue)/\($0.id)" }
+                let organization = node == nil && principal == nil ? try await policies.organizationID() : nil
+                let found = try await paging.collect(id: { $0.id }) { limit, offset in
+                    let page = try await policies.client.listAccessPolicies(
+                        query: .init(
+                            organization: organization, _where: node, inherited: node == nil ? nil : inherited,
+                            who: principal, limit: limit, offset: offset)
+                    ).ok.body.json
+                    return (page.items, page.total, page.offset)
+                }
+                try printResult(found, format: scope.global.output) {
+                    PolicySummary.table(found, date: PolicyCommand.date)
+                }
+            }
         }
     }
 
-    struct Create: APIResultCommand {
-        static let configuration = CommandConfiguration(commandName: "create", abstract: "Create an authored policy.")
-        @OptionGroup var global: GlobalOptions
+    struct Get: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "get", abstract: "Show a policy.")
+        @OptionGroup var scope: Scope
+        @Argument(help: "Policy name or id.") var policy: String
+
+        func run() async throws {
+            try await runHandlingCLIErrors {
+                let found = try await scope.client().policy(policy)
+                try printResult(found, format: scope.global.output) {
+                    PolicySummary.detail(found, date: PolicyCommand.date)
+                }
+            }
+        }
+    }
+
+    /// What a policy says. All of it is optional for a change.
+    struct Content: ParsableArguments {
+        @Option(name: .long, help: "A permission to allow, such as vm:restart, viewer or vm:editor. Repeat for more.")
+        var allow: [String] = []
+        @Option(name: .long, help: "A permission to block, such as vm:delete, vm:* or *. Repeat for more.")
+        var block: [String] = []
         @Option(
             name: .long,
+            help: """
+                Who it is for: user/EMAIL, group/NAME, vm/NAME, sandbox/NAME, service-account/NAME. \
+                A block can be for everyone. Repeat for more.
+                """)
+        var who: [String] = []
+        @Option(name: .long, help: "Who a block skips. Repeat for more.") var except: [String] = []
+        @Option(
+            name: .customLong("where"),
             help:
-                "IAMPolicyCreateRequest JSON file. Required fields include name, ownerType, ownerId, cedarText. Optional fields include description, enabled, id."
+                "Where it applies, with everything inside: org/NAME, folder/NAME, project/NAME, vm/NAME. Repeat for more."
         )
-        var file: String
-        func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.createPolicy(body: .json(requestDocument(file))).created.body.json
+        var places: [String] = []
+        @Option(name: .long, help: "When it ends: 12h, 30d, 2w, a day such as 2027-01-31, or an ISO 8601 time.")
+        var until: String?
+        @Option(name: .long, help: "A Cedar expression that must also hold.") var when: String?
+        @Option(name: .long, help: "Description.") var description: String?
+        @Flag(name: .long, help: "Show what it would do, and save nothing.") var dryRun = false
+
+        var everyone: Bool { who.contains("everyone") }
+
+        func validate() throws {
+            guard allow.isEmpty || block.isEmpty else {
+                throw ValidationError("One policy allows or blocks. Use either --allow or --block.")
+            }
+            guard !everyone || who.count == 1 else {
+                throw ValidationError("'everyone' already includes the others in --who.")
+            }
+            if let until { _ = try PolicyEnd.parse(until) }
+        }
+
+        func names(_ policies: PolicyClient) async throws -> PolicyClient.Names {
+            try await policies.names(who: everyone ? [] : who, except: except, places: places)
         }
     }
 
-    struct Validate: APIResultCommand {
+    struct Create: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
-            commandName: "validate", abstract: "Compile an authored policy without saving it.")
-        @OptionGroup var global: GlobalOptions
-        @Option(
-            name: .long,
-            help:
-                "IAMPolicyValidateRequest JSON file. Required fields include ownerType, ownerId, cedarText. Optional fields include id."
+            commandName: "create", abstract: "Add a policy.",
+            discussion: """
+                strato policy create billing-viewers --allow viewer --allow vm:restart \\
+                  --who vm/web-1 --who sandbox/ci-runner --who group/payments --where project/billing
+                strato policy create bob-on-web-1 --allow vm:editor \\
+                  --who user/bob@example.com --where vm/web-1 --until 30d
+                strato policy create no-deletes --block vm:delete --who everyone \\
+                  --except group/platform --where folder/production
+                """)
+        @OptionGroup var scope: Scope
+        @OptionGroup var content: Content
+        @Argument(help: "A name of lowercase letters, digits and hyphens.") var name: String
+
+        func validate() throws {
+            guard !content.allow.isEmpty || !content.block.isEmpty else {
+                throw ValidationError("Say what it does with --allow or --block.")
+            }
+            guard !content.who.isEmpty else { throw ValidationError("Say who it is for with --who.") }
+            guard !content.places.isEmpty else { throw ValidationError("Say where it applies with --where.") }
+        }
+
+        func run() async throws {
+            try await runHandlingCLIErrors {
+                let policies = try scope.client()
+                let names = try await content.names(policies)
+                let request = Components.Schemas.AccessPolicyCreateRequest(
+                    name: name, description: content.description, effect: content.block.isEmpty ? .allow : .block,
+                    permissions: content.allow + content.block, everyone: content.everyone, who: names.who,
+                    except: names.except, _where: names.places,
+                    until: try content.until.map { try PolicyEnd.parse($0) },
+                    when: content.when)
+                if content.dryRun {
+                    try await PolicyCommand.preview(
+                        request, replaces: nil, policies: policies, format: scope.global.output)
+                    return
+                }
+                let saved = try await policies.client.createAccessPolicy(body: .json(request)).created.body.json
+                try PolicyCommand.report(saved, "created", format: scope.global.output)
+            }
+        }
+    }
+
+    struct Update: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "update", abstract: "Change a policy.",
+            discussion: "What you leave out stays. A list you give replaces the whole list, so repeat what should stay."
         )
-        var file: String
-        func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.validatePolicy(body: .json(requestDocument(file))).ok.body.json
+        @OptionGroup var scope: Scope
+        @OptionGroup var content: Content
+        @Argument(help: "Policy name or id.") var policy: String
+        @Option(name: .long, help: "New name.") var name: String?
+        @Flag(name: .long, help: "Remove the end.") var noUntil = false
+        @Flag(name: .long, help: "Remove the condition.") var noWhen = false
+        @Flag(name: .long, help: "Remove everyone from --except.") var noExcept = false
+
+        func validate() throws {
+            guard !noUntil || content.until == nil, !noWhen || content.when == nil,
+                !noExcept || content.except.isEmpty
+            else { throw ValidationError("An option and the one that removes it can't go together.") }
+        }
+
+        func run() async throws {
+            try await runHandlingCLIErrors {
+                let cleared = (noUntil ? ["until"] : []) + (noWhen ? ["when"] : [])
+                let policies = try scope.client(clearing: cleared)
+                let current = try await policies.policy(policy)
+                let permissions = content.allow + content.block
+                guard permissions.isEmpty || content.block.isEmpty == (current.effect == .allow) else {
+                    throw CLIError.config(
+                        "'\(current.name)' \(current.effect.rawValue)s, and that can't change. Add a new policy.")
+                }
+                let names = try await content.names(policies)
+                let until = try content.until.map { try PolicyEnd.parse($0) }
+                if content.dryRun {
+                    try await PolicyCommand.preview(
+                        try merged(current, names: names, until: until), replaces: current.id, policies: policies,
+                        format: scope.global.output)
+                    return
+                }
+                let saved = try await policies.client.updateAccessPolicy(
+                    path: .init(policyID: current.id),
+                    body: .json(
+                        .init(
+                            revision: current.revision, name: name, description: content.description,
+                            permissions: permissions.isEmpty ? nil : permissions,
+                            everyone: content.everyone ? true : nil,
+                            who: content.who.isEmpty || content.everyone ? nil : names.who,
+                            except: content.except.isEmpty && !noExcept ? nil : names.except,
+                            _where: content.places.isEmpty ? nil : names.places, until: until, when: content.when))
+                ).ok.body.json
+                try PolicyCommand.report(saved, "changed", format: scope.global.output)
+            }
+        }
+
+        /// The whole policy after the change, which is what a preview takes.
+        private func merged(
+            _ current: Components.Schemas.AccessPolicy, names: PolicyClient.Names, until: Date?
+        ) throws -> Components.Schemas.AccessPolicyCreateRequest {
+            let permissions = content.allow + content.block
+            guard current.hiddenPlaces == 0 || !content.places.isEmpty else {
+                throw CLIError.config("This policy also applies to places you can't see, so there is no preview of it.")
+            }
+            guard current.customRoleId == nil || !permissions.isEmpty else {
+                throw CLIError.config("This policy uses a custom role. Pass --allow to preview it with permissions.")
+            }
+            let keepsWho = content.who.isEmpty
+            return .init(
+                name: name ?? current.name, description: content.description ?? current.description,
+                effect: current.effect, permissions: permissions.isEmpty ? current.permissions : permissions,
+                everyone: keepsWho ? current.everyone : content.everyone,
+                who: keepsWho ? current.who.map { .init(_type: $0._type, id: $0.id) } : names.who,
+                except: content.except.isEmpty && !noExcept
+                    ? current.except.map { .init(_type: $0._type, id: $0.id) } : names.except,
+                _where: content.places.isEmpty
+                    ? current._where.map { .init(_type: $0._type, id: $0.id) } : names.places,
+                until: noUntil ? nil : until ?? current.until, when: noWhen ? nil : content.when ?? current.when)
         }
     }
 
-    struct Get: APIResultCommand {
-        static let configuration = CommandConfiguration(commandName: "get", abstract: "Get an authored policy.")
-        @OptionGroup var global: GlobalOptions
-        @Argument(help: "Policy id.") var policy: String
-        func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.getPolicy(path: .init(policyID: policy)).ok.body.json
+    struct Delete: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "delete", abstract: "Delete a policy.")
+        @OptionGroup var scope: Scope
+        @Argument(help: "Policy name or id.") var policy: String
+
+        func run() async throws {
+            try await runHandlingCLIErrors {
+                let policies = try scope.client()
+                let found = try await policies.policy(policy)
+                _ = try await policies.client.deleteAccessPolicy(
+                    path: .init(policyID: found.id), query: .init(revision: found.revision)
+                ).noContent
+                try printAcknowledgment(
+                    "Policy '\(found.name)' deleted.", ids: ["policyId": found.id], format: scope.global.output)
+            }
         }
     }
 
-    struct Update: APIResultCommand {
-        static let configuration = CommandConfiguration(commandName: "update", abstract: "Update an authored policy.")
-        @OptionGroup var global: GlobalOptions
-        @Argument(help: "Policy id.") var policy: String
-        @Option(
-            name: .long,
-            help: "IAMPolicyUpdateRequest JSON file. Optional fields include name, description, cedarText, enabled.")
-        var file: String
-        func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.updatePolicy(path: .init(policyID: policy), body: .json(requestDocument(file))).ok.body
-                .json
+    fileprivate static func report(
+        _ policy: Components.Schemas.AccessPolicy, _ verb: String, format: OutputFormat
+    ) throws {
+        switch format {
+        case .table: print(PolicySummary.saved(policy, verb, date: date))
+        case .json: print(try renderJSON(policy))
         }
     }
 
-    struct Delete: APIResultCommand {
-        static let configuration = CommandConfiguration(commandName: "delete", abstract: "Delete an authored policy.")
-        @OptionGroup var global: GlobalOptions
-        @Argument(help: "Policy id.") var policy: String
-        func request(_ client: any APIProtocol) async throws -> some Encodable {
-            _ = try await client.deletePolicy(path: .init(policyID: policy)).noContent
-            return ["status": "completed", "policyID": policy]
+    fileprivate static func preview(
+        _ request: Components.Schemas.AccessPolicyCreateRequest, replaces: String?, policies: PolicyClient,
+        format: OutputFormat
+    ) async throws {
+        let preview = try await policies.client.previewAccessPolicy(
+            body: .json(
+                .init(
+                    replaces: replaces, name: request.name, description: request.description, effect: request.effect,
+                    permissions: request.permissions, everyone: request.everyone, who: request.who,
+                    except: request.except, _where: request._where, until: request.until, when: request.when))
+        ).ok.body.json
+        switch format {
+        case .table: print(PolicySummary.preview(preview, blocks: request.effect == .block))
+        case .json: print(try renderJSON(preview))
         }
     }
 }

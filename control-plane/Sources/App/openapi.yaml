@@ -218,6 +218,8 @@ tags:
     description: Persistent block volumes and their snapshots.
   - name: Networks
     description: Logical (SDN) networks and their optional stateless ACLs.
+  - name: Buckets
+    description: S3 buckets on the object storage gateways of sites.
   - name: Load Balancers
     description: Project-scoped native L4 load balancers.
   - name: Floating IPs
@@ -671,6 +673,70 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /api/vms/{vmID}/buckets:
+    parameters:
+      - $ref: "#/components/parameters/VMID"
+    get:
+      operationId: getVMBucketAccess
+      summary: Show which buckets a VM can use without an access key
+      tags: [Virtual Machines]
+      responses:
+        "200":
+          description: The VM's access to buckets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VMBucketAccess" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/vms/{vmID}/buckets/{bucketId}:
+    parameters:
+      - $ref: "#/components/parameters/VMID"
+      - $ref: "#/components/parameters/BucketID"
+    put:
+      operationId: setVMBucketAccess
+      summary: Let a VM use a bucket without an access key
+      description: >-
+        AWS SDKs in the VM get temporary credentials from its instance
+        metadata. Everyone who can enter the VM can use the bucket, so this
+        requires `vm:update` on the VM and, on the bucket, `bucket:readObjects`,
+        with `bucket:writeObjects` for `readWrite`. The bucket has to be in the
+        VM's project, and all buckets of a VM at one site. Only for QEMU VMs.
+      tags: [Virtual Machines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetVMBucketAccessRequest" }
+      responses:
+        "200":
+          description: The VM's access to buckets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VMBucketAccess" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      operationId: removeVMBucketAccess
+      summary: Take a bucket away from a VM
+      description: >-
+        Also stops the credentials that the VM already has, once the gateway
+        knows. Requires `vm:update`.
+      tags: [Virtual Machines]
+      responses:
+        "200":
+          description: The VM's access to buckets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VMBucketAccess" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/vms/{vmID}/start:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -3129,6 +3195,133 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/buckets:
+    get:
+      operationId: listBuckets
+      summary: List S3 buckets
+      tags: [Buckets]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
+        - $ref: "#/components/parameters/ProjectIdQuery"
+        - $ref: "#/components/parameters/ListLimitQuery"
+        - $ref: "#/components/parameters/ListOffsetQuery"
+      responses:
+        "200":
+          description: A page of visible buckets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BucketListPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createBucket
+      summary: Create an S3 bucket
+      description: >-
+        Makes a bucket on the S3 gateway of a site. The project needs reserved
+        space there first (`PUT /api/projects/{projectID}/object-storage/{siteId}`).
+        `status` is `ready` once the gateway has the bucket. Requires
+        `bucket:create` on the project, and `bucket:publish` for `publicRead`.
+      tags: [Buckets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateBucketRequest" }
+      responses:
+        "200":
+          description: The created bucket.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/buckets/{bucketId}:
+    parameters:
+      - $ref: "#/components/parameters/BucketID"
+    get:
+      operationId: getBucket
+      summary: Get an S3 bucket
+      tags: [Buckets]
+      responses:
+        "200":
+          description: The bucket.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      operationId: updateBucket
+      summary: Update an S3 bucket
+      description: >-
+        Changes the settings that the request has. Requires `bucket:update`, and
+        `bucket:publish` to turn `publicRead` on.
+      tags: [Buckets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateBucketRequest" }
+      responses:
+        "200":
+          description: The updated bucket.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      operationId: deleteBucket
+      summary: Delete an S3 bucket
+      description: >-
+        Asks the gateway to delete the bucket, which disappears once that is
+        done. If there are objects in it, the bucket stays, and `deletionError`
+        says so.
+      tags: [Buckets]
+      responses:
+        "202":
+          description: Being deleted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/buckets/{bucketId}/empty:
+    parameters:
+      - $ref: "#/components/parameters/BucketID"
+    post:
+      operationId: emptyBucket
+      summary: Delete everything in an S3 bucket
+      description: >-
+        Deletes all objects in the bucket, all their versions and all unfinished
+        uploads. This can't be undone. `isEmptying` is true until it is over,
+        and what is uploaded before that may be deleted as well. Objects that
+        object lock protects stay, and `emptyingError` says so.
+        Requires `bucket:empty`.
+      tags: [Buckets]
+      responses:
+        "202":
+          description: Being emptied.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/load-balancers:
     get:
       operationId: listLoadBalancers
@@ -4198,6 +4391,60 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RegistrationPolicy"
+  /api/public/identity/.well-known/openid-configuration:
+    get:
+      operationId: getIdentityTokenIssuer
+      summary: Where to find the keys of workloads' identity tokens
+      description: >-
+        The OpenID Connect discovery document of the issuer that VMs' identity
+        tokens (JWT-SVIDs) name in `iss`. `404` when `SPIFFE_JWT_ISSUER` isn't
+        set.
+      tags: [Workload Identity]
+      security: []
+      responses:
+        "200":
+          description: The discovery document.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - issuer
+                  - jwks_uri
+                  - subject_types_supported
+                  - response_types_supported
+                  - id_token_signing_alg_values_supported
+                properties:
+                  issuer: { type: string, format: uri }
+                  jwks_uri: { type: string, format: uri }
+                  subject_types_supported: { type: array, items: { type: string } }
+                  response_types_supported: { type: array, items: { type: string } }
+                  id_token_signing_alg_values_supported: { type: array, items: { type: string } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/public/identity/keys:
+    get:
+      operationId: getIdentityTokenKeys
+      summary: The public keys of workloads' identity tokens
+      description: >-
+        The keys that SPIRE signs VMs' identity tokens with, as a JSON Web Key
+        Set. Keys that are about to be used, or no longer are, are in it too.
+      tags: [Workload Identity]
+      security: []
+      responses:
+        "200":
+          description: The keys.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys:
+                    type: array
+                    items: { type: object, additionalProperties: true }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503":
+          description: SPIRE can't be reached, and no keys are known from before.
   /api/users/{userID}:
     parameters:
       - $ref: "#/components/parameters/UserIDPath"
@@ -6089,6 +6336,215 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /api/projects/{projectID}/object-storage:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+    get:
+      operationId: listProjectObjectStorage
+      summary: List a project's object storage
+      description: >-
+        Returns the space that the project has on the S3 gateways of its
+        sites. Requires `objectstorage:read` on the project.
+      tags: [Projects]
+      responses:
+        "200":
+          description: One entry per site.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ObjectStorageAccount"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/projects/{projectID}/object-storage/{siteId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+      - $ref: "#/components/parameters/SiteID"
+    get:
+      operationId: getProjectObjectStorage
+      summary: Get a project's object storage on a site
+      description: Requires `objectstorage:read` on the project.
+      tags: [Projects]
+      responses:
+        "200":
+          description: The project's space.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectStorageAccount"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      operationId: reserveProjectObjectStorage
+      summary: Reserve object storage for a project on a site
+      description: >-
+        Reserves space on the site's S3 gateway, or changes how much the
+        project has. All of it counts against the quotas that govern the
+        project, whether it is used or not. The gateway refuses writes beyond
+        it. `status` is `ready` once the gateway has the change. Requires
+        `objectstorage:reserve` on the project.
+      tags: [Projects]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReserveObjectStorageRequest"
+      responses:
+        "200":
+          description: The project's space.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectStorageAccount"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      operationId: deleteProjectObjectStorage
+      summary: Give up a project's object storage on a site
+      description: >-
+        Asks for the project's account to be deleted from the gateway. The
+        entry disappears, and its quota is free again, once the gateway has
+        done it. Requires `objectstorage:reserve` on the project.
+      tags: [Projects]
+      responses:
+        "202":
+          description: Being deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectStorageAccount"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/projects/{projectID}/object-storage/{siteId}/keys:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+      - $ref: "#/components/parameters/SiteID"
+    get:
+      operationId: listObjectStorageKeys
+      summary: List a project's S3 access keys on a site
+      description: Never with their secrets. Requires `objectstorage:read` on the project.
+      tags: [Buckets]
+      responses:
+        "200":
+          description: The project's access keys.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ObjectStorageKey" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      operationId: createObjectStorageKey
+      summary: Create an S3 access key
+      description: >-
+        Makes a key that opens the named buckets of the project, and nothing
+        else. The answer is the only one with `secretAccessKey`. The key works
+        once its `status` is `ready`. Requires `objectstorage:createKey` on the
+        project, and on each bucket `bucket:readObjects`, with
+        `bucket:writeObjects` for `readWrite`.
+      tags: [Buckets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateObjectStorageKeyRequest" }
+      responses:
+        "201":
+          description: The key, with its secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ObjectStorageKey" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/projects/{projectID}/object-storage/{siteId}/keys/{keyId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+      - $ref: "#/components/parameters/SiteID"
+      - $ref: "#/components/parameters/ObjectStorageKeyID"
+    get:
+      operationId: getObjectStorageKey
+      summary: Get an S3 access key
+      description: Never with its secret. Requires `objectstorage:read` on the project.
+      tags: [Buckets]
+      responses:
+        "200":
+          description: The key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ObjectStorageKey" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      operationId: revokeObjectStorageKey
+      summary: Revoke an S3 access key
+      description: >-
+        Asks the gateway to forget the key. The entry disappears once it has
+        done so, and from then on it refuses the key. Requires
+        `objectstorage:revokeKey` on the project.
+      tags: [Buckets]
+      responses:
+        "202":
+          description: Being revoked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ObjectStorageKey" }
+        "204":
+          description: Revoked already.
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/projects/{projectID}/object-storage/{siteId}/keys/{keyId}/rotate:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+      - $ref: "#/components/parameters/SiteID"
+      - $ref: "#/components/parameters/ObjectStorageKeyID"
+    post:
+      operationId: rotateObjectStorageKey
+      summary: Replace an S3 access key
+      description: >-
+        Makes a key with the same name, buckets and access, and ends the old one
+        after an overlap. The answer is the only one with the new key's
+        `secretAccessKey`. Requires what creating the key takes.
+      tags: [Buckets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RotateObjectStorageKeyRequest" }
+      responses:
+        "201":
+          description: The new key, with its secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ObjectStorageKey" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   /api/projects/{projectID}/stats:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -7883,6 +8339,119 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /api/sites/{siteId}/object-storage:
+    parameters:
+      - $ref: "#/components/parameters/SiteID"
+    get:
+      operationId: getSiteObjectStorage
+      summary: Get a site's S3 gateway
+      description: >-
+        Returns the Ceph Object Gateway that an operator registered for the
+        site, or that the site's own Ceph cluster runs, and how the agent that
+        manages it found it. The administrator's secret key is never returned.
+        Requires `read` on the site.
+      tags: [Sites]
+      responses:
+        "200":
+          description: The site's gateway.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectStorageGateway"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      operationId: updateSiteObjectStorage
+      summary: Register or change a site's S3 gateway
+      description: >-
+        Registers a Ceph Object Gateway of Ceph 19.2 (Squid) or later that
+        somebody else runs, or replaces its settings. One agent of the site
+        then manages it and reports whether it can be used, under `health` and
+        `lastError`. Refused for a gateway that Strato runs itself. Requires
+        `manage` on the site.
+      tags: [Sites]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertObjectStorageGatewayRequest"
+      responses:
+        "200":
+          description: The registered gateway.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectStorageGateway"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    delete:
+      operationId: deleteSiteObjectStorage
+      summary: Remove a site's S3 gateway from Strato
+      description: >-
+        Deletes the registration and the stored key. The gateway itself and
+        everything in it stay as they are. One that the site's own Ceph
+        cluster runs is stopped, and the cluster keeps its pools. Refused while
+        projects have space on it. Requires `manage` on the site.
+      tags: [Sites]
+      parameters:
+        - name: abandonAccounts
+          in: query
+          required: false
+          description: >-
+            Also forgets the projects' space, which stays on the gateway with
+            all its data. For a gateway that won't come back. Refused for one
+            that Strato runs.
+          schema: { type: boolean, default: false }
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/sites/{siteId}/object-storage/managed:
+    parameters:
+      - $ref: "#/components/parameters/SiteID"
+    put:
+      operationId: updateSiteManagedObjectStorage
+      summary: Run an S3 gateway on a site's own Ceph cluster, or change it
+      description: >-
+        Has the cluster that Strato runs at this site also run a Ceph Object
+        Gateway on each host with a monitor, behind an address that moves to
+        another of them when its host fails. The response comes before the
+        gateway has these settings: poll `managed.isRunning`. Refused with 409
+        when the site has no such cluster, or one that can't hold data yet, and
+        when somebody else's gateway is registered. Requires `manage` on the
+        site.
+      tags: [Sites]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertManagedObjectStorageGatewayRequest"
+      responses:
+        "202":
+          description: The gateway that the cluster is to run.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectStorageGateway"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
   /api/sites/{siteId}/ceph-cluster/managed:
     parameters:
       - $ref: "#/components/parameters/SiteID"
@@ -9250,6 +9819,92 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/policies/plan:
+    post:
+      operationId: planAccessPolicies
+      summary: Compare a set of policy files with the policies that exist
+      description: >-
+        Takes a whole set of files at once and says which policies applying it
+        would add, change and remove, and who gains or loses what. It runs every
+        check that applying runs, with the same refusals, and saves nothing.
+        A policy remembers the name of the set that made it. Policies of other
+        sets, or made without files, are left alone. One that says exactly what a
+        file of the same name says is taken over by the set. Takes
+        `iam:setPolicy` at every place that the set applies to, before and after.
+      tags: [Policies]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccessPolicyPlanRequest"
+      responses:
+        "200":
+          description: What applying the files would do.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicyPlan"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/policies/apply:
+    post:
+      operationId: applyAccessPolicies
+      summary: Make the policies what a set of files says
+      description: >-
+        Makes every change of a plan, or none of them. Answers `409` when the
+        policies or the files changed after the plan with this `fingerprint` was
+        made. Make a new plan then.
+      tags: [Policies]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccessPolicyApplyRequest"
+      responses:
+        "200":
+          description: What was done.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicyPlan"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/policies/export:
+    get:
+      operationId: exportAccessPolicies
+      summary: Get policies the way files say them
+      description: >-
+        The policies that were made without files, or those of one set of files,
+        with names in place of IDs. It lists the ones that a file can't say with the
+        reason, and leaves out the ones you can't read.
+      tags: [Policies]
+      parameters:
+        - name: organization
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: set
+          in: query
+          description: Only the policies that this set of files made.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The policies.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicyExport"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/policies/{policyID}:
     parameters:
       - $ref: "#/components/parameters/PolicyID"
@@ -9314,6 +9969,29 @@ paths:
           schema: { type: integer }
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/policies/{policyID}/detach:
+    parameters:
+      - $ref: "#/components/parameters/PolicyID"
+    post:
+      operationId: detachAccessPolicy
+      summary: Stop managing a policy from files
+      description: >-
+        The policy stays as it is and can be changed here from then on. Its set of
+        files no longer changes or removes it. While the set still has a file for it,
+        applying the set takes it over again, or stops if the two differ.
+      tags: [Policies]
+      responses:
+        "200":
+          description: The policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicy"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -11591,6 +12269,20 @@ components:
       schema:
         type: string
         format: uuid
+    ObjectStorageKeyID:
+      name: keyId
+      in: path
+      required: true
+      description: The access key's ID, which is not its `accessKeyId`
+      schema: { type: string, format: uuid }
+    BucketID:
+      name: bucketId
+      in: path
+      required: true
+      description: The bucket's id.
+      schema:
+        type: string
+        format: uuid
     LoadBalancerID:
       name: loadBalancerId
       in: path
@@ -12478,6 +13170,13 @@ components:
         reason:
           type: string
           description: A human-readable explanation.
+        refusal:
+          allOf:
+            - $ref: "#/components/schemas/AccessExplanation"
+          description: >-
+            Which permission a `403` was about, and why the caller doesn't have
+            it. Left out when the caller may not see the resource, and when
+            something else than a permission is in the way.
 
     HealthStatus:
       type: object
@@ -15426,6 +16125,14 @@ components:
             hypervisor's own egress. Defaults true. Enabling it allocates the
             network a resolver address pair, which is kept if it is later
             disabled.
+        privateObjectStorage:
+          type: boolean
+          description: >-
+            Whether guests reach the site's S3 gateway at the IPv4 address of the
+            network's resolver, also without external access. The gateway's name
+            resolves to that address, so S3 clients keep their endpoint. Needs
+            the resolver, and security groups that let the gateway's TCP port
+            out. Defaults false.
         siteId:
           type: string
           format: uuid
@@ -15489,6 +16196,14 @@ components:
             hypervisor's own egress. Defaults true. Enabling it allocates the
             network a resolver address pair, which is kept if it is later
             disabled.
+        privateObjectStorage:
+          type: boolean
+          description: >-
+            Whether guests reach the site's S3 gateway at the IPv4 address of the
+            network's resolver, also without external access. The gateway's name
+            resolves to that address, so S3 clients keep their endpoint. Needs
+            the resolver, and security groups that let the gateway's TCP port
+            out. Defaults false.
         primaryDnsZoneId:
           type: string
           format: uuid
@@ -15522,6 +16237,7 @@ components:
         - externalAccess
         - metadataEnabled
         - resolverEnabled
+        - privateObjectStorage
         - siteId
         - conditions
       properties:
@@ -15588,6 +16304,21 @@ components:
             The addresses this network's guests resolve through, IPv4 first.
             Distinct per network, and absent until the resolver is first enabled.
             Kept, but not served, while the resolver is off.
+        privateObjectStorage:
+          type: boolean
+          description: >-
+            Whether guests reach the site's S3 gateway at the IPv4 address of the
+            network's resolver, also without external access. The gateway's name
+            resolves to that address, so S3 clients keep their endpoint. Needs
+            the resolver, and security groups that let the gateway's TCP port
+            out. Defaults false.
+        privateObjectStorageWarning:
+          type: string
+          description: >-
+            Why guests don't get private object storage although it is on, with
+            the remedy: the resolver is off or withheld, the site has no S3
+            gateway, the gateway has no DNS name, or a host's agent is too old.
+            Absent when nothing is wrong.
         siteId:
           type: string
           format: uuid
@@ -15758,6 +16489,174 @@ components:
           type: integer
           minimum: 1
           maximum: 10
+    CreateBucketRequest:
+      type: object
+      required: [name, siteId]
+      properties:
+        name:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+          description: Unique within the organization on the site. Never changes.
+        projectId:
+          type: string
+          format: uuid
+        siteId:
+          type: string
+          format: uuid
+        objectLock:
+          type: boolean
+          description: >-
+            Lets clients protect objects from deletion. Turns versioning on. Can
+            only be chosen here.
+        versioning:
+          type: boolean
+          description: Keeps replaced and deleted versions of objects.
+        publicRead:
+          type: boolean
+          description: Lets anyone read an object whose name they know. Nobody can list them.
+        expirationDays:
+          type: integer
+          minimum: 1
+          maximum: 36500
+          description: >-
+            Days after which objects are deleted. With versioning, their last
+            version stays until `noncurrentExpirationDays` is over too.
+        noncurrentExpirationDays:
+          type: integer
+          minimum: 1
+          maximum: 36500
+          description: Days after which replaced and deleted versions are gone for good.
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
+    UpdateBucketRequest:
+      type: object
+      properties:
+        versioning:
+          type: boolean
+          description: Can't be turned off with object lock.
+        publicRead:
+          type: boolean
+        expirationDays:
+          type: integer
+          minimum: 0
+          maximum: 36500
+          description: >-
+            Days after which objects are deleted. 0 keeps them forever. With versioning, their last
+            version stays until `noncurrentExpirationDays` is over too.
+        noncurrentExpirationDays:
+          type: integer
+          minimum: 0
+          maximum: 36500
+          description: Days after which replaced and deleted versions are gone for good. 0 keeps them forever.
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
+    Bucket:
+      type: object
+      description: An S3 bucket on the gateway of a site.
+      required:
+        - id
+        - name
+        - projectId
+        - siteId
+        - endpoint
+        - objectLock
+        - versioning
+        - publicRead
+        - status
+        - isEmptying
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        projectId:
+          type: string
+          format: uuid
+        siteId:
+          type: string
+          format: uuid
+        endpoint:
+          type: string
+          description: The URL that S3 clients use, together with the bucket's name.
+        objectLock:
+          type: boolean
+        versioning:
+          type: boolean
+        publicRead:
+          type: boolean
+        publicUrl:
+          type: string
+          nullable: true
+          description: Where anyone finds the objects, if `publicRead` is on. Add an object's name to it.
+        expirationDays:
+          type: integer
+          nullable: true
+        noncurrentExpirationDays:
+          type: integer
+          nullable: true
+        status:
+          type: string
+          enum: [pending, ready, error, deleting]
+          description: >-
+            `ready` when the gateway has the bucket as shown here. After an
+            `error`, the site's agent tries again every minute.
+        lastError:
+          type: string
+          nullable: true
+        deletionError:
+          type: string
+          nullable: true
+          description: Why the last deletion was called off.
+        isEmptying:
+          type: boolean
+        emptyingError:
+          type: string
+          nullable: true
+          description: Why there are still objects after the bucket was emptied.
+        usage:
+          type: object
+          nullable: true
+          description: What is in the bucket. Absent until it was first measured.
+          required: [measuredAt, bytes, objects]
+          properties:
+            measuredAt: { type: string, format: date-time }
+            bytes:
+              type: integer
+              format: int64
+              description: >-
+                With old versions and unfinished uploads, each object rounded up to
+                4 KiB, as the gateway counts for its limit.
+            objects: { type: integer, format: int64 }
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          nullable: true
+    BucketListPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Bucket" }
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
     CreateLoadBalancerRequest:
       type: object
       required: [name, logicalNetworkId, protocol]
@@ -17833,6 +18732,13 @@ components:
               description: >-
                 Project-wide network count limit. It is not applied when this
                 quota has an environment.
+            maxObjectStorageGB:
+              type: number
+              format: double
+              nullable: true
+              description: >-
+                Project-wide limit on the space that is reserved on S3 gateways.
+                Null means no limit.
         usage:
           type: object
           required:
@@ -17862,6 +18768,9 @@ components:
               type: integer
             networkCount:
               type: integer
+            reservedObjectStorageGB:
+              type: number
+              format: double
         utilization:
           type: object
           required: [cpuPercent, memoryPercent, storagePercent, vmPercent, sandboxPercent]
@@ -18937,6 +19846,13 @@ components:
         maxLoadBalancers:
           type: integer
           description: Project-wide load balancer limit.
+        maxObjectStorageGB:
+          type: number
+          format: double
+          nullable: true
+          description: >-
+            Project-wide limit on the space that is reserved on S3 gateways.
+            Null means no limit.
 
     ResourceQuotaUsage:
       type: object
@@ -18964,6 +19880,12 @@ components:
             environment-scoped quota.
         loadBalancerCount:
           type: integer
+        reservedObjectStorageGB:
+          type: number
+          format: double
+          description: >-
+            Space reserved on S3 gateways. Always zero for an
+            environment-scoped quota.
 
     ResourceQuotaUtilization:
       type: object
@@ -19034,6 +19956,12 @@ components:
         maxLoadBalancers:
           type: integer
           description: Defaults to maxVMs. Omit for an environment quota.
+        maxObjectStorageGB:
+          type: number
+          format: double
+          description: >-
+            Limit on the space that is reserved on S3 gateways. Omit for no
+            limit, and for an environment quota.
 
     UpdateResourceQuotaRequest:
       type: object
@@ -19070,6 +19998,12 @@ components:
         maxLoadBalancers:
           type: integer
           description: Project-wide limit. Omit for an environment quota.
+        maxObjectStorageGB:
+          type: number
+          format: double
+          description: >-
+            Limit on the space that is reserved on S3 gateways. Omit to leave
+            it as it is; send `0` to remove it. Omit for an environment quota.
 
     QuotaUsage:
       type: object
@@ -19127,6 +20061,9 @@ components:
           type: integer
         loadBalancers:
           type: integer
+        objectStorageGB:
+          type: number
+          format: double
 
     NodeDependencyFailureReason:
       type: object
@@ -20460,6 +21397,424 @@ components:
           maxLength: 128
           description: Named after the project and the site when this is absent.
 
+    UpsertObjectStorageGatewayRequest:
+      type: object
+      description: The complete settings of a site's S3 gateway.
+      required: [endpoint, accessKey]
+      properties:
+        endpoint:
+          type: string
+          maxLength: 255
+          description: >-
+            The URL that S3 clients use: http or https, a host and optionally a
+            port. The gateway must know the host as its own name
+            (`rgw_dns_name`).
+          example: https://s3.example.com
+        adminEndpoint:
+          type: string
+          maxLength: 255
+          description: >-
+            Where the site's agents reach the Admin Ops API, if that isn't
+            `endpoint`.
+          example: https://rgw.internal:7443
+        caCertificates:
+          type: string
+          maxLength: 65536
+          description: >-
+            PEM certificates that agents trust for both URLs, besides the
+            host's own.
+        accessKey:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: >-
+            Access key of a gateway user with the capabilities `accounts=*`,
+            `buckets=read`, `info=read` and `users=*`.
+        secretKey:
+          type: string
+          minLength: 1
+          maxLength: 256
+          writeOnly: true
+          description: >-
+            Its secret key, which is encrypted at rest and never returned.
+            Required to register a gateway and to change `accessKey`; without
+            it, the stored one stays.
+
+    ObjectStorageDataLayout:
+      type: string
+      enum: [replicated, erasure-2-2, erasure-4-2]
+      description: >-
+        How a cluster keeps objects. `replicated` makes as many copies as of
+        volumes. The others split each object into two or four parts and add two
+        that can replace lost ones. Each part goes to another host, so they need
+        disks on four or six hosts.
+
+    UpsertManagedObjectStorageGatewayRequest:
+      type: object
+      description: The settings of an S3 gateway that Strato runs.
+      required: [hostname, virtualAddress]
+      properties:
+        hostname:
+          type: string
+          maxLength: 253
+          description: >-
+            The name that S3 clients use. You have to point it at
+            `virtualAddress` in your DNS.
+          example: s3.example.com
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 443
+          description: Not 1967 or 7480, which the gateway uses itself.
+        virtualAddress:
+          type: string
+          description: >-
+            An unused IP address in the network of the cluster's hosts, without
+            a prefix length.
+          example: 10.0.0.50
+        certificate:
+          type: string
+          maxLength: 65536
+          description: >-
+            The TLS certificate for `hostname`, then those between it and its
+            authority, as PEM. Required to set a gateway up. Without it, the
+            stored one stays.
+        privateKey:
+          type: string
+          maxLength: 16384
+          writeOnly: true
+          description: >-
+            Its private key as PEM, without a passphrase. It is encrypted at
+            rest and never returned. Required to set a gateway up. Without it,
+            the stored one stays.
+        caCertificates:
+          type: string
+          maxLength: 65536
+          description: >-
+            PEM certificates that agents trust for the gateway, besides the
+            host's own.
+        dataLayout:
+          allOf:
+            - $ref: "#/components/schemas/ObjectStorageDataLayout"
+          description: >-
+            It can't change once the cluster had a gateway. When this is absent,
+            the cluster goes on with what it has, or starts with `replicated`.
+
+    ManagedObjectStorageGateway:
+      type: object
+      description: What there is to know about an S3 gateway that Strato runs.
+      required: [port, dataLayout, hostnames, isRunning]
+      properties:
+        hostname:
+          type: string
+          nullable: true
+        port:
+          type: integer
+        virtualAddress:
+          type: string
+          nullable: true
+          description: Where `hostname` has to point.
+        dataLayout:
+          $ref: "#/components/schemas/ObjectStorageDataLayout"
+        certificateExpiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Strato doesn't renew the certificate.
+        deployedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            When the gateway first ran. What projects ask for waits until then.
+        hostnames:
+          type: array
+          items: { type: string }
+          description: The hosts whose gateway runs.
+        isRunning:
+          type: boolean
+          description: Whether the cluster runs it with these settings.
+        issue:
+          type: string
+          nullable: true
+          description: >-
+            Why the gateway can't be set up, or why its settings don't get to
+            the cluster.
+
+    ReserveObjectStorageRequest:
+      type: object
+      required: [reservedGB]
+      properties:
+        reservedGB:
+          type: integer
+          minimum: 1
+          maximum: 1048576
+          description: How much the project may store, in GiB.
+
+    SetVMBucketAccessRequest:
+      type: object
+      required: [access]
+      properties:
+        access: { $ref: "#/components/schemas/ObjectStorageKeyAccess" }
+    VMBucketAccess:
+      type: object
+      description: The buckets that a VM can use without an access key.
+      required: [vmId, buckets]
+      properties:
+        vmId: { type: string, format: uuid }
+        buckets:
+          type: array
+          items:
+            type: object
+            required: [id, access]
+            properties:
+              id: { type: string, format: uuid }
+              name:
+                type: string
+                description: Absent if you may not see the bucket.
+              access: { $ref: "#/components/schemas/ObjectStorageKeyAccess" }
+        status:
+          type: string
+          enum: [pending, ready, error, deleting]
+          description: >-
+            `ready` when the gateway has the access as shown here, `deleting`
+            until it has taken the last bucket away. Absent if there is none.
+            After an `error`, the site's agent tries again every minute.
+        lastError:
+          type: string
+          description: Why the gateway doesn't have the access as wanted.
+        issue:
+          type: string
+          description: >-
+            Why the VM can't get credentials, whatever the gateway has. Its
+            instance metadata may be off, for example.
+        siteId: { type: string, format: uuid }
+        endpoint:
+          type: string
+          description: The URL that S3 clients in the VM use.
+        roleArn:
+          type: string
+          description: The role on the gateway that the VM's credentials are for.
+    ObjectStorageKeyAccess:
+      type: string
+      description: >-
+        What a key or a VM may do with the objects of its buckets. Neither value lets it
+        create, delete or change a bucket.
+      enum: [read, readWrite]
+    ObjectStorageKey:
+      type: object
+      required: [id, name, projectId, siteId, endpoint, access, buckets, accessKeyId, status]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        projectId: { type: string, format: uuid }
+        siteId: { type: string, format: uuid }
+        endpoint:
+          type: string
+          description: The URL that S3 clients use.
+        access: { $ref: "#/components/schemas/ObjectStorageKeyAccess" }
+        buckets:
+          type: array
+          description: The buckets that the key opens. A deleted bucket leaves the list.
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+        accessKeyId: { type: string }
+        secretAccessKey:
+          type: string
+          description: Only in the answer to the request that made the key.
+        expiresAt:
+          type: string
+          format: date-time
+          description: The gateway refuses the key from then on.
+        replacedById:
+          type: string
+          format: uuid
+          description: The key that took the place of this one when it was rotated.
+        status:
+          type: string
+          enum: [pending, ready, error, deleting]
+          description: >-
+            `ready` when the gateway has the key as shown here. After an `error`,
+            the site's agent tries again every minute.
+        lastError:
+          type: string
+          description: Why the gateway doesn't have the key as wanted.
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CreateObjectStorageKeyRequest:
+      type: object
+      required: [name, access, bucketIds]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Unique among the project's keys on the site.
+        access: { $ref: "#/components/schemas/ObjectStorageKeyAccess" }
+        bucketIds:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { type: string, format: uuid }
+        expiresAt: { type: string, format: date-time }
+    RotateObjectStorageKeyRequest:
+      type: object
+      properties:
+        overlapHours:
+          type: integer
+          minimum: 0
+          maximum: 720
+          default: 24
+          description: How long the old key keeps working. 0 revokes it at once.
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the new key ends. Like the old one if this is absent.
+    ObjectStorageAccount:
+      type: object
+      description: A project's space on the S3 gateway of a site.
+      required: [projectId, siteId, endpoint, reservedGB, status, accountId, tenant]
+      properties:
+        projectId:
+          type: string
+          format: uuid
+        siteId:
+          type: string
+          format: uuid
+        endpoint:
+          type: string
+          description: The URL that S3 clients use.
+        reservedGB:
+          type: integer
+          description: How much the project may store, in GiB.
+        status:
+          type: string
+          enum: [pending, ready, error, deleting]
+          description: >-
+            `ready` when the gateway has the account as shown here. After an
+            `error`, the site's agent tries again every minute.
+        lastError:
+          type: string
+          nullable: true
+        accountId:
+          type: string
+          description: The account's number on the gateway.
+        tenant:
+          type: string
+          description: >-
+            The organization's namespace on the gateway, which bucket names
+            are unique in.
+        usage:
+          type: object
+          nullable: true
+          description: >-
+            How much of the space is in use, as the gateway counts it. Absent
+            until it was first measured, which happens every five minutes.
+          required: [measuredAt, bytes, objects, isNearlyFull]
+          properties:
+            measuredAt: { type: string, format: date-time }
+            bytes:
+              type: integer
+              format: int64
+              description: >-
+                With old versions and unfinished uploads, each object rounded up to
+                4 KiB, as the gateway counts for its limit.
+            objects: { type: integer, format: int64 }
+            isNearlyFull:
+              type: boolean
+              description: Whether at least 80 percent of the reserved space is in use.
+            recentTraffic:
+              type: object
+              nullable: true
+              description: >-
+                What clients did with the objects in the 24 hours before.
+                Absent if the gateway keeps no usage log.
+              required: [requests, receivedBytes, sentBytes]
+              properties:
+                requests: { type: integer, format: int64 }
+                receivedBytes: { type: integer, format: int64 }
+                sentBytes: { type: integer, format: int64 }
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    ObjectStorageGateway:
+      type: object
+      description: >-
+        The S3 gateway of a site. The administrator's secret key is
+        deliberately absent.
+      required: [siteId, endpoint, adminEndpoint, accessKey, health]
+      properties:
+        id:
+          type: string
+          format: uuid
+        siteId:
+          type: string
+          format: uuid
+        endpoint:
+          type: string
+          description: The URL that S3 clients use.
+        adminEndpoint:
+          type: string
+          description: Where the site's agents reach the Admin Ops API.
+        caCertificates:
+          type: string
+          nullable: true
+        accessKey:
+          type: string
+          description: Access key of the gateway's administrator.
+        health:
+          type: string
+          enum: [unknown, ok, error]
+          description: >-
+            Whether an agent could use the gateway at its last look. `unknown`
+            when none looked at the current settings, or not in the last 15
+            minutes.
+        release:
+          type: string
+          nullable: true
+          description: The name of the Ceph release that the gateway reports.
+          example: tentacle
+        lastError:
+          type: string
+          nullable: true
+          description: Why the gateway can't be used.
+        observedAt:
+          type: string
+          format: date-time
+          nullable: true
+        managingAgentId:
+          type: string
+          format: uuid
+          nullable: true
+          description: The one agent of the site that manages the gateway.
+        managingAgentIssue:
+          type: string
+          nullable: true
+          description: Why no agent manages the gateway right now.
+        managed:
+          allOf:
+            - $ref: "#/components/schemas/ManagedObjectStorageGateway"
+          description: Only for a gateway that the site's own Ceph cluster runs.
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          nullable: true
+
     CephClusterResponse:
       type: object
       description: >-
@@ -20688,6 +22043,12 @@ components:
             $ref: "#/components/schemas/CephClusterHost"
         pool:
           $ref: "#/components/schemas/ManagedCephPool"
+        objectDataLayout:
+          allOf:
+            - $ref: "#/components/schemas/ObjectStorageDataLayout"
+          description: >-
+            How the cluster keeps objects, which can't change any more. Absent
+            until it first has an S3 gateway, and stays when that is removed.
 
     CephClusterUpgrade:
       type: object
@@ -21836,6 +23197,7 @@ components:
         - network
         - floating_ip
         - load_balancer
+        - bucket
         - security_group
         - dns_zone
         - dns_record
@@ -21895,11 +23257,15 @@ components:
             $ref: "#/components/schemas/IAMActionCheckItem"
         principal:
           allOf:
-            - $ref: "#/components/schemas/IAMPrincipalRef"
+            - $ref: "#/components/schemas/AccessPolicyName"
           description: >-
             When present, the checks are evaluated for this principal instead
-            of the caller. Requires admin on each named node or a container
-            above it.
+            of the caller. A VM or sandbox goes by its own ID. Requires admin on
+            each named node or a container above it.
+        explain:
+          type: boolean
+          default: false
+          description: Also say why, in `explanations`.
 
     IAMActionCheckResponse:
       type: object
@@ -21910,6 +23276,56 @@ components:
           description: One boolean per submitted check, keyed by its `key`.
           additionalProperties:
             type: boolean
+        explanations:
+          type: object
+          description: >-
+            Why, for each check that can be explained to the caller. Only with
+            `explain`. A refusal at a resource the caller may not see has none,
+            and neither has a group, which never makes a request itself.
+          additionalProperties:
+            $ref: "#/components/schemas/AccessExplanation"
+
+    AccessExplanation:
+      type: object
+      description: Why a check came out the way it did.
+      required: [permission, cause, policies]
+      properties:
+        permission:
+          type: string
+          description: The permission that the check was about, e.g. `vm:restart`.
+        cause:
+          $ref: "#/components/schemas/AccessExplanationCause"
+        policies:
+          type: array
+          description: >-
+            The policies that allow it, or the ones that block it. Empty when the
+            caller may not read the policies there.
+          items:
+            $ref: "#/components/schemas/AccessExplanationPolicy"
+
+    AccessExplanationCause:
+      type: string
+      description: >-
+        `policy`: a policy allows it. `membership`: everyone in the organization
+        may. `system_administrator`: allowed for a system administrator, or
+        refused to anyone else. `no_policy`: no policy allows it. `blocked`: a
+        policy or guardrail blocks it. `credential`: the API key or CLI session
+        doesn't cover it. `inactive`: the account is disabled or doesn't exist.
+      enum: [policy, membership, system_administrator, no_policy, blocked, credential, inactive]
+
+    AccessExplanationPolicy:
+      type: object
+      required: [kind, id, name]
+      properties:
+        kind:
+          type: string
+          description: "`custom_policy` is Cedar text from the custom policies page."
+          enum: [policy, guardrail, custom_policy]
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
 
     IAMWhoCanRequest:
       type: object
@@ -22454,6 +23870,7 @@ components:
         - ended
         - origin
         - canChange
+        - canDetach
         - revision
       properties:
         id: { type: string, format: uuid }
@@ -22506,6 +23923,9 @@ components:
           description: >-
             Whether you may change or remove it. Never for a policy that sign-in or
             a set of files made, because it changes there.
+        canDetach:
+          type: boolean
+          description: Whether you may stop managing it from files.
         revision:
           type: integer
           description: Goes up with every change.
@@ -22529,6 +23949,155 @@ components:
         total: { type: integer }
         limit: { type: integer }
         offset: { type: integer }
+
+    AccessPolicyFile:
+      type: object
+      description: >-
+        One policy file. Who and where are a type and a name or ID, as
+        `/api/policies/lookup` takes them.
+      required: [name, effect, permissions, where]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        effect: { $ref: "#/components/schemas/AccessPolicyEffect" }
+        permissions:
+          type: array
+          items: { type: string }
+        everyone:
+          type: boolean
+          description: Only for a block. Instead of `who`.
+        who:
+          type: array
+          items: { type: string, example: group/Payments }
+        except:
+          type: array
+          description: Only for a block. Who it skips.
+          items: { type: string }
+        where:
+          type: array
+          items: { type: string, example: project/billing }
+        until: { type: string, format: date-time }
+        when: { type: string }
+
+    AccessPolicyPlanRequest:
+      type: object
+      required: [organizationId, set, policies]
+      properties:
+        organizationId: { type: string, format: uuid }
+        set:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: A name for these files, which every plan and apply of them repeats.
+        policies:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items: { $ref: "#/components/schemas/AccessPolicyFile" }
+
+    AccessPolicyApplyRequest:
+      type: object
+      required: [organizationId, set, policies, fingerprint]
+      properties:
+        organizationId: { type: string, format: uuid }
+        set: { type: string, minLength: 1, maxLength: 128 }
+        policies:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items: { $ref: "#/components/schemas/AccessPolicyFile" }
+        fingerprint:
+          type: string
+          description: From the plan that this carries out.
+
+    AccessPolicyPlan:
+      type: object
+      required: [set, fingerprint, changes, unchanged, access, moreAccess]
+      properties:
+        set: { type: string }
+        fingerprint:
+          type: string
+          description: Stands for these files and the policies they were compared with.
+        changes:
+          type: array
+          items: { $ref: "#/components/schemas/AccessPolicyPlanChange" }
+        unchanged:
+          type: integer
+          description: How many policies already are what their file says.
+        access:
+          type: array
+          description: >-
+            Who gains or loses what, over the whole set. It compares who, where and
+            permissions, and doesn't look at policies outside the set.
+          items: { $ref: "#/components/schemas/AccessPolicyPlanAccess" }
+        moreAccess:
+          type: integer
+          description: How many more rows of `access` there are.
+
+    AccessPolicyPlanChange:
+      type: object
+      required: [name, kind, fields]
+      properties:
+        name: { type: string }
+        kind:
+          type: string
+          description: >-
+            `take_over` is for a policy that says the same and wasn't made from these
+            files. It is managed from them once they are applied.
+          enum: [add, change, take_over, remove]
+        fields:
+          type: array
+          description: >-
+            The fields that differ. `locked labels` lists the label keys that this
+            locks where the policy applies, because a block depends on them.
+          items:
+            type: object
+            required: [field, before, after]
+            properties:
+              field: { type: string }
+              before:
+                type: array
+                items: { type: string }
+              after:
+                type: array
+                items: { type: string }
+
+    AccessPolicyPlanAccess:
+      type: object
+      required: [effect, where, added, removed, conditional]
+      properties:
+        effect: { $ref: "#/components/schemas/AccessPolicyEffect" }
+        who:
+          type: string
+          description: Left out for a block for everyone.
+        where: { type: string }
+        added:
+          type: array
+          description: Permissions that are newly allowed or newly blocked.
+          items: { type: string }
+        removed:
+          type: array
+          description: Permissions that are no longer allowed or no longer blocked.
+          items: { type: string }
+        conditional:
+          type: boolean
+          description: It holds only under the condition of a policy.
+
+    AccessPolicyExport:
+      type: object
+      required: [policies, skipped]
+      properties:
+        policies:
+          type: array
+          items: { $ref: "#/components/schemas/AccessPolicyFile" }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [name, reason]
+            properties:
+              name: { type: string }
+              reason: { type: string }
 
     AccessPolicyLookupRequest:
       type: object

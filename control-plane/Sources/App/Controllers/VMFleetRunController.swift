@@ -221,7 +221,7 @@ struct VMFleetRunController: RouteCollection {
                             correlationID: try execution.requireID().uuidString, argv: current.command))
                     current.entries[index].operationID = try execution.requireID()
                     current.entries[index].state = "queued"
-                } catch let error as Abort {
+                } catch let error as any AbortError {
                     current.entries[index].state = "skipped"
                     current.entries[index].reason =
                         error.status == .forbidden || error.status == .notFound

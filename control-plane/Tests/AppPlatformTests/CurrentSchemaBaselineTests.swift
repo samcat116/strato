@@ -93,6 +93,14 @@ struct CurrentSchemaBaselineTests {
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
+            try await AddManagedObjectStorageGateways().revert(on: app.db)
+            try await AddPrivateObjectStorage().revert(on: app.db)
+            try await AddObjectStorageUsage().revert(on: app.db)
+            try await CreateObjectStorageRoles().revert(on: app.db)
+            try await CreateObjectStorageKeys().revert(on: app.db)
+            try await CreateObjectStorageBuckets().revert(on: app.db)
+            try await CreateObjectStorageAccounts().revert(on: app.db)
+            try await CreateObjectStorageGateways().revert(on: app.db)
             try await CreateLabelKeyLocks().revert(on: app.db)
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
@@ -220,6 +228,14 @@ struct CurrentSchemaBaselineTests {
             try await RecordLabelChanges().prepare(on: app.db)
             try await CreateLabelKeyLocks().prepare(on: app.db)
             try await LockPoliciesLosingNames().prepare(on: app.db)
+            try await CreateObjectStorageGateways().prepare(on: app.db)
+            try await CreateObjectStorageAccounts().prepare(on: app.db)
+            try await CreateObjectStorageBuckets().prepare(on: app.db)
+            try await CreateObjectStorageKeys().prepare(on: app.db)
+            try await CreateObjectStorageRoles().prepare(on: app.db)
+            try await AddObjectStorageUsage().prepare(on: app.db)
+            try await AddPrivateObjectStorage().prepare(on: app.db)
+            try await AddManagedObjectStorageGateways().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -289,12 +305,28 @@ struct CurrentSchemaBaselineTests {
             // functions.
             // The locks on label keys add one table (six columns, a key, two foreign
             // keys, two unique indexes).
-            #expect(upgradedCounts.tables == 98)
-            #expect(upgradedCounts.columns == 1335)
-            #expect(upgradedCounts.constraints == 499)
-            #expect(upgradedCounts.indexes == 353)
+            // #1676 adds one table (14 columns, primary key, three foreign keys, two
+            // uniques) and replaces a check. Its accounts add two tables (four columns,
+            // a key, a foreign key, two uniques; 13 columns, a key, two foreign
+            // keys, two uniques, a check, another index), two columns to the first and
+            // two resource_quotas columns. Buckets add a table (23 columns, a key,
+            // three foreign keys, a unique, two more indexes, the two deferred triggers
+            // for the history of its labels). Access keys add two
+            // (14 columns, a key, two foreign keys, a unique, a check, two more
+            // indexes; three columns, a key, two foreign keys, a unique, another
+            // index) and replace the check on secrets again. VMs' access to buckets adds
+            // two (eight columns, a key, two foreign keys, a unique, another index;
+            // four columns, a key, two foreign keys, a unique, a check, another index).
+            // What is measured on them adds six columns to accounts and three to buckets.
+            // Private object storage adds one to networks. Gateways on a site's own
+            // cluster add seven columns, a foreign key and a unique, and replace the check
+            // on secrets once more.
+            #expect(upgradedCounts.tables == 106)
+            #expect(upgradedCounts.columns == 1440)
+            #expect(upgradedCounts.constraints == 542)
+            #expect(upgradedCounts.indexes == 381)
             #expect(upgradedCounts.enums == baselineCounts.enums)
-            #expect(upgradedCounts.triggers == baselineCounts.triggers + 48)
+            #expect(upgradedCounts.triggers == baselineCounts.triggers + 50)
             #expect(upgradedCounts.functions == baselineCounts.functions + 10)
             let logs = try await MigrationLog.query(on: app.db).sort(\.$batch).all()
             #expect(logs.first?.name == CurrentSchemaBaseline().name)
@@ -340,6 +372,14 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddManagedObjectStorageGateways().revert(on: app.db)
+            try await AddPrivateObjectStorage().revert(on: app.db)
+            try await AddObjectStorageUsage().revert(on: app.db)
+            try await CreateObjectStorageRoles().revert(on: app.db)
+            try await CreateObjectStorageKeys().revert(on: app.db)
+            try await CreateObjectStorageBuckets().revert(on: app.db)
+            try await CreateObjectStorageAccounts().revert(on: app.db)
+            try await CreateObjectStorageGateways().revert(on: app.db)
             try await CreateLabelKeyLocks().revert(on: app.db)
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
@@ -433,6 +473,14 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await AddManagedObjectStorageGateways().revert(on: app.db)
+            try await AddPrivateObjectStorage().revert(on: app.db)
+            try await AddObjectStorageUsage().revert(on: app.db)
+            try await CreateObjectStorageRoles().revert(on: app.db)
+            try await CreateObjectStorageKeys().revert(on: app.db)
+            try await CreateObjectStorageBuckets().revert(on: app.db)
+            try await CreateObjectStorageAccounts().revert(on: app.db)
+            try await CreateObjectStorageGateways().revert(on: app.db)
             try await CreateLabelKeyLocks().revert(on: app.db)
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)

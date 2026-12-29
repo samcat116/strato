@@ -30,6 +30,9 @@ struct PolicyNameLookup {
         "org": "organization", "folder": "organizational_unit", "vm": "virtual_machine",
     ]
 
+    /// The types that the web interface also writes shorter in a file.
+    private static let shortTypes = ["organizational_unit": "folder", "virtual_machine": "vm"]
+
     /// How a type reads in a sentence.
     private static func words(_ type: String) -> String {
         switch type {
@@ -115,6 +118,60 @@ struct PolicyNameLookup {
             throw Abort(.badRequest, reason: problems.joined(separator: ". "))
         }
         return result
+    }
+
+    /// How a file writes each of these: by name, with as much of its path as it
+    /// takes to find only that one, and by ID where no name finds it. The
+    /// opposite of `find`.
+    func references(
+        who: Set<IAMPrincipal>, places: Set<IAMNode>
+    ) async throws -> (who: [IAMPrincipal: String], places: [IAMNode: String]) {
+        let guests = try await AccessPolicyController.guests(among: who, on: req.db)
+        let principals = who.reduce(into: [IAMPrincipal: (type: String, id: UUID)]()) { named, principal in
+            let name = guests[principal]
+            named[principal] = ((name?.type ?? .init(principal.type)).rawValue, name?.id ?? principal.id)
+        }
+        let principalNames = try await IAMPrincipalNames.names(of: Array(who), on: req.db)
+        let placeNames = try await IAMNodeNames.names(of: Array(places), on: req.db)
+            .filter { $0.key.type.hasNameToFind }
+        let candidates = try await candidates(
+            for: Set(principalNames.map { Reference(type: principals[$0.key]?.type ?? "", rest: $0.value) }),
+            places: Set(placeNames.map { Reference(type: $0.key.type.rawValue, rest: $0.value) }))
+
+        func path(_ field: Field, _ type: String, _ id: UUID, _ name: String?) -> Reference? {
+            let all = candidates[field]?[type] ?? []
+            // Somebody answers to their username and to their email address.
+            guard let own = all.first(where: { $0.match.id == id && $0.path.last == name }) else { return nil }
+            // With its project even where the name alone is enough today, so that
+            // a new VM of that name elsewhere doesn't break the file.
+            let shortest = min(own.match.project == nil ? 1 : 2, own.path.count)
+            let rest = (shortest...own.path.count).lazy.map { own.path.suffix($0).joined(separator: "/") }
+                .first { rest in all.filter { $0.answers(to: rest) }.map(\.match.id) == [id] }
+            return rest.map { Reference(type: type, rest: $0) }
+        }
+        let whoPaths = principals.reduce(into: [IAMPrincipal: Reference]()) { paths, item in
+            paths[item.key] = path(.who, item.value.type, item.value.id, principalNames[item.key])
+        }
+        let placePaths = placeNames.reduce(into: [IAMNode: Reference]()) { paths, item in
+            paths[item.key] = path(.where, item.key.type.rawValue, item.key.id, item.value)
+        }
+
+        // Asked again as a file will ask, because a name can hold a slash and so
+        // be the whole of another one's path.
+        let answers = try await self.candidates(for: Set(whoPaths.values), places: Set(placePaths.values))
+        func text(_ field: Field, _ type: String, _ id: UUID, _ reference: Reference?) -> String {
+            let short = Self.shortTypes[type] ?? type
+            guard let reference,
+                (answers[field]?[type] ?? []).filter({ $0.answers(to: reference.rest) }).map(\.match.id) == [id]
+            else { return "\(short)/\(id.uuidString)" }
+            return "\(short)/\(reference.rest)"
+        }
+        return (
+            who: principals.reduce(into: [:]) {
+                $0[$1.key] = text(.who, $1.value.type, $1.value.id, whoPaths[$1.key])
+            },
+            places: places.reduce(into: [:]) { $0[$1] = text(.where, $1.type.rawValue, $1.id, placePaths[$1]) }
+        )
     }
 
     private static func reference(_ text: String, _ field: Field) throws -> Reference {
@@ -304,6 +361,16 @@ struct PolicyNameLookup {
             let match = Match(
                 type: "workload", id: try row.requireID(), name: row.displayName ?? row.spiffeID, project: nil)
             return Set([row.displayName, row.spiffeID].compactMap { $0 }).map { Candidate(match: match, path: [$0]) }
+        }
+    }
+}
+
+extension IAMNodeType {
+    /// Whether `PolicyNameLookup` finds it by name.
+    fileprivate var hasNameToFind: Bool {
+        switch self {
+        case .organization, .organizationalUnit, .project, .site, .agent: true
+        default: isInProject
         }
     }
 }

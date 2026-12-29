@@ -48,11 +48,24 @@ enum IAMNodeNames {
 }
 
 extension IAMNodeType {
+    /// What a sentence calls it.
+    var label: String {
+        switch self {
+        case .organizationalUnit: "folder"
+        case .virtualMachine: "VM"
+        case .vmSnapshot: "VM checkpoint"
+        case .floatingIP: "floating IP"
+        case .dnsZone: "DNS zone"
+        case .dnsRecord: "DNS record"
+        default: rawValue.replacingOccurrences(of: "_", with: " ")
+        }
+    }
+
     /// Whether its rows name the project they are in. A DNS record is in one
     /// through its zone.
     var isInProject: Bool {
         switch self {
-        case .virtualMachine, .sandbox, .image, .network, .floatingIP, .loadBalancer, .securityGroup, .dnsZone,
+        case .virtualMachine, .sandbox, .image, .network, .floatingIP, .loadBalancer, .bucket, .securityGroup, .dnsZone,
             .volume, .volumeSnapshot, .sandboxSnapshot, .vmSnapshot, .serviceAccount:
             true
         case .organization, .organizationalUnit, .project, .dnsRecord, .site, .agent, .user, .platform:

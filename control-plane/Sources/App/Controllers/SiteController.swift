@@ -33,10 +33,8 @@ struct SiteController: RouteCollection {
     /// `agent:manage` on the org/OU scope a new site is being created under
     /// (system admins pass through the evaluator's tier-1 policy).
     private func requireManageAgents(_ req: Request, scope: OrganizationScope) async throws {
-        let allowed = try await req.can("agent:manage", on: scope.checkNode)
-        guard allowed else {
-            throw Abort(.forbidden, reason: "You don't have permission to manage sites for this organization")
-        }
+        try await req.authorize(
+            "agent:manage", on: scope.checkNode, "You don't have permission to manage sites for this organization")
     }
 
     /// `manage` on the agent (resolved through the agent's parent scope). Site
@@ -45,10 +43,9 @@ struct SiteController: RouteCollection {
     /// shares the root org but must not move an agent the evaluator wouldn't
     /// let them manage.
     private func requireAgentManage(_ req: Request, agent: Agent) async throws {
-        let allowed = try await req.can("agent:manage", on: IAMNode(type: .agent, id: try agent.requireID()))
-        guard allowed else {
-            throw Abort(.forbidden, reason: "You don't have 'manage' permission on this agent")
-        }
+        try await req.authorize(
+            "agent:manage", on: IAMNode(type: .agent, id: try agent.requireID()),
+            "You don't have 'manage' permission on this agent")
     }
 
     /// Trim a free-text metadata string, mapping blank input to nil so a
@@ -212,7 +209,7 @@ struct SiteController: RouteCollection {
             organizationScope: scope)
         do {
             try await site.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
-        } catch {
+        } catch let error as any DatabaseError where error.isConstraintFailure {
             // Surface the unique-name violation as a client error, matching
             // the registration-token conflict behavior.
             throw Abort(.conflict, reason: "A site named '\(create.name)' already exists")
@@ -381,6 +378,9 @@ struct SiteController: RouteCollection {
             .filter(\.$site.$id == siteId).count()
         guard cephClusterCount == 0 else {
             throw Abort(.conflict, reason: "Site has a registered Ceph cluster; remove it first")
+        }
+        guard try await ObjectStorageGateway.query(on: req.db).filter(\.$site.$id == siteId).count() == 0 else {
+            throw Abort(.conflict, reason: "Site has an object storage gateway; remove it first")
         }
 
         try await site.delete(on: req.db)

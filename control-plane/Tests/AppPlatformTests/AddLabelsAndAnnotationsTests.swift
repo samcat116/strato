@@ -67,6 +67,12 @@ struct AddLabelsAndAnnotationsTests {
                     .first(decodingColumn: "value", as: String.self)
             }
 
+            try await AddManagedObjectStorageGateways().revert(on: app.db)
+            try await AddPrivateObjectStorage().revert(on: app.db)
+            try await AddObjectStorageUsage().revert(on: app.db)
+            try await CreateObjectStorageRoles().revert(on: app.db)
+            try await CreateObjectStorageKeys().revert(on: app.db)
+            try await CreateObjectStorageBuckets().revert(on: app.db)
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
             try await sql.raw("UPDATE sites SET labels = '{\"provider\": \"equinix\"}'").run()
