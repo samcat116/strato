@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 import Vapor
 import Foundation
 
@@ -79,6 +80,8 @@ final class UserGroup: Model, @unchecked Sendable {
         case manual
         case scim
         case signIn = "sign_in"
+        /// Both named them, so they stay while either still does.
+        case scimAndSignIn = "scim_and_sign_in"
     }
 
     init() {}
@@ -100,10 +103,16 @@ final class UserGroup: Model, @unchecked Sendable {
         let membership = UserGroup(userID: userID, groupID: groupID, source: source)
         membership.createdAt = Date()
         guard try await !membership.insertUnlessPresent(on: db), source != .manual else { return }
-        try await UserGroup.query(on: db)
-            .filter(\.$user.$id == userID).filter(\.$group.$id == groupID)
-            .group(.or) { $0.filter(\.$source == nil).filter(\.$source != source) }
-            .set(\.$source, to: source).update()
+        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let both = Source.scimAndSignIn.rawValue
+        try await sql.raw(
+            """
+            UPDATE user_groups
+            SET source = CASE WHEN source IN ('scim', 'sign_in') THEN \(bind: both) ELSE \(bind: source.rawValue) END
+            WHERE user_id = \(bind: userID) AND group_id = \(bind: groupID)
+                AND (source IS NULL OR source NOT IN (\(bind: source.rawValue), \(bind: both)))
+            """
+        ).run()
     }
 }
 
