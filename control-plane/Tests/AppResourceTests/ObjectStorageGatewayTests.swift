@@ -92,15 +92,16 @@ struct ObjectStorageGatewayTests {
             let other = try await fixture.addAgent("b", capabilities: Self.capability)
             let id = try #require(try await put(fixture).content.decode(Gateway.self).id)
 
-            try await report(fixture, .init(gatewayId: id.uuidString, lastError: "no"), from: other)
-            try await report(fixture, .init(gatewayId: UUID().uuidString, lastError: "no"), from: agent)
+            try await report(fixture, .init(gatewayId: id.uuidString, generation: 1, lastError: "no"), from: other)
+            try await report(fixture, .init(gatewayId: UUID().uuidString, generation: 1, lastError: "no"), from: agent)
             #expect(try await current(fixture).health == .unknown)
 
-            try await report(fixture, .init(gatewayId: id.uuidString, release: "tentacle"), from: agent)
+            try await report(fixture, .init(gatewayId: id.uuidString, generation: 1, release: "tentacle"), from: agent)
             var gateway = try await current(fixture)
             #expect((gateway.health, gateway.release) == (.ok, "tentacle"))
 
-            try await report(fixture, .init(gatewayId: id.uuidString, lastError: "It is down"), from: agent)
+            try await report(
+                fixture, .init(gatewayId: id.uuidString, generation: 1, lastError: "It is down"), from: agent)
             gateway = try await current(fixture)
             #expect((gateway.health, gateway.lastError) == (.error, "It is down"))
             // It hasn't become another release.
@@ -110,8 +111,11 @@ struct ObjectStorageGatewayTests {
             _ = try await put(fixture, endpoint: "https://other.example.com")
             gateway = try await current(fixture)
             #expect((gateway.health, gateway.lastError, gateway.release) == (.unknown, nil, nil))
+            // The agent may not know of it yet either.
+            try await report(fixture, .init(gatewayId: id.uuidString, generation: 1, release: "tentacle"), from: agent)
+            #expect(try await current(fixture).health == .unknown)
 
-            try await report(fixture, .init(gatewayId: id.uuidString, release: "tentacle"), from: agent)
+            try await report(fixture, .init(gatewayId: id.uuidString, generation: 2, release: "tentacle"), from: agent)
             let row = try #require(try await ObjectStorageGateway.find(id, on: fixture.app.db))
             row.observedAt = Date().addingTimeInterval(-3600)
             try await row.save(on: fixture.app.db)

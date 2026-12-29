@@ -2853,6 +2853,13 @@ extension Strato_Agent_V1_DesiredObjectStorage {
             if let newValue { secretKey = newValue } else { clearSecretKey() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGeneration: Int64? {
+        get { hasGeneration ? generation : nil }
+        set {
+            if let newValue { generation = newValue } else { clearGeneration() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedObjectStorage {
@@ -2875,6 +2882,13 @@ extension Strato_Agent_V1_ObservedObjectStorage {
         get { hasLastError ? lastError : nil }
         set {
             if let newValue { lastError = newValue } else { clearLastError() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGeneration: Int64? {
+        get { hasGeneration ? generation : nil }
+        set {
+            if let newValue { generation = newValue } else { clearGeneration() }
         }
     }
 }

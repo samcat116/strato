@@ -290,10 +290,10 @@ struct CurrentSchemaBaselineTests {
             // functions.
             // The locks on label keys add one table (six columns, a key, two foreign
             // keys, two unique indexes).
-            // #1676 adds one table (13 columns, primary key, three foreign keys, two
+            // #1676 adds one table (14 columns, primary key, three foreign keys, two
             // uniques) and replaces a check.
             #expect(upgradedCounts.tables == 99)
-            #expect(upgradedCounts.columns == 1348)
+            #expect(upgradedCounts.columns == 1349)
             #expect(upgradedCounts.constraints == 505)
             #expect(upgradedCounts.indexes == 356)
             #expect(upgradedCounts.enums == baselineCounts.enums)

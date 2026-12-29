@@ -5,11 +5,12 @@ public typealias DesiredObjectStorage = Strato_Agent_V1_DesiredObjectStorage
 extension Strato_Agent_V1_DesiredObjectStorage {
 
     public init(
-        gatewayId: UUID, endpoint: String, adminEndpoint: String, caCertificates: String? = nil, accessKey: String,
-        secretKey: String
+        gatewayId: UUID, generation: Int64, endpoint: String, adminEndpoint: String, caCertificates: String? = nil,
+        accessKey: String, secretKey: String
     ) {
         self.init()
         self.gatewayID = gatewayId.uuidString
+        self.generation = generation
         self.endpoint = endpoint
         self.adminEndpoint = adminEndpoint
         self.optionalCaCertificates = caCertificates
@@ -23,9 +24,10 @@ extension Strato_Agent_V1_DesiredObjectStorage {
 public typealias ObservedObjectStorage = Strato_Agent_V1_ObservedObjectStorage
 extension Strato_Agent_V1_ObservedObjectStorage {
 
-    public init(gatewayId: String, release: String? = nil, lastError: String? = nil) {
+    public init(gatewayId: String, generation: Int64, release: String? = nil, lastError: String? = nil) {
         self.init()
         self.gatewayID = gatewayId
+        self.generation = generation
         self.optionalRelease = release
         self.optionalLastError = lastError
     }

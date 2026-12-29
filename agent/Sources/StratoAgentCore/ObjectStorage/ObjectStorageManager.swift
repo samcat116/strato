@@ -120,9 +120,11 @@ public actor ObjectStorageManager {
             let outcome: Result<String?, any Error>
             do { outcome = .success(try await client.check()) } catch { outcome = .failure(error) }
             await transport.close()
-            return ObservedObjectStorage(gatewayId: settings.gatewayID, release: try outcome.get())
+            return ObservedObjectStorage(
+                gatewayId: settings.gatewayID, generation: settings.generation, release: try outcome.get())
         } catch {
-            return ObservedObjectStorage(gatewayId: settings.gatewayID, lastError: "\(error)")
+            return ObservedObjectStorage(
+                gatewayId: settings.gatewayID, generation: settings.generation, lastError: "\(error)")
         }
     }
 }

@@ -37,6 +37,11 @@ final class ObjectStorageGateway: Model, @unchecked Sendable {
     @Parent(key: "secret_key_ref")
     var secretKey: StoredSecret
 
+    /// Every change of the settings above raises it, so that nobody takes what an
+    /// agent found with earlier ones for news about these.
+    @Field(key: "generation")
+    var generation: Int64
+
     /// The one agent of the site that talks to the gateway. See
     /// `ObjectStorageAuthority`.
     @OptionalParent(key: "managing_agent_id")
@@ -64,6 +69,7 @@ final class ObjectStorageGateway: Model, @unchecked Sendable {
     init(siteID: UUID, secretKeyRef: UUID) {
         self.$site.id = siteID
         self.$secretKey.id = secretKeyRef
+        self.generation = 0
     }
 
     func health(at now: Date) -> ObjectStorageGatewayHealth {

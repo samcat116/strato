@@ -17,6 +17,7 @@ struct CreateObjectStorageGateways: AsyncMigration {
                 ca_certificates text,
                 access_key text NOT NULL,
                 secret_key_ref uuid NOT NULL REFERENCES stored_secrets(id) ON DELETE RESTRICT,
+                generation bigint NOT NULL,
                 managing_agent_id uuid REFERENCES agents(id) ON DELETE SET NULL,
                 release text,
                 last_error text,

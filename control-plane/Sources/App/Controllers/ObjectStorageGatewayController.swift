@@ -55,6 +55,7 @@ struct ObjectStorageGatewayController: RouteCollection {
             gateway.adminEndpoint = input.adminEndpoint ?? input.endpoint
             gateway.caCertificates = input.caCertificates
             gateway.accessKey = input.accessKey
+            gateway.generation += 1
             // The last look was at the old settings.
             gateway.observedAt = nil
             gateway.release = nil

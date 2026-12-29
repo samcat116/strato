@@ -9511,6 +9511,17 @@ public nonisolated struct Strato_Agent_V1_DesiredObjectStorage: Sendable {
   /// Clears the value of `secretKey`. Subsequent reads from it will return its default value.
   public mutating func clearSecretKey() {self._secretKey = nil}
 
+  /// Which settings these are. Every change of them raises it.
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -9521,6 +9532,7 @@ public nonisolated struct Strato_Agent_V1_DesiredObjectStorage: Sendable {
   fileprivate var _caCertificates: String? = nil
   fileprivate var _accessKey: String? = nil
   fileprivate var _secretKey: String? = nil
+  fileprivate var _generation: Int64? = nil
 }
 
 /// What `DesiredObjectStorage` led to. Without `last_error`, the gateway works.
@@ -9562,6 +9574,17 @@ public nonisolated struct Strato_Agent_V1_ObservedObjectStorage: Sendable {
   /// Clears the value of `lastError`. Subsequent reads from it will return its default value.
   public mutating func clearLastError() {self._lastError = nil}
 
+  /// The settings that this was found with.
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -9569,6 +9592,7 @@ public nonisolated struct Strato_Agent_V1_ObservedObjectStorage: Sendable {
   fileprivate var _gatewayID: String? = nil
   fileprivate var _release: String? = nil
   fileprivate var _lastError: String? = nil
+  fileprivate var _generation: Int64? = nil
 }
 
 /// Ceph's own account of a cluster, from `ceph status`.
@@ -27116,7 +27140,7 @@ nonisolated extension Strato_Agent_V1_ObservedCephObserver: SwiftProtobuf.Messag
 
 nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredObjectStorage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}gateway_id\0\u{1}endpoint\0\u{3}admin_endpoint\0\u{3}ca_certificates\0\u{3}access_key\0\u{3}secret_key\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}gateway_id\0\u{1}endpoint\0\u{3}admin_endpoint\0\u{3}ca_certificates\0\u{3}access_key\0\u{3}secret_key\0\u{1}generation\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -27130,6 +27154,7 @@ nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Messag
       case 4: try { try decoder.decodeSingularStringField(value: &self._caCertificates) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self._accessKey) }()
       case 6: try { try decoder.decodeSingularStringField(value: &self._secretKey) }()
+      case 7: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
       default: break
       }
     }
@@ -27158,6 +27183,9 @@ nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Messag
     try { if let v = self._secretKey {
       try visitor.visitSingularStringField(value: v, fieldNumber: 6)
     } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 7)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -27168,6 +27196,7 @@ nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Messag
     if lhs._caCertificates != rhs._caCertificates {return false}
     if lhs._accessKey != rhs._accessKey {return false}
     if lhs._secretKey != rhs._secretKey {return false}
+    if lhs._generation != rhs._generation {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -27175,7 +27204,7 @@ nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Messag
 
 nonisolated extension Strato_Agent_V1_ObservedObjectStorage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedObjectStorage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}gateway_id\0\u{1}release\0\u{3}last_error\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}gateway_id\0\u{1}release\0\u{3}last_error\0\u{1}generation\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -27186,6 +27215,7 @@ nonisolated extension Strato_Agent_V1_ObservedObjectStorage: SwiftProtobuf.Messa
       case 1: try { try decoder.decodeSingularStringField(value: &self._gatewayID) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self._release) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self._lastError) }()
+      case 4: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
       default: break
       }
     }
@@ -27205,6 +27235,9 @@ nonisolated extension Strato_Agent_V1_ObservedObjectStorage: SwiftProtobuf.Messa
     try { if let v = self._lastError {
       try visitor.visitSingularStringField(value: v, fieldNumber: 3)
     } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 4)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -27212,6 +27245,7 @@ nonisolated extension Strato_Agent_V1_ObservedObjectStorage: SwiftProtobuf.Messa
     if lhs._gatewayID != rhs._gatewayID {return false}
     if lhs._release != rhs._release {return false}
     if lhs._lastError != rhs._lastError {return false}
+    if lhs._generation != rhs._generation {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -49,7 +49,7 @@ final class ScriptedGateway: ObjectGatewayTransport {
 struct ObjectStorageManagerTests {
     private let clock = ManualClock()
     private let desired = DesiredObjectStorage(
-        gatewayId: UUID(), endpoint: "https://s3.example.com", adminEndpoint: "http://10.0.0.9:7480",
+        gatewayId: UUID(), generation: 3, endpoint: "https://s3.example.com", adminEndpoint: "http://10.0.0.9:7480",
         accessKey: "AK", secretKey: "very-secret")
 
     private func manager(_ gateway: ScriptedGateway) -> ObjectStorageManager {
@@ -73,7 +73,7 @@ struct ObjectStorageManagerTests {
         await manager.apply(desired)
         await manager.settle()
         let observed = try #require(await manager.observed)
-        #expect(observed.gatewayID == desired.gatewayID)
+        #expect((observed.gatewayID, observed.generation) == (desired.gatewayID, 3))
         #expect(observed.release == "tentacle")
         #expect(!observed.hasLastError)
         let requests = gateway.requests.withLock { $0 }

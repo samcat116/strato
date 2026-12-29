@@ -19,8 +19,8 @@ enum ObjectStorageSync {
             ).contains(agentID)
         else { return nil }
         return DesiredObjectStorage(
-            gatewayId: try gateway.requireID(), endpoint: gateway.endpoint, adminEndpoint: gateway.adminEndpoint,
-            caCertificates: gateway.caCertificates, accessKey: gateway.accessKey,
+            gatewayId: try gateway.requireID(), generation: gateway.generation, endpoint: gateway.endpoint,
+            adminEndpoint: gateway.adminEndpoint, caCertificates: gateway.caCertificates, accessKey: gateway.accessKey,
             secretKey: try secrets.decrypt(gateway.secretKey.encryptedValue))
     }
 
@@ -30,7 +30,7 @@ enum ObjectStorageSync {
         guard let id = UUID(uuidString: report.gatewayID) else { return }
         try await db.transaction { db in
             guard let gateway = try await ObjectStorageAuthority.locked(id, on: db),
-                gateway.$managingAgent.id == agent.id
+                gateway.$managingAgent.id == agent.id, gateway.generation == report.generation
             else { return }
             if let release = report.optionalRelease { gateway.release = release }
             gateway.lastError = report.optionalLastError

@@ -100,6 +100,7 @@ extension DoubleFireRequest {
             "DELETE /api/vms/{runningVM}/interfaces/{runningVMInterface}": action,
             "PUT /api/sites/{cephSite}/ceph-cluster/upgrade": "asks the cluster again for the same release",
             "POST /api/organizations/{org}/webhooks/{webhook}/test": "sends another test event",
+            "PUT /api/sites/{emptySite}/object-storage": update,
             "PUT /api/load-balancers/{loadBalancer}": update,
             "PUT /api/load-balancers/{loadBalancer}/listeners/{listener}": update,
             "POST /api/floating-ips": "without a key, a second address is a valid request",

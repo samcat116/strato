@@ -1936,6 +1936,7 @@ extension Strato_Agent_V1_DesiredObjectStorage {
         try requireProtocolField(hasAdminEndpoint)
         try requireProtocolField(hasAccessKey)
         try requireProtocolField(hasSecretKey)
+        try requireProtocolField(hasGeneration)
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1947,6 +1948,7 @@ extension Strato_Agent_V1_ObservedObjectStorage {
     public func validateProtocol() throws {
         try requireProtocolField(hasGatewayID)
         try requireProtocolField(UUID(uuidString: gatewayID) != nil)
+        try requireProtocolField(hasGeneration)
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
