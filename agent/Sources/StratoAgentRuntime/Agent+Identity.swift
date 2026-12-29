@@ -20,8 +20,14 @@ extension Agent {
     // MARK: - SPIFFE Helpers
 
     func createSPIFFEClient(config: SPIFFEConfig) throws -> any SPIFFEClientProtocol {
+        try Self.makeSPIFFEClient(config: config, agentName: initialAgentID, logger: logger)
+    }
+
+    static func makeSPIFFEClient(
+        config: SPIFFEConfig, agentName: String, logger: Logger
+    ) throws -> any SPIFFEClientProtocol {
         let trustDomain = config.trustDomain ?? SPIFFEConfig.defaultTrustDomain
-        let agentName = initialAgentID.replacingOccurrences(of: ".", with: "-")
+        let agentName = agentName.replacingOccurrences(of: ".", with: "-")
         let spiffeID = SPIFFEIdentity(trustDomain: trustDomain, path: "/agent/\(agentName)")
 
         switch config.sourceType {
@@ -203,6 +209,9 @@ extension Agent {
                 await desiredStatePoller?.stop()
                 let update = try bridge.skewUpdate(agentWireVersion: Int(AgentProtocolCompatibility.major))
                 logger.notice("Wire skew: workload registration refused; using staged update-only assignment")
+                // Hearing that the control plane isn't ready for this version is no
+                // fault of this version.
+                updateParticipant?.recordContact()
                 await handleDesiredAgentUpdate(update, reportWorkloadStatus: false, updater: updater)
                 throw AgentError.registrationFailed(
                     "Wire skew requires a staged bridge update or out-of-band installation")

@@ -25,4 +25,12 @@ public enum WebSocketURLs {
         components.query = nil
         return components.string
     }
+
+    /// Where the control plane behind a WebSocket URL serves HTTP.
+    public static func httpBase(of webSocketURL: String) -> String {
+        (removingQuery(from: webSocketURL) ?? webSocketURL)
+            .replacingOccurrences(of: "ws://", with: "http://")
+            .replacingOccurrences(of: "wss://", with: "https://")
+            .replacingOccurrences(of: "/agent/ws", with: "")
+    }
 }

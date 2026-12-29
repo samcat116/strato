@@ -85,7 +85,7 @@ extension AgentMaintenanceLoop {
             var canAdvance = true
             for candidate in candidates where candidate.updateDesiredVersion != nil {
                 let id = try candidate.requireID()
-                let result = try await db.transaction { transaction -> UpdateDisposition in
+                let (result, goesBack) = try await db.transaction { transaction -> (UpdateDisposition, Bool) in
                     guard let sql = transaction as? any SQLDatabase else { throw Abort(.internalServerError) }
                     try await sql.raw("SELECT id FROM agents WHERE id = \(bind: id) FOR UPDATE").run()
                     // A cancel, retry or manual assignment invalidates the
@@ -96,14 +96,18 @@ extension AgentMaintenanceLoop {
                         current.updateAssignmentSource == candidate.updateAssignmentSource,
                         current.updateAttemptedAt == candidate.updateAttemptedAt,
                         current.updateHealthBaseline?.assignedAt == candidate.updateHealthBaseline?.assignedAt
-                    else { return .wait }
+                    else { return (.wait, false) }
                     // Reports can commit while this sweep waits for the row.
                     // Sample after reload so their receipts cannot look future-dated.
                     let evaluationInstant = try await currentInstant(transaction)
-                    return try await Self.evaluateUpdate(
+                    let hadFailed = current.updateFailureReason != nil
+                    let result = try await Self.evaluateUpdate(
                         current, assigned: assigned, canonicalTarget: canonicalTarget,
                         at: evaluationInstant, on: transaction, logger: self.app.logger)
+                    return (result, !hadFailed && current.updateReview.verdict == .goBack)
                 }
+                // Its next poll would tell it too, only later.
+                if goesBack { await app.agentService.syncDesiredState(agentId: id.uuidString) }
                 switch result {
                 case .cleared:
                     // A superseded assignment can be replaced in this tick.
@@ -217,14 +221,14 @@ extension AgentMaintenanceLoop {
                 agent.updateVerificationStartedAt = nil
                 try await agent.save(on: db)
             }
-            if let reason = agent.updateHealthVerificationFailure(at: instant) {
-                agent.recordUpdateFailure(reason)
+            if let found = agent.updateHealthVerificationFailure(at: instant) {
+                agent.recordUpdateFailure(found.reason, cause: found.cause)
                 try await agent.save(on: db)
                 Telemetry.agentAutoUpdateFailed(reason: "post_update_health")
                 logger.error(
                     "Agent update failed post-update health verification",
                     metadata: [
-                        "strato.agent.name": .string(agent.name), "reason": .string(reason),
+                        "strato.agent.name": .string(agent.name), "reason": .string(found.reason),
                         "assignmentSource": .string(agent.updateAssignmentSource?.rawValue ?? "rollout"),
                     ])
                 return failure
@@ -254,8 +258,8 @@ extension AgentMaintenanceLoop {
                 now.timeIntervalSince(attemptedAt) > autoUpdateHealthBudgetSeconds
             {
                 agent.recordUpdateFailure(
-                    "no fresh target-version inventory and capability verification within \(Int(autoUpdateHealthBudgetSeconds))s; review agent health, perform any needed recovery, and explicitly cancel this assignment"
-                )
+                    "no fresh target-version inventory and capability verification within \(Int(autoUpdateHealthBudgetSeconds))s; review agent health, perform any needed recovery, and explicitly cancel this assignment",
+                    cause: agent.missingUpdateReportCause(at: instant))
                 try await agent.save(on: db)
                 Telemetry.agentAutoUpdateFailed(reason: "health_budget")
                 return failure
@@ -280,7 +284,8 @@ extension AgentMaintenanceLoop {
             return .skip
         }
         agent.recordUpdateFailure(
-            "did not re-register at \(assigned) within \(Int(autoUpdateHealthBudgetSeconds))s of assignment")
+            "did not re-register at \(assigned) within \(Int(autoUpdateHealthBudgetSeconds))s of assignment",
+            cause: .lostContact)
         try await agent.save(on: db)
         Telemetry.agentAutoUpdateFailed(reason: "health_budget")
         logger.error(

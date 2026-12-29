@@ -1,0 +1,52 @@
+{
+  "00000001-1111-4222-8333-444455556666": {
+    "generation": 7,
+    "metadata": {
+      "availabilityZone": "home-a",
+      "environment": "production",
+      "guestAgentRelease": "v0.1.7",
+      "guestIdentityRelease": "v0.1.7",
+      "hostname": "web-01",
+      "instanceId": "00000001-1111-4222-8333-444455556666",
+      "nics": [
+        {
+          "deviceName": "net0",
+          "dhcpEnabled": true,
+          "dnsServers": [
+            "10.0.0.1"
+          ],
+          "domainName": "web.internal",
+          "gateway": "10.0.0.1",
+          "gateway6": "fd00::1",
+          "ipAddress": "10.0.0.5",
+          "ipv6Address": "fd00::5",
+          "ipv6PrefixLength": 64,
+          "macAddress": "02:00:00:00:00:01",
+          "metadataEnabled": false,
+          "mtu": 1442,
+          "networkId": "00000004-1111-4222-8333-444455556666",
+          "networkName": "default",
+          "prefixLength": 24,
+          "resolverAddresses": []
+        }
+      ],
+      "noCloudSeedToken": "00000019-1111-4222-8333-444455556666",
+      "projectId": "00000018-1111-4222-8333-444455556666",
+      "region": "home",
+      "serviceEnabled": true,
+      "sshAuthorizedKeys": [
+        "ssh-ed25519 AAAA"
+      ],
+      "tags": {
+        "role": "web"
+      },
+      "userData": "#cloud-config\n",
+      "vendorData": "v"
+    },
+    "withdrawn": false
+  },
+  "0000001A-1111-4222-8333-444455556666": {
+    "generation": 9,
+    "withdrawn": true
+  }
+}

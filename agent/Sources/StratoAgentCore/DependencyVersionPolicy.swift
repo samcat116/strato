@@ -87,6 +87,7 @@ public struct DependencyVersionPolicy: Sendable, Encodable {
 
 extension DependencyVersionPolicy {
     static let ovnHost = HostSoftwareCatalog.ovnHost.versionPolicy
+    static let ovs = HostSoftwareCatalog.ovs.versionPolicy
     static let ovnCentral = HostSoftwareCatalog.ovnCentral.versionPolicy
     static let frr = HostSoftwareCatalog.frr.versionPolicy
     static let firecracker = HostSoftwareCatalog.firecracker.versionPolicy

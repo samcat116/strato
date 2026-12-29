@@ -23,6 +23,15 @@ extension Strato_Agent_V1_AgentUpdateArtifactKind {
     }
 }
 
+extension Strato_Agent_V1_AgentUpdateVerdict {
+    func validateProtocol() throws {
+        switch self {
+        case .unspecified, .UNRECOGNIZED: throw AgentProtocolDecodeError.invalidField
+        default: break
+        }
+    }
+}
+
 extension Strato_Agent_V1_ArtifactKind {
     func validateProtocol() throws {
         switch self {
@@ -924,6 +933,16 @@ extension Strato_Agent_V1_AgentUnregisterMessage {
     }
 }
 
+extension Strato_Agent_V1_AgentUpdateReview {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasVerdict)
+        try verdict.validateProtocol()
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
 extension Strato_Agent_V1_AppliedBlockDevicePolicy {
     public func validateProtocol() throws {
         try requireProtocolField(hasActive)
@@ -1461,6 +1480,7 @@ extension Strato_Agent_V1_DesiredStateMessage {
         if hasVacatedNetworkSiteID { try requireProtocolField(UUID(uuidString: vacatedNetworkSiteID) != nil) }
         if hasObjectStorage { try objectStorage.validateProtocol() }
         if hasPrivateObjectStorage { try privateObjectStorage.validateProtocol() }
+        if hasAgentUpdateReview { try agentUpdateReview.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1483,6 +1503,7 @@ extension Strato_Agent_V1_DesiredStateMessage {
         if hasVacatedNetworkSiteID { vacatedNetworkSiteID = try UUID(protocolString: vacatedNetworkSiteID).uuidString }
         if hasObjectStorage { try objectStorage.normalizeProtocolValues() }
         if hasPrivateObjectStorage { try privateObjectStorage.normalizeProtocolValues() }
+        if hasAgentUpdateReview { try agentUpdateReview.normalizeProtocolValues() }
     }
 }
 

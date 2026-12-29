@@ -595,7 +595,8 @@ containerized agent needs a new image.
 
 To roll back, stage the previous agent artifact while versions still match,
 then replace the control plane with the matching older release. Each node keeps
-its previous binary as `<binary>.prev` for manual recovery. This does not make
+its previous binary as `<binary>.prev`, and goes back to it by itself when an
+update of the agent doesn't work. This does not make
 the database schema roll back; see
 [Rolling back after migrations](#rolling-back-after-migrations). The full
 procedure is in

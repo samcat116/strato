@@ -826,6 +826,16 @@ extension Strato_Agent_V1_DesiredAgentUpdate {
             }
         }
     }
+    var _jsonAssignedAtMs: Int64? {
+        get { hasAssignedAtMs ? (assignedAtMs) : nil }
+        set {
+            if let value = newValue {
+                self.assignedAtMs = value
+            } else {
+                clearAssignedAtMs()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredCephCredentialRevocation {
@@ -1987,6 +1997,16 @@ extension Strato_Agent_V1_DesiredStateMessage {
                 self.privateObjectStorage = value
             } else {
                 clearPrivateObjectStorage()
+            }
+        }
+    }
+    var _jsonAgentUpdateReview: Strato_Agent_V1_AgentUpdateReview? {
+        get { hasAgentUpdateReview ? (agentUpdateReview) : nil }
+        set {
+            if let value = newValue {
+                self.agentUpdateReview = value
+            } else {
+                clearAgentUpdateReview()
             }
         }
     }
@@ -4527,6 +4547,16 @@ extension Strato_Agent_V1_ObservedAgentUpdateStatus {
         set {
             let value = newValue
             self.reason = value
+        }
+    }
+    var _jsonAssignedAtMs: Int64? {
+        get { hasAssignedAtMs ? (assignedAtMs) : nil }
+        set {
+            if let value = newValue {
+                self.assignedAtMs = value
+            } else {
+                clearAssignedAtMs()
+            }
         }
     }
 }
