@@ -362,10 +362,16 @@ export function SandboxDetailPage({ id }: { id: string }) {
                   <div className="space-y-1 font-mono text-xs">
                     {envEntries.map(([key, value]) => (
                       <div key={key} className="text-foreground break-all">
-                        <span className="text-info">{key}</span>={value}
+                        <span className="text-info">{key}</span>
+                        {!sandbox.envValuesHidden && `=${value}`}
                       </div>
                     ))}
                   </div>
+                )}
+                {sandbox.envValuesHidden && (
+                  <p className="text-muted-foreground mt-1 text-xs">
+                    Values are shown to people who can run commands in this sandbox.
+                  </p>
                 )}
               </div>
             </CardContent>

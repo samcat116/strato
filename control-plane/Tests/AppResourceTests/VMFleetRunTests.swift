@@ -172,6 +172,10 @@ struct VMFleetRunTests {
         let expected = try ["annotation:role=web", "annotation:owner", "label:team=web", "!label:data"]
             .compactMap { try MetadataFilter(parsing: $0) }
         #expect(parsed.metadata == expected)
+        // An empty value is a value: this finds the annotation set to nothing.
+        #expect(
+            try VMFleetSelector("project=\(id),annotation:role=").metadata
+                == [MetadataFilter(kind: .annotation, key: "role", condition: .equals(""))])
     }
 
     @Test("Concurrent workers cap active children and repeated advances do not replay")

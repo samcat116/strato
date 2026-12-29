@@ -35,7 +35,7 @@ schemes are accepted interchangeably:
   bindings intersected with the restriction, so a restriction can only
   subtract. Deployments with `SPIFFE_JWT_SVID_AUTH_ENABLED` also accept a
   SPIFFE JWT-SVID on this header.
-- **Session cookie** (`vapor-session`) — set after a WebAuthn/passkey login.
+- **Session cookie** (`vapor-session`, over HTTPS `__Host-vapor-session`) — set after a WebAuthn/passkey login.
 
 Per-object access is enforced by the built-in [IAM system](./architecture/iam.md),
 an in-process Cedar policy evaluator. The same evaluator applies a credential's
@@ -63,7 +63,9 @@ take the `filter` query parameter:
 
 The same forms work with `annotation:`. Repeat the parameter to combine up to 20
 filters; all of them have to match. The first `=` ends the key, and the rest is
-the value, exactly as stored. For example, production VMs without an owner:
+the value, exactly as stored; nothing after the `=` means an empty value. In a
+key, write `=` as `\=` and a backslash as `\\`. For example, production VMs
+without an owner:
 
 ```bash
 curl -G https://strato.example.com/api/vms \

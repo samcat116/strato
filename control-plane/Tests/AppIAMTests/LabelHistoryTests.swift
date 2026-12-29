@@ -279,6 +279,15 @@ struct LabelHistoryTests {
         }
     }
 
+    @Test("Naming who changes labels is refused outside a transaction, where it would do nothing")
+    func attributionTakesATransaction() async throws {
+        try await withFixture { fixture in
+            await #expect(throws: Abort.self) {
+                try await LabelChange.attribute(to: .user(UUID()), on: fixture.app.db)
+            }
+        }
+    }
+
     @Test("A change happens when it is committed, not when the row is written")
     func timeOfCommit() async throws {
         try await withFixture { fixture in

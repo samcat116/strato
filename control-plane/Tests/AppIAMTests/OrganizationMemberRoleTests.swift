@@ -153,6 +153,72 @@ final class OrganizationMemberRoleTests {
         }
     }
 
+    @Test("An inviter sees whose account an address leads to, and can insist on it")
+    func inviteeIsNamed() async throws {
+        try await withApp { app, org, _, token, target in
+            let path = "/api/organizations/\(try org.requireID())"
+            let targetToken = try await target.generateAPIKey(on: app.db)
+            func lookUp(_ email: String, as caller: String) async throws -> TestingHTTPResponse {
+                try await app.sendRequest(.GET, "\(path)/invitations/account?email=\(email)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: caller)
+                }
+            }
+            let account = try await lookUp(target.email, as: token)
+            #expect(account.status == .ok)
+            #expect(try account.content.decode(InvitableAccountResponse.self).username == target.username)
+            #expect(try await lookUp("nobody@example.com", as: token).status == .notFound)
+            // Looking up who uses an address is for people who may invite.
+            #expect(try await lookUp(target.email, as: targetToken).status == .forbidden)
+
+            for (username, status) in [("someone-else", HTTPStatus.conflict), (target.username, .created)] {
+                try await app.test(.POST, "\(path)/members") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(["userEmail": target.email, "username": username])
+                } afterResponse: { res in
+                    #expect(res.status == status)
+                }
+            }
+            try await app.test(.GET, "\(path)/invitations") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                let sent = try res.content.decode([OrganizationInvitationResponse].self)
+                #expect(sent.map(\.username) == [target.username])
+            }
+        }
+    }
+
+    @Test("Recycling both email and username does not redirect a confirmed invitation")
+    func inviteeIdentityCannotBeRecycled() async throws {
+        try await withApp { app, org, _, token, target in
+            let path = "/api/organizations/\(try org.requireID())"
+            let email = target.email
+            let username = target.username
+            let response = try await app.sendRequest(.GET, "\(path)/invitations/account?email=\(email)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            }
+            #expect(response.status == .ok)
+            let account = try response.content.decode(InvitableAccountResponse.self)
+            #expect(account.accountID == target.id)
+
+            // Both fields are mutable and their unique values may be reused.
+            target.username = "renamed-target"
+            target.email = "renamed@example.com"
+            try await target.save(on: app.db)
+            let replacement = try await TestDataBuilder(db: app.db).createUser(username: username, email: email)
+            #expect(replacement.id != account.accountID)
+
+            try await app.test(.POST, "\(path)/members") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode([
+                    "userEmail": email, "username": username, "accountID": account.accountID.uuidString,
+                ])
+            } afterResponse: { res in
+                #expect(res.status == .conflict)
+            }
+            #expect(try await OrganizationInvitation.query(on: app.db).count() == 0)
+        }
+    }
+
     @Test("Concurrent declines and withdrawals serialize without a second pool connection")
     func concurrentCancellation() async throws {
         try await withApp { app, org, admin, token, target in

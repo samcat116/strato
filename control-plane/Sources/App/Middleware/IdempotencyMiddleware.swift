@@ -134,7 +134,13 @@ struct IdempotencyMiddleware: AsyncMiddleware {
                 return try await SandboxCreationWorkflow.replayForkBatch(body: body, req: request)
             }
             guard let sandbox = try await Sandbox.find(resourceID, on: request.db) else {
-                return try cachedResponse(from: claim)
+                guard let body = claim.responseBody else {
+                    throw Abort(.internalServerError, reason: "The idempotency response is incomplete")
+                }
+                let redacted = try SandboxCachedMutationResponse.redactingEnvironment(in: body)
+                return Response(
+                    status: responseStatus, headers: ["Content-Type": "application/json; charset=utf-8"],
+                    body: .init(data: redacted))
             }
             try await request.authorize(
                 "sandbox:read", on: IAMNode(type: .sandbox, id: resourceID))
