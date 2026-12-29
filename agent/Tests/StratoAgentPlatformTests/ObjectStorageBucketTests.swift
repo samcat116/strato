@@ -15,10 +15,13 @@ private final class BucketGateway: ObjectGatewayTransport {
         /// Versions of objects.
         var objects: [String] = []
         var locked: Set<String> = []
+        var uploads: [String] = []
     }
 
     struct State {
         var users: Set<String> = []
+        /// The account that they are in.
+        var usersAccount = "RGW00000000000000001"
         var buckets: [String: Bucket] = [:]
         var pageSize = 2
         var changes: [String] = []
@@ -45,7 +48,7 @@ private final class BucketGateway: ObjectGatewayTransport {
                 if request.method == "DELETE" { state.users.remove(id) }
                 return (
                     200,
-                    #"{"account_id":"RGW00000000000000001","keys":[{"access_key":"MK","secret_key":"MS"}]}"#
+                    #"{"account_id":"\#(state.usersAccount)","keys":[{"access_key":"MK","secret_key":"MS"}]}"#
                 )
             }
         case "/admin/bucket":
@@ -77,6 +80,10 @@ private final class BucketGateway: ObjectGatewayTransport {
         let body = String(decoding: request.body, as: UTF8.self)
         let setting = ["policy", "publicAccessBlock", "lifecycle", "versioning"].first { query[$0] != nil }
         if request.method != "GET" { state.changes.append("\(request.method) \(setting ?? name)") }
+        if let upload = query["uploadId"], let slash = name.firstIndex(of: "/") {
+            state.buckets[String(name[..<slash])]?.uploads.removeAll { "u-\($0)" == upload }
+            return (204, "")
+        }
         guard var bucket = state.buckets[name] else {
             guard request.method == "PUT", setting == nil else {
                 return (404, "<Error><Code>NoSuchBucket</Code></Error>")
@@ -99,7 +106,12 @@ private final class BucketGateway: ObjectGatewayTransport {
             guard bucket.objects.isEmpty else { return (409, "<Error><Code>BucketNotEmpty</Code></Error>") }
             state.buckets[name] = nil
         case ("GET", nil) where query["uploads"] != nil:
-            return (200, "<ListMultipartUploadsResult></ListMultipartUploadsResult>")
+            let page = bucket.uploads.prefix(state.pageSize)
+            let items = page.map { "<Upload><Key>\($0)</Key><UploadId>u-\($0)</UploadId></Upload>" }.joined()
+            let next =
+                bucket.uploads.count > page.count
+                ? "<NextKeyMarker>\(page.last!)</NextKeyMarker><IsTruncated>true</IsTruncated>" : ""
+            return (200, "<ListMultipartUploadsResult>\(next)\(items)</ListMultipartUploadsResult>")
         case ("GET", nil):
             let rest = bucket.objects.sorted().filter { $0 > query["key-marker"] ?? "" }
             let page = rest.prefix(state.pageSize)
@@ -230,12 +242,14 @@ struct ObjectStorageBucketTests {
         let manager = manager(gateway)
         _ = try await report(manager, bucket())
         gateway.state.withLock { $0.buckets["assets"]?.objects = ["a", "b", "c", "d", "e"] }
+        gateway.state.withLock { $0.buckets["assets"]?.uploads = ["f", "g", "h"] }
         var looks = 0
         while try await !report(manager, bucket(emptying: 1)).hasEmptied {
             looks += 1
             try #require(looks < 5)
         }
         #expect(gateway.state.withLock { $0.buckets["assets"]?.objects.isEmpty } == true)
+        #expect(gateway.state.withLock { $0.buckets["assets"]?.uploads.isEmpty } == true)
 
         // The control plane may not have heard yet that it is over.
         gateway.state.withLock { $0.buckets["assets"]?.objects = ["new"] }
@@ -245,10 +259,59 @@ struct ObjectStorageBucketTests {
 
         gateway.state.withLock { $0.buckets["assets"]?.objects = ["kept", "new"] }
         gateway.state.withLock { $0.buckets["assets"]?.locked = ["kept"] }
+        _ = try await report(manager, bucket(emptying: 2))
         let outcome = try await report(manager, bucket(emptying: 2))
         #expect(outcome.emptied == 2)
         #expect(outcome.emptyingError.contains("still protects 1 version of"))
         #expect(gateway.state.withLock { $0.buckets["assets"]?.objects } == ["kept"])
+        await manager.stop()
+    }
+
+    @Test("What others changed on a bucket is put right, without opening it further on the way")
+    func drift() async throws {
+        let gateway = BucketGateway()
+        let manager = manager(gateway)
+        _ = try await report(manager, bucket(days: 30))
+        // The rule keeps its name, and says something else.
+        gateway.state.withLock {
+            let rule = $0.buckets["assets"]?.settings["lifecycle"]
+            $0.buckets["assets"]?.settings["lifecycle"] = rule?.replacing("<Days>30<", with: "<Days>1<")
+            $0.buckets["assets"]?.settings["policy"] = "anyone may do anything"
+        }
+        _ = try await report(manager, bucket(generation: 2, publicRead: true, days: 30))
+        let state = gateway.state.withLock { $0 }
+        #expect(state.changes.suffix(4) == ["DELETE policy", "PUT publicAccessBlock", "PUT policy", "PUT lifecycle"])
+        #expect(state.buckets["assets"]?.settings["lifecycle"]?.contains("<Days>30<") == true)
+        await manager.stop()
+    }
+
+    @Test("Only the very rule that Strato sets is left as it is")
+    func rules() {
+        func isRight(_ rules: String, _ days: Int32? = 30, _ noncurrentDays: Int32? = nil) -> Bool {
+            ObjectGatewayClient.isOnlyRule(
+                in: "<LifecycleConfiguration xmlns=\"s3\">\(rules)</LifecycleConfiguration>", days: days,
+                noncurrentDays: noncurrentDays)
+        }
+        let start = "<Rule><ID>strato-30-0</ID><Status>Enabled</Status><Expiration><Days>30</Days></Expiration>"
+        #expect(isRight(start + "<Filter><Prefix/></Filter></Rule>"))
+        #expect(isRight(start + "<Prefix></Prefix></Rule>"))
+        #expect(!isRight(start + "<Filter><Prefix>logs/</Prefix></Filter></Rule>"))
+        #expect(!isRight(start + "</Rule>" + start + "</Rule>"))
+        #expect(!isRight(start.replacing("Enabled", with: "Disabled") + "</Rule>"))
+        #expect(!isRight(start + "</Rule>", 30, 7))
+        #expect(!isRight(""))
+    }
+
+    @Test("An account goes without a user of the same name who isn't its own")
+    func foreignUser() async throws {
+        let gateway = BucketGateway()
+        let manager = manager(gateway)
+        _ = try await report(manager, bucket())
+        gateway.state.withLock { $0.usersAccount = "RGW00000000000000002" }
+        await manager.apply(desired([], accountDeleted: true))
+        await manager.settle()
+        #expect(await manager.observed?.accounts.values.first?.hasLastError == false)
+        #expect(gateway.state.withLock { $0.users.count } == 1)
         await manager.stop()
     }
 
@@ -344,6 +407,11 @@ struct RealBucketTests {
                 ).status
             }
             try await realize()
+            let rules = try await client.signed(
+                "GET", at: client.endpoint, path: "/\(bucket.name)", query: ["lifecycle": ""], credentials: manager)
+            #expect(
+                ObjectGatewayClient.isOnlyRule(
+                    in: String(decoding: rules.body, as: UTF8.self), days: 30, noncurrentDays: nil))
             for name in Self.names { try await put(name, in: bucket, client, manager) }
             #expect(try await anonymous() == 403)
             bucket.versioning = true
