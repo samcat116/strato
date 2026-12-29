@@ -20,7 +20,7 @@ VM = dict(id=ID, name="worker", description="", image="disk", status="Running", 
           memory=2 << 30, maxMemory=4 << 30, memoryFormatted="2 GiB", disk=10 << 30, diskFormatted="10 GiB",
           networkInterfaces=[], conditions=CONDITIONS)
 SANDBOX = dict(id=ID, name="job", image="example", environment="test", cpus=1, memory=2048,
-               env={}, status="Running", conditions=CONDITIONS)
+               env={}, envValuesHidden=False, status="Running", conditions=CONDITIONS)
 EVENT = dict(timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), message="done", labels={"stream": "stdout"})
 
 
@@ -128,8 +128,9 @@ def check(binary, server, home):
         metadata.write_text(json.dumps(patch))
         run(["vm", "metadata", ID, "--file", str(metadata)], VM)
         assert server.calls == [("PATCH", f"/api/vms/{ID}", {}, patch)]
-    session = dict(sessionId=OP, userId=PROJECT, username="test", attachedAt=EVENT["timestamp"],
-                   lastActivityAt=EVENT["timestamp"], terminationRequested=False)
+    session = dict(sessionId=OP, actorType="user", actorId=PROJECT, userId=PROJECT, username="test",
+                   attachedAt=EVENT["timestamp"], lastActivityAt=EVENT["timestamp"],
+                   terminationRequested=False)
     assert run(["vm", "sessions", "list", ID], [session]) == [session]
     assert server.calls == [("GET", f"/api/vms/{ID}/exec-sessions", {}, None)]
     assert run(["vm", "sessions", "terminate", ID, OP], status=202) == dict(vmId=ID, sessionId=OP)
