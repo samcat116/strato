@@ -305,7 +305,6 @@ private final class FakeFirecrackerAPIServer: Sendable {
     private let socketPath: String
     private let responseBody: Data
     private let listenFD: Int32
-    private let queue = DispatchQueue(label: "fake-firecracker-api")
     private let stopped = NIOLockedValueBox(false)
     let requests = NIOLockedValueBox<[String]>([])
 
@@ -360,7 +359,7 @@ private final class FakeFirecrackerAPIServer: Sendable {
     }
 
     func start() {
-        queue.async { [self] in
+        BlockingServer.run { [self] in
             while !isStopped() {
                 let conn = accept(listenFD, nil, nil)
                 if conn < 0 { break }  // listen socket closed by stop()
@@ -372,8 +371,7 @@ private final class FakeFirecrackerAPIServer: Sendable {
 
     func stop() {
         stopped.withLockedValue { $0 = true }
-        // Closing the listen socket unblocks accept().
-        close(listenFD)
+        BlockingServer.closeListener(listenFD)
         try? FileManager.default.removeItem(atPath: socketPath)
     }
 

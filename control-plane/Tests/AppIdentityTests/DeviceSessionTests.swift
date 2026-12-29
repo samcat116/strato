@@ -12,6 +12,8 @@ import VaporTesting
 @Suite("Device-bound browser sessions", .serialized, .postgresFixture)
 struct DeviceSessionTests {
     private let key = P256.Signing.PrivateKey()
+    /// Its name over HTTPS, without which there is no binding.
+    private let sessionCookie = "__Host-vapor-session"
 
     private func proof(_ challenge: String, registering: Bool, algorithm: String = "ES256") throws -> String {
         var header: [String: Any] = ["alg": algorithm, "typ": "dbsc+jwt"]
@@ -39,8 +41,7 @@ struct DeviceSessionTests {
         }) { app in
             let user = try await TestDataBuilder(db: app.db).createUser()
             app.post("auth", "fixture") { req -> HTTPStatus in
-                req.auth.login(user)
-                req.stampSessionEpoch(for: user)
+                try await req.beginSession(for: user)
                 return .ok
             }
             let response = try await app.sendRequest(.POST, "/auth/fixture")
@@ -58,6 +59,7 @@ struct DeviceSessionTests {
     func fallback(https: Bool) async throws {
         try await login(https: https) { app, _, headers, offer in
             #expect((offer != nil) == https)
+            #expect(headers.cookie?[https ? sessionCookie : "vapor-session"] != nil)
             let response = try await app.sendRequest(.GET, "/auth/session", headers: headers)
             #expect(response.status == .ok)
             #expect(response.headers.first(name: "Secure-Session-Registration") == nil)
@@ -90,7 +92,7 @@ struct DeviceSessionTests {
             let cookie = try #require(result.headers.setCookie?[DeviceSessionMiddleware.cookie])
             #expect(cookie.maxAge == 590)
             #expect(cookie.isSecure && cookie.isHTTPOnly)
-            let sessionID = try #require(headers.cookie?["vapor-session"]?.string)
+            let sessionID = try #require(headers.cookie?[sessionCookie]?.string)
             let stored = try await app.peekSession(SessionID(string: sessionID))
             let grantKey = try #require(stored?["dbsc_grant"])
             #expect(DeviceSessionMiddleware.validGrant(cookie.string, key: grantKey))
@@ -161,7 +163,7 @@ struct DeviceSessionTests {
         try await enroll { app, _, headers, _, _ in
             let response = try await app.sendRequest(.GET, "/auth/session", headers: headers)
             #expect(response.status == .unauthorized)
-            let id = SessionID(string: try #require(headers.cookie?["vapor-session"]?.string))
+            let id = SessionID(string: try #require(headers.cookie?[sessionCookie]?.string))
             #expect(try await app.peekSession(id) == nil)
         }
     }
@@ -199,7 +201,7 @@ struct DeviceSessionTests {
                 organizationID: try org.requireID(), name: "Test", clientID: "test", clientSecret: "test",
                 endSessionEndpoint: "https://idp.example.com/logout")
             try await provider.save(on: app.db)
-            let id = SessionID(string: try #require(headers.cookie?["vapor-session"]?.string))
+            let id = SessionID(string: try #require(headers.cookie?[sessionCookie]?.string))
             var data = try #require(try await app.peekSession(id))
             data["oidc_login_provider_id"] = try provider.requireID().uuidString
             data["oidc_login_id_token"] = "fixture"
@@ -213,7 +215,7 @@ struct DeviceSessionTests {
             let response = try await app.sendRequest(.POST, "/auth/logout", headers: logout)
             #expect(response.status == .ok)
             #expect(try await app.peekSession(id) == nil)
-            #expect(response.headers.setCookie?["vapor-session"]?.string == "")
+            #expect(response.headers.setCookie?[sessionCookie]?.string == "")
             #expect(response.headers.setCookie?[DeviceSessionMiddleware.cookie]?.maxAge == 0)
             let body = try response.content.decode(LogoutResponse.self)
             if companion == "valid" {
@@ -227,7 +229,7 @@ struct DeviceSessionTests {
     @Test("Loss of binding state denies both use and renewal", arguments: ["dbsc_key", "dbsc_grant", "dbsc_id"])
     func incompleteBinding(field: String) async throws {
         try await enroll { app, _, headers, id, cookie in
-            let sessionID = SessionID(string: try #require(headers.cookie?["vapor-session"]?.string))
+            let sessionID = SessionID(string: try #require(headers.cookie?[sessionCookie]?.string))
             var data = try #require(try await app.peekSession(sessionID))
             data[field] = nil
             let request = Request(application: app, on: app.eventLoopGroup.any())

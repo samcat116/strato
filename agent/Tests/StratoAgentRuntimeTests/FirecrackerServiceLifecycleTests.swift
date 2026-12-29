@@ -94,7 +94,8 @@ struct FirecrackerServiceLifecycleTests {
 /// and, like the real one, refuses resource IDs with anything but alphanumerics
 /// and underscores, reads a drive's size only when it is configured, and exits
 /// when the guest is told to shut down. It writes the size its guest started
-/// with to `<binary>.disk-size`.
+/// with to `<binary>.disk-size`. A snapshot load brings up the guest described
+/// in `<binary>.guest`: its vsock path, then the line it answers requests with.
 let fakeFirecrackerScript = """
     #!/usr/bin/env python3
     import json, os, re, socket, sys, threading
@@ -104,6 +105,25 @@ let fakeFirecrackerScript = """
     server = socket.socket(socket.AF_UNIX)
     server.bind(path)
     server.listen(8)
+
+    def guest(listener, reply):
+        while True:
+            stream = listener.accept()[0].makefile("rwb")
+            for answer in (b"OK 1024", reply):
+                if not stream.readline():
+                    break
+                stream.write(answer + b"\\n")
+                stream.flush()
+
+    def restore_guest():
+        global state
+        state = "Running"
+        with open(sys.argv[0] + ".guest", "rb") as description:
+            path, reply = description.read().splitlines()
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(path)
+        listener.listen(8)
+        threading.Thread(target=guest, args=(listener, reply), daemon=True).start()
 
     def serve(connection):
         global state, disk_size
@@ -125,6 +145,8 @@ let fakeFirecrackerScript = """
             invalid_id = resource and not re.fullmatch(rb"[A-Za-z0-9_]+", resource[1])
             if request[1] == b"/boot-source":
                 open(sys.argv[0] + ".boot-source", "w").close()
+            if request[1] == b"/snapshot/load":
+                restore_guest()
             if "path_on_host" in body:
                 disk_size = os.path.getsize(body["path_on_host"])
             if action == "InstanceStart":

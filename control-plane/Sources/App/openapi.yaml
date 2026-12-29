@@ -27,7 +27,7 @@ info:
       enables it, authenticating a registered service account or workload
       rather than a user (see below).
     - `cookieAuth` — the `vapor-session` cookie set after a WebAuthn/passkey
-      login. HTTPS sign-ins offer Device Bound Session Credentials. Once enrolled,
+      login, named `__Host-vapor-session` over HTTPS. HTTPS sign-ins offer Device Bound Session Credentials. Once enrolled,
       the browser also supplies the short-lived `__Host-strato-dbsc` cookie.
       Send bearer credentials separately from enrolled browser sessions.
 
@@ -285,6 +285,7 @@ tags:
 security:
   - bearerAuth: []
   - cookieAuth: []
+  - secureCookieAuth: []
 
 paths:
   /health:
@@ -2014,8 +2015,9 @@ paths:
         own identity and addresses. All of them are accepted or none are: a
         quota or address shortage refuses the whole request. They are placed and
         restored separately after that, so read the `conditions` of each one.
-        Needs `sandbox:read` on the snapshot and `sandbox:create` on the project
-        the forks land in.
+        Needs `sandbox:export` on the snapshot, because a fork holds everything
+        the source had in memory and on disk, and `sandbox:create` on the
+        project the forks land in.
       tags: [Sandbox Snapshots]
       requestBody:
         required: true
@@ -4341,6 +4343,7 @@ paths:
       tags: [Authentication]
       security:
         - cookieAuth: []
+        - secureCookieAuth: []
       parameters:
         - in: header
           name: Secure-Session-Response
@@ -4385,6 +4388,7 @@ paths:
       tags: [Authentication]
       security:
         - cookieAuth: []
+        - secureCookieAuth: []
       parameters:
         - in: header
           name: Sec-Secure-Session-Id
@@ -4883,6 +4887,32 @@ paths:
                   $ref: "#/components/schemas/OrganizationInvitation"
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/organizations/{organizationID}/invitations/account:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationID"
+    get:
+      operationId: getInvitableAccount
+      summary: Find the account an invitation would reach (admins only)
+      description: >-
+        People enter their own email address and Strato doesn't check who owns
+        it. Before inviting, check that the username is the person you mean.
+      tags: [Organizations]
+      parameters:
+        - name: email
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The account with this email address.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitableAccount"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/organizations/{organizationID}/invitations/{invitationID}/accept:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -5016,9 +5046,11 @@ paths:
       operationId: addOrganizationMember
       summary: Invite an existing account to an organization
       description: >-
-        Organization admins only. The invitation expires after seven days.
+        Requires `org:update` on the organization, and `iam:setPolicy` when a
+        role is given. The invitation expires after seven days.
         Membership and the proposed role take effect only when the invitee accepts.
-        Existing members and pending invitations return 409.
+        Existing members, pending invitations, and an address that belongs to
+        another account than `accountID` or `username` return 409.
         The response previews the guardrail ceilings on the proposed role.
       tags: [Organizations]
       requestBody:
@@ -5046,7 +5078,10 @@ paths:
     delete:
       operationId: removeOrganizationMember
       summary: Remove a member from an organization
-      description: Organization admins only. Removing the last remaining admin is rejected with 400.
+      description: >-
+        Requires `org:update` and `iam:setPolicy` on the organization, because
+        the member loses every role they hold in it. Removing the last remaining
+        admin is rejected with 400.
       tags: [Organizations]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -5058,8 +5093,8 @@ paths:
       operationId: updateOrganizationMemberRole
       summary: Change a member's organization role
       description: >-
-        Organization admins only. Demoting the last remaining admin is rejected
-        with 400.
+        Requires `org:update` and `iam:setPolicy` on the organization. Demoting
+        the last remaining admin is rejected with 400.
         Analyzed against the tier-2 guardrails in force on the node: the
         grant is never refused over one — ceilings subtract at evaluation —
         but every ceiling that narrows it comes back in `ceilings`, naming
@@ -5882,8 +5917,8 @@ paths:
       summary: Update a project
       description: >-
         Requires project admin. Removing an environment that VMs or sandboxes
-        still use is rejected with `409`. Moving to another organization
-        on update applies the same IAM checks as the transfer endpoint.
+        still use is rejected with `409`. Changing the parent on update applies
+        the same IAM checks as the transfer endpoint.
       tags: [Projects]
       requestBody:
         required: true
@@ -5964,7 +5999,9 @@ paths:
       operationId: transferProject
       summary: Move a project to another organization or folder
       description: >-
-        Requires admin on the project and on the destination organization.
+        Requires `project:transfer` on the project and on every folder it
+        leaves, plus admin on the destination organization. A move refused
+        because the hierarchy changed concurrently returns `409`.
         Exactly one destination must resolve: `organizationalUnitId` (a folder)
         or `organizationId`. Project-wide network quotas on the destination
         hierarchy are enforced before the move commits. A cross-organization
@@ -6517,7 +6554,8 @@ paths:
       operationId: updateResourceQuota
       summary: Update a resource quota
       description: >-
-        Requires admin at the quota's scope. A new limit below the quota's
+        Requires `quota:manage` at the quota's scope, and for a folder's quota
+        on the organization too. A new limit below the quota's
         current reservation or count is rejected with `400`.
       tags: [Quotas]
       requestBody:
@@ -6542,7 +6580,8 @@ paths:
       operationId: deleteResourceQuota
       summary: Delete a resource quota
       description: >-
-        Requires admin at the quota's scope. Rejected with `409` while the quota
+        Requires `quota:manage` at the quota's scope, and for a folder's quota
+        on the organization too. Rejected with `409` while the quota
         holds any reservation or resource count.
       tags: [Quotas]
       responses:
@@ -6604,7 +6643,7 @@ paths:
     post:
       operationId: createOrganizationQuota
       summary: Create a resource quota on an organization
-      description: Requires organization admin.
+      description: Requires `quota:manage` on the organization.
       tags: [Quotas]
       requestBody:
         required: true
@@ -6659,7 +6698,7 @@ paths:
     post:
       operationId: createFolderQuota
       summary: Create a resource quota on a folder
-      description: Requires admin on the folder's organization.
+      description: Requires `quota:manage` on the folder and on its organization.
       tags: [Quotas]
       requestBody:
         required: true
@@ -9465,7 +9504,9 @@ paths:
       operationId: createOIDCProvider
       summary: Create an OIDC provider
       description: >-
-        Requires organization admin. Either `discoveryURL` or all of
+        Requires organization admin. A provider that maps claims to groups or
+        roles, or has a default role, also requires `iam:setPolicy` on the
+        organization. Either `discoveryURL` or all of
         `authorizationEndpoint`, `tokenEndpoint` and `jwksURI` must be supplied.
         When a discovery URL is given its metadata is fetched and stored; a
         failed fetch is logged, not fatal.
@@ -9514,7 +9555,9 @@ paths:
       operationId: updateOIDCProvider
       summary: Update an OIDC provider
       description: >-
-        Requires organization admin. Omitted URL fields keep their stored value;
+        Requires organization admin, and `iam:setPolicy` on the organization if
+        the provider hands out groups or roles before or after the change.
+        Omitted URL fields keep their stored value;
         an empty string clears them. Resubmitting a discovery URL refreshes the
         stored endpoints from its metadata document.
       tags: [OIDC]
@@ -10968,7 +11011,16 @@ components:
       type: apiKey
       in: cookie
       name: vapor-session
-      description: The session cookie set after a WebAuthn/passkey login.
+      description: >-
+        The session cookie set after a WebAuthn/passkey login on a deployment
+        served over plain HTTP.
+    secureCookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-vapor-session
+      description: >-
+        The session cookie set after a WebAuthn/passkey login on a deployment
+        served over HTTPS.
     scimBearerAuth:
       type: http
       scheme: bearer
@@ -13206,7 +13258,8 @@ components:
           type: string
           format: uuid
           description: >-
-            Snapshot id to fork from. Of the machine and process fields, only
+            Snapshot id to fork from. Needs `sandbox:export` on the snapshot,
+            like the fork endpoint. Of the machine and process fields, only
             `env` can be combined with it. A fork inherits the checkpoint's NIC shape: it
             takes the source sandbox's network unless `networkId`/`networkName`
             names one, and is refused if it names a network the checkpoint has
@@ -13453,6 +13506,7 @@ components:
         - cpus
         - memory
         - env
+        - envValuesHidden
         - status
         - conditions
       properties:
@@ -13507,8 +13561,12 @@ components:
             type: string
         env:
           type: object
+          description: Values are empty for callers without `sandbox:exec` on the sandbox.
           additionalProperties:
             type: string
+        envValuesHidden:
+          type: boolean
+          description: Whether values were left out of `env`.
         workingDir:
           type: string
         ttlSeconds:
@@ -14119,6 +14177,7 @@ components:
           $ref: "#/components/schemas/ImageStatus"
         sourceURL:
           type: string
+          description: Without user info, query and fragment, which may grant access to the file.
         downloadProgress:
           type: integer
         errorMessage:
@@ -14174,6 +14233,7 @@ components:
           $ref: "#/components/schemas/ArtifactStatus"
         sourceURL:
           type: string
+          description: Without user info, query and fragment, which may grant access to the file.
         downloadProgress:
           type: integer
         errorMessage:
@@ -16239,7 +16299,9 @@ components:
           $ref: "#/components/schemas/CredentialRestriction"
         expiresInDays:
           type: integer
-          description: Optional lifetime in days (1–365). Omit for a non-expiring key.
+          description: >-
+            Optional lifetime in days (1–365). Omit for a non-expiring key. A
+            key created with an expiring API key never outlives that key.
           minimum: 1
           maximum: 365
 
@@ -16508,9 +16570,22 @@ components:
         annotations:
           $ref: "#/components/schemas/ResourceAnnotations"
 
+    InvitableAccount:
+      type: object
+      required: [accountID, username, displayName]
+      properties:
+        accountID:
+          type: string
+          format: uuid
+          description: Immutable identity to send when confirming the account.
+        username:
+          type: string
+        displayName:
+          type: string
+
     OrganizationInvitation:
       type: object
-      required: [id, organizationID, organizationName, userEmail, expiresAt]
+      required: [id, organizationID, organizationName, username, userEmail, expiresAt]
       properties:
         id:
           type: string
@@ -16520,6 +16595,9 @@ components:
           format: uuid
         organizationName:
           type: string
+        username:
+          type: string
+          description: The invited account. Its email address isn't verified.
         userEmail:
           type: string
         roleDisplayName:
@@ -16561,6 +16639,15 @@ components:
         userEmail:
           type: string
           description: Email address of an existing user to invite.
+        accountID:
+          type: string
+          format: uuid
+          description: Immutable account identity from the lookup. Require this match to avoid recycled usernames and addresses.
+        username:
+          type: string
+          description: >-
+            The username you expect the address to belong to. Strato doesn't
+            check who owns an address, so confirm the returned accountID as well.
         role:
           $ref: "#/components/schemas/OrganizationMemberRole"
 

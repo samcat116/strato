@@ -122,11 +122,39 @@ struct SPIFFEWebSocketPinningTests {
         }
     }
 
+    @Test(
+        "Fails rather than hangs when the server never answers",
+        .timeLimit(.minutes(1)), arguments: [false, true])
+    func failsWhenServerStaysSilent(completesHandshake: Bool) async throws {
+        // A peer or middlebox that accepts the connection and then says
+        // nothing, either at once or after the TLS handshake.
+        let pki = try PinningTestPKI()
+        let closed = Mutex(false)
+        try await withServer(handlers: {
+            let silent = SilentHandler { closed.withLock { $0 = true } }
+            guard completesHandshake else { return [silent] }
+            let context = try NIOSSLContext(configuration: Self.serverTLSConfiguration(svid: pki.controlPlaneSVID))
+            return [NIOSSLServerHandler(context: context), silent]
+        }) { port in
+            let error = await #expect(throws: SPIFFEWebSocketError.self) {
+                _ = try await connectAndEcho(port: port, pki: pki, timeout: .milliseconds(500))
+            }
+            guard case .timedOut = error else {
+                Issue.record("expected a timeout, got \(String(describing: error))")
+                return
+            }
+            // The abandoned connection must not stay open on the server.
+            while !closed.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(10)) }
+        }
+    }
+
     // MARK: - Client plumbing
 
     /// Connect to the in-process server with the agent's SVID and pinned
     /// control-plane ID, send one text frame, and return the reply.
-    private func connectAndEcho(port: Int, pki: PinningTestPKI) async throws -> String {
+    private func connectAndEcho(
+        port: Int, pki: PinningTestPKI, timeout: TimeAmount = .seconds(15)
+    ) async throws -> String {
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
 
         // The real client path: mTLS material from the agent SVID via
@@ -144,6 +172,7 @@ struct SPIFFEWebSocketPinningTests {
                     tlsConfiguration: tlsConfiguration,
                     pinning: pinning,
                     maxFrameSize: 1 << 24,
+                    timeout: timeout,
                     on: group,
                     logger: Self.logger
                 ) { ws in
@@ -192,16 +221,23 @@ struct SPIFFEWebSocketPinningTests {
         serverSVID: X509SVID,
         _ body: (Int) async throws -> Void
     ) async throws {
-        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         let sslContext = try NIOSSLContext(configuration: Self.serverTLSConfiguration(svid: serverSVID))
+        try await withServer(
+            handlers: { [NIOSSLServerHandler(context: sslContext), CloseOnFirstReadHandler()] }, body)
+    }
 
+    /// Run `body` with the loopback port of a server whose connections get
+    /// `handlers`.
+    private func withServer(
+        handlers: @escaping @Sendable () throws -> [any ChannelHandler],
+        _ body: (Int) async throws -> Void
+    ) async throws {
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         let serverChannel = try await ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelInitializer { channel in
                 do {
-                    try channel.pipeline.syncOperations.addHandler(
-                        NIOSSLServerHandler(context: sslContext))
-                    try channel.pipeline.syncOperations.addHandler(CloseOnFirstReadHandler())
+                    try channel.pipeline.syncOperations.addHandlers(handlers())
                     return channel.eventLoop.makeSucceededVoidFuture()
                 } catch {
                     return channel.eventLoop.makeFailedFuture(error)
@@ -294,6 +330,17 @@ struct SPIFFEWebSocketPinningTests {
         try? await serverChannel.close()
         try? await group.shutdownGracefully()
     }
+}
+
+/// Reads everything and answers nothing.
+private final class SilentHandler: ChannelInboundHandler {
+    typealias InboundIn = ByteBuffer
+    private let onClose: @Sendable () -> Void
+
+    init(onClose: @escaping @Sendable () -> Void) { self.onClose = onClose }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {}
+    func channelInactive(context: ChannelHandlerContext) { onClose() }
 }
 
 /// Closes the connection as soon as the client's first plaintext bytes arrive
