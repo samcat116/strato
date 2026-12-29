@@ -301,11 +301,13 @@ let package = Package(
             name: "StratoAgentPlatformTests",
             dependencies: [
                 "StratoAgentCore",
+                "StratoAgentSPIFFETestSupport",
                 "StratoAgentTestSupport",
                 .product(name: "StratoShared", package: "shared"),
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOSSL", package: "swift-nio-ssl"),
                 // Signs identity tokens for a real S3 gateway.
                 .product(name: "CryptoExtras", package: "swift-crypto"),
             ],

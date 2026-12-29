@@ -107,6 +107,19 @@ struct CephObjectGatewayTests {
         #expect(without == ObservedCephObjectGateway(revision: "7", isRunning: true, hostnames: ["node-2", "node-3"]))
     }
 
+    @Test("Daemons that still use the earlier settings don't count as running with the new ones")
+    func earlierSettings() async throws {
+        let reconciler = reconciler
+        #expect(try await apply(Self.gateway(), to: reconciler).controller.objectGateway.isRunning)
+        host.gatewayProblem = "it has another certificate"
+        let changing = try await apply(Self.gateway(certificate: "NEW"), to: reconciler)
+        #expect(changing.phase == "waiting for the S3 gateway to use its settings: it has another certificate")
+        #expect(!changing.controller.objectGateway.isRunning && changing.observedGeneration == 0)
+        host.gatewayProblem = nil
+        let done = try await apply(Self.gateway(certificate: "NEW"), to: reconciler)
+        #expect(done.controller.objectGateway.isRunning && done.optionalPhase == nil)
+    }
+
     @Test("Only another host name makes the gateways start again")
     func changes() async throws {
         let reconciler = reconciler

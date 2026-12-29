@@ -200,9 +200,15 @@ extension CephClusterConfigurator {
         let gateways = running.filter { $0.daemon_type == "rgw" && $0.service_name == services[0]?.service_name }
         let ingress = Set(
             running.filter { $0.service_name == services[1]?.service_name }.map(\.daemon_type))
-        let isRunning = !gateways.isEmpty && ingress.isSuperset(of: ["haproxy", "keepalived"])
         // Without all of them it still works, and Ceph's health tells what is missing.
-        if !isRunning { outcome.waits.append("starting the S3 gateway") }
+        var isRunning = !gateways.isEmpty && ingress.isSuperset(of: ["haproxy", "keepalived"])
+        if !isRunning {
+            outcome.waits.append("starting the S3 gateway")
+        } else if let problem = await host.problem(serving: plan.wanted) {
+            // These may still be the daemons from before the last change.
+            isRunning = false
+            outcome.waits.append("waiting for the S3 gateway to use its settings: \(problem)")
+        }
         outcome.objectGateway = ObservedCephObjectGateway(
             revision: plan.wanted.revision, isRunning: isRunning,
             hostnames: Set(gateways.compactMap(\.hostname)).sorted())

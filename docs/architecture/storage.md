@@ -686,7 +686,8 @@ up (`CephClusterConfigurator+Gateway.swift`, ADR 0025). Projects' accounts and b
   with monitors. The agent keeps a digest of the settings it applied in the cluster's
   `strato/object-gateway` key, and applies them again when that or the hosts differ.
 - **Start.** Nobody is told to manage the gateway before the storage controller has seen it running once
-  (`deployed_at`).
+  (`deployed_at`). Running daemons aren't enough for that, as they may still have earlier settings: the
+  controller also asks the gateway at its address, and looks at its certificate and name.
 - **Pools.** `default.rgw.buckets.data` is made before the first gateway starts, because Ceph can't change
   how a pool keeps objects. No code path deletes the gateway's pools.
 - **Lock order.** The cluster's row, the site's membership, then the gateway's row.

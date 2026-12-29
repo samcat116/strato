@@ -177,6 +177,10 @@ public struct CephClusterHost: CephClusterHosting {
         return parts
     }
 
+    public func problem(serving gateway: DesiredCephObjectGateway) async -> String? {
+        await CephObjectGatewayProbe(wanted: gateway).problem()
+    }
+
     public func change(_ command: [String], input: String?, fsid: String) async throws {
         var mount: [String] = []
         let file = root + Self.stateDirectory + "/input"
