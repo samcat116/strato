@@ -13,6 +13,7 @@ import {
   type LoadBalancer,
 } from "@/lib/api/platform-services";
 import { usePermissions } from "@/lib/hooks";
+import { useIdempotencyKey } from "@/lib/hooks/use-idempotency-key";
 import type { Site, VM } from "@/types/api";
 
 interface DialogProps {
@@ -33,6 +34,7 @@ export function AllocateFloatingIPDialog({
   projectName: string;
 }) {
   const [poolId, setPoolId] = useState(pools.length === 1 ? pools[0].id : "");
+  const withKey = useIdempotencyKey();
 
   return (
     <FormDialog
@@ -44,7 +46,9 @@ export function AllocateFloatingIPDialog({
       pendingLabel="Allocating…"
       disabled={!poolId}
       onSubmit={async () => {
-        await floatingIPsApi.allocate({ poolId, projectId });
+        await withKey(JSON.stringify([poolId, projectId]), (key) =>
+          floatingIPsApi.allocate({ poolId, projectId }, key)
+        );
         onSaved();
       }}
       successMessage="Floating IP allocated"

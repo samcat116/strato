@@ -1090,6 +1090,8 @@ paths:
       - $ref: "#/components/parameters/VMID"
     post:
       operationId: runVMCommand
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       summary: Run a captured command in a virtual machine
       description: >-
         Requires `vm:runCommand`. Accepts a non-interactive guest command and
@@ -3431,6 +3433,8 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       operationId: allocateFloatingIP
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       summary: Allocate a floating IP
       tags: [Floating IPs]
       requestBody:
