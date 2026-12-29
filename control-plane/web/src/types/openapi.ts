@@ -2066,7 +2066,7 @@ export interface paths {
         put?: never;
         /**
          * Delete everything in an S3 bucket
-         * @description Deletes all objects in the bucket, all their versions and all unfinished uploads. This can't be undone. `isEmptying` is true until it is over. Objects that object lock protects stay, and `emptyingError` says so. Requires `bucket:empty`.
+         * @description Deletes all objects in the bucket, all their versions and all unfinished uploads. This can't be undone. `isEmptying` is true until it is over, and what is uploaded before that may be deleted as well. Objects that object lock protects stay, and `emptyingError` says so. Requires `bucket:empty`.
          */
         post: operations["emptyBucket"];
         delete?: never;

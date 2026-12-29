@@ -242,8 +242,9 @@ differ. Don't change them with S3 tools.
 
 `DELETE /api/buckets/{id}` deletes an empty bucket. If it still holds objects, it stays, and
 `deletionError` says so. `POST /api/buckets/{id}/empty` deletes everything in it for good, including
-earlier versions and unfinished uploads. `isEmptying` tells whether that is still going on. Versions
-that object lock protects are kept, and `emptyingError` says how many.
+earlier versions and unfinished uploads. `isEmptying` tells whether that is still going on. Until it
+is false, what you upload may be deleted as well. Versions that object lock protects are kept, and
+`emptyingError` says how many.
 
 With the CLI: `strato bucket create`, `list`, `get`, `update`, `empty`, `delete` and `labels`.
 
