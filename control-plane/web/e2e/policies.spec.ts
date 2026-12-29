@@ -35,7 +35,7 @@ async function fixture(page: Page) {
         status: 201,
         json: {
           ...body, id: "33333333-3333-4333-8333-333333333333", organizationId: "e2e-org", origin: "manual",
-          who: [bob], where: [billing], hiddenPlaces: 0, canChange: true, ended: false, revision: 1,
+          who: [bob], where: [billing], hiddenPlaces: 0, canChange: true, canDetach: false, ended: false, revision: 1,
         },
       });
     } else if (pathname === "/api/iam/actions") {

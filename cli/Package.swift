@@ -14,6 +14,8 @@ let package = Package(
         .package(
             url: "https://github.com/samcat116/swift-toml.git",
             revision: "10094db34a4eade03c0fc0b1a60ea90df76af93e"),
+        // Policy files (#2040).
+        .package(url: "https://github.com/jpsim/Yams", from: "6.2.0"),
         // The generated API client (issue #583). Its `openapi.yaml` is a
         // symlink to the control plane's, so the CLI is compiled against the
         // server's own contract: a breaking spec change breaks this build
@@ -35,6 +37,7 @@ let package = Package(
             name: "StratoCLICore",
             dependencies: [
                 .product(name: "Toml", package: "swift-toml"),
+                .product(name: "Yams", package: "Yams"),
                 .product(name: "StratoAPIClient", package: "strato-api-client"),
                 .product(name: "StratoShared", package: "StratoShared"),
                 .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime"),

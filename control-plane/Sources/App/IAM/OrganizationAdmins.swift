@@ -39,7 +39,7 @@ enum OrganizationAdmins {
     /// Only people named directly count. A group can lose its members, and a
     /// machine can't invite anyone.
     static func hasLasting(
-        _ organizationID: UUID, besides excluded: UUID? = nil, withoutPolicy policyID: UUID? = nil,
+        _ organizationID: UUID, besides excluded: UUID? = nil, withoutPolicies replaced: [UUID] = [],
         on db: any Database
     ) async throws -> Bool {
         let query = people(of: organizationID, on: db)
@@ -51,10 +51,10 @@ enum OrganizationAdmins {
                 active.filter(User.self, \.$scimActive == true)
             }
         if let excluded { query.filter(\.$principalID != excluded) }
-        if let policyID {
+        if !replaced.isEmpty {
             query.group(.or) { other in
                 other.filter(\.$policyID == nil)
-                other.filter(\.$policyID != policyID)
+                other.filter(\.$policyID !~ replaced)
             }
         }
         return try await query.first() != nil

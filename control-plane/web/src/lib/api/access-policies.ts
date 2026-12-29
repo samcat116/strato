@@ -44,6 +44,11 @@ export const accessPoliciesApi = {
     return api.delete(`/api/policies/${id}`);
   },
 
+  /** Stops managing a policy from files. It stays as it is. */
+  detach(id: string): Promise<AccessPolicy> {
+    return api.post<AccessPolicy>(`/api/policies/${id}/detach`);
+  },
+
   /** Refuses whatever saving would refuse. */
   preview(data: AccessPolicyPreviewRequest, signal?: AbortSignal): Promise<AccessPolicyPreview> {
     return api.post<AccessPolicyPreview>("/api/policies/preview", data, signal);
