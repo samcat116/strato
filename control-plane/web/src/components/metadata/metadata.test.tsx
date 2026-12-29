@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -355,6 +355,27 @@ describe("labels of something new", () => {
 
     click("Start Over");
     expect(created()).toEqual({ labels: { team: "payments" } });
+  });
+
+  it("doesn't fill in again what the user took out, after a look at another tab", () => {
+    mocks.own = [own("team", ["payments"]), own("env", ["prod"])];
+    function Tabs() {
+      const draft = useMetadataDraft();
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <button onClick={() => setOpen(!open)}>Switch</button>
+          {open && <MetadataFields draft={draft} node={projectNode("p-1")} />}
+          <button onClick={() => save(draft.changes())}>Create</button>
+        </>
+      );
+    }
+    show(<Tabs />);
+    expect(created()).toEqual({ labels: { env: "prod", team: "payments" } });
+    click("Remove label 2");
+    click("Switch");
+    click("Switch");
+    expect(created()).toEqual({ labels: { env: "prod" } });
   });
 
   it("asks which one when the user has several", () => {
