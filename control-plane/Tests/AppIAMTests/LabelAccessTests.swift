@@ -650,6 +650,151 @@ struct LabelAccessTests {
         }
     }
 
+    private struct Policy: Content {
+        var name: String?
+        var effect: AccessPolicyEffect?
+        var permissions: [String]?
+        var everyone: Bool?
+        var who: [AccessPolicyController.Name]?
+        var `where`: [IAMNode]?
+        var when: String?
+        var lockLabelKeys: [String]?
+        var revision: Int?
+
+        static func block(_ name: String, at places: [IAMNode], when: String, lock: [String]? = nil) -> Policy {
+            Policy(
+                name: name, effect: .block, permissions: ["vm:delete"], everyone: true, where: places, when: when,
+                lockLabelKeys: lock)
+        }
+    }
+
+    /// What the policy API answers, as far as locks go.
+    private struct SavedPolicy: Decodable {
+        let id: UUID?
+        let revision: Int?
+        let lockedLabelKeys: [String]?
+    }
+
+    @Test("A blocking policy locks the label keys that its condition newly reads, where it applies")
+    func policyLocksItsKeys() async throws {
+        try await withFixture { fixture in
+            func save(
+                _ policy: Policy, _ method: HTTPMethod = .POST, _ path: String = "", as token: String? = nil,
+                expecting status: HTTPStatus = .created
+            ) async throws -> SavedPolicy? {
+                let response = try await fixture.send(
+                    method, "/api/policies\(path)", as: token ?? fixture.admin, policy)
+                #expect(response.status == status, "\(response.body.string)")
+                return response.status.code < 300 ? try response.content.decode(SavedPolicy.self) : nil
+            }
+            /// Each lock as its place and key.
+            func locks() async throws -> Set<String> {
+                let locks = try await LabelKeyLock.query(on: fixture.app.db).all()
+                return try Set(
+                    locks.map { "\(try $0.place == fixture.folderNode ? "folder" : "organization") \($0.key)" })
+            }
+            let (organization, folder, project) = try (
+                fixture.organizationNode, fixture.folderNode, fixture.projectNode
+            )
+
+            // A preview tells, and locks nothing.
+            let scratch = Policy.block("no-deletes", at: [folder], when: "!(\(Self.isScratch))")
+            #expect(try await save(scratch, .POST, "/preview", expecting: .ok)?.lockedLabelKeys == ["class"])
+            #expect(try await locks().isEmpty)
+
+            // Before, a project admin could take the VM out of the block.
+            #expect(try await fixture.setLabels(["class": "prod"], ofVMAs: fixture.projectAdmin).status == .ok)
+            let saved = try #require(try await save(scratch))
+            #expect(saved.lockedLabelKeys == ["class"])
+            #expect(try await locks() == ["folder class"])
+            expectLocked(
+                try await fixture.setLabels(["class": "scratch"], ofVMAs: fixture.projectAdmin), "class",
+                at: "the folder 'Platform'")
+
+            // An edit locks what it adds: a key, and then a place.
+            let id = try #require(saved.id)
+            var edit = Policy(when: #"!resource.hasTag("class") || resource.hasTag("tier")"#, revision: saved.revision)
+            let edited = try #require(try await save(edit, .PATCH, "/\(id)", expecting: .ok))
+            #expect(edited.lockedLabelKeys == ["tier"])
+            edit = Policy(where: [folder, organization], revision: edited.revision)
+            let moved = try #require(try await save(edit, .PATCH, "/\(id)", expecting: .ok))
+            #expect(moved.lockedLabelKeys == ["class", "tier"])
+            #expect(
+                try await locks() == ["folder class", "folder tier", "organization class", "organization tier"])
+            // What was unlocked since stays so.
+            try await LabelKeyLock.query(on: fixture.app.db).delete()
+            edit = Policy(name: "renamed", revision: moved.revision)
+            #expect(try #require(try await save(edit, .PATCH, "/\(id)", expecting: .ok)).lockedLabelKeys == nil)
+            #expect(try await locks().isEmpty)
+
+            // The author decides, also for an allow, which locks nothing by itself.
+            _ = try await save(.block("open", at: [folder], when: Self.isScratch, lock: []))
+            #expect(try await locks().isEmpty)
+            let admin = try #require(
+                try await User.query(on: fixture.app.db).filter(\.$username == "access-admin").first())
+            var allow = Policy(
+                name: "scratch-deletes", effect: .allow, permissions: ["vm:delete"],
+                who: [.init(type: .user, id: try admin.requireID())], where: [folder], when: Self.isScratch)
+            #expect(try #require(try await save(allow)).lockedLabelKeys == nil)
+            #expect(try await locks().isEmpty)
+            (allow.name, allow.lockLabelKeys) = ("chosen", ["team"])
+            #expect(try #require(try await save(allow)).lockedLabelKeys == ["team"])
+            #expect(try await locks() == ["folder team"])
+
+            // No key can be locked at a project, so nothing is, and asking for it is refused.
+            _ = try await save(.block("in-project", at: [project], when: Self.isScratch), as: fixture.projectAdmin)
+            _ = try await save(
+                .block("asked", at: [project], when: Self.isScratch, lock: ["class"]), expecting: .badRequest)
+            #expect(try await locks() == ["folder team"])
+        }
+    }
+
+    @Test("Whoever sets policies without managing labels has to leave the keys of a block open")
+    func policyWithoutLabelPermission() async throws {
+        try await withFixture { fixture in
+            let folder = try fixture.folderNode
+            let author = try #require(
+                try await User.query(on: fixture.app.db).filter(\.$username == "access-project-admin").first())
+            let grant = Policy(
+                name: "rule-authors", effect: .allow, permissions: ["iam:setPolicy", "iam:readPolicy"],
+                who: [.init(type: .user, id: try author.requireID())], where: [folder])
+            #expect(try await fixture.send(.POST, "/api/policies", as: fixture.admin, grant).status == .created)
+
+            var block = Policy.block("no-deletes", at: [folder], when: Self.isScratch)
+            for path in ["/api/policies/preview", "/api/policies"] {
+                let refused = try await fixture.send(.POST, path, as: fixture.projectAdmin, block)
+                #expect(refused.status == .forbidden)
+                #expect(refused.body.string.contains("'label:manage' where it applies"))
+            }
+            #expect(try await AccessPolicy.query(on: fixture.app.db).filter(\.$name == "no-deletes").count() == 0)
+
+            block.lockLabelKeys = []
+            #expect(
+                try await fixture.send(.POST, "/api/policies", as: fixture.projectAdmin, block).status == .created)
+            #expect(try await LabelKeyLock.query(on: fixture.app.db).count() == 0)
+
+            // A key that is locked above already takes nothing more.
+            #expect(try await fixture.lock("class").status == .created)
+            block = .block("locked-above", at: [folder], when: Self.isScratch)
+            #expect(
+                try await fixture.send(.POST, "/api/policies", as: fixture.projectAdmin, block).status == .created)
+            #expect(try await LabelKeyLock.query(on: fixture.app.db).count() == 1)
+        }
+    }
+
+    @Test(
+        "An allow locks its keys only for what a system administrator alone can allow",
+        arguments: [
+            (AccessPolicyEffect.block, "vm:delete", true), (.allow, "vm:delete", false),
+            (.allow, "network:announce", true), (.allow, "admin", false),
+        ])
+    func policiesThatLock(_ effect: AccessPolicyEffect, _ permission: String, locks: Bool) {
+        let draft = AccessPolicyDraft(
+            name: "it", effect: effect, permissions: [permission], everyone: false, names: .init(),
+            condition: Self.isScratch)
+        #expect(draft.labelKeysToLock == (locks ? ["class"] : []))
+    }
+
     @Test("The keys to lock are read off the resource and the requested labels, not off people or notes")
     func keysInAText() throws {
         let text = #"""
