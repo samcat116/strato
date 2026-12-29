@@ -60,6 +60,14 @@ final class Volume: Model, @unchecked Sendable {
     @Field(key: "description")
     var description: String
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     // Project ownership
     @Parent(key: "project_id")
     var project: Project
@@ -302,6 +310,8 @@ final class Volume: Model, @unchecked Sendable {
         self.restoreGeneration = 0
         self.readonly = false
         self.finalizers = []
+        self.labels = [:]
+        self.annotations = [:]
         self.$createdBy.id = createdByID
         self.$pool.id = poolID
         self.diskAttachment = diskAttachment
@@ -509,12 +519,16 @@ struct CreateVolumeRequest: Content, ValidatedRequestBody {
     let iopsTotal: Int64?
     let bpsTotal: Int64?
     let blockMode: VolumeBlockMode?
+    /// Omitted for a volume made from a snapshot takes the snapshot's.
+    let labels: [String: String]?
+    let annotations: [String: String]?
 
     init(
         name: String, description: String?, projectId: UUID?, environment: String?,
         sizeGB: Int, format: String?, volumeType: String?, sourceImageId: UUID?,
         iopsTotal: Int64?, bpsTotal: Int64?, poolId: UUID? = nil,
-        blockMode: VolumeBlockMode? = nil, sourceSnapshotId: UUID? = nil
+        blockMode: VolumeBlockMode? = nil, sourceSnapshotId: UUID? = nil,
+        labels: [String: String]? = nil, annotations: [String: String]? = nil
     ) {
         self.name = name
         self.description = description
@@ -529,21 +543,27 @@ struct CreateVolumeRequest: Content, ValidatedRequestBody {
         self.iopsTotal = iopsTotal
         self.bpsTotal = bpsTotal
         self.blockMode = blockMode
+        self.labels = labels
+        self.annotations = annotations
     }
 
     mutating func validate() throws {
         name = try Validate.name(name)
         try Validate.text(description)
+        try Validate.labels(labels, annotations: annotations)
     }
 }
 
 struct UpdateVolumeRequest: Content, ValidatedRequestBody {
     var name: String?
     let description: String?
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     mutating func validate() throws {
         name = try Validate.name(name)
         try Validate.text(description)
+        try Validate.labels(labels, annotations: annotations)
     }
 }
 
@@ -588,10 +608,14 @@ struct SetVolumeIOLimitsRequest: Content {
 struct CloneVolumeRequest: Content, ValidatedRequestBody {
     var name: String
     let description: String?
+    /// Omitted takes the source volume's.
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     mutating func validate() throws {
         name = try Validate.name(name)
         try Validate.text(description)
+        try Validate.labels(labels, annotations: annotations)
     }
 }
 
@@ -599,6 +623,8 @@ struct VolumeResponse: Content {
     let id: UUID?
     let name: String
     let description: String
+    let labels: [String: String]
+    let annotations: [String: String]
     let projectId: UUID?
     /// The project environment this volume's bytes are charged to (STR-181).
     let environment: String
@@ -664,6 +690,8 @@ struct VolumeResponse: Content {
         self.id = volume.id
         self.name = volume.name
         self.description = volume.description
+        self.labels = volume.labels
+        self.annotations = volume.annotations
         self.projectId = volume.$project.id
         self.environment = volume.environment
         self.size = volume.size
