@@ -442,7 +442,10 @@ disk is not, so it is treated like a machine after a power cut:
   guest had written them out. The sandbox keeps its id, address, jail uid and
   identity nonce, so its checkpoints can still be restored in place.
 - After a host reboot, adoption finds the disk and does the same. It creates the
-  sandbox again from its image only when there is no usable disk left.
+  sandbox again from its image only when there is no usable disk left. Its
+  checkpoints survive that too: only deleting the sandbox, or the checkpoint
+  itself, removes them. The new microVM has a new identity nonce, and a restore
+  in place goes back to the checkpoint's.
 - A checkpoint is used only by a sandbox that is suspended. Once a sandbox has
   been woken, its disk is newer than the checkpoint.
 
@@ -647,8 +650,8 @@ have: that one, and any that other commands wrote at almost the same moment.
   session whose client is a `GuestExecCapture` instead of a browser. A client that disconnects doesn't
   stop the command; its timeout does. Proxies in front of the API need a
   request timeout above the longest `timeoutSeconds` in use.
-  An agent tool should have its own API key that can only do this; see
-  [IAM](./iam.md#the-workload-registry).
+  An agent tool should have its own API key or service account that can only do
+  this; see [IAM](./iam.md#the-workload-registry).
 - `POST /api/vms/:id/exec` and `GET
   /api/vms/:id/exec/:sessionId/attach` — the same mint/attach exchange for a
   running VM, guarded and re-checked with `vm:exec`. The pending session keeps
@@ -858,7 +861,8 @@ rather than assuming one it never stopped.
 Jailed sandboxes stage the snapshot files inside the chroot (the
 jailed VMM writes them) and the runtime moves them out to the host-owned
 archive at `<sandbox storage>/<id>/snapshots/<snapshotId>/` — agent-owned
-paths beside the sandbox (the volume-snapshot precedent), removed with it.
+paths beside the sandbox (the volume-snapshot precedent), removed when the
+sandbox is deleted.
 
 **Restore in place** (`DesiredSandboxState.restore`, same identity): drain →
 destroy the current Firecracker process → re-stage the layout from the

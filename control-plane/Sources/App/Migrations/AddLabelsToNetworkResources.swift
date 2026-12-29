@@ -19,6 +19,15 @@ struct AddLabelsToNetworkResources: AsyncMigration {
             try await AddLabelsAndAnnotations.addColumn("annotations", to: table, on: sql)
         }
         try await sql.raw("ALTER TABLE sites RENAME COLUMN labels TO annotations").run()
+        // A key had no rule about line breaks until now, and an edit that sends
+        // one back would be refused.
+        try await sql.raw(
+            #"""
+            UPDATE sites SET annotations = (
+                SELECT jsonb_object_agg(regexp_replace(key, '[\n\r]+', ' ', 'g'), value) FROM jsonb_each(annotations))
+            WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(annotations) key WHERE key ~ '[\n\r]')
+            """#
+        ).run()
         try await sql.raw("CREATE INDEX idx_sites_annotations ON sites USING gin (annotations jsonb_path_ops)").run()
         try await AddLabelsAndAnnotations.addColumn("labels", to: "sites", on: sql)
     }

@@ -5,7 +5,6 @@ extension VMController {
     /// Retry only a failed create whose placement never committed. The existing
     /// NICs, IP allocations, boot volume and identity remain authoritative.
     func retryPlacement(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Retrying VM placement")
         let actor = try req.requireMutationActor()
         let vmID = try req.requireUUIDParameter("vmID", reason: "Invalid VM ID")
         let vm = try await req.authorizedVM(vmID, action: "vm:start")

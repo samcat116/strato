@@ -75,7 +75,9 @@ struct AddLabelsAndAnnotationsTests {
 
             try await AddLabelsToNetworkResources().revert(on: app.db)
             #expect(try await text("labels") == "{\"provider\": \"equinix\"}")
+            try await sql.raw("UPDATE sites SET labels = jsonb_build_object(E'rack\\r\\nrow', 'a', 'b', 'c')").run()
             try await AddLabelsToNetworkResources().prepare(on: app.db)
+            #expect(try await text("annotations") == "{\"b\": \"c\", \"rack row\": \"a\"}")
         }
     }
 }

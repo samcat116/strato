@@ -17,6 +17,7 @@ import { folderContents, type FolderRow } from "./folder-tree";
 export interface FolderPermissions {
   canCreate: boolean;
   canUpdate: boolean;
+  canMove: boolean;
   canDelete: boolean;
 }
 
@@ -35,7 +36,7 @@ export function FolderTable({
   isLoading: boolean;
   /** Search results are not a tree, so they show paths instead of indents. */
   isSearching: boolean;
-  permissionsFor: (folder: FolderNode) => FolderPermissions;
+  permissionsFor: (row: FolderRow) => FolderPermissions;
   onCreateIn: (folder: FolderNode) => void;
   onEdit: (folder: FolderNode) => void;
   onMove: (row: FolderRow) => void;
@@ -62,8 +63,8 @@ export function FolderTable({
     }
   };
 
-  const hasActions = rows.some(({ folder }) =>
-    Object.values(permissionsFor(folder)).some(Boolean)
+  const hasActions = rows.some((row) =>
+    Object.values(permissionsFor(row)).some(Boolean)
   );
 
   return (
@@ -80,7 +81,8 @@ export function FolderTable({
     >
       {rows.map((row) => {
         const { folder, ancestors, path } = row;
-        const { canCreate, canUpdate, canDelete } = permissionsFor(folder);
+        const { canCreate, canUpdate, canMove, canDelete } =
+          permissionsFor(row);
         const contents = folderContents(folder);
         return (
           <TableRow key={folder.id}>
@@ -126,20 +128,20 @@ export function FolderTable({
                   />
                 )}
                 {canUpdate && (
-                  <>
-                    <RowAction
-                      icon={Pencil}
-                      label={`Edit ${folder.name}`}
-                      title="Edit"
-                      onClick={() => onEdit(folder)}
-                    />
-                    <RowAction
-                      icon={ArrowRightLeft}
-                      label={`Move ${folder.name}`}
-                      title="Move"
-                      onClick={() => onMove(row)}
-                    />
-                  </>
+                  <RowAction
+                    icon={Pencil}
+                    label={`Edit ${folder.name}`}
+                    title="Edit"
+                    onClick={() => onEdit(folder)}
+                  />
+                )}
+                {canMove && (
+                  <RowAction
+                    icon={ArrowRightLeft}
+                    label={`Move ${folder.name}`}
+                    title="Move"
+                    onClick={() => onMove(row)}
+                  />
                 )}
                 {canDelete && (
                   <RowAction

@@ -228,6 +228,9 @@ export default function SitesPage() {
         id: editingSite.id,
         data: {
           ...details,
+          // A control plane that doesn't know annotations yet clears the labels
+          // it isn't sent.
+          labels: editingSite.annotations ? undefined : editingSite.labels,
           burstableResourcePolicy: form.burstablePolicy,
           networkControllerAgentId:
             form.networkControllerAgentId || editingSite.networkControllerAgentId,

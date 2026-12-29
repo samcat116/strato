@@ -201,4 +201,21 @@ struct WorkloadRouteAuthorizationTests {
             }
         }
     }
+
+    /// Agents use these links too, so the middleware lets everybody through and
+    /// the handler has to ask who it is.
+    @Test("A download link tells somebody without credentials nothing, not even that there is no such file")
+    func downloadsAskWhoFirst() async throws {
+        try await withProjectApp(prefix: "download-anonymous") { app, _, fixture in
+            let project = try fixture.project.requireID()
+            for path in [
+                "/api/projects/\(project)/images/\(UUID())/download?artifact=disk-image",
+                "/api/sandboxes/\(UUID())/snapshots/\(UUID())/artifacts/memory",
+            ] {
+                try await app.test(.GET, path) { response in
+                    #expect(response.status == .unauthorized, "\(path)")
+                }
+            }
+        }
+    }
 }

@@ -735,7 +735,8 @@ final class GuestExecTests {
                 let slots = vm.id == busy.id ? GuestExecLimits.maxSessionsPerVM : GuestExecLimits.maxSessionsPerVM - 1
                 for _ in 0..<slots {
                     try await VMExecSessionLimits.reserve(
-                        id: UUID(), vmID: vm.requireID(), userID: user.requireID(), username: user.username, on: app.db)
+                        id: UUID(), vmID: vm.requireID(), caller: .user(user.requireID()), username: user.username,
+                        on: app.db)
                 }
             }
             var fleetID: UUID?
@@ -951,7 +952,7 @@ final class GuestExecTests {
         sessionId: String = UUID().uuidString,
         resourceKind: GuestResourceKind = .sandbox,
         resourceId: String = UUID().uuidString,
-        userId: String = UUID().uuidString,
+        ownerID: UUID = UUID(),
         auditContext: GuestExecutionAuditContext? = nil,
         now: Date = Date()
     ) -> GuestExecSessionManager.PendingExecSession {
@@ -960,7 +961,7 @@ final class GuestExecTests {
             resourceKind: resourceKind,
             resourceId: resourceId,
             agentKey: agentKey("exec-agent"),
-            userId: userId,
+            ownerID: ownerID,
             command: ["/bin/sh", "-c", "echo hi"],
             env: ["FOO": "bar"],
             workingDir: "/app",
@@ -1040,7 +1041,7 @@ final class GuestExecTests {
                     sessionId: session.sessionId,
                     resourceKind: session.resourceKind,
                     resourceId: session.resourceId,
-                    userId: session.userId,
+                    ownerID: session.ownerID,
                     websocket: nil,
                     now: later
                 )
@@ -1068,7 +1069,7 @@ final class GuestExecTests {
                     sessionId: session.sessionId,
                     resourceKind: session.resourceKind,
                     resourceId: UUID().uuidString,
-                    userId: session.userId,
+                    ownerID: session.ownerID,
                     websocket: nil
                 )
                 Issue.record("Expected sessionMismatch for a foreign sandbox")
@@ -1081,7 +1082,7 @@ final class GuestExecTests {
                     sessionId: session.sessionId,
                     resourceKind: .virtualMachine,
                     resourceId: session.resourceId,
-                    userId: session.userId,
+                    ownerID: session.ownerID,
                     websocket: nil
                 )
                 Issue.record("Expected sessionMismatch for a different resource kind")
@@ -1094,7 +1095,7 @@ final class GuestExecTests {
                     sessionId: session.sessionId,
                     resourceKind: session.resourceKind,
                     resourceId: session.resourceId,
-                    userId: UUID().uuidString,
+                    ownerID: UUID(),
                     websocket: nil
                 )
                 Issue.record("Expected sessionMismatch for a foreign user")
@@ -1119,7 +1120,7 @@ final class GuestExecTests {
                     sessionId: bogus,
                     resourceKind: .sandbox,
                     resourceId: UUID().uuidString,
-                    userId: UUID().uuidString,
+                    ownerID: UUID(),
                     websocket: nil
                 )
                 Issue.record("Expected sessionNotFound")
@@ -1139,7 +1140,7 @@ final class GuestExecTests {
                 sessionId: session.sessionId,
                 resourceKind: session.resourceKind,
                 resourceId: session.resourceId,
-                userId: session.userId,
+                ownerID: session.ownerID,
                 websocket: nil
             )
             #expect(attached.command == session.command)
@@ -1155,7 +1156,7 @@ final class GuestExecTests {
                     sessionId: session.sessionId,
                     resourceKind: session.resourceKind,
                     resourceId: session.resourceId,
-                    userId: session.userId,
+                    ownerID: session.ownerID,
                     websocket: nil
                 )
                 Issue.record("Expected alreadyAttached")
@@ -1187,7 +1188,7 @@ final class GuestExecTests {
                 sessionId: session.sessionId,
                 resourceKind: session.resourceKind,
                 resourceId: session.resourceId,
-                userId: session.userId,
+                ownerID: session.ownerID,
                 websocket: nil)
 
             try await manager.agentStarted(session.sessionId, from: agentKey("impostor"))
@@ -1221,7 +1222,7 @@ final class GuestExecTests {
                 sessionId: session.sessionId,
                 resourceKind: session.resourceKind,
                 resourceId: session.resourceId,
-                userId: session.userId,
+                ownerID: session.ownerID,
                 websocket: nil)
 
             // Give both concurrent transitions the same observed wall-clock
@@ -1278,7 +1279,7 @@ final class GuestExecTests {
                 sessionId: session.sessionId,
                 resourceKind: session.resourceKind,
                 resourceId: session.resourceId,
-                userId: session.userId,
+                ownerID: session.ownerID,
                 websocket: nil
             )
 
@@ -1326,7 +1327,7 @@ final class GuestExecTests {
                 sessionId: refused.sessionId,
                 resourceKind: refused.resourceKind,
                 resourceId: refused.resourceId,
-                userId: refused.userId,
+                ownerID: refused.ownerID,
                 websocket: nil)
 
             let disconnectedSessionId = UUID().uuidString
@@ -1340,7 +1341,7 @@ final class GuestExecTests {
                 sessionId: disconnected.sessionId,
                 resourceKind: disconnected.resourceKind,
                 resourceId: disconnected.resourceId,
-                userId: disconnected.userId,
+                ownerID: disconnected.ownerID,
                 websocket: nil)
             try await manager.agentStarted(disconnected.sessionId, from: agentKey("exec-agent"))
 
@@ -1381,7 +1382,7 @@ final class GuestExecTests {
                 sessionId: terminated.sessionId,
                 resourceKind: terminated.resourceKind,
                 resourceId: terminated.resourceId,
-                userId: terminated.userId,
+                ownerID: terminated.ownerID,
                 websocket: nil)
 
             let disconnectedSessionId = UUID().uuidString
@@ -1395,7 +1396,7 @@ final class GuestExecTests {
                 sessionId: disconnected.sessionId,
                 resourceKind: disconnected.resourceKind,
                 resourceId: disconnected.resourceId,
-                userId: disconnected.userId,
+                ownerID: disconnected.ownerID,
                 websocket: nil)
 
             await manager.endSession(
@@ -1434,7 +1435,7 @@ final class GuestExecTests {
                 sessionId: session.sessionId,
                 resourceKind: session.resourceKind,
                 resourceId: session.resourceId,
-                userId: session.userId,
+                ownerID: session.ownerID,
                 websocket: nil)
 
             try await withThrowingTaskGroup(of: Void.self) { group in
@@ -1475,7 +1476,7 @@ final class GuestExecTests {
                 sessionId: session.sessionId,
                 resourceKind: session.resourceKind,
                 resourceId: session.resourceId,
-                userId: session.userId,
+                ownerID: session.ownerID,
                 websocket: nil)
 
             await manager.endSession(
@@ -1506,7 +1507,7 @@ final class GuestExecTests {
                 sessionId: session.sessionId,
                 resourceKind: session.resourceKind,
                 resourceId: session.resourceId,
-                userId: session.userId,
+                ownerID: session.ownerID,
                 websocket: nil)
 
             try await manager.agentStarted(session.sessionId, from: agentKey("exec-agent"))
@@ -1535,7 +1536,7 @@ final class GuestExecTests {
                 sessionId: session.sessionId,
                 resourceKind: session.resourceKind,
                 resourceId: session.resourceId,
-                userId: session.userId,
+                ownerID: session.ownerID,
                 websocket: nil)
 
             // Remove the backing table before the lifecycle facts are queued.
@@ -1568,7 +1569,7 @@ final class GuestExecTests {
                 sessionId: attached.sessionId,
                 resourceKind: attached.resourceKind,
                 resourceId: attached.resourceId,
-                userId: attached.userId,
+                ownerID: attached.ownerID,
                 websocket: nil
             )
             let pending = self.mintPendingSession(manager)
@@ -1576,12 +1577,12 @@ final class GuestExecTests {
             // ...and an attached session on a different agent that must
             // survive the teardown.
             let otherSandboxId = UUID().uuidString
-            let otherUserId = UUID().uuidString
+            let otherUserId = UUID()
             let other = manager.createPendingSession(
                 resourceKind: .sandbox,
                 resourceId: otherSandboxId,
                 agentKey: agentKey("other-agent"),
-                userId: otherUserId,
+                ownerID: otherUserId,
                 command: ["/bin/sh"],
                 env: nil,
                 workingDir: nil,
@@ -1593,7 +1594,7 @@ final class GuestExecTests {
                 sessionId: other.sessionId,
                 resourceKind: other.resourceKind,
                 resourceId: other.resourceId,
-                userId: otherUserId,
+                ownerID: otherUserId,
                 websocket: nil
             )
 
@@ -1706,22 +1707,22 @@ final class GuestExecTests {
                 let id = UUID()
                 ids.append(id)
                 try await VMExecSessionLimits.reserve(
-                    id: id, vmID: vmID, userID: userID, username: user.username, on: app.db)
+                    id: id, vmID: vmID, caller: .user(userID), username: user.username, on: app.db)
                 let pending = manager.createPendingSession(
                     sessionId: id.uuidString, resourceKind: .virtualMachine, resourceId: vmID.uuidString,
-                    agentKey: key, userId: userID.uuidString, command: ["/bin/sh"], env: nil,
+                    agentKey: key, ownerID: userID, command: ["/bin/sh"], env: nil,
                     workingDir: nil, tty: false, rows: nil, cols: nil)
                 if index.isMultiple(of: 2) {
                     _ = try manager.attachSession(
                         sessionId: pending.sessionId, resourceKind: pending.resourceKind,
-                        resourceId: pending.resourceId, userId: pending.userId, websocket: nil)
+                        resourceId: pending.resourceId, ownerID: pending.ownerID, websocket: nil)
                     try await VMExecSessionLimits.attach(id: id, on: app.db)
                 }
             }
             #expect(try await Agent.query(on: app.db).count() == 0)
             await #expect(throws: Abort.self) {
                 try await VMExecSessionLimits.reserve(
-                    id: UUID(), vmID: vmID, userID: userID, username: user.username, on: app.db)
+                    id: UUID(), vmID: vmID, caller: .user(userID), username: user.username, on: app.db)
             }
             for _ in 0..<2 {
                 #expect(await app.agentService.forceUnregisterAgent(identity) == .unconfirmed)
@@ -1740,7 +1741,7 @@ final class GuestExecTests {
             #expect(storedCommand.status == .pending)
             #expect(storedCommand.deadline == originalDeadline)
             try await VMExecSessionLimits.reserve(
-                id: UUID(), vmID: vmID, userID: userID, username: user.username, on: app.db)
+                id: UUID(), vmID: vmID, caller: .user(userID), username: user.username, on: app.db)
         }
     }
 
@@ -1758,12 +1759,12 @@ final class GuestExecTests {
             for _ in 0..<GuestExecLimits.maxSessionsPerVM - 1 {
                 let id = UUID()
                 try await VMExecSessionLimits.reserve(
-                    id: id, vmID: vmID, userID: user.requireID(), username: user.username, on: app.db)
+                    id: id, vmID: vmID, caller: .user(user.requireID()), username: user.username, on: app.db)
                 ids.append(id)
             }
             await #expect(throws: Abort.self) {
                 try await VMExecSessionLimits.reserve(
-                    id: UUID(), vmID: vmID, userID: user.requireID(), username: nil, on: app.db)
+                    id: UUID(), vmID: vmID, caller: .user(user.requireID()), username: nil, on: app.db)
             }
             #expect(try await VMExecSessionLimits.list(vmID: vmID, on: app.db).isEmpty)
             try await VMExecSessionLimits.attach(id: ids[0], on: app.db)
@@ -1773,13 +1774,13 @@ final class GuestExecTests {
             ).run()
             #expect(
                 try await VMExecSessionLimits.renew(
-                    [.init(id: ids[1], vmID: vmID, userID: user.requireID(), lastActivity: Date())], on: sql
+                    [.init(id: ids[1], vmID: vmID, ownerID: user.requireID(), lastActivity: Date())], on: sql
                 ).isEmpty)
             try await VMExecSessionLimits.reserve(
-                id: UUID(), vmID: vmID, userID: user.requireID(), username: nil, on: app.db)
+                id: UUID(), vmID: vmID, caller: .user(user.requireID()), username: nil, on: app.db)
             try await VMExecSessionLimits.remove(id: ids[0], on: app.db)
             try await VMExecSessionLimits.reserve(
-                id: UUID(), vmID: vmID, userID: user.requireID(), username: nil, on: app.db)
+                id: UUID(), vmID: vmID, caller: .user(user.requireID()), username: nil, on: app.db)
         }
     }
 
@@ -1794,7 +1795,7 @@ final class GuestExecTests {
                     group.addTask {
                         do {
                             try await VMExecSessionLimits.reserve(
-                                id: UUID(), vmID: vmID, userID: userID, username: nil, on: app.db)
+                                id: UUID(), vmID: vmID, caller: .user(userID), username: nil, on: app.db)
                             return true
                         } catch { return false }
                     }
@@ -1849,7 +1850,7 @@ final class GuestExecTests {
             let other = try await builder.createVM(name: "other-presence-vm", project: project)
             let id = UUID()
             try await VMExecSessionLimits.reserve(
-                id: id, vmID: vm.requireID(), userID: user.requireID(), username: user.username, on: app.db)
+                id: id, vmID: vm.requireID(), caller: .user(user.requireID()), username: user.username, on: app.db)
             try await VMExecSessionLimits.attach(id: id, on: app.db)
             try await app.test(.GET, "/api/vms/\(vm.id!)/exec-sessions") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
@@ -1886,7 +1887,7 @@ final class GuestExecTests {
             let sql = try #require(app.db as? any SQLDatabase)
             #expect(
                 try await VMExecSessionLimits.renew(
-                    [.init(id: id, vmID: vm.requireID(), userID: user.requireID(), lastActivity: Date())], on: sql
+                    [.init(id: id, vmID: vm.requireID(), ownerID: user.requireID(), lastActivity: Date())], on: sql
                 ).isEmpty)
             try await VMExecSessionLimits.remove(id: id, on: app.db)
             try await app.test(.POST, path) { req in
@@ -1905,7 +1906,7 @@ final class GuestExecTests {
             let session = self.mintPendingSession(manager, resourceKind: .virtualMachine, now: now)
             _ = try manager.attachSession(
                 sessionId: session.sessionId, resourceKind: session.resourceKind, resourceId: session.resourceId,
-                userId: session.userId, websocket: nil, now: now)
+                ownerID: session.ownerID, websocket: nil, now: now)
             let reasons = Mutex<[String]>([])
             manager.noteActivity(sessionId: session.sessionId, now: now.addingTimeInterval(100))
             // A termination requested before handler setup is retained.
@@ -1929,14 +1930,14 @@ final class GuestExecTests {
             let now = Date()
             let id = UUID()
             try await VMExecSessionLimits.reserve(
-                id: id, vmID: vm.requireID(), userID: user.requireID(), username: nil, on: app.db)
+                id: id, vmID: vm.requireID(), caller: .user(user.requireID()), username: nil, on: app.db)
             try await VMExecSessionLimits.attach(id: id, on: app.db)
             let session = self.mintPendingSession(
                 manager, sessionId: id.uuidString, resourceKind: .virtualMachine, resourceId: vm.id!.uuidString,
-                userId: user.id!.uuidString, now: now)
+                ownerID: user.id!, now: now)
             _ = try manager.attachSession(
                 sessionId: session.sessionId, resourceKind: session.resourceKind, resourceId: session.resourceId,
-                userId: session.userId, websocket: nil, now: now)
+                ownerID: session.ownerID, websocket: nil, now: now)
             let reasons = Mutex<[String]>([])
             manager.setTerminationHandler(sessionId: session.sessionId) { reason in
                 reasons.withLock { $0.append(reason) }

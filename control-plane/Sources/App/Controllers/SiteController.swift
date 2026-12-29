@@ -95,7 +95,6 @@ struct SiteController: RouteCollection {
 
     /// Every site the caller may read, by name, ready for slicing.
     func visibleSites(req: Request) async throws -> [SiteResponse] {
-        _ = try req.auth.require(User.self)
         let orgFilter = try await OrganizationAccessService.organizationListFilter(on: req)
 
         var query = Site.query(on: req.db).sort(\.$name).sort(\.$id)
@@ -274,6 +273,10 @@ struct SiteController: RouteCollection {
             latitude: update.latitude, longitude: update.longitude,
             locationLabel: update.locationLabel, regionCode: update.regionCode)
 
+        let oldControllerID = site.$networkControllerAgent.id
+        let oldStatus = site.status
+        let oldBurstableClass = site.burstableResourceClass
+
         site.description = update.description
         site.$networkControllerAgent.id = update.networkControllerAgentId
         // Full-replace for descriptive fields; `status` is the exception — an
@@ -335,8 +338,13 @@ struct SiteController: RouteCollection {
         // shared NB before writing, and from then on every write the old one
         // still has in flight is rejected by ovsdb-server, so the handover is
         // safe however the two agents' passes interleave. The nudge only makes
-        // both learn about it sooner.
-        await req.application.agentService.syncDesiredStateToFleet()
+        // both learn about it sooner. What only describes the site, such as its
+        // labels, never reaches an agent, so changing just that rings nobody.
+        if site.$networkControllerAgent.id != oldControllerID || site.status != oldStatus
+            || site.burstableResourceClass != oldBurstableClass
+        {
+            await req.application.agentService.syncDesiredStateToFleet()
+        }
 
         let controller = try await Self.controller(of: site, on: req.db)
         return try SiteResponse(
