@@ -393,40 +393,15 @@ plane; agents need no change.
 
 ## Running in Docker (Linux)
 
-The agent image is published for linux/amd64 and linux/arm64 as
-`ghcr.io/samcat116/strato-agent`, with the same tags as the control-plane and
-frontend images: a release tag such as `v0.1.5`, `main` (moving), and
-`main-<sha>` (immutable). To build it from source, run
-`docker build -f agent/Dockerfile .` at the repository root.
+The published agent image (`ghcr.io/samcat116/strato-agent`) is not a
+standalone hypervisor installation. There is no supported Docker deployment
+recipe for the agent: a container would need an externally configured host,
+including libvirt, the host network and OVS, DNS, and a SPIRE Workload API
+socket for its enrolled identity. Publishing the image does not configure
+those dependencies or prove that VM networking works.
 
-The container needs a SPIFFE identity, which it gets from a `spire-agent`
-running on the **host**: mount its Workload API socket in and point the
-`[spiffe]` block of `/etc/strato/config.toml` at the mounted path. Enroll the
-node and run the install script with `--no-systemd --no-deps` first (or run
-`spire-agent` yourself) so the socket exists.
-
-```bash
-docker run -d --name strato-agent --restart unless-stopped \
-  --user root --device /dev/kvm \
-  -v /var/lib/strato:/var/lib/strato \
-  -v /etc/strato:/etc/strato \
-  -v /var/run/spire/sockets:/var/run/spire/sockets:ro \
-  ghcr.io/samcat116/strato-agent:main \
-  run --config-file /etc/strato/config.toml
-```
-
-- `--user root` is required. The image runs as the non-root `strato` user by
-  default, but the root-owned paths and the default `unix:uid:0` workload
-  selector need root.
-- The image has no libvirtd, so a containerized agent drives the **host's**.
-  Install and configure libvirt on the host as under
-  [Host requirements](#host-requirements) (the installer's `--no-systemd` run
-  does it), and add `-v /run/libvirt:/run/libvirt`. Without that the agent
-  starts and registers, and its preflight reports libvirt as unreachable.
-- The `/var/lib/strato` mount holds VM disks and the agent's state, so
-  `docker restart strato-agent` reconnects with no further setup.
-- A containerized agent is updated by replacing its image; see
-  [Docker / Kubernetes](#docker-kubernetes-managed-externally).
+Use the [one-command install](#one-command-install) on the Linux hypervisor
+instead. Docker Compose can still run the control plane independently.
 
 ## Running as a systemd service (Linux)
 
@@ -646,8 +621,9 @@ or binary there instead.
 ### Docker / Kubernetes (managed externally)
 
 An agent in a container refuses remote updates and reports "managed externally"
-as its `updateBlockedReason`: the image is the update mechanism. Pull the new
-image and recreate the container, or roll the Deployment.
+as its `updateBlockedReason`: the external supervisor must replace the image.
+This describes update behavior, not a supported container deployment recipe
+(see [Running in Docker](#running-in-docker-linux)).
 
 The agent image sets `STRATO_INSTALL_MODE=container`, and an agent also detects
 a container (`/.dockerenv`, container cgroups) without it. In this mode the

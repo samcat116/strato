@@ -340,8 +340,7 @@ private final class HTTPRoundTripHandler: ChannelInboundHandler, @unchecked Send
                 guard let self, let context = self.context else { return }
                 let error = FirecrackerError.timeout(
                     "Firecracker did not answer \(head.method.rawValue) \(head.uri) in time")
-                self.failAll(error, context: context)
-                context.close(promise: nil)
+                self.closeAndFailAll(error, context: context)
             }
             self.waiters.append(Waiter(promise: promise, timeoutTask: timeoutTask))
 
@@ -355,9 +354,21 @@ private final class HTTPRoundTripHandler: ChannelInboundHandler, @unchecked Send
         }
     }
 
+    /// Closes the channel, then fails every outstanding round trip.
+    ///
+    /// In this order, so that a caller whose request failed already finds the
+    /// channel down and its next request reconnects.
+    private func closeAndFailAll(_ error: Error, context: ChannelHandlerContext) {
+        // Set first: closing can end the round trips itself, from
+        // `channelInactive`, and they should fail with this error.
+        failure = error
+        context.close(promise: nil)
+        failAll(error)
+    }
+
     /// Fails every outstanding round trip and records the error so later
     /// requests fail fast rather than queueing onto a dead channel.
-    private func failAll(_ error: Error, context: ChannelHandlerContext) {
+    private func failAll(_ error: Error) {
         failure = error
         let waiting = waiters
         waiters = []
@@ -397,15 +408,12 @@ private final class HTTPRoundTripHandler: ChannelInboundHandler, @unchecked Send
     }
 
     func channelInactive(context: ChannelHandlerContext) {
-        failAll(
-            failure ?? FirecrackerError.connectionFailed("Firecracker closed the API socket"),
-            context: context)
+        failAll(failure ?? FirecrackerError.connectionFailed("Firecracker closed the API socket"))
         context.fireChannelInactive()
     }
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {
-        failAll(error, context: context)
-        context.close(promise: nil)
+        closeAndFailAll(error, context: context)
     }
 }
 

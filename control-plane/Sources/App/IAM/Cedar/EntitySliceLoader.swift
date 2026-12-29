@@ -85,8 +85,61 @@ struct CedarRoleGrants: Equatable, Sendable {
 /// one request makes.
 struct IAMBindingFact: Equatable, Sendable {
     let subject: IAMPrincipal
+    /// What the row gives by itself, or through its policy's custom role.
     let roleID: UUID
     let conditioned: Bool
+    /// The policy the row belongs to, which decides what it gives.
+    let policy: IAMPolicyFact?
+}
+
+/// What a check needs from a policy row (#2002).
+struct IAMPolicyFact: Equatable, Sendable {
+    let id: UUID
+    let permissions: [PolicyPermission]
+    /// Whether a Cedar condition must hold too. The condition itself is in the
+    /// compiled set.
+    let conditional: Bool
+    /// Whether a custom role decides the permissions.
+    let usesCustomRole: Bool
+
+    init(id: UUID, permissions: [PolicyPermission], conditional: Bool = false, usesCustomRole: Bool = false) {
+        self.id = id
+        self.permissions = permissions
+        self.conditional = conditional
+        self.usesCustomRole = usesCustomRole
+    }
+
+    init(_ policy: AccessPolicy) throws {
+        self.init(
+            id: try policy.requireID(), permissions: policy.permissions.map(PolicyPermission.init),
+            conditional: policy.condition != nil, usesCustomRole: policy.customRoleID != nil)
+    }
+}
+
+/// A block set at one place, for whoever asks there.
+struct IAMBlockFact: Equatable, Sendable {
+    let policy: IAMPolicyFact
+    let everyone: Bool
+    let who: Set<IAMPrincipal>
+    let except: Set<IAMPrincipal>
+
+    /// Which of a caller's identities (itself and its groups) this blocks, or
+    /// nil when it leaves the caller alone.
+    func match(_ subjects: [IAMPrincipal]) -> IAMPolicyMatch? {
+        guard except.isDisjoint(with: subjects) else { return nil }
+        let named = who.intersection(subjects)
+        guard everyone || !named.isEmpty else { return nil }
+        return IAMPolicyMatch(policy: policy, everyone: everyone, subjects: named)
+    }
+}
+
+/// A policy that names the caller, on the resource or above it. Whether it is
+/// about the action being checked is decided per action.
+struct IAMPolicyMatch: Equatable, Sendable {
+    let policy: IAMPolicyFact
+    let everyone: Bool
+    /// The caller's own identity or its groups, as the policy names them.
+    let subjects: Set<IAMPrincipal>
 }
 
 /// Everything one authorization check hands to Cedar: the principal and
@@ -113,6 +166,12 @@ struct CedarEntitySlice: Equatable, Sendable {
     /// as defence in depth for a row written against an older schema, and as
     /// the reason a future condition implementation cannot stop at the writer.
     let skippedConditionedBindings: Int
+    /// The policies that name the caller at this resource or above it (#2002).
+    var allows: [IAMPolicyMatch] = []
+    var blocks: [IAMPolicyMatch] = []
+    /// The policies behind the grants of each custom role, so that a decision
+    /// can name them.
+    var policiesByRole: [UUID: Set<UUID>] = [:]
     /// Whether the ancestor chain reached its root. A truncated chain (an
     /// orphaned intermediate node, a scopeless legacy site) under-grants
     /// harmlessly for tier 3 — but it is fail-*open* for tier-2 guardrails: a
@@ -139,8 +198,15 @@ struct CedarEntitySlice: Equatable, Sendable {
     /// request builds the same one-key record it always did, which is what
     /// makes "restrictions changed nothing for credentials that have none" a
     /// property you can assert rather than a claim.
-    func baseContextValue(roleIDs: Set<UUID>, credentialRestricted: Bool = false) -> CedarValue {
+    ///
+    /// `policies` is likewise only there when one matched.
+    func baseContextValue(
+        roleIDs: Set<UUID>, credentialRestricted: Bool = false, policies: CedarPolicyMatches? = nil
+    ) -> CedarValue {
         var fields: [String: CedarValue] = ["grants": grants.contextValue(roleIDs: roleIDs)]
+        if let policies, !policies.isEmpty {
+            fields["policies"] = policies.contextValue
+        }
         if credentialRestricted {
             fields["credentialRestricted"] = .bool(true)
         }
@@ -256,6 +322,8 @@ enum EntitySliceLoader {
 
         let bindings = try await bindingsAlongChains(
             for: distinct, resolutions: resolutions, userFacts: userFacts, cache: cache, on: db)
+        let blocks = try await blocksAlongChains(
+            Set(distinct.lazy.compactMap { resolutions[$0.node]?.chain }.joined()), cache: cache, on: db)
         let foreignWorkloads = try await agentForeignWorkloads(
             for: distinct.map(\.node), action: action, on: db)
 
@@ -269,6 +337,7 @@ enum EntitySliceLoader {
                         chain: [target.node], leaf: IAMLeafFacts(), leafResolved: false),
                 userFacts: userFacts,
                 bindings: bindings,
+                blocks: blocks,
                 hostsForeignWorkloads: foreignWorkloads[target.node])
         }
         return slices
@@ -353,6 +422,7 @@ enum EntitySliceLoader {
                 }
             }
             .active()
+            .join(AccessPolicy.self, on: \RoleBinding.$policyID == \AccessPolicy.$id, method: .left)
             .all()
 
         // A row whose principal or node type this build cannot interpret is
@@ -367,7 +437,8 @@ enum EntitySliceLoader {
                 IAMBindingFact(
                     subject: IAMPrincipal(type: principalType, id: row.principalID),
                     roleID: row.roleID,
-                    conditioned: row.condition != nil))
+                    conditioned: row.condition != nil,
+                    policy: row.policyID == nil ? nil : try IAMPolicyFact(row.joined(AccessPolicy.self))))
         }
         // The query over-fetched across principals (the union of every pending
         // pair's subjects × nodes), so each pair keeps only its own subjects'
@@ -380,6 +451,70 @@ enum EntitySliceLoader {
             cache?.store(bindings: facts, at: key)
         }
         return bindings
+    }
+
+    /// The blocks set at each of the nodes: one query, and a second one for their
+    /// names only where there are any.
+    ///
+    /// Not narrowed to the caller, because a block names who it leaves out as
+    /// well as who it is for.
+    private static func blocksAlongChains(
+        _ nodes: Set<IAMNode>, cache: IAMRequestCache?, on db: any Database
+    ) async throws -> [IAMNode: [IAMBlockFact]] {
+        var blocks: [IAMNode: [IAMBlockFact]] = [:]
+        var pending: [IAMNode] = []
+        for node in nodes {
+            if let cached = cache?.blocks(at: node) { blocks[node] = cached } else { pending.append(node) }
+        }
+        guard !pending.isEmpty else { return blocks }
+
+        let places = try await AccessPolicyEntry.query(on: db)
+            .filter(\.$kind == .where)
+            .group(.or) { anyNode in
+                for (type, members) in Dictionary(grouping: pending, by: \.type) {
+                    anyNode.group(.and) { thisType in
+                        thisType.filter(\.$entityType == type.rawValue)
+                        thisType.filter(\.$entityID ~~ members.map(\.id))
+                    }
+                }
+            }
+            .join(AccessPolicy.self, on: \AccessPolicyEntry.$policyID == \AccessPolicy.$id)
+            .group(.or) { active in
+                active.filter(AccessPolicy.self, \.$endsAt == nil)
+                active.filter(AccessPolicy.self, \.$endsAt > Date())
+            }
+            .all()
+
+        var who: [UUID: Set<IAMPrincipal>] = [:]
+        var except: [UUID: Set<IAMPrincipal>] = [:]
+        if !places.isEmpty {
+            let names = try await AccessPolicyEntry.query(on: db)
+                .filter(\.$policyID ~~ Set(places.map(\.policyID)))
+                .filter(\.$kind != .where)
+                .all()
+            for entry in names {
+                // Leaving out a kind of principal this build doesn't know blocks
+                // more, not less, when it stands in `except`.
+                guard let type = IAMPrincipalType(rawValue: entry.entityType) else { continue }
+                let principal = IAMPrincipal(type: type, id: entry.entityID)
+                switch entry.kind {
+                case .who: who[entry.policyID, default: []].insert(principal)
+                case .except: except[entry.policyID, default: []].insert(principal)
+                case .where: break
+                }
+            }
+        }
+        for node in pending { blocks[node] = [] }
+        for place in places {
+            guard let type = IAMNodeType(rawValue: place.entityType) else { continue }
+            let policy = try place.joined(AccessPolicy.self)
+            blocks[IAMNode(type: type, id: place.entityID), default: []].append(
+                IAMBlockFact(
+                    policy: try IAMPolicyFact(policy), everyone: policy.everyone,
+                    who: who[place.policyID] ?? [], except: except[place.policyID] ?? []))
+        }
+        for node in pending { cache?.store(blocks: blocks[node] ?? [], at: node) }
+        return blocks
     }
 
     /// The agent foreign-workload inventory for the batch, or nothing when no
@@ -415,6 +550,7 @@ enum EntitySliceLoader {
         resolution: IAMResourceTree.Resolution,
         userFacts: [UUID: IAMUserFacts],
         bindings: [IAMRequestCache.BindingKey: [IAMBindingFact]],
+        blocks: [IAMNode: [IAMBlockFact]],
         hostsForeignWorkloads: Bool?
     ) -> CedarEntitySlice {
         let principal = target.principal
@@ -426,8 +562,20 @@ enum EntitySliceLoader {
 
         var grants = CedarRoleGrants()
         var skippedConditionedBindings = 0
+        var allows: [IAMPolicyMatch] = []
+        var matchedBlocks: [IAMPolicyMatch] = []
+        var policiesByRole: [UUID: Set<UUID>] = [:]
+        let subjects = bindingSubjects(of: principal, userFacts: userFacts)
         for chainNode in chain {
+            matchedBlocks += (blocks[chainNode] ?? []).compactMap { $0.match(subjects) }
             for fact in bindings[IAMRequestCache.BindingKey(principal: principal, node: chainNode)] ?? [] {
+                if let policy = fact.policy {
+                    guard policy.usesCustomRole else {
+                        allows.append(IAMPolicyMatch(policy: policy, everyone: false, subjects: [fact.subject]))
+                        continue
+                    }
+                    policiesByRole[fact.roleID, default: []].insert(policy.id)
+                }
                 guard !fact.conditioned else {
                     skippedConditionedBindings += 1
                     continue
@@ -531,6 +679,9 @@ enum EntitySliceLoader {
             entities: entities,
             grants: grants,
             skippedConditionedBindings: skippedConditionedBindings,
+            allows: allows,
+            blocks: matchedBlocks,
+            policiesByRole: policiesByRole,
             chainComplete: chainComplete
         )
     }

@@ -38,13 +38,7 @@ struct ProjectVisibility: Sendable {
 
     /// Resolve the caller's candidate projects.
     static func resolve(on req: Request) async throws -> ProjectVisibility {
-        guard let user = req.auth.get(User.self), let userID = user.id else {
-            throw Abort(.unauthorized)
-        }
-
-        // Cached for the request (#686): every check this endpoint goes on to
-        // make reads the same facts.
-        let facts = try await IAMUserFacts.load(userID: userID, cache: req.iamCache, on: req.db)
+        let caller = try await CallerBindings.load(on: req)
         // The one `isSystemAdmin` read outside the evaluator that is not a
         // widening (docs/architecture/iam.md): an admin's reach is the tier-1
         // policy, not a binding, so a bindings-derived candidate set would be
@@ -52,10 +46,12 @@ struct ProjectVisibility: Sendable {
         // narrowing can only put more projects in front of `req.can`, and
         // every one of them is still decided there — which is what keeps a
         // tier-2 guardrail able to narrow an admin's list.
-        guard !facts.isSystemAdmin else { return ProjectVisibility(candidateProjectIDs: nil) }
+        guard !caller.isSystemAdmin else { return ProjectVisibility(candidateProjectIDs: nil) }
 
-        var containers = try await boundNodes(
-            userID: userID, groupIDs: facts.groupIDs, types: containerTypes, on: req.db)
+        // Bindings on individual resources (a VM, a volume) are not asked for:
+        // they grant on that resource and nothing above it, so they make no
+        // project visible. `leafCandidates` asks for them by type.
+        var containers = try await caller.nodes(containerTypes, on: req.db)
         guard let authored = try await authoredPermitScopes(action: "project:read", leafType: nil, on: req) else {
             // An authored permit whose reach cannot be bounded. Widening to
             // "no narrowing" is the only safe answer; the evaluator still
@@ -87,18 +83,15 @@ struct ProjectVisibility: Sendable {
     /// The same derivation as `resolve(on:)`, with the bindings and authored
     /// permit scopes that sit on individual leaves added back: a role on one
     /// VM grants on that VM, so it is a candidate even when nothing above it
-    /// is. Nil for a system admin (tier-1 reach, not a binding) and for a
-    /// principal that is not a user (workloads and service accounts are not
-    /// in this derivation); the evaluator still decides every candidate.
+    /// is. Nil for a system admin (tier-1 reach, not a binding); the evaluator
+    /// still decides every candidate.
     static func leafCandidates(
         action: String, leafType: IAMNodeType, on req: Request
     ) async throws -> LeafCandidates? {
-        guard let user = req.auth.get(User.self), let userID = user.id else { return nil }
-        let facts = try await IAMUserFacts.load(userID: userID, cache: req.iamCache, on: req.db)
-        guard !facts.isSystemAdmin else { return nil }
+        let caller = try await CallerBindings.load(on: req)
+        guard !caller.isSystemAdmin else { return nil }
 
-        var nodes = try await boundNodes(
-            userID: userID, groupIDs: facts.groupIDs, types: containerTypes + [leafType], on: req.db)
+        var nodes = try await caller.nodes(containerTypes + [leafType], on: req.db)
         guard let authored = try await authoredPermitScopes(action: action, leafType: leafType, on: req) else {
             return nil
         }
@@ -109,46 +102,6 @@ struct ProjectVisibility: Sendable {
         return LeafCandidates(
             projectIDs: try await projects(under: containers, on: req.db),
             leafIDs: leaves.sorted { $0.uuidString < $1.uuidString })
-    }
-
-    /// The org, folder, and project nodes the caller's active role bindings
-    /// hang on — theirs and their groups'.
-    ///
-    /// Deliberately unfiltered by role: which actions a role carries is the
-    /// compiled set's business, and narrowing here on a second reading of the
-    /// role rows would be exactly the parallel model this type avoids. A
-    /// binding whose role does not grant `project:read` costs one candidate
-    /// that the evaluator then denies. Conditioned bindings are kept for the
-    /// same reason — the slice loader skips them (under-granting), and a
-    /// superset must not anticipate that.
-    ///
-    /// Bindings on individual resources (a VM, a volume) are not containers:
-    /// they grant on that resource, and nothing above it, so they make no
-    /// project visible. `leafCandidates` asks for them by type, since they do
-    /// make that one resource a candidate.
-    private static func boundNodes(
-        userID: UUID, groupIDs: [UUID], types: [IAMNodeType], on db: any Database
-    ) async throws -> Set<IAMNode> {
-        var principals: [(IAMPrincipalType, UUID)] = [(.user, userID)]
-        principals += groupIDs.map { (IAMPrincipalType.group, $0) }
-
-        let bindings = try await RoleBinding.query(on: db)
-            .group(.or) { anyPrincipal in
-                for (type, id) in principals {
-                    anyPrincipal.group(.and) { thisPrincipal in
-                        thisPrincipal.filter(\.$principalType == type.rawValue)
-                        thisPrincipal.filter(\.$principalID == id)
-                    }
-                }
-            }
-            .filter(\.$nodeType ~~ types.map(\.rawValue))
-            .active()
-            .all()
-
-        return Set(
-            bindings.compactMap { binding in
-                IAMNodeType(rawValue: binding.nodeType).map { IAMNode(type: $0, id: binding.nodeID) }
-            })
     }
 
     /// The nodes authored permit policies (issue #606) could grant `action`

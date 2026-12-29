@@ -2902,8 +2902,9 @@ paths:
         Turns the announcement of the network's private subnets on or off, so
         that outside clients reach its VMs at their private addresses without a
         static route. Security groups still apply. Idempotent. Requires
-        `network:announce`, which no built-in role carries, because every
-        project at the site shares the outside's one routing table.
+        `network:announce` on the network and on its site. No built-in role
+        carries it, because every project at the site shares the outside's one
+        routing table.
 
 
         Turning it on is refused with `409` unless the network's site is of type
@@ -5106,8 +5107,8 @@ paths:
       operationId: createFolder
       summary: Create a folder
       description: >-
-        Requires `folder:create` on the organization, and on the parent folder
-        when one is given. Pass `parentOuId` to nest the folder; otherwise it
+        Requires `folder:create` on the parent folder, or on the organization
+        for a folder at the top level. Pass `parentOuId` to nest the folder; otherwise it
         is created at the top level. Names must be unique within
         the parent scope. Folders nest at most 32 levels deep; a create
         past that is rejected with 400. A parent whose stored chain loops
@@ -5156,8 +5157,8 @@ paths:
       operationId: updateFolder
       summary: Update a folder
       description: >-
-        Requires `folder:update` on the organization and on the folder. Only
-        `name` and `description` are mutable.
+        Requires `folder:update` on the folder. The parent doesn't change here;
+        use the move endpoint for that.
       tags: [Folders]
       requestBody:
         required: true
@@ -5181,7 +5182,7 @@ paths:
       operationId: deleteFolder
       summary: Delete a folder
       description: >-
-        Requires `folder:delete` on the organization and on the folder. The
+        Requires `folder:delete` on the folder. The
         folder must be empty: child folders or projects beneath it are
         rejected with 409.
       tags: [Folders]
@@ -5225,10 +5226,11 @@ paths:
       operationId: moveFolder
       summary: Move a folder
       description: >-
-        Requires `folder:update` on the organization and on the folder, and
-        `folder:create` on the destination. Reparents the folder (a null
-        `newParentOuId`
-        moves it to the top level) and rewrites the materialized paths and
+        Requires `folder:update` on the folder and on every place it leaves, and
+        `folder:create` on the destination. The places it leaves are its parent
+        folder (or the organization at the top level) and each folder further up
+        that isn't above the destination too. Reparents the folder (a null
+        `newParentOuId` moves it to the top level) and rewrites the materialized paths and
         depths of every descendant. Moving a folder under itself or into its
         own descendant is rejected with 400, as is a move that would leave any
         folder in the subtree more than 32 levels deep. Moves within an
@@ -5281,7 +5283,7 @@ paths:
       operationId: createChildFolder
       summary: Create a child folder
       description: >-
-        Requires `folder:create` on the organization and on the parent folder.
+        Requires `folder:create` on the parent folder.
         The parent is taken from the path; any
         `parentOuId` in the body is ignored. Names must be unique within the
         parent. Folders nest at most 32 levels deep; a create past that is
@@ -5877,8 +5879,8 @@ paths:
       summary: Update a project
       description: >-
         Requires project admin. Removing an environment that VMs or sandboxes
-        still use is rejected with `409`. Moving to another organization
-        on update applies the same IAM checks as the transfer endpoint.
+        still use is rejected with `409`. Changing the parent on update applies
+        the same IAM checks as the transfer endpoint.
       tags: [Projects]
       requestBody:
         required: true
@@ -5959,7 +5961,9 @@ paths:
       operationId: transferProject
       summary: Move a project to another organization or folder
       description: >-
-        Requires admin on the project and on the destination organization.
+        Requires `project:transfer` on the project and on every folder it
+        leaves, plus admin on the destination organization. A move refused
+        because the hierarchy changed concurrently returns `409`.
         Exactly one destination must resolve: `organizationalUnitId` (a folder)
         or `organizationId`. Project-wide network quotas on the destination
         hierarchy are enforced before the move commits. A cross-organization
@@ -8651,7 +8655,8 @@ paths:
         `effective=true`, every enabled guardrail in force there — the node's
         own plus everything inherited from above — together with the ancestor
         chain the set was assembled from. Guardrails intersect: the effective
-        set is the whole list, not the nearest entry. Admin-gated on the node.
+        set is the whole list, not the nearest entry. Admin-gated on the node,
+        or on one above it.
       tags: [IAM]
       parameters:
         - $ref: "#/components/parameters/GuardrailNodeTypeQuery"
@@ -8698,7 +8703,7 @@ paths:
     get:
       operationId: getGuardrail
       summary: Get a guardrail
-      description: Admin-gated on the node the guardrail attaches to.
+      description: Admin-gated on the node the guardrail attaches to, or on one above it.
       tags: [IAM]
       responses:
         "200":
@@ -9005,7 +9010,7 @@ paths:
     get:
       operationId: getPolicy
       summary: Get an authored policy
-      description: Admin-gated on the policy's owner (`iam:readPolicy`).
+      description: Admin-gated on the policy's owner, or on a node above it (`iam:readPolicy`).
       tags: [IAM]
       responses:
         "200":
@@ -13086,11 +13091,21 @@ components:
         stderr. Omission selects raw for compatibility with browser terminals.
     LiveVMExecSession:
       type: object
-      required: [sessionId, userId, attachedAt, lastActivityAt, terminationRequested]
+      required: [sessionId, actorType, actorId, attachedAt, lastActivityAt, terminationRequested]
       properties:
         sessionId: { type: string, format: uuid }
-        userId: { type: string, format: uuid }
-        username: { type: string }
+        actorType:
+          type: string
+          enum: [user, service_account, workload]
+          description: Whether a person, a service account or a workload holds the session.
+        actorId: { type: string, format: uuid }
+        userId:
+          type: string
+          format: uuid
+          description: The same id as `actorId`, when a person holds the session.
+        username:
+          type: string
+          description: A username, or the SPIFFE ID a machine signed in with.
         attachedAt: { type: string, format: date-time }
         lastActivityAt: { type: string, format: date-time }
         terminationRequested: { type: boolean }
@@ -20966,7 +20981,20 @@ components:
         role:
           type: string
           format: uuid
-          description: The canonical role id that carries the action; absent for non-binding sources.
+          description: >-
+            The canonical role id that carries the action; absent for
+            non-binding sources and for a policy that no single role describes.
+        policyID:
+          type: string
+          format: uuid
+          description: The policy behind the binding; absent for the other sources.
+        policyName:
+          type: string
+        conditional:
+          type: boolean
+          description: >-
+            The policy has a condition, so it gives the action only to a request
+            that meets it.
         grantedOn:
           allOf:
             - $ref: "#/components/schemas/IAMNode"
@@ -21017,7 +21045,8 @@ components:
       type: object
       description: >-
         A ceiling in force on the queried resource — a guardrail inherited down
-        the tree, or an authored forbid policy scoped to it (#610). Which grants
+        the tree, a policy that blocks, or an authored forbid policy scoped to
+        it (#610). Which grants
         it neutralises is on the entries (`ceilinged`); this is the summary of
         what constrains the resource.
       required: [kind, id, name, node]
@@ -21033,7 +21062,7 @@ components:
         node:
           allOf:
             - $ref: "#/components/schemas/IAMNode"
-          description: The container a guardrail hangs on, or the owner of a policy.
+          description: The container a guardrail hangs on, the place a policy blocks, or the owner of an authored policy.
 
     IAMWhoCanResponse:
       type: object

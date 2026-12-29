@@ -1,0 +1,199 @@
+import Fluent
+import Foundation
+
+// How policies (#2002) reach Cedar. A policy is a row, not policy text: the
+// loader finds the ones that name the caller at the resource or above it, the
+// engine keeps those that cover the action, and two fixed Cedar policies decide
+// from who they name. A thousand policies therefore cost the compiled set
+// nothing, and a changed one counts with the next request.
+//
+// Only a policy with a condition has Cedar text of its own. That text says the
+// condition and asks the context whether the row matched.
+
+/// The policies that apply to one check, as the request context carries them.
+struct CedarPolicyMatches: Equatable, Sendable {
+    /// Policies without a condition.
+    let allows: [IAMPolicyMatch]
+    let blocks: [IAMPolicyMatch]
+    /// Policies whose own Cedar text decides the rest.
+    let conditional: Set<UUID>
+
+    /// - Parameter compiled: the policies with a condition that the compiled set
+    ///   knows. One that it doesn't, because it was added a moment ago or its
+    ///   text no longer validates, can't be evaluated. An allow then gives
+    ///   nothing, and a block blocks as if its condition held.
+    init(slice: CedarEntitySlice, action: String, compiled: Set<UUID>) {
+        let allows = slice.allows.filter { $0.policy.permissions.covers(action) }
+        let blocks = slice.blocks.filter { $0.policy.permissions.covers(action) }
+        func decidesItself(_ match: IAMPolicyMatch) -> Bool {
+            match.policy.conditional && compiled.contains(match.policy.id)
+        }
+        self.allows = allows.filter { !$0.policy.conditional }
+        self.blocks = blocks.filter { !decidesItself($0) }
+        self.conditional = Set((allows + blocks).filter(decidesItself).map(\.policy.id))
+    }
+
+    var isEmpty: Bool { allows.isEmpty && blocks.isEmpty && conditional.isEmpty }
+
+    var contextValue: CedarValue {
+        .record([
+            "allow": Self.names(allows),
+            "block": Self.names(blocks),
+            "blockEveryone": .bool(blocks.contains(where: \.everyone)),
+            "conditional": .set(conditional.map(Self.contextID).sorted().map { .string($0) }),
+        ])
+    }
+
+    private static func names(_ matches: [IAMPolicyMatch]) -> CedarValue {
+        let subjects = matches.reduce(into: Set<IAMPrincipal>()) { $0.formUnion($1.subjects) }
+        func set(_ type: IAMPrincipalType) -> CedarValue {
+            .set(
+                subjects.filter { $0.type == type }.map(\.cedarUID).sorted { $0.id < $1.id }.map { .entity($0) })
+        }
+        return .record([
+            "users": set(.user), "groups": set(.group), "serviceAccounts": set(.serviceAccount),
+            "workloads": set(.workload),
+        ])
+    }
+
+    fileprivate static func contextID(_ id: UUID) -> String { id.uuidString.lowercased() }
+
+    // MARK: - The fixed policies
+
+    private static let allowID = "policies-allow"
+    private static let blockID = "policies-block"
+
+    static let fixedPolicies = [
+        CedarPolicySource(
+            id: allowID,
+            text: """
+                @id("\(allowID)")
+                permit (principal, action, resource)
+                when { context has policies }
+                when {
+                \(namesCaller("allow"))
+                };
+                """),
+        CedarPolicySource(
+            id: blockID,
+            text: """
+                @id("\(blockID)")
+                forbid (principal, action, resource)
+                when { context has policies }
+                when {
+                    context.policies.blockEveryone ||
+                \(namesCaller("block"))
+                };
+                """),
+    ]
+
+    /// The same type guards as `RoleDescriptor.canonicalPermitText`, for the same
+    /// reason. A group matches through the caller's group edges.
+    private static func namesCaller(_ side: String) -> String {
+        """
+            (principal is User &&
+             (principal in context.policies.\(side).users ||
+              principal in context.policies.\(side).groups)) ||
+            (principal is ServiceAccount &&
+             principal in context.policies.\(side).serviceAccounts) ||
+            (principal is Workload &&
+             principal in context.policies.\(side).workloads)
+        """
+    }
+
+    /// The decision with the policies behind it in place of the fixed ones, so
+    /// that a log or a refusal can name what decided.
+    func naming(_ verdict: CedarCheckDecision, policiesByRole: [UUID: Set<UUID>]) -> CedarCheckDecision {
+        let rolePolicies = Dictionary(
+            uniqueKeysWithValues: policiesByRole.map { (RoleDescriptor.policyID($0.key), $0.value) })
+        var ids = Set<String>()
+        for id in verdict.determiningPolicyIDs {
+            switch id {
+            case Self.allowID: ids.formUnion(allows.map { PolicyDescriptor.policyID($0.policy.id) })
+            case Self.blockID: ids.formUnion(blocks.map { PolicyDescriptor.policyID($0.policy.id) })
+            default:
+                ids.insert(id)
+                ids.formUnion((rolePolicies[id] ?? []).map(PolicyDescriptor.policyID))
+            }
+        }
+        return CedarCheckDecision(
+            allowed: verdict.allowed, determiningPolicyIDs: ids.sorted(),
+            evaluationErrors: verdict.evaluationErrors)
+    }
+}
+
+/// A policy with a condition, as the compiled set holds it.
+struct ConditionalPolicyDescriptor: Equatable, Sendable {
+    let id: UUID
+    let name: String
+    let effect: AccessPolicyEffect
+    let permissions: [PolicyPermission]
+    /// The kinds of caller the policy can match. With just one, its condition may
+    /// use what only that kind has, such as `principal.memberOfOrgs`.
+    let callers: Set<IAMPrincipalType>
+    let condition: String
+
+    /// The policy's Cedar text. The row has decided who, where and what already,
+    /// so the text only adds the condition. The action list isn't needed for
+    /// that: it keeps the validator from asking about resources that none of
+    /// the actions apply to.
+    var source: CedarPolicySource {
+        let policyID = PolicyDescriptor.policyID(id)
+        let principal = callers.count == 1 ? "principal is \(callers.first!.cedarEntityType.rawValue)" : "principal"
+        let action =
+            if permissions.contains(.everything) {
+                "action"
+            } else {
+                "action in ["
+                    + IAMRoleRegistry.allActions.filter(permissions.covers).sorted()
+                    .map { "Action::\(CedarText.stringLiteral($0))" }.joined(separator: ", ") + "]"
+            }
+        return CedarPolicySource(
+            id: policyID,
+            text: """
+                @id(\(CedarText.stringLiteral(policyID)))
+                \(effect == .allow ? "permit" : "forbid") (\(principal), \(action), resource)
+                when {
+                    context has policies &&
+                    context.policies.conditional.contains(\(CedarText.stringLiteral(CedarPolicyMatches.contextID(id))))
+                }
+                when {
+                \(condition)
+                };
+                """)
+    }
+
+    /// The callers a policy that names these principals can match. A group's
+    /// members are people.
+    static func callers(naming principals: some Sequence<IAMPrincipalType>, everyone: Bool) -> Set<IAMPrincipalType> {
+        everyone
+            ? [.user, .serviceAccount, .workload]
+            : Set(principals.map { $0 == .group ? .user : $0 })
+    }
+
+    static func all(on db: any Database) async throws -> [ConditionalPolicyDescriptor] {
+        let policies = try await AccessPolicy.query(on: db).filter(\.$condition != nil).all()
+        guard !policies.isEmpty else { return [] }
+        let ids = try policies.map { try $0.requireID() }
+        var named: [UUID: Set<IAMPrincipalType>] = [:]
+        for binding in try await RoleBinding.query(on: db).filter(\.$policyID ~~ ids).all() {
+            guard let policyID = binding.policyID, let type = IAMPrincipalType(rawValue: binding.principalType)
+            else { continue }
+            named[policyID, default: []].insert(type)
+        }
+        for entry in try await AccessPolicyEntry.query(on: db)
+            .filter(\.$policyID ~~ ids).filter(\.$kind == .who).all()
+        {
+            guard let type = IAMPrincipalType(rawValue: entry.entityType) else { continue }
+            named[entry.policyID, default: []].insert(type)
+        }
+        return try policies.compactMap { policy in
+            guard let condition = policy.condition else { return nil }
+            let id = try policy.requireID()
+            return ConditionalPolicyDescriptor(
+                id: id, name: policy.name, effect: policy.effect,
+                permissions: policy.permissions.map(PolicyPermission.init),
+                callers: callers(naming: named[id] ?? [], everyone: policy.everyone), condition: condition)
+        }.sorted { $0.id.uuidString < $1.id.uuidString }
+    }
+}

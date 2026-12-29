@@ -225,15 +225,15 @@ final class InteractiveSessionPressureTests: BaseTestCase {
             let sessionId: String
             switch stream {
             case .vnc:
-                let userId = UUID().uuidString
-                let pending = manager.createPendingVNCSession(vmId: vmId, agentKey: owner, userId: userId)
+                let userId = UUID()
+                let pending = manager.createPendingVNCSession(vmId: vmId, agentKey: owner, ownerID: userId)
                 sessionId = pending.sessionId
                 try manager.attachVNCSession(
-                    sessionId: sessionId, vmId: vmId, userId: userId, websocket: nil, outputSink: sink)
+                    sessionId: sessionId, vmId: vmId, ownerID: userId, websocket: nil, outputSink: sink)
             default:
                 sessionId = UUID().uuidString
                 try manager.createSession(
-                    sessionId: sessionId, vmId: vmId, agentKey: owner, userId: nil, websocket: nil,
+                    sessionId: sessionId, vmId: vmId, agentKey: owner, ownerID: nil, websocket: nil,
                     outputSink: sink)
             }
             #expect(app.interactiveSessionAdmission.snapshot.sessions == 1)
@@ -270,13 +270,13 @@ final class InteractiveSessionPressureTests: BaseTestCase {
             let owner = agentKey("console-agent")
             let first = UUID().uuidString
             let second = UUID().uuidString
-            try manager.createSession(sessionId: first, vmId: vmId, agentKey: owner, userId: nil, websocket: nil)
-            let userId = UUID().uuidString
-            let graphics = manager.createPendingVNCSession(vmId: vmId, agentKey: owner, userId: userId)
+            try manager.createSession(sessionId: first, vmId: vmId, agentKey: owner, ownerID: nil, websocket: nil)
+            let userId = UUID()
+            let graphics = manager.createPendingVNCSession(vmId: vmId, agentKey: owner, ownerID: userId)
             try manager.attachVNCSession(
-                sessionId: graphics.sessionId, vmId: vmId, userId: userId, websocket: nil)
+                sessionId: graphics.sessionId, vmId: vmId, ownerID: userId, websocket: nil)
 
-            try manager.createSession(sessionId: second, vmId: vmId, agentKey: owner, userId: nil, websocket: nil)
+            try manager.createSession(sessionId: second, vmId: vmId, agentKey: owner, ownerID: nil, websocket: nil)
 
             #expect(!manager.hasSession(sessionId: first))
             #expect(manager.hasSession(sessionId: second))
@@ -290,8 +290,8 @@ final class InteractiveSessionPressureTests: BaseTestCase {
             #expect(manager.hasSession(sessionId: second))
 
             // A second graphics viewer is supported, not superseded.
-            let other = manager.createPendingVNCSession(vmId: vmId, agentKey: owner, userId: userId)
-            try manager.attachVNCSession(sessionId: other.sessionId, vmId: vmId, userId: userId, websocket: nil)
+            let other = manager.createPendingVNCSession(vmId: vmId, agentKey: owner, ownerID: userId)
+            try manager.attachVNCSession(sessionId: other.sessionId, vmId: vmId, ownerID: userId, websocket: nil)
             #expect(manager.hasSession(sessionId: graphics.sessionId))
             #expect(manager.hasSession(sessionId: other.sessionId))
             #expect(app.interactiveSessionAdmission.snapshot.sessions == 3)
@@ -306,8 +306,8 @@ final class InteractiveSessionPressureTests: BaseTestCase {
             let owner = agentKey("console-agent")
             let first = UUID().uuidString
             let second = UUID().uuidString
-            try manager.createSession(sessionId: first, vmId: vmId, agentKey: owner, userId: nil, websocket: nil)
-            try manager.createSession(sessionId: second, vmId: vmId, agentKey: owner, userId: nil, websocket: nil)
+            try manager.createSession(sessionId: first, vmId: vmId, agentKey: owner, ownerID: nil, websocket: nil)
+            try manager.createSession(sessionId: second, vmId: vmId, agentKey: owner, ownerID: nil, websocket: nil)
 
             // The newer session dispatches (there is no agent socket here, so
             // the attempt surfaces as agentNotConnected).
@@ -326,15 +326,15 @@ final class InteractiveSessionPressureTests: BaseTestCase {
         try await withTestApp { app in
             install(Self.small, on: app)
             let exec = app.guestExecSessionManager
-            let userId = UUID().uuidString
+            let userId = UUID()
             let pending = exec.createPendingSession(
                 resourceKind: .sandbox, resourceId: UUID().uuidString, agentKey: agentKey("exec-agent"),
-                userId: userId, command: ["/bin/sh"], env: nil, workingDir: nil, tty: false, rows: nil, cols: nil)
+                ownerID: userId, command: ["/bin/sh"], env: nil, workingDir: nil, tty: false, rows: nil, cols: nil)
             let reserved = try exec.reserveExecCapacity()
             #expect(app.interactiveSessionAdmission.snapshot.sessions == 1)
             _ = try exec.attachSession(
                 sessionId: pending.sessionId, resourceKind: .sandbox, resourceId: pending.resourceId,
-                userId: userId, websocket: nil, reservedLease: reserved)
+                ownerID: userId, websocket: nil, reservedLease: reserved)
             #expect(app.interactiveSessionAdmission.snapshot.sessions == 1)
             // The session's teardown frees the slot once; a later release of
             // the same reservation by an error path is a no-op.
@@ -354,24 +354,24 @@ final class InteractiveSessionPressureTests: BaseTestCase {
             let owner = agentKey("console-agent")
             for _ in 0..<3 {
                 try consoles.createSession(
-                    sessionId: UUID().uuidString, vmId: UUID().uuidString, agentKey: owner, userId: nil,
+                    sessionId: UUID().uuidString, vmId: UUID().uuidString, agentKey: owner, ownerID: nil,
                     websocket: nil)
             }
             #expect(throws: ConsoleSessionError.self) {
                 try consoles.createSession(
-                    sessionId: UUID().uuidString, vmId: UUID().uuidString, agentKey: owner, userId: nil,
+                    sessionId: UUID().uuidString, vmId: UUID().uuidString, agentKey: owner, ownerID: nil,
                     websocket: nil)
             }
 
             let exec = app.guestExecSessionManager
-            let userId = UUID().uuidString
+            let userId = UUID()
             let pending = exec.createPendingSession(
-                resourceKind: .sandbox, resourceId: UUID().uuidString, agentKey: owner, userId: userId,
+                resourceKind: .sandbox, resourceId: UUID().uuidString, agentKey: owner, ownerID: userId,
                 command: ["/bin/sh"], env: nil, workingDir: nil, tty: false, rows: nil, cols: nil)
             #expect(throws: GuestExecSessionError.capacityExceeded) {
                 try exec.attachSession(
                     sessionId: pending.sessionId, resourceKind: .sandbox, resourceId: pending.resourceId,
-                    userId: userId, websocket: nil)
+                    ownerID: userId, websocket: nil)
             }
             // A refused attach leaves the pending session for a retry.
             #expect(exec.hasPendingSession(sessionId: pending.sessionId))
@@ -387,15 +387,15 @@ final class InteractiveSessionPressureTests: BaseTestCase {
             install(Self.small, on: app)
             let exec = app.guestExecSessionManager
             let owner = agentKey("exec-agent")
-            let userId = UUID().uuidString
+            let userId = UUID()
             let pending = exec.createPendingSession(
-                resourceKind: .sandbox, resourceId: UUID().uuidString, agentKey: owner, userId: userId,
+                resourceKind: .sandbox, resourceId: UUID().uuidString, agentKey: owner, ownerID: userId,
                 command: ["/bin/sh"], env: nil, workingDir: nil, tty: false, rows: nil, cols: nil,
                 outputMode: mode)
             let sink = ScriptedBrowserSink(stalled: true)
             _ = try exec.attachSession(
                 sessionId: pending.sessionId, resourceKind: .sandbox, resourceId: pending.resourceId,
-                userId: userId, websocket: nil, outputSink: sink)
+                ownerID: userId, websocket: nil, outputSink: sink)
             let reasons = Mutex<[String]>([])
             exec.setTerminationHandler(sessionId: pending.sessionId) { reason in
                 reasons.withLock { $0.append(reason) }
@@ -428,14 +428,14 @@ final class InteractiveSessionPressureTests: BaseTestCase {
         try await withTestApp { app in
             let exec = app.guestExecSessionManager
             let owner = agentKey("exec-agent")
-            let userId = UUID().uuidString
+            let userId = UUID()
             let pending = exec.createPendingSession(
-                resourceKind: .sandbox, resourceId: UUID().uuidString, agentKey: owner, userId: userId,
+                resourceKind: .sandbox, resourceId: UUID().uuidString, agentKey: owner, ownerID: userId,
                 command: ["/bin/sh"], env: nil, workingDir: nil, tty: false, rows: nil, cols: nil)
             let sink = ScriptedBrowserSink(stalled: true)
             _ = try exec.attachSession(
                 sessionId: pending.sessionId, resourceKind: .sandbox, resourceId: pending.resourceId,
-                userId: userId, websocket: nil, outputSink: sink)
+                ownerID: userId, websocket: nil, outputSink: sink)
             let reasons = Mutex<[String]>([])
             exec.setTerminationHandler(sessionId: pending.sessionId) { reason in
                 reasons.withLock { $0.append(reason) }

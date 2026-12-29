@@ -17,7 +17,6 @@ extension SandboxController {
     /// Stores the request body as one file, or unpacks it into a directory if
     /// it is a tar archive (`Content-Type: application/x-tar`).
     func uploadFiles(req: Request) async throws -> Response {
-        _ = try req.requireActingUser("Mutating a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
         let query = try req.query.decode(FileQuery.self)
         let path = try Self.filePath(query)
@@ -58,7 +57,6 @@ extension SandboxController {
         // It wakes a suspended sandbox, which a page in a preview must not do
         // with its visitor's session.
         try CrossOriginRequestMiddleware(configuration: req.controlPlaneConfiguration).requireOwnPage(req)
-        _ = try req.requireActingUser("Reading files from a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
         let path = try Self.filePath(try req.query.decode(FileQuery.self))
         let stream = try await openFileStream(to: .readFiles(path: path), in: sandbox, req: req)

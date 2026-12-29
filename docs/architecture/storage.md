@@ -676,7 +676,8 @@ has stopped using its files. Therefore:
 - Disk and varstore retries use new staging paths and keep the aborted output and prepared inputs.
 - An aborted updater keeps its workspace and cannot replace the live binary.
 - Sandbox ext4 staging and RBD mutations write a building marker before they start. RBD markers
-  are scoped to the image the command touches.
+  are scoped to the image the command touches, and block further changes to it. Reading the image
+  still works, so one marker doesn't hold up the host's other volumes.
 - A Firecracker krbd map records a durable refusal before it runs, because an aborted map may have
   created a device without reporting its path. The refusal survives a restart and covers every
   access mode and credential for that image.

@@ -1213,7 +1213,7 @@ package func withConditionedRoleBindingsAllowed<T>(
         try await sql.raw(
             """
             ALTER TABLE "role_bindings" ADD CONSTRAINT \(unsafeRaw: constraint)
-            CHECK ("condition" IS NULL) NOT VALID
+            CHECK ("condition" IS NULL OR "policy_id" IS NOT NULL) NOT VALID
             """
         ).run()
     }
@@ -1252,6 +1252,27 @@ package func insertConditionedRoleBinding(
         binding.condition = condition
         try await binding.save(on: db)
     }
+}
+
+/// Write a `role_bindings` row that belongs to no policy, as a server from before
+/// policies does (#2002). It reaches the evaluator through `context.grants`.
+package func insertUnlinkedRoleBinding(
+    principalType: IAMPrincipalType, principalID: UUID, roleID: UUID, nodeType: IAMNodeType, nodeID: UUID,
+    createdBy: UUID? = nil, expiresAt: Date? = nil, on db: any Database
+) async throws {
+    try await RoleBinding(
+        principalType: principalType, principalID: principalID, roleID: roleID, nodeType: nodeType, nodeID: nodeID,
+        expiresAt: expiresAt, createdBy: createdBy
+    ).save(on: db)
+}
+
+package func insertUnlinkedRoleBinding(
+    principalType: IAMPrincipalType, principalID: UUID, role: IAMRole, nodeType: IAMNodeType, nodeID: UUID,
+    createdBy: UUID? = nil, expiresAt: Date? = nil, on db: any Database
+) async throws {
+    try await insertUnlinkedRoleBinding(
+        principalType: principalType, principalID: principalID, roleID: role.seededID, nodeType: nodeType,
+        nodeID: nodeID, createdBy: createdBy, expiresAt: expiresAt, on: db)
 }
 
 /// The state of the STR-108 write boundary on `role_bindings`.

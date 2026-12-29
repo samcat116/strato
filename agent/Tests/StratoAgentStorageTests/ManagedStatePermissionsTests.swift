@@ -166,7 +166,15 @@ struct ManagedStatePermissionsTests {
             }
             #expect(try String(contentsOfFile: iso, encoding: .utf8) == "previous seed")
             #expect(!FileManager.default.fileExists(atPath: root + "/.cloud-init-staging"))
-            provisioner.runISO = { _, _, _ in throw CocoaError(.fileWriteUnknown) }
+            // The runner only throws other errors before a process exists.
+            provisioner.runISO = { _, _, _ in throw CocoaError(.fileNoSuchFile) }
+            await #expect(throws: (any Error).self) {
+                try await provisioner.makeNoCloudISO(at: iso, vmId: "fixture")
+            }
+            #expect(!FileManager.default.fileExists(atPath: root + "/.cloud-init-staging"))
+            provisioner.runISO = { _, _, _ in
+                throw ProcessTimedOutError(executable: "genisoimage", timeout: .seconds(1))
+            }
             await #expect(throws: (any Error).self) {
                 try await provisioner.makeNoCloudISO(at: iso, vmId: "fixture")
             }

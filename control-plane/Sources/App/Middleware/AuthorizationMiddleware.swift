@@ -12,18 +12,18 @@ import Vapor
 //    health, the agent mTLS surfaces, the SCIM data plane. Everything the
 //    phase-5 pre-cutover audit (docs/architecture/iam.md) identified as
 //    deliberately session-free.
-//  - **loginOnly**: authenticated, but outside the IAM resource tree —
-//    identity-plane surfaces whose authorization is row scoping by
-//    construction (my API keys, my user record, my OAuth sessions, the
-//    operation-initiator fallback, the can-i/who-can query endpoints which
-//    gate per resource internally).
-//  - **resource-mapped**: the middleware itself evaluates an explicit
-//    canonical action and IAM node derived from the route metadata (VMs and sandboxes —
-//    handlers keep their finer checks as defense in depth).
+//  - **personOnly**: about the signed-in person (my API keys, my passkeys, my
+//    OAuth sessions). Authorization is row scoping to their own user record,
+//    which a service account or workload doesn't have, so those get a 403.
+//  - **loginOnly**: open to any authenticated caller, but outside the IAM
+//    resource tree: row scoping by construction (the operation-initiator
+//    fallback, my fleet runs) or endpoints which gate per resource internally
+//    (can-i/who-can).
 //  - **handlerChecked**: authenticated here, authorized in the handler
-//    through the evaluator. The middleware asserts after the fact that the
-//    handler actually evaluated a decision, so a forgotten check fails the
-//    test suite instead of silently serving.
+//    through the evaluator. The handler alone knows the exact permission and
+//    resource, so it holds the only check (#1999). The middleware asserts after
+//    the fact that the handler actually evaluated a decision, so a forgotten
+//    check fails the test suite instead of silently serving.
 //
 // A route that matches no class is denied outright, and `assertAllRoutesClassified`
 // fails boot if a route is registered without one — adding an endpoint forces
@@ -36,78 +36,30 @@ struct AuthorizationMiddleware: AsyncMiddleware {
 
     enum RouteClass: Equatable {
         case isPublic
+        case personOnly
         case loginOnly
-        case resource(GuardedResource)
         case handlerChecked
     }
 
-    /// A route-prefix-guarded resource API. Every field is already in the
-    /// canonical IAM vocabulary; the middleware never translates a legacy
-    /// permission or resource-type string.
-    struct GuardedResource: Equatable {
-        let prefix: String
-        let nodeType: IAMNodeType
-        let readAction: String
-        let createAction: String
-        let updateAction: String
-        let deleteAction: String
-        let snapshotAction: String
-        let actionVerbs: [String: String]
-    }
-
-    private static let guardedResources: [GuardedResource] = [
-        GuardedResource(
-            prefix: "/api/vms",
-            nodeType: .virtualMachine,
-            readAction: "vm:read",
-            createAction: "vm:create",
-            updateAction: "vm:update",
-            deleteAction: "vm:delete",
-            snapshotAction: "vm:snapshot",
-            // `exec` is live and `run` is listed ahead of the route that will
-            // serve it (issue #804). Both fallbacks are weaker than the act they
-            // would gate: an unlisted POST subpath falls back to `update` and
-            // an unlisted GET to `read`, so leaving these out would hand
-            // in-guest execution an editor — or, for the WebSocket attach, a
-            // *viewer* — action the moment the route appeared, with
-            // nothing to announce it. A verb with no route behind it costs
-            // nothing: the path 404s either way.
-            actionVerbs: [
-                "start": "vm:start", "stop": "vm:stop", "restart": "vm:restart",
-                "retry-placement": "vm:start",
-                "pause": "vm:pause", "resume": "vm:resume", "exec": "vm:exec",
-                "run": "vm:runCommand",
-                "migrate": "vm:migrate",
-            ]
-        ),
-        GuardedResource(
-            prefix: "/api/sandboxes",
-            nodeType: .sandbox,
-            readAction: "sandbox:read",
-            createAction: "sandbox:create",
-            updateAction: "sandbox:update",
-            deleteAction: "sandbox:delete",
-            snapshotAction: "sandbox:snapshot",
-            actionVerbs: [
-                "start": "sandbox:start", "stop": "sandbox:stop", "restart": "sandbox:restart",
-                // Whoever can run commands can already reach ports and move files.
-                "exec": "sandbox:exec", "ports": "sandbox:exec", "files": "sandbox:exec",
-            ]
-        ),
-    ]
-
-    /// Identity-plane prefixes: login required, authorization is row scoping
-    /// in the handler, deliberately outside the IAM tree (see the pre-cutover
-    /// audit in docs/architecture/iam.md for why each is here).
-    private static let loginOnlyPrefixes = [
+    /// The caller's own identity plane. "You" has no meaning there for a
+    /// machine. These, and the handlers that call `requireActingUser`, are the
+    /// only routes that need a person; on any other, roles decide.
+    private static let personOnlyPrefixes = [
         "/api/api-keys",  // self-scoped by construction; others' keys are 404
         // The caller's own passkeys. Self-scoped by construction — the path
         // says `me`, so there is no other user's record to reach — and matched
         // before the `/api/users` handler-checked prefix below.
         "/api/users/me",
+        "/api/oauth",  // the caller's own device approvals and CLI sessions
+    ]
+
+    /// Login required, authorization is row scoping in the handler,
+    /// deliberately outside the IAM tree (see the pre-cutover audit in
+    /// docs/architecture/iam.md for why each is here). A machine is scoped to
+    /// what it started, as a person is.
+    private static let loginOnlyPrefixes = [
         "/api/vm-fleet-runs",  // initiator and exact credential scoped; per-VM checks at confirmation
         "/api/operations",  // initiator-may-read fallback; non-initiators 404
-        "/api/oauth",  // the caller's own device approvals and CLI sessions
         "/api/authorization",  // can-i / who-can gate per queried resource internally
         "/api/sandbox-previews",  // how this deployment serves previews; names no resource
     ]
@@ -125,6 +77,8 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         "/api/users",
         "/api/organizations",
         "/api/projects",
+        "/api/vms",
+        "/api/sandboxes",
         "/api/vm-cpu-types",
         "/api/volumes",
         "/api/volume-snapshots",
@@ -225,8 +179,8 @@ struct AuthorizationMiddleware: AsyncMiddleware {
             return .isPublic
         }
 
-        if let resource = guardedResources.first(where: { path.hasPrefix($0.prefix) }) {
-            return .resource(resource)
+        if personOnlyPrefixes.contains(where: { path.hasPrefix($0) }) {
+            return .personOnly
         }
         if loginOnlyPrefixes.contains(where: { path.hasPrefix($0) }) {
             return .loginOnly
@@ -282,29 +236,20 @@ struct AuthorizationMiddleware: AsyncMiddleware {
 
         // The acting principal: a session/API-key user, or the machine
         // principal a JWT-SVID resolved to (issue #495).
-        guard let principal = request.actingPrincipal else {
+        guard request.actingPrincipal != nil else {
             throw Abort(.unauthorized, reason: "User not authenticated")
         }
 
         switch routeClass {
         case .isPublic:
             fatalError("unreachable: handled above")
-        case .loginOnly:
-            // These are the self-scoped identity-plane routes: "my API keys",
-            // "my passkeys", "my OAuth sessions". Their authorization *is* the
-            // row scoping to the caller's own user record, which a machine
-            // principal has none of — so there is nothing here to scope to, and
-            // letting one through would fall into handlers that assume a user.
+        case .personOnly:
             if request.auth.get(User.self) == nil {
                 throw Abort(.forbidden, reason: Self.userPrincipalRequiredReason)
             }
             return try await next.respond(to: request)
-        case .resource(let resource):
-            try await checkResourcePermissions(
-                request: request, principal: principal, resource: resource)
-            let response = try await Self.respondToPrincipal(request, chainingTo: next)
-            try Self.assertHandlerEvaluated(request: request, response: response)
-            return response
+        case .loginOnly:
+            return try await Self.respondToPrincipal(request, chainingTo: next)
         case .handlerChecked:
             let response = try await Self.respondToPrincipal(request, chainingTo: next)
             try Self.assertHandlerEvaluated(request: request, response: response)
@@ -315,12 +260,12 @@ struct AuthorizationMiddleware: AsyncMiddleware {
     /// Runs the handler, answering `403` where it answers `401` to a workload
     /// credential (STR-410).
     ///
-    /// Many handlers open with `req.auth.require(User.self)`, or reach a helper
-    /// that does, and a missing user there is a `401`. For a request that
+    /// A handler about a person may open with `req.auth.require(User.self)`,
+    /// or reach a helper that does, and a missing user there is a `401`. For a request that
     /// presented a verified JWT-SVID that is the wrong answer: the credential
     /// was accepted, so a client that reacts to `401` by fetching a fresh token
     /// retries forever. What is true is that the endpoint needs a user, which
-    /// is a `403`, the same answer the `.loginOnly` class gives.
+    /// is a `403`, the same answer the `.personOnly` class gives.
     ///
     /// Decided here rather than at each handler so that a new handler cannot
     /// bring the `401` back.
@@ -337,8 +282,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
     private static let userPrincipalRequiredReason =
         "This endpoint is only available to user principals, not workload credentials"
 
-    /// The structural backstop for handler-checked routes, and for the lists and
-    /// creates of resource-mapped ones: a request that
+    /// The structural backstop for handler-checked routes: a request that
     /// succeeded without any evaluator decision is a handler that forgot its
     /// authorization check. Under `.testing` that is a hard 500 so
     /// the test suite catches it on the spot; in production it serves (the
@@ -349,10 +293,11 @@ struct AuthorizationMiddleware: AsyncMiddleware {
     /// a read that returns a row nobody decided, is the defect #870 and STR-113
     /// kept finding by hand. A list scoped through `canFilter` or
     /// `ProjectVisibility` counts as decided when it matches no rows; a read
-    /// that needs no decision says so with `markUndecidedRead()`.
+    /// that needs no decision says so with `markUndecidedRead()`. A WebSocket
+    /// counts as served, so its handler must decide before the upgrade.
     private static func assertHandlerEvaluated(request: Request, response: Response) throws {
         guard request.method != .OPTIONS else { return }
-        guard response.status.code < 400, response.status != .switchingProtocols else { return }
+        guard response.status.code < 400 else { return }
         guard !request.iamAuthState.decisionEvaluated.withLockedValue({ $0 }) else { return }
 
         let route = request.secretSafeLogPath
@@ -368,160 +313,6 @@ struct AuthorizationMiddleware: AsyncMiddleware {
                 .internalServerError,
                 reason: "Handler for \(request.method.rawValue) \(request.url.path) evaluated no authorization decision"
             )
-        }
-    }
-
-    /// The canonical IAM action a method and path demand on a guarded
-    /// resource. Lifted out of `checkResourcePermissions` so it can be asserted
-    /// directly: this is where a mis-derived verb becomes a route gated on a
-    /// weaker action than it needs, which no integration test would notice
-    /// as long as the request still succeeds. Returns nil for a method the
-    /// mapping does not cover (the caller answers 405).
-    static func action(
-        method: HTTPMethod, pathComponents: [Substring], resource: GuardedResource
-    ) -> String? {
-        // Raw desired file contents and root-level writes require a deliberate
-        // grant on every method; they must never fall back to viewer/editor.
-        if resource.prefix == "/api/vms", pathComponents.count >= 4,
-            pathComponents[3] == "guest-config"
-        {
-            return "vm:configureGuest"
-        }
-
-        // Snapshot subresource (issue #426, and full-VM checkpoints in #564):
-        // creating, deleting, or restoring a snapshot is guarded by the parent
-        // resource's `snapshot` action (finer per-snapshot checks live in
-        // the handlers); listing follows plain `read`. Without this carve-out
-        // the generic mapping below would demand `delete` on the *VM or
-        // sandbox* to delete one of its snapshots. Both guarded prefixes nest
-        // snapshots at the same depth, so one rule covers them.
-        let isSnapshotSubresource = pathComponents.count >= 4 && pathComponents[3] == "snapshots"
-        if resource.nodeType == .virtualMachine, pathComponents.count >= 4, pathComponents[3] == "exec-sessions" {
-            return method == .GET ? "vm:read" : (method == .POST ? "vm:exec" : nil)
-        }
-        // Cancelling a live migration takes what starting one takes (STR-13).
-        if resource.nodeType == .virtualMachine, pathComponents.count >= 4, pathComponents[3] == "migrations" {
-            return method == .GET ? "vm:read" : (method == .POST ? "vm:migrate" : nil)
-        }
-
-        // The verb this path names, if any — read once and consulted by both
-        // GET and POST (issue #804).
-        //
-        // Two subpath shapes reach the same verb list. A direct subpath
-        // (`/api/vms/:id/start`) names it at index 3; an `/actions/<verb>`
-        // subpath names it one segment deeper, and without that hop the read
-        // would find the literal `actions` and miss the list entirely. Both
-        // shapes are honored because the two halves of in-guest execution
-        // arrive in different ones — the interactive attach generalizes the
-        // sandbox WebSocket route (`…/exec/:sessionID/attach`), the recorded
-        // run is specified as `…/actions/run` — and a derivation that covered
-        // only one would silently hand the other to a fallback.
-        let subpathVerb: String? = {
-            guard !isSnapshotSubresource, pathComponents.count >= 4 else { return nil }
-            let isActionsSubpath = pathComponents[3] == "actions" && pathComponents.count >= 5
-            let candidate = String(pathComponents[isActionsSubpath ? 4 : 3])
-            return resource.actionVerbs[candidate]
-        }()
-
-        switch method {
-        case .GET:
-            // A named verb wins over the `read` default, because an
-            // interactive session is a WebSocket *upgrade* — a GET — and
-            // deriving `read` for it would gate a root shell on a **viewer**
-            // action, which is worse than the `update` fallback the POST
-            // branch already had to guard against. Both of this middleware's
-            // backstops are blind to that shape: the verb list below never
-            // fires on a GET, and `assertHandlerEvaluated` returns early for
-            // `.switchingProtocols`, so a WebSocket handler that forgot its own
-            // check would not fail the suite either. Nothing
-            // else changes — a GET whose subpath is not a registered verb
-            // (`/status`, `/operations`, `/console`, snapshot listing) still
-            // reads.
-            return subpathVerb ?? resource.readAction
-        case .POST:
-            // Special handling for lifecycle actions
-            if isSnapshotSubresource {
-                // A fork leaves its source alone and creates sandboxes, which
-                // the handler checks on the project they land in, exactly as
-                // `POST /api/sandboxes` does for a single one (STR-321).
-                if resource.nodeType == .sandbox, pathComponents.count == 6, pathComponents[5] == "fork" {
-                    return resource.readAction
-                }
-                return resource.snapshotAction
-            } else if pathComponents.count >= 4 {
-                return subpathVerb ?? resource.updateAction
-            } else {
-                return resource.createAction
-            }
-        case .PUT, .PATCH:
-            return subpathVerb ?? resource.updateAction
-        case .DELETE:
-            return isSnapshotSubresource ? resource.snapshotAction : resource.deleteAction
-        default:
-            return nil
-        }
-    }
-
-    private func checkResourcePermissions(
-        request: Request, principal: IAMPrincipal, resource: GuardedResource
-    ) async throws {
-        let pathComponents = request.url.path.split(separator: "/")
-        guard
-            let routeAction = Self.action(
-                method: request.method, pathComponents: pathComponents, resource: resource)
-        else { throw Abort(.methodNotAllowed) }
-
-        // Route metadata must name a registry action that applies to the node
-        // type before the handler runs, on a collection too. A bad constant is a
-        // server bug, never a request-shaped deny.
-        guard IAMRoleRegistry.allActions.contains(routeAction),
-            CedarSchemaBuilder.resourceTypes(for: routeAction).contains(resource.nodeType.cedarEntityType)
-        else {
-            throw Abort(.internalServerError, reason: "Route names an invalid IAM action and node")
-        }
-
-        // A collection has no one resource to ask about, so the handler decides:
-        // `<type>:create` on the project a create names, and the read action on
-        // every row of a list. `assertHandlerEvaluated` holds it to that. The
-        // organization a user has selected is a setting of the web interface and
-        // decides nothing here (STR-583).
-        if pathComponents.count == 2, routeAction == resource.readAction || routeAction == resource.createAction {
-            return
-        }
-
-        // A malformed id is a malformed request, not a denied one: the evaluator
-        // could only ever deny it, and a 400 tells the caller what is actually
-        // wrong. (Both guarded prefixes have no static segments in this position.)
-        guard pathComponents.count >= 3, let id = UUID(uuidString: String(pathComponents[2])) else {
-            throw Abort(.badRequest, reason: "Invalid resource ID")
-        }
-        let check = (action: routeAction, node: IAMNode(type: resource.nodeType, id: id))
-
-        // VM clients poll the object route until a delete's row is reaped, and
-        // absence is the documented terminal condition. Resolve the same IAM
-        // tree slice authorization needs before evaluating the object: a
-        // missing leaf must return 404 rather than fail Cedar's ancestry check
-        // as a misleading 403. The resolution is request-cached, so an existing
-        // VM still pays only the authorization walk it already required.
-        if check.node.type == .virtualMachine {
-            let resolution = try await IAMResourceTree.resolve(
-                check.node, cache: request.iamCache, on: request.db)
-            guard resolution.leafResolved else { throw Abort(.notFound) }
-        }
-
-        let decision = try await IAMAuthorizer.authorize(
-            principal: principal,
-            action: check.action,
-            node: check.node,
-            context: IAMCheckContext(
-                path: request.url.path, method: request.method.rawValue, requestID: request.id),
-            state: request.iamAuthState,
-            cache: request.iamCache,
-            app: request.application,
-            db: request.db
-        )
-        guard decision.allowed else {
-            throw Abort(.forbidden, reason: "Insufficient permissions for this operation")
         }
     }
 }

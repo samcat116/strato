@@ -65,23 +65,16 @@ struct OrganizationAccessService {
         }
     }
 
-    /// Enforces a `folder:*` action for a folder mutation.
+    /// Enforces a `folder:*` action on `place`, a folder or the organization
+    /// itself for the top level.
     ///
-    /// The action is decided twice. At the organization, because that is the
-    /// scope these routes have always been administered from: a folder-level
-    /// grant does not, by itself, let its holder restructure the folder tree.
-    /// And at `target`, the folder being changed (or the folder a new one goes
-    /// under), so a guardrail or credential confined to part of the tree is
-    /// asked about the node it covers. An organization admin holds the action
-    /// at both by inheritance, so only restrictions narrow it. When `target`
-    /// is the organization itself, the one decision covers both.
-    static func requireFolderAction(
-        _ action: String, organizationID: UUID, target: IAMNode, on req: Request
-    ) async throws {
-        try await requireOrganizationAction(action, organizationID: organizationID, on: req)
-        guard target != IAMNode(type: .organization, id: organizationID) else { return }
-        guard try await req.can(action, on: target) else {
-            throw Abort(.forbidden, reason: "Requires '\(action)' on this folder")
+    /// Decided there and nowhere above, so a role on one folder lets its holder
+    /// change that folder and what is in it. Organization admins hold the
+    /// action by inheritance, and a guardrail on any folder above still counts.
+    static func requireFolderAction(_ action: String, on place: IAMNode, req: Request) async throws {
+        guard try await req.can(action, on: place) else {
+            let noun = place.type == .organization ? "organization" : "folder"
+            throw Abort(.forbidden, reason: "Requires '\(action)' on this \(noun)")
         }
     }
 

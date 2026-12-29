@@ -57,7 +57,8 @@ public protocol SandboxRuntimeService: SandboxStreamOpener {
     /// Prove that no process or host artifact can still be reached through
     /// this identity before a failed create rolls its durable lease back.
     /// Jailer runtimes must fail closed: returning normally is the proof that
-    /// the caller may remove the manifest claim.
+    /// the caller may remove the manifest claim. The sandbox's checkpoints
+    /// stay, owned by the agent; only a delete removes them.
     func prepareJailUIDRelease(for sandboxId: String, jailUID: UInt32?) async throws
 
     /// Refresh the required-jailer preflight gate on control-plane
