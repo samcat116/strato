@@ -168,10 +168,25 @@ struct SyncedGroupTests {
             let other = App.Group(
                 name: "Design", description: "", organizationID: try fixture.organization.requireID())
             try await other.save(on: db)
-            try await SCIMExternalID.upsert(
-                organizationID: fixture.organization.requireID(), resourceType: .group, externalId: "ext-1",
-                internalId: fixture.group.requireID(), on: db)
+            let machines = App.Group(
+                name: "Robots", description: "", organizationID: try fixture.organization.requireID())
+            try await machines.save(on: db)
+            let project = try await fixture.builder.createProject(
+                name: "Home", description: "", organization: fixture.organization)
+            let account = ServiceAccount(name: "deployer", projectID: try project.requireID())
+            try await account.save(on: db)
+            try await #require(
+                GroupMachine(
+                    IAMPrincipal(type: .serviceAccount, id: account.requireID()), groupID: machines.requireID())
+            ).save(on: db)
+            for (id, group) in ["ext-1": fixture.group, "ext-2": machines] {
+                try await SCIMExternalID.upsert(
+                    organizationID: fixture.organization.requireID(), resourceType: .group, externalId: id,
+                    internalId: group.requireID(), on: db)
+            }
             try await migration.prepare(on: db)
+            // Nobody could take the machines out of a synced group.
+            #expect(try await App.Group.find(machines.requireID(), on: db)?.scimProvisioned == false)
             #expect(try await fixture.shown().managedBy?.type == .scim)
             #expect(try await App.Group.find(other.requireID(), on: db)?.scimProvisioned == false)
         }
