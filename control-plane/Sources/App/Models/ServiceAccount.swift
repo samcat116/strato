@@ -28,6 +28,14 @@ final class ServiceAccount: Model, Content, @unchecked Sendable {
     @Parent(key: "project_id")
     var project: Project
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -41,5 +49,7 @@ final class ServiceAccount: Model, Content, @unchecked Sendable {
         self.name = name
         self.accountDescription = description
         self.$project.id = projectID
+        self.labels = [:]
+        self.annotations = [:]
     }
 }

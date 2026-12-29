@@ -22,8 +22,6 @@ struct AccessPolicyWriter {
     struct Checked: Sendable {
         let draft: AccessPolicyDraft
         let organizationID: UUID
-        /// The chain of each place, as the checks saw it.
-        let chains: [[IAMNode]]
         /// Pairs of someone from outside the organization and a place, which this
         /// change adds.
         let external: [(principal: IAMPrincipal, place: IAMNode)]
@@ -53,8 +51,7 @@ struct AccessPolicyWriter {
         // One organization, which owns the policy.
         let resolutions = try await IAMResourceTree.resolve(
             Array(draft.names.places), cache: req.iamCache, on: req.db)
-        let chains = resolutions.values.map(\.chain)
-        let roots = Set(chains.map { $0.last })
+        let roots = Set(resolutions.values.map { $0.chain.last })
         guard let root = roots.first, let root, root.type == .organization else {
             throw Abort(.badRequest, reason: "A policy can only apply to an organization and what is in it")
         }
@@ -76,7 +73,7 @@ struct AccessPolicyWriter {
         try await requireAdministratorOnlyActions(of: draft, replacing: before, added: added)
         if draft.effect == .block { try await requireWayBack(from: draft, chains: resolutions.mapValues(\.chain)) }
         try await requireCondition(of: draft)
-        return Checked(draft: draft, organizationID: root.id, chains: chains, external: external)
+        return Checked(draft: draft, organizationID: root.id, external: external)
     }
 
     static let noAdministratorLeft = Abort(
@@ -325,7 +322,7 @@ struct AccessPolicyWriter {
         let (id, revision) = (current.id, current.revision)
         let checked = Checked(
             draft: AccessPolicyDraft(current.policy, names: current.names),
-            organizationID: current.policy.organizationID, chains: [], external: [])
+            organizationID: current.policy.organizationID, external: [])
         try await save(checked, replacing: current, verb: "deleted") { db in
             _ = try await Self.locked(id, revision: revision, on: db)
             try await AccessPolicy.query(on: db).filter(\.$id == id).delete()
@@ -334,14 +331,13 @@ struct AccessPolicyWriter {
     }
 
     /// Runs the write with the organization and its projects held still, so that
-    /// the last administrator can't be removed twice at once and no project moves
-    /// away in between.
+    /// the last administrator can't be removed twice at once and no folder or
+    /// project moves away in between.
     private func save(
         _ checked: Checked, replacing current: Current?, verb: String = "saved",
         _ write: @Sendable @escaping (any Database) async throws -> Void
     ) async throws {
         let organizationID = checked.organizationID
-        let chains = checked.chains.sorted { ($0.first?.id.uuidString ?? "") < ($1.first?.id.uuidString ?? "") }
         // An older server compiles every block. This one compiles only conditions.
         let compiled =
             checked.draft.effect == .block || checked.draft.condition != nil || current?.policy.condition != nil
@@ -349,10 +345,17 @@ struct AccessPolicyWriter {
         let (old, new) = (current?.names ?? .init(), checked.draft.names)
         let newPrincipals = new.who.union(new.except).subtracting(old.who.union(old.except))
         let newPlaces = new.places.subtracting(old.places)
+        // What is above each place, as the checks saw it.
+        let chains = try await IAMResourceTree.resolve(
+            Array(new.places.union(old.places)), cache: req.iamCache, on: req.db
+        ).values.map(\.chain).sorted { ($0.first?.id.uuidString ?? "") < ($1.first?.id.uuidString ?? "") }
+        let folders = chains.filter { $0.first?.type == .organizationalUnit }
         try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
             guard let sql = db as? any SQLDatabase else {
                 throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
             }
+            // First, as for a move, which then changes folders and projects.
+            if !folders.isEmpty { try await FolderTreeService.lockFolderTree(organizationID: organizationID, on: db) }
             try await AccessPolicyStore.keep(newPrincipals, on: db)
             // Not FOR UPDATE: a role grant elsewhere holds a folder or project and
             // then refers to the organization, which would be a deadlock.
@@ -361,6 +364,10 @@ struct AccessPolicyWriter {
             ).run()
             for chain in chains { try await ProjectTransferIAM.lockForWrite(chain: chain, on: db) }
             try await AccessPolicyStore.keep(newPlaces, on: db)
+            for chain in folders {
+                guard let folder = chain.first, try await IAMResourceTree.ancestors(of: folder, on: db) == chain
+                else { throw Self.movedFolder }
+            }
             let hadAdmin = try await OrganizationAdmins.hasLasting(organizationID, on: db)
             try await write(db)
             if hadAdmin, try await !OrganizationAdmins.hasLasting(organizationID, on: db) {
@@ -411,6 +418,10 @@ struct AccessPolicyWriter {
         }
         guard policy.revision == revision else { throw Self.outdated }
         return policy
+    }
+
+    private static var movedFolder: Abort {
+        Abort(.conflict, reason: "The folders above changed in the meantime. Reload and try again.")
     }
 
     static var outdated: Abort {

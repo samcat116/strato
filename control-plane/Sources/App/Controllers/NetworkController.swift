@@ -199,6 +199,9 @@ struct NetworkController: RouteCollection {
             resolverEnabled: request.resolverEnabled ?? true,
             siteID: siteId
         )
+        network.labels = try await req.authorizedInitialLabels(
+            request.labels, in: IAMNode(type: .project, id: projectId))
+        network.annotations = request.annotations ?? [:]
         do {
             try await DatabaseTransactionRetry.run(on: req.db) { db in
                 DatabaseTransactionRetry.resetNewModel(network)
@@ -415,7 +418,10 @@ struct NetworkController: RouteCollection {
         } else {
             requestedPrimaryZoneName = nil
         }
+        let labels = try await req.authorizedLabelChange(
+            request.labels, of: network, at: IAMNode(type: .network, id: networkID))
 
+        let realizedChange: Bool
         do {
             // Everything above prepares and authorizes the requested values.
             // The row is reloaded under lock here so two updates that began
@@ -423,7 +429,7 @@ struct NetworkController: RouteCollection {
             // successive generations instead of saving one stale model over
             // the other.
             let prepared = network
-            let committed = try await DatabaseTransactionRetry.run(on: req.db) { db -> (LogicalNetwork, Int) in
+            let committed = try await DatabaseTransactionRetry.run(on: req.db) { db -> (LogicalNetwork, Int, Bool) in
                 // Project admission precedes the row lock, matching create/delete
                 // and quota admission.
                 try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: prepared.$project.id, on: db)
@@ -449,6 +455,7 @@ struct NetworkController: RouteCollection {
                 guard let current = try await LogicalNetwork.find(networkID, on: db) else {
                     throw Abort(.notFound, reason: "Network no longer exists")
                 }
+                let oldName = current.name
                 let oldSubnet = current.subnet
                 let oldGateway = current.gateway
                 let oldSubnet6 = current.subnet6
@@ -547,6 +554,11 @@ struct NetworkController: RouteCollection {
                     current.externalAccess = externalAccess
                 }
 
+                // Not part of what agents realize, so these never advance the
+                // generation.
+                if let labels { current.labels = labels }
+                if let annotations = request.annotations { current.annotations = annotations }
+
                 if request.dhcpEnabled != nil { current.dhcpEnabled = prepared.dhcpEnabled }
                 if request.dnsServers != nil { current.dnsServersRaw = prepared.dnsServersRaw }
                 if request.domainName != nil { current.domainName = prepared.domainName }
@@ -638,10 +650,11 @@ struct NetworkController: RouteCollection {
                 if current.externalAccess != oldExternalAccess {
                     try await SiteUplinkAddressService.refresh(siteID: current.$site.id, on: db)
                 }
-                return (current, currentInterfaceCount)
+                return (current, currentInterfaceCount, fabricChanged || current.name != oldName)
             }
             network = committed.0
             interfaceCount = committed.1
+            realizedChange = committed.2
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A network named '\(network.name)' already exists")
         }
@@ -650,8 +663,9 @@ struct NetworkController: RouteCollection {
         // DHCP_Options for the subnet, and running guests pick up new DNS/lease
         // on their next renew. Level-triggered and cluster-wide, so a network
         // shared across agents converges everywhere; a lost doorbell is caught
-        // by the agents' unconditional refetches.
-        await req.application.agentService.syncDesiredStateToFleet()
+        // by the agents' unconditional refetches. Labels and annotations never reach
+        // an agent, so changing only those rings nobody.
+        if realizedChange { await req.application.agentService.syncDesiredStateToFleet() }
 
         req.logger.info(
             "Network updated",

@@ -2151,7 +2151,11 @@ export interface paths {
         };
         /** Get a floating IP */
         get: operations["getFloatingIP"];
-        put?: never;
+        /**
+         * Update a floating IP
+         * @description Changes the labels and annotations; its address never changes. To attach or detach it, use those endpoints.
+         */
+        put: operations["updateFloatingIP"];
         post?: never;
         /** Release a floating IP */
         delete: operations["releaseFloatingIP"];
@@ -8500,6 +8504,8 @@ export interface components {
             resolverEnabled?: boolean;
             /** Format: uuid */
             siteId: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         UpdateNetworkRequest: {
             name?: string;
@@ -8532,6 +8538,8 @@ export interface components {
              * @description Apply the update only if this zone is still the network's primary zone; otherwise nothing changes and the request returns 409.
              */
             expectedPrimaryDnsZoneId?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         Network: {
             /** Format: uuid */
@@ -8576,6 +8584,8 @@ export interface components {
             uplinkWarning?: string;
             announcement?: components["schemas"]["NetworkAnnouncementType"];
             conditions: components["schemas"]["ResourceConditions"];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -8655,12 +8665,16 @@ export interface components {
             /** @enum {string} */
             protocol: "tcp" | "udp";
             healthCheck?: components["schemas"]["LoadBalancerHealthCheck"];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         UpdateLoadBalancerRequest: {
             name?: string;
             /** @enum {string} */
             protocol?: "tcp" | "udp";
             healthCheck?: components["schemas"]["LoadBalancerHealthCheck"];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         LoadBalancerListenerRequest: {
             port: number;
@@ -8717,6 +8731,8 @@ export interface components {
             healthCheck: components["schemas"]["LoadBalancerHealthCheck"];
             listeners: components["schemas"]["LoadBalancerListener"][];
             backends: components["schemas"]["LoadBalancerBackend"][];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -8761,11 +8777,17 @@ export interface components {
             /** Format: date-time */
             createdAt?: string;
         };
+        UpdateFloatingIPRequest: {
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
+        };
         CreateFloatingIPRequest: {
             /** Format: uuid */
             poolId: string;
             /** Format: uuid */
             projectId: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         /** @description Exactly one of vmId / loadBalancerId must be present. */
         AttachFloatingIPRequest: {
@@ -8804,6 +8826,8 @@ export interface components {
             networkId?: string;
             /** @description Display name of that network, present only when the response eager-loaded it. */
             networkName?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: date-time */
             createdAt?: string;
         };
@@ -8857,6 +8881,8 @@ export interface components {
             /** @description How many VM NICs currently attach this group. */
             attachmentCount: number;
             conditions: components["schemas"]["ResourceConditions"];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -8870,10 +8896,14 @@ export interface components {
              * @description The project the resource belongs to. Required; there is no default project.
              */
             projectId: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         UpdateSecurityGroupRequest: {
             name?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         CreateSecurityGroupRuleRequest: {
             direction: components["schemas"]["SecurityGroupRuleDirection"];
@@ -8940,6 +8970,8 @@ export interface components {
             inboundEnabled: boolean;
             /** @description Why outside clients would resolve some of this zone's names and still not reach the VMs behind them. Absent when nothing known stands in the way, or when the zone is not on for outside clients. */
             inboundWarning?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -8954,10 +8986,14 @@ export interface components {
              * @description The project the resource belongs to. Required; there is no default project.
              */
             projectId: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         UpdateDNSZoneRequest: {
             name?: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         /**
          * @description How the site announces the network's private subnets to its upstream BGP routers. `routes`: as plain routes. Absent while it doesn't.
@@ -8995,6 +9031,8 @@ export interface components {
             value: string;
             ttl: number;
             view: components["schemas"]["DNSRecordView"];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -9009,12 +9047,16 @@ export interface components {
             /** @default 300 */
             ttl: number;
             view?: components["schemas"]["DNSRecordView"];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         /** @description Name and type are the record's identity; change those by deleting and recreating, so the rename is conflict-checked as the create it is. `ttl` and `view` belong to the whole RRset (RFC 2181 §5.2), so changing either applies to every record sharing this one's name and type. */
         UpdateDNSRecordRequest: {
             value?: string;
             ttl?: number;
             view?: components["schemas"]["DNSRecordView"];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         AssembledDNSRecord: {
             /** @description Fully-qualified owner name. */
@@ -10143,6 +10185,8 @@ export interface components {
             projectId: string;
             /** @description The seeded roles the account holds on its project (normally zero or one). Custom-role bindings are omitted here; the who-can API reports them. */
             projectRoles: components["schemas"]["SeededRoleName"][];
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -10152,9 +10196,13 @@ export interface components {
             /** @description Unique within the project. 1-128 characters. */
             name: string;
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         UpdateServiceAccountRequest: {
             description?: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         SetSeededRoleRequest: {
             role: components["schemas"]["SeededRoleName"];
@@ -10516,6 +10564,8 @@ export interface components {
             organizationalUnitId?: string | null;
             /** Format: date-time */
             lastHeartbeat?: string | null;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: date-time */
             createdAt?: string | null;
             isOnline: boolean;
@@ -10862,6 +10912,8 @@ export interface components {
         UpdateAgentRequest: {
             /** @description Enroll in (or withdraw from) declarative auto-update. */
             autoUpdate?: boolean;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         /** @description The requested change is saved, but the agent may still hold a connection until it next checks in or its certificate expires. */
         AgentDisconnectUnconfirmed: {
@@ -11312,10 +11364,8 @@ export interface components {
             locationLabel?: string | null;
             /** @description Short operator-defined region/zone slug, e.g. "us-east-1". */
             regionCode?: string | null;
-            /** @description Free-form operator labels; empty object when unset. */
-            labels: {
-                [key: string]: string;
-            };
+            labels: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             /**
              * Format: uuid
              * @description The member agent that authors this site's shared OVN northbound database; null when none is designated.
@@ -11355,9 +11405,8 @@ export interface components {
             longitude?: number | null;
             locationLabel?: string | null;
             regionCode?: string | null;
-            labels?: {
-                [key: string]: string;
-            } | null;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         /**
          * @description `lan`: the hosts share a network with the gateway. `bgp`: each host announces its addresses to an upstream BGP router. `peered`: the hosts exchange routes with each other, behind a router with static routes to an address that they share.
@@ -11490,7 +11539,7 @@ export interface components {
             expectedRevision: number;
             policy: components["schemas"]["WorkloadResourceClassPolicy"];
         };
-        /** @description Full-replace (PUT) semantics for descriptive fields: omitting one clears it (labels omitted → empty map). `status` is the exception — an omitted status leaves the current lifecycle unchanged. */
+        /** @description Full-replace (PUT) semantics for descriptive fields: omitting one clears it. `status`, `labels` and `annotations` are the exceptions: omitting one leaves it unchanged. */
         UpdateSiteRequest: {
             burstableResourcePolicy?: components["schemas"]["WorkloadResourceClassPolicy"];
             description?: string | null;
@@ -11504,9 +11553,8 @@ export interface components {
             longitude?: number | null;
             locationLabel?: string | null;
             regionCode?: string | null;
-            labels?: {
-                [key: string]: string;
-            } | null;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
         };
         /** @description What the VM's host last knew of the identity daemon. Missing or older than 90 seconds means unknown. It says nothing about the VM's certificate. */
         GuestIdentityObservation: {
@@ -17409,6 +17457,37 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The floating IP. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FloatingIP"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateFloatingIP: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The floating IP's id. */
+                floatingIpId: components["parameters"]["FloatingIPID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateFloatingIPRequest"];
+            };
+        };
+        responses: {
+            /** @description The floating IP as it is now. */
             200: {
                 headers: {
                     [name: string]: unknown;
