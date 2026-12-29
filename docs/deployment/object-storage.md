@@ -28,6 +28,10 @@ radosgw-admin user create --uid=strato-admin --display-name=Strato \
 
 This user can manage every account and bucket of the gateway, so give the key to nobody else.
 
+The agent that looks after the gateway gets the key, and any other agent of the site may have to take
+over. Whoever controls one of these hosts can therefore control the gateway. If that is too much for
+what else is stored there, run a separate gateway and cluster for Strato.
+
 The gateway must know the host name that clients use, or it takes the name for that of a bucket:
 
 ```bash
