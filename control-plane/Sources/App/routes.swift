@@ -4,6 +4,7 @@ import Vapor
 func routes(_ app: Application) throws {
     // Register controllers
     try app.register(collection: HealthController())
+    try app.register(collection: IdentityTokenIssuerController())
     try app.register(collection: UserController())
     // Self-service passkey management for the signed-in user
     try app.register(collection: PasskeyController())
