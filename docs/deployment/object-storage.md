@@ -189,9 +189,9 @@ With the CLI: `strato object-storage reserve`, `get`, `list` and `release`.
 
 Every five minutes, the agent asks the gateway how much is stored. The project's page in the web UI
 shows that next to the reserved size, and the bucket list has the size of each bucket. In the API it is
-`usage`, with the time in `measuredAt`. Old versions and unfinished uploads count, as they do for the
-gateway's limit. `isNearlyFull` is on from 80 percent of the reserved size, and the web UI then shows a
-warning. Quotas keep counting the reserved size.
+`usage`, with the time in `measuredAt`. Old versions and unfinished uploads count, and each object is
+rounded up to 4 KiB, as for the gateway's limit. `isNearlyFull` is on from 80 percent of the reserved
+size, and the web UI then shows a warning. Quotas keep counting the reserved size.
 
 Requests and traffic of the last 24 hours are shown for each project as well, if the gateway keeps a
 usage log and Strato's user may read it:

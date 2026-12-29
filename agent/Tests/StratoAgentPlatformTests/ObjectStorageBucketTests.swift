@@ -71,8 +71,8 @@ final class BucketGateway: ObjectGatewayTransport {
             answer = state.withLock {
                 guard let sizes = $0.sizes else { return (500, #"{"Code":"InternalError"}"#) }
                 let buckets = sizes.sorted { $0.key < $1.key }.map {
-                    #"{"bucket":"\#($0.key)","owner":"RGW00000000000000001","usage":{"rgw.main":{"size":\#($0.value),"num_objects":2},"#
-                        + #""rgw.multimeta":{"size":27,"num_objects":1}}}"#
+                    #"{"bucket":"\#($0.key)","owner":"RGW00000000000000001","usage":{"rgw.main":{"size":1,"size_actual":\#($0.value),"#
+                        + #""num_objects":2},"rgw.multimeta":{"size":1,"size_actual":27,"num_objects":1}}}"#
                 }
                 return (200, "[\(buckets.joined(separator: ","))]")
             }
@@ -493,10 +493,10 @@ struct RealBucketTests {
             _ = try await client.signed(
                 "POST", at: client.endpoint, path: "/\(bucket.name)/unfinished+%", query: ["uploads": ""],
                 credentials: manager)
-            // Two versions of each, with five bytes, and the upload. The gateway
-            // doesn't count the delete marker.
+            // Two versions of each, with five bytes that count as 4 KiB, and the
+            // upload. The gateway doesn't count the delete marker.
             let usage = try await client.usage(of: account)
-            #expect(usage.account.bytes >= Int64(Self.names.count * 10))
+            #expect(usage.account.bytes >= Int64(Self.names.count * 2 * 4096))
             #expect(usage.account.objects == Int64(Self.names.count * 2 + 1))
             #expect(usage.buckets[bucket.name]?.bytes == usage.account.bytes)
             bucket.publicRead = false
