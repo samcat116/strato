@@ -5,9 +5,8 @@ import Glibc
 #endif
 
 /// Runs `nft` and `systemctl` on this host.
-public struct UplinkFirewallHost: UplinkFirewallHosting {
-    static let unit = "strato-uplink-firewall.service"
-
+public struct HostFirewallHost: HostFirewallHosting {
+    private let table: HostFirewallTable
     private let executor: any NodeDependencyCommandExecuting
     private let scriptPath: String
     private let unitDirectory: String
@@ -15,12 +14,13 @@ public struct UplinkFirewallHost: UplinkFirewallHosting {
     private let systemdMarker: String
 
     public init(
+        _ table: HostFirewallTable,
         executor: any NodeDependencyCommandExecuting = NodeDependencyCommandExecutor(),
-        scriptPath: String = "/var/lib/strato/uplink-firewall.nft",
         unitDirectory: String = "/etc/systemd/system", systemdMarker: String = "/run/systemd/system"
     ) {
         self.executor = executor
-        self.scriptPath = scriptPath
+        self.table = table
+        self.scriptPath = table.scriptPath
         self.unitDirectory = unitDirectory
         self.systemdMarker = systemdMarker
     }
@@ -33,13 +33,13 @@ public struct UplinkFirewallHost: UplinkFirewallHosting {
 
     public func unload() async throws {
         // Adding it first makes this work when the table is already gone.
-        let table = "table inet \(UplinkFirewallRules.table)"
+        let table = "table inet \(self.table.name)"
         try await check(run(try nft(), ["add \(table); delete \(table)"]))
     }
 
     public func listing() async throws -> String? {
         // `-s` leaves the counters out.
-        let result = try await run(try nft(), ["-s", "list", "table", "inet", UplinkFirewallRules.table])
+        let result = try await run(try nft(), ["-s", "list", "table", "inet", table.name])
         return result.terminationStatus == 0 ? String(decoding: result.standardOutput, as: UTF8.self) : nil
     }
 
@@ -53,23 +53,23 @@ public struct UplinkFirewallHost: UplinkFirewallHosting {
     public func save(_ script: String) async throws {
         if try savedScript() != script { try DurableFileWriter().write(Data(script.utf8), to: scriptPath) }
         guard FileManager.default.fileExists(atPath: systemdMarker) else { return }
-        let path = "\(unitDirectory)/\(Self.unit)"
+        let path = "\(unitDirectory)/\(table.unit)"
         let text = Self.unitFile(nft: try nft(), scriptPath: scriptPath)
         if (try? String(contentsOfFile: path, encoding: .utf8)) != text {
             try DurableFileWriter().write(Data(text.utf8), to: path, permissions: 0o644)
             try await systemctl(["daemon-reload"])
         }
-        if !FileManager.default.fileExists(atPath: "\(unitDirectory)/\(Self.target).wants/\(Self.unit)") {
+        if !FileManager.default.fileExists(atPath: "\(unitDirectory)/\(Self.target).wants/\(table.unit)") {
             // Started as well, because systemd only passes on a reload of
             // nftables.service to a unit that is active.
-            try await systemctl(["enable", "--now", Self.unit])
+            try await systemctl(["enable", "--now", table.unit])
         }
     }
 
     public func removeSaved() async throws {
-        let path = "\(unitDirectory)/\(Self.unit)"
+        let path = "\(unitDirectory)/\(table.unit)"
         if FileManager.default.fileExists(atPath: path) {
-            try await systemctl(["disable", "--now", Self.unit])
+            try await systemctl(["disable", "--now", table.unit])
             try FileManager.default.removeItem(atPath: path)
             try await systemctl(["daemon-reload"])
         }
@@ -116,7 +116,7 @@ public struct UplinkFirewallHost: UplinkFirewallHosting {
     private static func tool(_ name: String, package: String) throws -> String {
         let candidates = ["/usr/sbin", "/usr/bin", "/sbin", "/bin"].map { "\($0)/\(name)" }
         guard let path = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
-            throw UplinkFirewallError.unavailable(
+            throw HostFirewallError.unavailable(
                 "This host has no \(name) command, which it needs to keep VMs away from its services. Install "
                     + "\(package)")
         }
@@ -135,7 +135,7 @@ public struct UplinkFirewallHost: UplinkFirewallHosting {
 
     private func check(_ result: ProcessResult) throws {
         guard result.terminationStatus == 0 else {
-            throw UplinkFirewallError.commandFailed(
+            throw HostFirewallError.commandFailed(
                 result.combinedOutput.trimmingCharacters(in: .whitespacesAndNewlines))
         }
     }
@@ -167,7 +167,7 @@ public struct UplinkFirewallHost: UplinkFirewallHosting {
         // One waiting element is enough: the reader looks at the current rules.
         let (stream, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         let source = DispatchSource.makeReadSource(
-            fileDescriptor: socket, queue: DispatchQueue(label: "strato.uplink-firewall"))
+            fileDescriptor: socket, queue: DispatchQueue(label: "strato.host-firewall"))
         source.setEventHandler {
             var buffer = [UInt8](repeating: 0, count: 1 << 16)
             while true {
@@ -188,12 +188,12 @@ public struct UplinkFirewallHost: UplinkFirewallHosting {
         return stream
     }
 
-    private static func watchError() -> UplinkFirewallError {
+    private static func watchError() -> HostFirewallError {
         .unavailable("Could not watch this host's firewall for changes: \(String(cString: strerror(errno)))")
     }
     #else
     public func changes() throws -> AsyncStream<Void> {
-        throw UplinkFirewallError.unavailable("Routed uplinks need Linux")
+        throw HostFirewallError.unavailable("This host has no nftables")
     }
     #endif
 }
