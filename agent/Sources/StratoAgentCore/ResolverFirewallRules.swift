@@ -17,9 +17,12 @@ public enum ResolverFirewallRules {
         table inet \(table) {
             chain to_host {
                 type filter hook input priority filter - 10; policy accept;
-                iifname != "\(resolverHostInterfacePrefix)*" accept
+                # An interface that an operator gave such a name isn't Open vSwitch's.
+                iifname "\(resolverHostInterfacePrefix)*" meta iifkind "openvswitch" jump guest_to_host
+            }
+            chain guest_to_host {
                 meta l4proto { tcp, udp } th dport \(NetworkResolverEndpoint.port) accept
-                ct state { established, related } accept
+                ct state { established, related } ct direction reply accept
                 icmp type echo-request accept
                 icmpv6 type { echo-request, nd-neighbor-solicit, nd-neighbor-advert } accept
                 counter drop comment "guest to host"
