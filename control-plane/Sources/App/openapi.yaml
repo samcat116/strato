@@ -16303,7 +16303,9 @@ components:
             bytes:
               type: integer
               format: int64
-              description: With old versions and unfinished uploads.
+              description: >-
+                With old versions and unfinished uploads, each object rounded up to
+                4 KiB, as the gateway counts for its limit.
             objects: { type: integer, format: int64 }
         labels:
           $ref: "#/components/schemas/ResourceLabels"
@@ -21394,7 +21396,9 @@ components:
             bytes:
               type: integer
               format: int64
-              description: With old versions and unfinished uploads.
+              description: >-
+                With old versions and unfinished uploads, each object rounded up to
+                4 KiB, as the gateway counts for its limit.
             objects: { type: integer, format: int64 }
             isNearlyFull:
               type: boolean
