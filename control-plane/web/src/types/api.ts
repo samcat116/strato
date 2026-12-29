@@ -69,6 +69,7 @@ export type UpdateFolderRequest = OpenAPISchemas["UpdateFolderRequest"];
 
 export type ActionCheckItem = OpenAPISchemas["IAMActionCheckItem"];
 export type ActionCheckResponse = OpenAPISchemas["IAMActionCheckResponse"];
+export type AccessExplanation = OpenAPISchemas["AccessExplanation"];
 
 
 // Groups

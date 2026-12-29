@@ -463,8 +463,15 @@ extension Request {
     ///   `.internalServerError` when the evaluator cannot answer (fail
     ///   closed).
     func can(_ action: String, on node: IAMNode, newLabels: [String: String]? = nil) async throws -> Bool {
+        try await decision(action, on: node, newLabels: newLabels).allowed
+    }
+
+    /// `can` with what decided it.
+    func decision(
+        _ action: String, on node: IAMNode, newLabels: [String: String]? = nil
+    ) async throws -> CedarCheckDecision {
         let principal = try requireActingPrincipal()
-        let decision = try await IAMAuthorizer.authorize(
+        return try await IAMAuthorizer.authorize(
             principal: principal,
             action: action,
             node: node,
@@ -475,14 +482,15 @@ extension Request {
             app: application,
             db: db
         )
-        return decision.allowed
     }
 
     /// Which of these nodes' rules the principal administers from a strict
     /// ancestor, after independently enforcing the credential ceiling on each
     /// affected rule. This does not grant access to those ancestors or serve
     /// as a general authorization primitive.
-    func rulesRecoverable(at nodes: Set<IAMNode>, write: Bool) async throws -> Set<IAMNode> {
+    func rulesRecoverable(
+        at nodes: Set<IAMNode>, write: Bool, asking ask: RuleQuestion
+    ) async throws -> Set<IAMNode> {
         let action = write ? "iam:setPolicy" : "iam:readPolicy"
         let state = iamAuthState
         let chains = try await IAMResourceTree.resolve(Array(nodes), cache: iamCache, on: db)
@@ -490,11 +498,8 @@ extension Request {
             .filter { state.permitsRuleRecovery(action: action, targetChain: $0.value) }
         let above = Set(chains.values.flatMap { $0.dropFirst() })
         guard !above.isEmpty else { return [] }
-        let decisions = try await IAMAuthorizer.authorize(
-            principal: try requireActingPrincipal(), action: action, nodes: Array(above),
-            context: IAMCheckContext(path: url.path, method: method.rawValue, requestID: id),
-            state: state.ruleRecoveryProbe(), cache: iamCache, app: application, db: db)
-        return Set(chains.filter { $0.value.dropFirst().contains { decisions[$0]?.allowed == true } }.keys)
+        let administered = try await ask(action, Array(above), state.ruleRecoveryProbe())
+        return Set(chains.filter { $0.value.dropFirst().contains(where: administered.contains) }.keys)
     }
 
     /// Scope a list: the subset of `nodes` the current user may `action`,
@@ -511,13 +516,21 @@ extension Request {
     ///   closed) — a list that cannot be scoped is an error, never a
     ///   silently-empty page.
     func canFilter(_ action: String, on nodes: [IAMNode]) async throws -> Set<IAMNode> {
+        try await canFilter(action, on: nodes, state: iamAuthState)
+    }
+
+    /// `canFilter` with a state that isn't the request's own, which only
+    /// `rulesRecoverable` has.
+    func canFilter(
+        _ action: String, on nodes: [IAMNode], state: IAMRequestAuthState
+    ) async throws -> Set<IAMNode> {
         let principal = try requireActingPrincipal()
         let decisions = try await IAMAuthorizer.authorize(
             principal: principal,
             action: action,
             nodes: nodes,
             context: IAMCheckContext(path: url.path, method: method.rawValue, requestID: id),
-            state: iamAuthState,
+            state: state,
             cache: iamCache,
             app: application,
             db: db
@@ -525,10 +538,22 @@ extension Request {
         return Set(decisions.filter { $0.value.allowed }.keys)
     }
 
-    /// Enforce `action` on `node`, throwing `.forbidden` when denied.
-    func authorize(_ action: String, on node: IAMNode) async throws {
-        guard try await can(action, on: node) else {
-            throw Abort(.forbidden, reason: "Insufficient permissions for this operation")
+    /// Enforce `action` on `node`, throwing a `PermissionRefusal` when denied.
+    ///
+    /// Every handler refuses through this, so that the caller learns which
+    /// permission to ask for.
+    ///
+    /// - Parameters:
+    ///   - general: what a caller reads who may not see `node`.
+    ///   - newLabels: the labels the request asks for, as for `can`.
+    ///   - hint: a sentence for after the explanation, with a way out.
+    func authorize(
+        _ action: String, on node: IAMNode, newLabels: [String: String]? = nil,
+        _ general: String = "Insufficient permissions for this operation", hint: String? = nil
+    ) async throws {
+        let decision = try await decision(action, on: node, newLabels: newLabels)
+        guard decision.allowed else {
+            throw try await refusal(of: action, on: node, general, hint: hint, decision: decision)
         }
     }
 
@@ -579,11 +604,11 @@ extension Request {
             // Only its credential can stop a system admin here, so say that
             // instead of telling an admin they are not one.
             if auth.get(User.self)?.isSystemAdmin == true, !iamAuthState.restriction.isUnrestricted {
-                throw Abort(
-                    .forbidden,
-                    reason: "This credential is restricted and does not cover '\(action)' on the platform")
+                throw try await refusal(of: action, on: .platform, deniedReason)
             }
-            throw Abort(.forbidden, reason: deniedReason)
+            throw PermissionRefusal(
+                reason: deniedReason,
+                explanation: AccessExplanation(permission: action, cause: .systemAdministrator))
         }
         guard let user = auth.get(User.self) else {
             throw Abort(.forbidden, reason: deniedReason)

@@ -125,22 +125,29 @@ extension OrganizationController {
         let orgID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
         let invitationID = try req.requireUUIDParameter("invitationID", reason: "Invalid invitation ID")
         let node = IAMNode(type: .organization, id: orgID)
-        try await RoleBindingService.withMembershipNodeLocked(node, on: req.db) { db in
+        let refused = try await RoleBindingService.withMembershipNodeLocked(node, on: req.db) {
+            db -> (action: String, node: IAMNode, decision: CedarCheckDecision)? in
             guard let invite = try await OrganizationInvitation.find(invitationID, on: db),
                 invite.$organization.id == orgID
             else { throw Abort(.notFound, reason: "Invitation not found") }
             // Keep authorization on the connection holding the organization
             // lock. Other cancellations may already be waiting on that lock.
             let declining = caller == .user(invite.$user.id)
+            let action = declining ? "user:update" : "org:update"
+            let asked = declining ? IAMNode(type: .user, id: caller.id) : node
             let decision = try await IAMAuthorizer.authorize(
-                principal: caller, action: declining ? "user:update" : "org:update",
-                node: declining ? IAMNode(type: .user, id: caller.id) : node,
+                principal: caller, action: action, node: asked,
                 context: IAMCheckContext(path: req.url.path, method: req.method.rawValue, requestID: req.id),
                 state: req.iamAuthState, app: req.application, db: db)
-            guard decision.allowed else {
-                throw Abort(.forbidden, reason: "Insufficient permissions to cancel this invitation")
-            }
+            guard decision.allowed else { return (action, asked, decision) }
             try await invite.delete(on: db)
+            return nil
+        }
+        // Explained after the lock is gone, since that reads on other connections.
+        if let refused {
+            throw try await req.refusal(
+                of: refused.action, on: refused.node, "Insufficient permissions to cancel this invitation",
+                decision: refused.decision)
         }
         return .noContent
     }
