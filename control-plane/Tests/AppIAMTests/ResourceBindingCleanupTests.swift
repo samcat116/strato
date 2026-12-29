@@ -108,7 +108,7 @@ struct ResourceBindingCleanupTests {
                 // cannot see: nothing binds to a group or a registration, so
                 // neither is an IAMNodeType at all.
                 let declaredHolders = declaredPrincipals(of: parent)
-                let cascadingPrincipals = IAMPrincipalType.allCases.filter { tables.contains($0.table) }
+                let cascadingPrincipals = IAMPrincipalType.allCases.filter { $0.table.map(tables.contains) ?? false }
                 for principal in cascadingPrincipals {
                     #expect(
                         declaredHolders.contains(principal),
