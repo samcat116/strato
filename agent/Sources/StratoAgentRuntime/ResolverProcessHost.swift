@@ -102,51 +102,56 @@ struct ResolverProcessHost: ResolverHosting {
                 exit.stamp()
                 Task { await onExit() }
             })
-        try? Data(String(spawned.processIdentifier).utf8)
-            .write(to: URL(fileURLWithPath: layout.pidFilePath), options: .atomic)
+        do {
+            try Data(String(spawned.processIdentifier).utf8)
+                .write(to: URL(fileURLWithPath: layout.pidFilePath), options: .atomic)
+        } catch {
+            logger.warning(
+                "Could not record resolver ownership; update handoff unavailable",
+                metadata: ["error": .string(error.localizedDescription)])
+        }
         return SpawnedResolverHandle(process: spawned, exit: exit)
     }
 
-    /// A resolver a previous agent process left running.
-    ///
-    /// A pid file whose process is gone — or has been recycled onto something
-    /// else — is not adoptable, and its directory is removed rather than left
-    /// for the reconcile: if the network is still wanted the next pass rewrites
-    /// it from desired state, and if it is not, this is the only thing that
-    /// would ever have swept it.
-    ///
-    /// The `/proc/<pid>/cmdline` check is what makes pid recycling
-    /// vanishingly unlikely to matter: a recycled pid running *this* agent's
-    /// CoreDNS binary is a process that would be doing the right thing anyway.
+    /// Only adopt the recorded process with the exact executable, arguments,
+    /// effective process owner and resolver directory used by spawn. The basename
+    /// or a substring in an unrelated process's command line is not ownership.
     func adoptable(root: String) -> AdoptableResolver? {
         let layout = ResolverDirectoryLayout(root: root)
         guard let raw = try? String(contentsOfFile: layout.pidFilePath, encoding: .utf8),
             let pid = Int32(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
-            ProcessRunner.isAlive(pid: pid),
-            commandLine(ofPID: pid).contains(binaryPath)
-        else {
-            // Nothing alive is serving. The directory is left for the reconcile
-            // to rewrite rather than removed: unlike the per-network layout it
-            // replaced, this one directory holds every network's zones, and the
-            // next pass rewrites all of them from desired state anyway.
-            return nil
-        }
+            isAlive(pid: pid, root: root)
+        else { return nil }
         return AdoptableResolver(pid: pid)
     }
 
-    func isAlive(pid: Int32) -> Bool { ProcessRunner.isAlive(pid: pid) }
-
-    /// Signal a process this agent did not fork, and so holds no handle for,
-    /// with the same escalation `SpawnedProcess.terminate` uses.
-    func terminate(pid: Int32) async {
-        await ProcessRunner.terminateProcess(pid: pid) {
-            ProcessRunner.isAlive(pid: pid)
-        }
+    func isAlive(pid: Int32, root: String) -> Bool {
+        let proc = "/proc/\(pid)"
+        let ownProc = "/proc/\(ProcessInfo.processInfo.processIdentifier)"
+        let files = FileManager.default
+        let expectedExecutable = URL(fileURLWithPath: binaryPath).resolvingSymlinksInPath().path
+        guard ProcessRunner.isAlive(pid: pid),
+            let owner = try? files.attributesOfItem(atPath: proc)[.ownerAccountID] as? NSNumber,
+            let ownOwner = try? files.attributesOfItem(atPath: ownProc)[.ownerAccountID] as? NSNumber,
+            owner == ownOwner,
+            let executable = try? files.destinationOfSymbolicLink(atPath: "\(proc)/exe"),
+            executable == expectedExecutable || executable == expectedExecutable + " (deleted)",
+            let data = FileManager.default.contents(atPath: "/proc/\(pid)/cmdline"),
+            String(decoding: data, as: UTF8.self).split(separator: "\0").map(String.init)
+                == [binaryPath, "-conf", "Corefile"],
+            let cwd = try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/\(pid)/cwd"),
+            cwd == URL(fileURLWithPath: root).resolvingSymlinksInPath().path
+        else { return false }
+        return true
     }
 
-    private func commandLine(ofPID pid: Int32) -> String {
-        guard let data = FileManager.default.contents(atPath: "/proc/\(pid)/cmdline") else { return "" }
-        return String(decoding: data, as: UTF8.self)
+    /// Recheck ownership before signaling an adopted process, including before
+    /// escalation. Rechecking narrows the PID-reuse race; a pidfd-based
+    /// lifecycle would be needed to eliminate it atomically.
+    func terminate(pid: Int32, root: String) async {
+        await ProcessRunner.terminateProcess(pid: pid) {
+            self.isAlive(pid: pid, root: root)
+        }
     }
 }
 

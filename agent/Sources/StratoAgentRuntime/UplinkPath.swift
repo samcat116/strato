@@ -66,9 +66,40 @@ struct OVNUplinkPath: UplinkPath {
         }
     }
 
+    /// Probe the independent router of a peered site on the host's own card.
+    static func upstreamAnswers(_ witness: PeeredGatewayWitness) async throws -> Bool {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(
+                    with: Result {
+                        let answered = try probe(
+                            [witness.address], on: witness.interface,
+                            request: {
+                                ARPProbe.upstreamRequest(for: $0, from: $1, sourceAddress: witness.sourceAddress)
+                            },
+                            isReply: {
+                                ARPProbe.isUpstreamReply($0, from: $1, to: $2, sourceAddress: witness.sourceAddress)
+                            })
+                        return !answered.isEmpty
+                    })
+            }
+        }
+    }
+
     private static func probe(
         _ targets: [UplinkProbeTarget], on interface: String, vlan: UInt16?, isBridgePort: Bool = false
     ) throws -> Set<UplinkProbeTarget> {
+        try probe(
+            targets, on: interface, isBridgePort: isBridgePort,
+            request: { ARPProbe.request(for: $0, from: $1, vlan: vlan) },
+            isReply: { frame, target, _ in ARPProbe.isReply(frame, from: target) })
+    }
+
+    private static func probe<Target: Hashable>(
+        _ targets: [Target], on interface: String, isBridgePort: Bool = false,
+        request: (Target, MACAddress) -> [UInt8]?,
+        isReply: (ArraySlice<UInt8>, Target, MACAddress) -> Bool
+    ) throws -> Set<Target> {
         // Open vSwitch takes a port's packets before a socket for one protocol
         // sees them. A socket for all protocols (ETH_P_ALL) is served earlier.
         let arp = UInt16(isBridgePort ? 0x0003 : 0x0806).bigEndian
@@ -97,7 +128,7 @@ struct OVNUplinkPath: UplinkPath {
         var waiting = Set(targets)
         for _ in 0..<3 where !waiting.isEmpty {
             for target in waiting {
-                guard let request = ARPProbe.request(for: target, from: source, vlan: vlan) else { continue }
+                guard let request = request(target, source) else { continue }
                 guard send(descriptor, request, request.count, 0) == request.count else {
                     throw failure("send on", interface)
                 }
@@ -110,7 +141,7 @@ struct OVNUplinkPath: UplinkPath {
                 var frame = [UInt8](repeating: 0, count: 128)
                 let count = recv(descriptor, &frame, frame.count, Int32(MSG_DONTWAIT))
                 guard count > 0 else { continue }
-                waiting = waiting.filter { !ARPProbe.isReply(frame.prefix(count), from: $0) }
+                waiting = waiting.filter { !isReply(frame.prefix(count), $0, source) }
             }
         }
         return Set(targets).subtracting(waiting)

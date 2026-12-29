@@ -533,10 +533,12 @@ final class RealNorthbound: @unchecked Sendable {
 
     /// An agent's network service with its own northbound connection.
     func agent(
-        uplink: OVNUplinkConfig? = nil, hasUpstreamSession: @escaping @Sendable () async -> Bool? = { nil }
+        uplink: OVNUplinkConfig? = nil, hostUplink: HostUplinkConfig? = nil,
+        hasUpstreamSession: @escaping @Sendable () async -> Bool? = { nil }
     ) async throws -> NetworkServiceLinux {
         let service = NetworkServiceLinux(
-            nbConnection: "unix:\(socketPath)", uplink: uplink, hasUpstreamSession: hasUpstreamSession,
+            nbConnection: "unix:\(socketPath)", uplink: uplink, hostUplink: hostUplink,
+            hasUpstreamSession: hasUpstreamSession,
             logger: Logger(label: "agent"))
         await service.attachNorthbound(try await manager())
         return service

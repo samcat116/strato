@@ -99,6 +99,14 @@ final class DNSRecord: Model, @unchecked Sendable {
     @OptionalParent(key: "created_by_id")
     var createdBy: User?
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -125,6 +133,8 @@ final class DNSRecord: Model, @unchecked Sendable {
         self.ttl = ttl
         self.view = view
         self.$createdBy.id = createdByID
+        self.labels = [:]
+        self.annotations = [:]
     }
 }
 
@@ -141,6 +151,8 @@ struct CreateDNSRecordRequest: Content, ValidatedRequestBody {
     let ttl: Int?
     /// Defaults to `both`.
     let view: DNSRecordView?
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     init(
         name: String? = nil, type: DNSRecordType, value: String, ttl: Int? = nil,
@@ -170,6 +182,7 @@ struct CreateDNSRecordRequest: Content, ValidatedRequestBody {
     /// avoid; what this pins is the same ceiling the `dns_records.value` column
     /// carries, so the API and the backstop agree.
     mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
         try Validate.text(name, "name", max: DNSName.maxNameLength)
         try Validate.text(value, "value")
     }
@@ -179,6 +192,8 @@ struct UpdateDNSRecordRequest: Content, ValidatedRequestBody {
     let value: String?
     let ttl: Int?
     let view: DNSRecordView?
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     init(value: String? = nil, ttl: Int? = nil, view: DNSRecordView? = nil) {
         self.value = value
@@ -190,6 +205,7 @@ struct UpdateDNSRecordRequest: Content, ValidatedRequestBody {
     /// and type are its identity and are immutable, so `value` is the only text
     /// an update carries.
     mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
         try Validate.text(value, "value")
     }
 }
@@ -205,6 +221,8 @@ struct DNSRecordResponse: Content {
     let value: String
     let ttl: Int
     let view: DNSRecordView
+    let labels: [String: String]
+    let annotations: [String: String]
     let createdAt: Date?
     let updatedAt: Date?
 
@@ -217,6 +235,8 @@ struct DNSRecordResponse: Content {
         self.value = record.value
         self.ttl = record.ttl
         self.view = record.view
+        self.labels = record.labels
+        self.annotations = record.annotations
         self.createdAt = record.createdAt
         self.updatedAt = record.updatedAt
     }

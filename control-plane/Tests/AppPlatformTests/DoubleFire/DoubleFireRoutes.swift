@@ -291,6 +291,7 @@ extension DoubleFireRequest {
         .init("PUT /api/floating-ip-pools/{sparePool}", #"{"siteId":"{emptySite}"}"#),
         .init("DELETE /api/floating-ip-pools/{sparePool}"),
         .init("POST /api/floating-ips", #"{"poolId":"{pool}","projectId":"{project}"}"#),
+        .init("PUT /api/floating-ips/{usedAddress}", #"{"labels":{"tier":"web"}}"#),
         .init("DELETE /api/floating-ips/{freeAddress}"),
         .init("POST /api/floating-ips/{freeAddress}/attach", #"{"vmId":"{runningVM}"}"#),
         .init("POST /api/floating-ips/{usedAddress}/detach"),

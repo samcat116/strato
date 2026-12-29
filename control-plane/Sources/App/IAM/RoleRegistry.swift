@@ -270,7 +270,7 @@ enum IAMRoleRegistry {
             "volume:snapshot", "volume:clone", "volume:restore", "volume:export",
             "image:create", "image:update", "image:delete",
             "network:create", "network:update", "network:delete",
-            "floatingip:create", "floatingip:release",
+            "floatingip:create", "floatingip:update", "floatingip:release",
             "floatingip:attach", "floatingip:detach",
             "loadbalancer:create", "loadbalancer:update", "loadbalancer:delete",
             "securitygroup:create", "securitygroup:update", "securitygroup:delete",

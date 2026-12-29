@@ -103,6 +103,9 @@ struct SecurityGroupController: RouteCollection {
             description: request.description,
             createdByID: req.actingUserID
         )
+        group.labels = try await req.authorizedInitialLabels(
+            request.labels, in: IAMNode(type: .project, id: projectId))
+        group.annotations = request.annotations ?? [:]
         do {
             try await req.db.transaction { db in
                 try await AdvisoryLock.acquireTransactionLock(.object(.securityGroupAdmission, id: projectId), on: db)
@@ -166,6 +169,9 @@ struct SecurityGroupController: RouteCollection {
         if let description = request.description {
             group.groupDescription = description.isEmpty ? nil : description
         }
+        try await req.applyLabels(
+            request.labels, annotations: request.annotations, to: group,
+            at: IAMNode(type: .securityGroup, id: group.requireID()))
 
         do {
             try await group.save(on: req.db)
