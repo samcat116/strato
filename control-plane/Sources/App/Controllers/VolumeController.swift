@@ -1466,6 +1466,12 @@ struct VolumeController: RouteCollection {
                 try await IdempotencyService.reserve(
                     req.idempotencyContext, actor: actor, on: db)
 
+                // The source before the quota, in the order a snapshot of it and
+                // a resize take them. The insert below refers to the source.
+                guard try await Volume.keepRow(sourceVolume.requireID(), on: db) else {
+                    throw Abort(.notFound, reason: "Volume no longer exists")
+                }
+
                 let reservedLocalAgentID: String?
                 if sourceIsCeph {
                     reservedLocalAgentID = nil

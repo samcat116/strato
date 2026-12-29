@@ -208,6 +208,9 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
             .init("POST /api/volumes/{volume}/attach", #"{"vmId":"{runningVM}"}"#),
             .init("POST /api/volumes/{volume}/attach", #"{"vmId":"{stoppedVM}"}"#)),
         .init(
+            .init("POST /api/volumes/{volume}/snapshot", #"{"name":"fresh"}"#),
+            .init("POST /api/volumes/{volume}/clone", #"{"name":"copy"}"#)),
+        .init(
             group("one"), group("two"),
             before: """
                 INSERT INTO security_groups (id, project_id, name, is_default, generation, created_at)
