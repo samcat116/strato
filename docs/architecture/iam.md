@@ -137,7 +137,11 @@ from the fixed vocabulary below **or** a hand-written Cedar `forbid`
   existing guardrail or authored policy is therefore asked at its node first,
   then at each container above it, and last as `platform:manageRules` on the
   platform. A rule reaches no higher than its own node, so it cannot close that
-  way (`Request.requireRuleAdministration`). The admin removes the rule first
+  way (`Request.requireRuleAdministration`). For ancestor recovery, the
+  credential must cover the requested rule action on the rule's actual node;
+  only the principal's authority is checked at the ancestor. The separate
+  platform recovery action still requires `platform:manageRules` on the platform.
+  The admin removes the rule first
   and then does whatever it forbade. If the rule also hides the project from
   them, they need the API for this: `GET /api/iam/guardrails` and
   `GET /api/iam/policies` with the project's ID.
@@ -450,6 +454,13 @@ volume or VM made from an image doesn't take the image's.
 **Volume actions.** `volume:export` is separate from `volume:snapshot` because
 an export copies data out of the storage pool. Making a volume from an export
 needs `volume:clone` on the source volume.
+
+**Restoring in place.** A restore replaces the state of a VM, sandbox, or volume,
+so the permission is asked there: `vm:restore`, `sandbox:restore`, or
+`volume:restore`. For a VM or sandbox it is also asked on the snapshot, which
+belongs to the project and which a policy can protect separately. So a role on
+only the snapshot or only the machine is not enough. A role on the project
+covers both.
 
 **Actions in no seeded role:**
 

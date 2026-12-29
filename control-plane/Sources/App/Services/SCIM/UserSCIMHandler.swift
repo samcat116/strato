@@ -47,22 +47,18 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         if try await User.query(on: db).filter(\.$email == user.email).first() != nil {
             throw SCIMServerError.conflict(detail: "Email already belongs to an account")
         }
-        do {
-            try await user.save(on: db)
-        } catch  where DatabaseTransactionFailure.uniqueConstraint(error) != nil {
-            throw SCIMServerError.conflict(detail: "An account with this username or email already exists")
+        // Together, because an account outside of the organization is out of the
+        // directory's reach, and its username stays taken.
+        let userID = try await db.transaction { transaction in
+            do {
+                try await user.save(on: transaction)
+            } catch  where DatabaseTransactionFailure.uniqueConstraint(error) != nil {
+                throw SCIMServerError.conflict(detail: "An account with this username or email already exists")
+            }
+            let userID = try user.requireID()
+            try await UserOrganization(userID: userID, organizationID: organizationID).save(on: transaction)
+            return userID
         }
-
-        guard let userID = user.id else {
-            throw SCIMServerError.internalError(detail: "Failed to create user")
-        }
-
-        // Add user to organization as member
-        let membership = UserOrganization(
-            userID: userID,
-            organizationID: organizationID
-        )
-        try await membership.save(on: db)
 
         // Store external ID mapping if provided
         if let externalId = resource.externalId {
@@ -271,6 +267,8 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         // Apply pagination
         let users =
             try await userQuery
+            .sort(\.$createdAt)
+            .sort(\.$id)
             .offset(query.offset)
             .limit(query.count)
             .all()
@@ -286,7 +284,7 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
             totalResults: totalCount,
             resources: scimUsers,
             startIndex: query.startIndex,
-            itemsPerPage: query.count
+            itemsPerPage: scimUsers.count
         )
     }
 
@@ -351,7 +349,16 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
                 try applyAttributeFilter(path: path, op: op, value: value, to: query)
             },
             present: { path, query in
-                path.lowercased() == "username" ? query.filter(\.$username != "") : query
+                switch SCIMQueryFilter.attributeName(path, schema: Self.schemaURI) {
+                case "id", "username", "displayname", "emails", "emails.value", "active":
+                    // Every account has them.
+                    return query
+                case "externalid":
+                    return try SCIMQueryFilter.externalID(
+                        op: .present, value: nil, of: .user, in: organizationID, to: query)
+                default:
+                    throw SCIMQueryFilter.unsupported(attribute: path)
+                }
             })
     }
 
@@ -361,37 +368,40 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         value: SCIMComparisonValue,
         to query: QueryBuilder<User>
     ) throws -> QueryBuilder<User> {
-        let lowercasePath = path.lowercased()
+        let text = try value.requireText(path: path)
 
-        switch lowercasePath {
+        switch SCIMQueryFilter.attributeName(path, schema: Self.schemaURI) {
+        case "id":
+            return try SCIMQueryFilter.id(op: op, value: text, to: query)
+
         case "username":
-            return SCIMQueryFilter.string(
-                keyPath: \User.$username, column: "username", op: op,
-                value: try value.requireText(path: path), to: query)
+            return try SCIMQueryFilter.string(
+                keyPath: \User.$username, column: "username", op: op, value: text, to: query)
 
         case "displayname":
-            return SCIMQueryFilter.string(
-                keyPath: \User.$displayName, column: "display_name", op: op,
-                value: try value.requireText(path: path), to: query)
+            return try SCIMQueryFilter.string(
+                keyPath: \User.$displayName, column: "display_name", op: op, value: text, to: query)
 
-        case "emails.value", "emails[type eq \"work\"].value":
-            return SCIMQueryFilter.string(
-                keyPath: \User.$email, column: "email", op: op,
-                value: try value.requireText(path: path), to: query)
+        case "emails", "emails.value", "emails[type eq \"work\"].value":
+            return try SCIMQueryFilter.string(
+                keyPath: \User.$email, column: "email", op: op, value: text, to: query)
 
         case "active":
-            if let boolValue = Bool(try value.requireText(path: path).lowercased()) {
-                return query.filter(\.$scimActive == boolValue)
+            guard let isActive = Bool(text.lowercased()) else {
+                throw SCIMServerError.invalidFilter(detail: "SCIM filter on 'active' needs true or false")
             }
-            return query
+            switch op {
+            case .equal: return query.filter(\.$scimActive == isActive)
+            case .notEqual: return query.filter(\.$scimActive != isActive)
+            default: throw SCIMQueryFilter.unsupported(op)
+            }
 
         case "externalid":
-            // Need to join with scim_external_ids table
-            // For now, return unfiltered - this would need a more complex query
-            return query
+            return try SCIMQueryFilter.externalID(
+                op: op, value: text, of: .user, in: organizationID, to: query)
 
         default:
-            return query
+            throw SCIMQueryFilter.unsupported(attribute: path)
         }
     }
 

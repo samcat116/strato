@@ -52,6 +52,7 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function allow_ceph_conf_in_apparmor
   extract_function version_ge
   extract_function render_spire_guest_identity_config
+  extract_function spire_server_host
   extract_function apt_packages
   extract_function install_deps
   extract_function check_uplink_flags
@@ -108,6 +109,11 @@ MISSING_SYSTEMCTL_MODE=$(
 )
 check "missing systemctl disables unit installation" 0 "$MISSING_SYSTEMCTL_MODE"
 check "missing systemctl still prepares the state root" 711 "$(file_mode "$STRATO_STATE_DIR")"
+
+echo "spire_server_host: what goes into server_address"
+check "a name" spire.example.com "$(spire_server_host spire.example.com:443)"
+check "an IPv4 address" 192.0.2.10 "$(spire_server_host 192.0.2.10:8085)"
+check "an IPv6 address without brackets" fd31:64ad:14::40 "$(spire_server_host '[fd31:64ad:14::40]:8085')"
 
 echo "redeem_enrollment: one token derives every bootstrap value"
 BOOTSTRAP_FIXTURE="$WORK_DIR/bootstrap.txt"

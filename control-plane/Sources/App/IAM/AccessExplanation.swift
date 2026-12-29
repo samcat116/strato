@@ -169,7 +169,9 @@ extension Request {
         }
         if !decision.allowed {
             let read = node.type.readAction
-            guard action != read, try await !wouldAllow(read, on: [node]).isEmpty else { return nil }
+            guard action != read, try await !wouldAllow(read, on: [node], state: iamAuthState).isEmpty else {
+                return nil
+            }
         }
         let naming = try await !ruleAdministration(of: [node], write: false, asking: wouldAllow).isEmpty
         return try await .of(decision, action: action, naming: naming, on: db)
@@ -177,12 +179,14 @@ extension Request {
 
     /// `canFilter` without a row in the decision log. Those rows are for what the
     /// caller tried, and this is only for wording an answer.
-    private func wouldAllow(_ action: String, on nodes: [IAMNode]) async throws -> Set<IAMNode> {
+    private func wouldAllow(
+        _ action: String, on nodes: [IAMNode], state: IAMRequestAuthState
+    ) async throws -> Set<IAMNode> {
         let principal = try requireActingPrincipal()
         let decisions = try await IAMDecisionEngine.decide(
             nodes.map { IAMCheckTarget(principal: principal, node: $0) }, action: action,
             built: IAMDecisionEngine.compiledSet(application), cache: iamCache,
-            restriction: iamAuthState.restriction, on: db)
+            restriction: state.restriction, on: db)
         return Set(decisions.filter { $0.value.verdict.allowed }.map(\.key.node))
     }
 }

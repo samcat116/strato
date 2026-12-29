@@ -227,7 +227,10 @@ project, folder, organization, or resource. See
 created with an expiring key expires no later than that key.
 
 **SCIM tokens.** Listing them needs `scim:read` and managing them
-`scim:manage`; the `admin` role carries both.
+`scim:manage`; the `admin` role carries both. An identity provider can search
+users by `id`, `externalId`, `userName`, `displayName`, `emails`, and `active`,
+and groups by `id`, `externalId`, `displayName`, and `members`. Conditions can be
+joined with `and`. Any other filter gets HTTP 400 with `invalidFilter`.
 
 **JWT-SVIDs.** With `SPIFFE_JWT_SVID_AUTH_ENABLED=true` (Helm:
 `spire.controlPlane.jwtSvidAuth.enabled`), registered workloads authenticate to
