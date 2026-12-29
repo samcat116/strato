@@ -5,10 +5,10 @@ import StratoCLICore
 
 struct RoleCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "role", abstract: "Manage IAM roles.",
+        commandName: "role", abstract: "Manage IAM roles.", discussion: supersededByPolicies,
         subcommands: [List.self, Create.self, Validate.self, Bindable.self, Get.self, Update.self, Delete.self])
 
-    struct List: APIResultCommand {
+    struct List: SupersededByPolicies {
         static let configuration = CommandConfiguration(
             commandName: "list", abstract: "List the roles an owner defines.")
         @OptionGroup var global: GlobalOptions
@@ -21,7 +21,7 @@ struct RoleCommand: AsyncParsableCommand {
         }
     }
 
-    struct Create: APIResultCommand {
+    struct Create: SupersededByPolicies {
         static let configuration = CommandConfiguration(commandName: "create", abstract: "Create a role.")
         @OptionGroup var global: GlobalOptions
         @Option(
@@ -35,7 +35,7 @@ struct RoleCommand: AsyncParsableCommand {
         }
     }
 
-    struct Validate: APIResultCommand {
+    struct Validate: SupersededByPolicies {
         static let configuration = CommandConfiguration(
             commandName: "validate", abstract: "Compile a role without saving it.")
         @OptionGroup var global: GlobalOptions
@@ -46,7 +46,7 @@ struct RoleCommand: AsyncParsableCommand {
         }
     }
 
-    struct Bindable: APIResultCommand {
+    struct Bindable: SupersededByPolicies {
         static let configuration = CommandConfiguration(
             commandName: "bindable", abstract: "List the roles bindable on a node.")
         @OptionGroup var global: GlobalOptions
@@ -59,7 +59,7 @@ struct RoleCommand: AsyncParsableCommand {
         }
     }
 
-    struct Get: APIResultCommand {
+    struct Get: SupersededByPolicies {
         static let configuration = CommandConfiguration(commandName: "get", abstract: "Get a role.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Role id.") var role: String
@@ -68,7 +68,7 @@ struct RoleCommand: AsyncParsableCommand {
         }
     }
 
-    struct Update: APIResultCommand {
+    struct Update: SupersededByPolicies {
         static let configuration = CommandConfiguration(commandName: "update", abstract: "Update a role.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Role id.") var role: String
@@ -81,7 +81,7 @@ struct RoleCommand: AsyncParsableCommand {
         }
     }
 
-    struct Delete: APIResultCommand {
+    struct Delete: SupersededByPolicies {
         static let configuration = CommandConfiguration(commandName: "delete", abstract: "Delete a role.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Role id.") var role: String
