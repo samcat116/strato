@@ -6,8 +6,8 @@ import SQLKit
 /// everyone out.
 enum OrganizationAdmins {
     /// Rows that give their principal everything `admin` allows on an
-    /// organization, with no condition: the role itself, or a policy that lists
-    /// `admin` among other permissions.
+    /// organization, whatever its labels and with no condition: the role itself, or a
+    /// policy that lists `admin` among other permissions.
     static func bindings(at now: Date = Date(), on db: any Database) -> QueryBuilder<RoleBinding> {
         RoleBinding.query(on: db)
             .join(AccessPolicy.self, on: \RoleBinding.$policyID == \AccessPolicy.$id, method: .left)
@@ -21,6 +21,15 @@ enum OrganizationAdmins {
                              AND policies.condition IS NULL)
                             """))
             }
+            .filter(
+                .sql(
+                    unsafeRaw: """
+                        NOT EXISTS (
+                            SELECT 1 FROM jsonb_array_elements(policies.labels->'places') place
+                            WHERE lower(place->>'id') = role_bindings.node_id::text
+                        )
+                        """)
+            )
             .active(at: now)
     }
 
@@ -62,7 +71,8 @@ enum OrganizationAdmins {
     ) async throws -> Bool {
         guard draft.effect == .allow, draft.customRoleID == nil,
             draft.permissions.contains(IAMRole.admin.rawValue), draft.condition == nil, draft.endsAt == nil,
-            draft.names.places.contains(IAMNode(type: .organization, id: organizationID))
+            draft.names.places.contains(IAMNode(type: .organization, id: organizationID)),
+            draft.names.narrowing.places[IAMNode(type: .organization, id: organizationID)] == nil
         else { return false }
         let people = draft.names.who.filter { $0.type == .user }.map(\.id)
         guard !people.isEmpty else { return false }

@@ -44,7 +44,8 @@ struct ProposedBinding: Sendable {
     ) {
         self.principalType = principalType
         self.principalID = principalID
-        self.roleActions = roleActions
+        // A custom role may list only the permission that others were split from.
+        self.roleActions = IAMRoleRegistry.expanded(roleActions)
         self.roleLabel = roleLabel
         self.node = node
     }

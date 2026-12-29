@@ -33,6 +33,8 @@ export interface MetadataTarget {
   place?: LabelPlace;
   /** What opens the editor. Labels take `label:manage` as well. */
   action: string;
+  /** Whether labels take only `label:manage`, without `action`. */
+  labelsAlone?: boolean;
   metadata: Metadata;
   /** Shown with the labels, when they do more than usual. */
   labelsNote?: string;
@@ -201,7 +203,8 @@ export const metadataTargets = {
       place: organization(group.organizationId),
       // Groups aren't places of their own, so its organization decides.
       node: { type: "organization", id: group.organizationId },
-      action: "label:manage",
+      action: "group:manage",
+      labelsAlone: true,
       path: `/api/organizations/${group.organizationId}/groups/${group.id}`,
       labelsNote: "Everyone and everything in the group carries these, and policies can match on them.",
       queryKeys: ["organization-groups", "organization-members"],

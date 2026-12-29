@@ -13,6 +13,8 @@ import {
   LabelBadges,
   MetadataCard,
   MetadataFields,
+  MetadataRowAction,
+  metadataTargets,
   projectNode,
   useLabelSelection,
   useMetadataDraft,
@@ -75,6 +77,33 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+});
+
+describe("MetadataRowAction", () => {
+  it.each([
+    { denied: [], editable: ["Label", "Annotation"] },
+    { denied: ["group:manage"], editable: ["Label"] },
+    { denied: ["label:manage"], editable: ["Annotation"] },
+    { denied: ["group:manage", "label:manage"], editable: [] },
+  ])("edits what the user may of a group without $denied", ({ denied, editable }) => {
+    denied.forEach((action) => mocks.denied.add(action));
+    const group = metadataTargets.group({
+      id: "g-1",
+      name: "Payments",
+      description: "",
+      organizationId: "o-1",
+      memberCount: 0,
+      labels: { team: "payments" },
+      annotations: { owner: "Kim" },
+    });
+    show(<MetadataRowAction target={group} />);
+    click("Labels and annotations of Payments");
+    for (const kind of ["Label", "Annotation"]) {
+      const add = screen.queryByRole("button", { name: `Add ${kind}` });
+      expect(add !== null, kind).toBe(editable.includes(kind));
+    }
+    expect(screen.queryAllByText("owner")).toHaveLength(editable.includes("Annotation") ? 0 : 1);
+  });
 });
 
 describe("MetadataCard", () => {
