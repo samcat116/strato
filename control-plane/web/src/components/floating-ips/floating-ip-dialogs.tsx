@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
@@ -33,6 +34,7 @@ export function AllocateFloatingIPDialog({
   projectName: string;
 }) {
   const [poolId, setPoolId] = useState(pools.length === 1 ? pools[0].id : "");
+  const metadata = useMetadataDraft();
 
   return (
     <FormDialog
@@ -44,7 +46,7 @@ export function AllocateFloatingIPDialog({
       pendingLabel="Allocating…"
       disabled={!poolId}
       onSubmit={async () => {
-        await floatingIPsApi.allocate({ poolId, projectId });
+        await floatingIPsApi.allocate({ poolId, projectId, ...metadata.changes() });
         onSaved();
       }}
       successMessage="Floating IP allocated"
@@ -74,6 +76,7 @@ export function AllocateFloatingIPDialog({
           ))}
         </NativeSelect>
       </Field>
+      <MetadataFields draft={metadata} node={projectNode(projectId)} />
     </FormDialog>
   );
 }

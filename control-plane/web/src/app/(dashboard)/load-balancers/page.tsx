@@ -15,7 +15,7 @@ import { ProjectRequiredState } from "@/components/ui/project-required-state";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import {
   ResourceListControls,
-  useResourceList,
+  useLabeledResourceList,
 } from "@/components/ui/resource-list-controls";
 import type { LoadBalancer } from "@/lib/api/platform-services";
 import { useNetworks, usePermissions, useVMs } from "@/lib/hooks";
@@ -54,7 +54,7 @@ export default function LoadBalancersPage() {
         ]
       : []
   );
-  const list = useResourceList(loadBalancers, searchText);
+  const list = useLabeledResourceList(loadBalancers, searchText);
 
   return (
     <PageShell>
@@ -103,6 +103,7 @@ export default function LoadBalancersPage() {
               <ResourceListControls label="load balancers" {...list.controls} />
               <LoadBalancerTable
                 loadBalancers={list.pageItems}
+                allItems={list.filteredItems}
                 isLoading={isLoading || projectsLoading}
                 onEdit={setForm}
                 onManage={(loadBalancer) => setManagedId(loadBalancer.id)}

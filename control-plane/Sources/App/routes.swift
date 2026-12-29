@@ -107,6 +107,7 @@ func routes(_ app: Application) throws {
     // Audit trail query API (issue #39)
     try app.register(collection: AuditEventController())
     try app.register(collection: LabelChangeController())
+    try app.register(collection: LabelKeyController())
 
     // Workload Identity (SPIFFE / SPIRE) read API
     try app.register(collection: WorkloadIdentityController())

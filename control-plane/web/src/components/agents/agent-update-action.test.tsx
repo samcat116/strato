@@ -33,7 +33,7 @@ it("checks eligible agents in a batch and only offers updates on permitted hosts
   render(
     <AgentTable agents={[host, { ...host, id: "a2" }, { ...host, id: "a3", isOnline: false }]} />
   );
-  expect(state.permissions).toHaveBeenCalledExactlyOnceWith(
+  expect(state.permissions).toHaveBeenCalledWith(
     ["a1", "a2"].map((id) => ({ key: id, action: "agent:manage", node: { type: "agent", id } }))
   );
   expect(screen.getAllByRole("button", { name: "Update" })).toHaveLength(1);

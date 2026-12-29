@@ -4,6 +4,12 @@ import { useState } from "react";
 import { ListChecks, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import {
+  LabelBadges,
+  MetadataRowAction,
+  metadataTargets,
+  useLabelSelection,
+} from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
@@ -34,6 +40,8 @@ function backendSummary({ backends, healthCheck }: LoadBalancer): string {
 
 interface LoadBalancerTableProps {
   loadBalancers: LoadBalancer[];
+  /** The whole filtered list, when `loadBalancers` is one page of it. */
+  allItems?: LoadBalancer[];
   isLoading: boolean;
   onEdit: (loadBalancer: LoadBalancer) => void;
   onManage: (loadBalancer: LoadBalancer) => void;
@@ -42,6 +50,7 @@ interface LoadBalancerTableProps {
 
 export function LoadBalancerTable({
   loadBalancers,
+  allItems,
   isLoading,
   onEdit,
   onManage,
@@ -85,8 +94,11 @@ export function LoadBalancerTable({
     }
   };
 
+  const selection = useLabelSelection(loadBalancers, metadataTargets.loadBalancer, allItems);
+
   return (
     <ResourceTable
+      selection={selection.table}
       columns={["Name", "Status", "Address", "Network", "Listeners", "Backends"]}
       isLoading={isLoading}
       isEmpty={loadBalancers.length === 0}
@@ -94,6 +106,7 @@ export function LoadBalancerTable({
     >
       {loadBalancers.map((loadBalancer) => (
         <TableRow key={loadBalancer.id}>
+          {selection.cell(loadBalancer)}
           <TableCell>
             <p className="font-medium">{loadBalancer.name}</p>
             {loadBalancer.lastError && (
@@ -104,6 +117,7 @@ export function LoadBalancerTable({
                 {loadBalancer.lastError}
               </p>
             )}
+            <LabelBadges labels={loadBalancer.labels} />
           </TableCell>
           <TableCell>
             <LoadBalancerStatusBadge state={loadBalancer.observedState} />
@@ -121,6 +135,7 @@ export function LoadBalancerTable({
             {backendSummary(loadBalancer)}
           </TableCell>
           <TableCell className="text-right">
+            <MetadataRowAction target={metadataTargets.loadBalancer(loadBalancer)} />
             <RowAction
               icon={ListChecks}
               label={`Manage listeners and backends for ${loadBalancer.name}`}

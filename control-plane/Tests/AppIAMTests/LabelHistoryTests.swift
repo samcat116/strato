@@ -194,6 +194,67 @@ struct LabelHistoryTests {
         }
     }
 
+    @Test("Whoever may set labels in a place is told the ones it uses")
+    func labelsInUse() async throws {
+        struct Keys: Content, Equatable {
+            struct Item: Content, Equatable {
+                let key: String
+                let values: [String]
+            }
+            let items: [Item]
+        }
+        try await withFixture { fixture in
+            let builder = TestDataBuilder(db: fixture.app.db)
+            let organizationID = try fixture.organization.requireID()
+            let projectID = try fixture.project.requireID()
+            try await fixture.setLabels(["team": "wbe", "tier": "prod"])
+            try await fixture.setLabels(["team": "web"])
+            for (name, labels) in [
+                ("One", ["team": "db"]), ("Two", ["team": "web", "data": "secret"]), ("Three", ["data": "secret"]),
+            ] {
+                let other = try await builder.createProject(
+                    name: name, description: "d", organization: fixture.organization)
+                other.labels = labels
+                try await other.save(on: fixture.app.db)
+            }
+
+            func keys(_ path: String, as token: String) async throws -> (status: HTTPStatus, keys: Keys?) {
+                var result: (HTTPStatus, Keys?) = (.internalServerError, nil)
+                try await fixture.app.test(.GET, "/api/\(path)/label-keys") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { response in
+                    result = (response.status, try? response.content.decode(Keys.self))
+                }
+                return result
+            }
+            // Neither the corrected `wbe` nor the removed `tier` is suggested.
+            #expect(
+                try await keys("organizations/\(organizationID)", as: fixture.adminToken).keys
+                    == Keys(items: [
+                        .init(key: "data", values: ["secret"]), .init(key: "team", values: ["web", "db"]),
+                    ]))
+            #expect(
+                try await keys("projects/\(projectID)", as: fixture.adminToken).keys
+                    == keys("organizations/\(organizationID)", as: fixture.adminToken).keys)
+
+            // An admin of one project learns nothing about the others.
+            let projectAdmin = try await builder.createUser(
+                username: "history-project", email: "history-project@example.com")
+            try await builder.addUserToOrganization(user: projectAdmin, organization: fixture.organization)
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: projectAdmin.requireID(), role: .admin,
+                nodeType: .project, nodeID: projectID, createdBy: nil, on: fixture.app.db)
+            let projectToken = try await projectAdmin.generateAPIKey(on: fixture.app.db)
+            #expect(
+                try await keys("projects/\(projectID)", as: projectToken).keys
+                    == Keys(items: [.init(key: "team", values: ["web"])]))
+            #expect(try await keys("organizations/\(organizationID)", as: projectToken).status == .forbidden)
+            for path in ["organizations/\(organizationID)", "projects/\(projectID)"] {
+                #expect(try await keys(path, as: fixture.memberToken).status == .forbidden)
+            }
+        }
+    }
+
     @Test("Labels that change while the project moves belong to the caller and the new organization")
     func changeWhileMoving() async throws {
         try await withFixture { fixture in

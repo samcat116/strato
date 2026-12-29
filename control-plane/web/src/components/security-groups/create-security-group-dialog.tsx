@@ -5,6 +5,7 @@ import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { errorMessage } from "@/lib/errors";
 
 import { useState } from "react";
+import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import {
   Dialog,
   DialogContent,
@@ -31,6 +32,7 @@ export function CreateSecurityGroupDialog({
 }: CreateSecurityGroupDialogProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [formData, setFormData] = useState({ name: "", description: "" });
+  const metadata = useMetadataDraft();
 
   // The group is created in the project selected in the header switcher.
   const { currentProject } = useProjectContext();
@@ -59,11 +61,13 @@ export function CreateSecurityGroupDialog({
         name,
         description: formData.description.trim() || undefined,
         projectId,
+        ...metadata.changes(),
       });
       toast.success(`Security group "${name}" created`);
       onOpenChange(false);
       onCreated?.();
       setFormData({ name: "", description: "" });
+      metadata.reset();
     } catch (error) {
       toast.error(
         errorMessage(error, "Failed to create security group")
@@ -122,6 +126,7 @@ export function CreateSecurityGroupDialog({
                 disabled={isLoading}
               />
             </div>
+            <MetadataFields draft={metadata} node={projectNode(projectId)} />
           </div>
           <DialogSubmitFooter
             submitLabel="Create Security Group"

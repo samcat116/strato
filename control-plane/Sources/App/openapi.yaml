@@ -9429,6 +9429,64 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/organizations/{organizationID}/label-keys:
+    parameters:
+      - name: organizationID
+        in: path
+        required: true
+        description: The organization's id.
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listOrganizationLabelKeys
+      summary: List the labels an organization uses
+      description: >-
+        Every label key that resources in the organization have, with its values, the
+        most used first, to suggest them where a label is typed. At most 1000
+        pairs. The labels of deleted resources stay in the list. Takes
+        `label:manage` on the organization.
+      tags: [IAM]
+      responses:
+        "200":
+          description: The label keys, the most used first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelKeyList"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/projects/{projectID}/label-keys:
+    parameters:
+      - name: projectID
+        in: path
+        required: true
+        description: The project's id.
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listProjectLabelKeys
+      summary: List the labels a project uses
+      description: >-
+        Every label key that resources in the project have, with its values, the
+        most used first, to suggest them where a label is typed. At most 1000
+        pairs. The labels of deleted resources stay in the list. Takes
+        `label:manage` on the project. A caller who has it on the whole
+        organization gets the organization's labels, so that a new project can
+        start with the ones others use.
+      tags: [IAM]
+      responses:
+        "200":
+          description: The label keys, the most used first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelKeyList"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/organizations/{organizationID}/oidc-providers:
     parameters:
       - name: organizationID
@@ -17127,7 +17185,10 @@ components:
 
     HierarchyFolderNode:
       type: object
-      description: A folder node in the hierarchy tree.
+      description: >-
+        A folder node in the hierarchy tree. One that is only there to connect
+        the tree, because the caller can't read it, has no labels or
+        annotations.
       required: [id, name, description, path, depth, childOUs, projects, quotas]
       properties:
         id:
@@ -17137,6 +17198,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         path:
           type: string
         depth:
@@ -22476,6 +22541,26 @@ components:
         createdAt:
           type: string
           format: date-time
+    LabelKeyList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LabelKey"
+    LabelKey:
+      type: object
+      description: A label key and the values it has.
+      required: [key, values]
+      properties:
+        key:
+          type: string
+        values:
+          type: array
+          description: The most used value first.
+          items:
+            type: string
     LabelChangeListPage:
       type: object
       required: [items, total, limit, offset]
