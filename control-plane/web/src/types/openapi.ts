@@ -1237,7 +1237,7 @@ export interface paths {
         put?: never;
         /**
          * Fork a sandbox snapshot into one or more new sandboxes
-         * @description Creates up to 32 running sandboxes from one checkpoint, each with its own identity and addresses. All of them are accepted or none are: a quota or address shortage refuses the whole request. They are placed and restored separately after that, so read the `conditions` of each one. Needs `sandbox:read` on the snapshot and `sandbox:create` on the project the forks land in.
+         * @description Creates up to 32 running sandboxes from one checkpoint, each with its own identity and addresses. All of them are accepted or none are: a quota or address shortage refuses the whole request. They are placed and restored separately after that, so read the `conditions` of each one. Needs `sandbox:export` on the snapshot, because a fork holds everything the source had in memory and on disk, and `sandbox:create` on the project the forks land in.
          */
         post: operations["forkSandboxSnapshot"];
         delete?: never;
@@ -3990,7 +3990,7 @@ export interface paths {
         get: operations["getProject"];
         /**
          * Update a project
-         * @description Requires project admin. Removing an environment that VMs or sandboxes still use is rejected with `409`. Moving to another organization on update applies the same IAM checks as the transfer endpoint.
+         * @description Requires project admin. Removing an environment that VMs or sandboxes still use is rejected with `409`. Changing the parent on update applies the same IAM checks as the transfer endpoint.
          */
         put: operations["updateProject"];
         post?: never;
@@ -4064,7 +4064,7 @@ export interface paths {
         put?: never;
         /**
          * Move a project to another organization or folder
-         * @description Requires admin on the project and on the destination organization. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits. A cross-organization move returns `409` while the project or its resources have active role bindings, the project owns policies, roles or guardrails, or the source organization's policies, roles or guardrails reference the subtree.
+         * @description Requires `project:transfer` on the project and on every folder it leaves, plus admin on the destination organization. A move refused because the hierarchy changed concurrently returns `409`. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits. A cross-organization move returns `409` while the project or its resources have active role bindings, the project owns policies, roles or guardrails, or the source organization's policies, roles or guardrails reference the subtree.
          */
         post: operations["transferProject"];
         delete?: never;
@@ -7460,7 +7460,7 @@ export interface components {
             image?: string;
             /**
              * Format: uuid
-             * @description Snapshot id to fork from. Of the machine and process fields, only `env` can be combined with it. A fork inherits the checkpoint's NIC shape: it takes the source sandbox's network unless `networkId`/`networkName` names one, and is refused if it names a network the checkpoint has no device for. A checkpoint whose guest held an identity credential is refused with `409` and a `Retry-After` header until that credential has expired.
+             * @description Snapshot id to fork from. Needs `sandbox:export` on the snapshot, like the fork endpoint. Of the machine and process fields, only `env` can be combined with it. A fork inherits the checkpoint's NIC shape: it takes the source sandbox's network unless `networkId`/`networkName` names one, and is refused if it names a network the checkpoint has no device for. A checkpoint whose guest held an identity credential is refused with `409` and a `Retry-After` header until that credential has expired.
              */
             restoreFrom?: string;
             /** Format: uuid */
