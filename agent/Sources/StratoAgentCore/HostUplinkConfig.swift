@@ -16,10 +16,12 @@ public struct HostUplinkConfig: Sendable, Equatable {
     /// forwards between them and the bridge. Without any, it uses the devices of
     /// the host's default routes.
     public let links: [UplinkLink]
-    /// The provider bridge and the OVN name of the network behind it. The
-    /// physnet must be the same on every host of a site, because the site's
-    /// network controller writes it into the shared database.
-    public let bridge: String
+    /// The provider bridge. Nil for witness-only configuration without an
+    /// explicit bridge: follow the existing OVS mapping as an unconfigured
+    /// host would, rather than demanding a new bridge.
+    public let bridge: String?
+    /// The OVN name of the network behind the bridge. Must be the same on every
+    /// host of a site, because the controller writes it into the shared database.
     public let physnet: String
     /// How outside traffic leaves the host at a routed site (STR-441).
     public let path: HostUplinkPath
@@ -29,7 +31,7 @@ public struct HostUplinkConfig: Sendable, Equatable {
 
     public init(
         interface: String? = nil, loopback: IPv4Address? = nil, loopback6: IPv6Address? = nil,
-        links: [UplinkLink] = [], bridge: String = OVNUplinkConfig.defaultBridge,
+        links: [UplinkLink] = [], bridge: String? = OVNUplinkConfig.defaultBridge,
         physnet: String = OVNUplinkConfig.defaultPhysnet, path: HostUplinkPath = .kernel,
         peeredGatewayWitness: IPv4Address? = nil
     ) {

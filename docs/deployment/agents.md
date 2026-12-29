@@ -292,7 +292,8 @@ where that failure-domain assumption does not hold.
 takeover remains enabled and the controller logs a warning that protection is
 unavailable. Existing peered sites without a suitable independent router
 retain normal failover, but the local-cutoff ambiguity remains. LAN and BGP
-sites ignore the setting.
+sites ignore the setting. Adding only this field does not select a new provider
+bridge; existing operator-defined bridge mappings are still discovered and kept.
 
 With the field set, the controller will keep the remote gateway on its
 current host if the witness is invalid or unreachable, retrying rather than

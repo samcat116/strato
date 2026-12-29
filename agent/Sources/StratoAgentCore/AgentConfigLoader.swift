@@ -643,10 +643,12 @@ extension AgentConfig {
         let physnet = try await values.string("physnet")
         let path = try await values.string("path")
         let witness = try await values.string("peered_gateway_witness")
-        guard
+        // A witness is independent of the uplink target. Merely adding it
+        // must not replace an operator's autodetected bridge with br-ex.
+        let hasUplinkSettings =
             interface != nil || loopback != nil || loopback6 != nil || links != nil || bridge != nil
-                || physnet != nil || path != nil || witness != nil
-        else { return nil }
+            || physnet != nil || path != nil
+        guard hasUplinkSettings || witness != nil else { return nil }
 
         func invalid(_ reason: String) -> AgentConfigError { .invalidConfiguration("[host_uplink] \(reason)") }
         for (key, name) in [("interface", interface), ("bridge", bridge)] {
@@ -699,7 +701,7 @@ extension AgentConfig {
         }
         return HostUplinkConfig(
             interface: interface, loopback: address, loopback6: address6, links: parsedLinks,
-            bridge: bridge ?? ovnUplink?.bridge ?? OVNUplinkConfig.defaultBridge,
+            bridge: bridge ?? ovnUplink?.bridge ?? (hasUplinkSettings ? OVNUplinkConfig.defaultBridge : nil),
             physnet: physnet ?? ovnUplink?.physnet ?? OVNUplinkConfig.defaultPhysnet, path: parsedPath,
             peeredGatewayWitness: witnessAddress)
     }

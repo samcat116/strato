@@ -1324,6 +1324,67 @@ struct AgentConfigTests {
         #expect(baseline.hostUplink?.peeredGatewayWitness == nil)
     }
 
+    @Test("A witness-only configuration keeps autodetecting an operator's peered provider bridge")
+    func witnessOnlyPreservesBridgeAutodetection() async throws {
+        let baseTOML = "control_plane_url = \"ws://toml:8080/agent/ws\""
+        let witnessTOML = """
+            [host_uplink]
+            peered_gateway_witness = "192.0.2.1"
+            """
+        let baseline = try await loadConfig(toml: baseTOML)
+        let witnessOnly = try await loadConfig(toml: baseTOML + "\n\n" + witnessTOML)
+        let site = DesiredSiteUplink(
+            type: .peered, gatewayCIDR: "203.0.113.1/24", addressPools: [], gatewayHosts: [],
+            hosts: [
+                SiteUplinkHost(agentId: UUID(), name: "controller", chassisName: "ovn-nc", address: "192.0.2.10"),
+                SiteUplinkHost(agentId: UUID(), name: "peer", chassisName: "ovn-b", address: "192.0.2.11"),
+            ], sharedAddress: "192.0.2.254")
+        let state = HostUplinkState(
+            externalIDs: ["ovn-bridge-mappings": "physnet-strato:br-lan", "ovn-monitor-all": "true"],
+            bridges: [.init(name: "br-lan")], devices: ["br-lan": .init(), "peer0": .init()],
+            routing: HostRouting(
+                addresses: [.init(device: "peer0", cidr: "192.0.2.10/24")],
+                routes: [.init(destination: "192.0.2.0/24", device: "peer0")],
+                devices: ["br-lan", "peer0"]))
+
+        func target(_ config: AgentConfig) throws -> HostUplinkTarget {
+            try #require(
+                try HostUplinkTarget(
+                    site: site, configured: config.ovnUplink, host: config.hostUplink))
+        }
+
+        let before = try target(baseline)
+        let after = try target(witnessOnly)
+        #expect(witnessOnly.hostUplink?.peeredGatewayWitness == IPv4Address("192.0.2.1"))
+        #expect(before.bridge == nil)
+        #expect(after == before)
+        let baselinePlan = HostUplinkPlan(target: before, state: state)
+        let witnessPlan = HostUplinkPlan(target: after, state: state)
+        #expect(baselinePlan.bridge == "br-lan" && baselinePlan.problem == nil)
+        #expect(witnessPlan == baselinePlan)
+        #expect(witnessPlan.bridge == "br-lan" && witnessPlan.problem == nil)
+
+        // Other host_uplink settings keep their existing default; an
+        // explicitly configured legacy OVN bridge is also still respected.
+        let legacy = try await loadConfig(toml: baseTOML + "\n\n[host_uplink]\nlinks = [\"peer0\"]")
+        let legacyWithWitness = try await loadConfig(
+            toml: baseTOML + "\n\n" + witnessTOML + "\nlinks = [\"peer0\"]")
+        #expect(try target(legacy).bridge == "br-ex")
+        #expect(try target(legacyWithWitness) == target(legacy))
+        let mapped = try await loadConfig(
+            toml: baseTOML + "\n\n" + witnessTOML + "\nbridge = \"br-lan\"")
+        #expect(try target(mapped).bridge == "br-lan")
+        let ovn = """
+            [ovn_uplink]
+            external_cidr = "203.0.113.2/24"
+            bridge = "br-lan"
+            """
+        let ovnOnly = try await loadConfig(toml: baseTOML + "\n\n" + ovn)
+        let ovnWithWitness = try await loadConfig(toml: baseTOML + "\n\n" + ovn + "\n\n" + witnessTOML)
+        #expect(try target(ovnWithWitness) == target(ovnOnly))
+        #expect(try target(ovnWithWitness).bridge == "br-lan")
+    }
+
     @Test(
         "[host_uplink] refuses values that cannot work",
         arguments: [
