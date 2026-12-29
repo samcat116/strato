@@ -614,6 +614,17 @@ struct LabelPolicyTests {
                 ])
             #expect(try await own("admin").isEmpty)
 
+            // What a block refuses would only make a form fail that fills it in.
+            try await fixture.add(
+                "not-us", "block", ["label:manage"],
+                [
+                    "who": [Self.payments], "unlabeled": "allow",
+                    "where": [fixture.shop(["labels": [["key": "area", "value": "us"]]])],
+                ])
+            #expect(try await own("payments").map(\.values) == [["payments"], ["eu"], ["3"]])
+            try await fixture.add("frozen", "block", ["label:manage"], ["who": [Self.payments]])
+            #expect(try await own("payments").isEmpty)
+
             let stranger = try await TestDataBuilder(db: db).createUser(username: "eve", email: "eve@example.com")
             let refused = try await fixture.send(
                 .GET, "/api/projects/\(fixture.project.id!)/own-labels", as: stranger.generateAPIKey(on: db))

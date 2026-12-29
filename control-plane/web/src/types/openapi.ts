@@ -6445,7 +6445,7 @@ export interface paths {
         };
         /**
          * List the labels you may set on something new
-         * @description The labels that the caller carries through groups of the project's organization. Whoever creates a resource in the project may give it these without `label:manage`, also when their key is locked. Changing or removing one later takes that permission. Takes `project:read`.
+         * @description The labels that the caller carries through groups of the project's organization. Whoever creates a resource in the project may give it these without `label:manage`, also when their key is locked. Changing or removing one later takes that permission. A label that a policy blocks the caller from setting isn't listed. Takes `project:read`.
          */
         get: operations["listOwnLabels"];
         put?: never;

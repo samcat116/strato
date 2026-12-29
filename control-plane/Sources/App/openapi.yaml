@@ -10116,7 +10116,8 @@ paths:
         The labels that the caller carries through groups of the project's
         organization. Whoever creates a resource in the project may give it these
         without `label:manage`, also when their key is locked. Changing or
-        removing one later takes that permission. Takes `project:read`.
+        removing one later takes that permission. A label that a policy blocks
+        the caller from setting isn't listed. Takes `project:read`.
       tags: [IAM]
       responses:
         "200":
