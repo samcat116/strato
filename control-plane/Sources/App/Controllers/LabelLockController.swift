@@ -140,7 +140,10 @@ struct LabelLockResponse: Content {
 
     static func make(_ locks: [LabelKeyLock], for req: Request) async throws -> [LabelLockResponse] {
         let places = try await Place.describe(locks, on: req.db)
-        let managed = try await req.canFilter(IAMRoleRegistry.labelAction, on: Array(places.keys))
+        // Only says whether to offer unlocking.
+        let managed = try await PolicyUsage.asking {
+            try await req.canFilter(IAMRoleRegistry.labelAction, on: Array(places.keys))
+        }
         return try locks.compactMap { lock in
             // Its place was deleted a moment ago, and the lock with it.
             guard let place = places[lock.place] else { return nil }
