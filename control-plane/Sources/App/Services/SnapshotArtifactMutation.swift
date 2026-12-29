@@ -63,6 +63,9 @@ enum SnapshotArtifactMutation {
     /// The row outlives this call and is removed only after the owning agent's
     /// observed report stops listing it, making deletion durable across a
     /// control-plane restart.
+    ///
+    /// A person may ask again, to nudge a host that lost the first request. A
+    /// sweep passes `refusingRepeats`, since every replica runs it.
     @discardableResult
     static func delete<A: SnapshotArtifactResource>(
         _ artifact: A,
@@ -75,7 +78,8 @@ enum SnapshotArtifactMutation {
         reassignedAgentId: String? = nil,
         on db: any Database,
         app: Application,
-        failureReason: String? = nil
+        failureReason: String? = nil,
+        refusingRepeats: Bool = false
     ) async throws -> ResourceMutation.Accepted {
         let artifactID = try artifact.requireID()
 
@@ -149,6 +153,10 @@ enum SnapshotArtifactMutation {
             },
             idempotencyResponseBody: idempotencyResponseBody,
             applying: { @Sendable transaction in
+                // Another replica's sweep may have deleted it since the read.
+                if refusingRepeats, artifact.isTerminating {
+                    throw Abort(.conflict, reason: "This snapshot is already being deleted")
+                }
                 // Read under the row lock that accepting a restore takes too, so
                 // of a restore and a delete at the same time only one succeeds.
                 if A.artifactKind != .sandboxSnapshot,

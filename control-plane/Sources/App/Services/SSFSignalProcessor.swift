@@ -1,3 +1,4 @@
+import Crypto
 import Fluent
 import Foundation
 import SwiftSSF
@@ -21,7 +22,8 @@ import Vapor
 /// - Everything else is audited and otherwise ignored.
 ///
 /// Every received event and every applied action is recorded through the
-/// audit service. Failures on one event type don't block the others in the
+/// audit service. A signal that a transmitter delivers again is applied once
+/// (it is remembered for a day). Failures on one event type don't block the others in the
 /// same SET.
 struct SSFSignalProcessor: SSFEventHandler {
     let app: Application
@@ -75,31 +77,30 @@ struct SSFSignalProcessor: SSFEventHandler {
                 return
             }
 
-            switch type {
-            case CAEPEventTypes.sessionRevoked,
-                RISCEventTypes.sessionsRevoked,
-                RISCEventTypes.accountCredentialChangeRequired:
-                try await revokeSessions(of: user, eventType: type)
-
-            case RISCEventTypes.credentialCompromise:
-                try await revokeSessions(of: user, eventType: type)
-                try await deactivateAPIKeys(of: user, eventType: type)
-
-            case RISCEventTypes.accountDisabled, RISCEventTypes.accountPurged:
-                try await disable(user, eventType: type)
-
-            case RISCEventTypes.accountEnabled:
-                try await enable(user, eventType: type)
-
-            default:
+            let userID = try user.requireID()
+            let applied = try await app.db.transaction { db -> [AppliedAction]? in
+                try await claim(type, of: token, on: db)
+                // Read again under the lock: another signal may have changed
+                // the account since the subject was looked up.
+                guard try await User.lockRow(userID, on: db), let user = try await User.find(userID, on: db)
+                else { return [] }
+                return try await apply(type, to: user, on: db)
+            }
+            guard let applied else {
                 await audit(
                     "ssf.event_ignored",
                     metadata: [
                         "jti": token.payload.jti,
                         "eventType": type,
-                        "targetUserID": user.id?.uuidString ?? "",
+                        "targetUserID": userID.uuidString,
                     ])
+                return
             }
+            for action in applied {
+                await audit(action.auditType, user: user, eventType: type, extra: action.metadata)
+            }
+        } catch is IdempotencyReplayRequired {
+            await audit("ssf.event_repeated", metadata: ["jti": token.payload.jti, "eventType": type])
         } catch {
             app.logger.error(
                 "SSF signal handler failed",
@@ -114,54 +115,84 @@ struct SSFSignalProcessor: SSFEventHandler {
 
     // MARK: - Actions
 
-    /// Persist the epoch, any pending disable, and CLI revocations together.
-    /// Both access and refresh token checks consult revokedAt.
-    private func invalidateSessions(of user: User) async throws {
-        let id = try user.requireID()
-        try await app.db.transaction { db in
-            user.sessionEpoch += 1
+    private struct AppliedAction: Sendable {
+        let auditType: String
+        var metadata: [String: String] = [:]
+    }
+
+    /// Takes this signal for this transaction, or throws
+    /// `IdempotencyReplayRequired` when it was already applied. Transmitters
+    /// deliver a SET again when they miss the first answer, and applying it
+    /// again would end the sessions that the user has opened since.
+    private func claim(_ type: String, of token: SecurityEventToken, on db: any Database) async throws {
+        let digest = Data(SHA256.hash(data: Data("\(streamID)\n\(token.payload.jti)\n\(type)".utf8)))
+        try await IdempotencyService.reserve(
+            IdempotencyRequestContext(
+                actor: .system, key: "ssf:" + digest.map { String(format: "%02x", $0) }.joined(),
+                requestDigest: digest),
+            actor: .system, on: db)
+    }
+
+    /// Returns nil for a signal that calls for no action.
+    private func apply(_ type: String, to user: User, on db: any Database) async throws -> [AppliedAction]? {
+        switch type {
+        case CAEPEventTypes.sessionRevoked,
+            RISCEventTypes.sessionsRevoked,
+            RISCEventTypes.accountCredentialChangeRequired:
+            try await invalidateSessions(of: user, on: db)
+            return [AppliedAction(auditType: "ssf.sessions_revoked")]
+
+        case RISCEventTypes.credentialCompromise:
+            try await invalidateSessions(of: user, on: db)
+            let deactivated = try await deactivateAPIKeys(of: user, on: db)
+            return [AppliedAction(auditType: "ssf.sessions_revoked")]
+                + (deactivated == 0
+                    ? []
+                    : [
+                        AppliedAction(
+                            auditType: "ssf.api_keys_deactivated", metadata: ["deactivatedKeys": "\(deactivated)"])
+                    ])
+
+        case RISCEventTypes.accountDisabled, RISCEventTypes.accountPurged:
+            if user.disabledAt == nil {
+                user.disabledAt = Date()
+            }
+            try await invalidateSessions(of: user, on: db)
+            return [AppliedAction(auditType: "ssf.user_disabled")]
+
+        case RISCEventTypes.accountEnabled:
+            guard user.disabledAt != nil, user.scimActive else { return [] }
+            user.disabledAt = nil
             try await user.save(on: db)
-            try await CLISession.query(on: db)
-                .filter(\.$user.$id == id)
-                .filter(\.$revokedAt == nil)
-                .set(\.$revokedAt, to: Date())
-                .update()
+            return [AppliedAction(auditType: "ssf.user_enabled")]
+
+        default:
+            return nil
         }
     }
 
-    private func revokeSessions(of user: User, eventType: String) async throws {
-        try await invalidateSessions(of: user)
-        await audit("ssf.sessions_revoked", user: user, eventType: eventType)
+    /// Persist the epoch, any pending disable, and CLI revocations together.
+    /// Both access and refresh token checks consult revokedAt.
+    private func invalidateSessions(of user: User, on db: any Database) async throws {
+        user.sessionEpoch += 1
+        try await user.save(on: db)
+        try await CLISession.query(on: db)
+            .filter(\.$user.$id == user.requireID())
+            .filter(\.$revokedAt == nil)
+            .set(\.$revokedAt, to: Date())
+            .update()
     }
 
-    private func deactivateAPIKeys(of user: User, eventType: String) async throws {
-        let keys = try await APIKey.query(on: app.db)
+    private func deactivateAPIKeys(of user: User, on db: any Database) async throws -> Int {
+        let keys = try await APIKey.query(on: db)
             .filter(\.$user.$id == user.requireID())
             .filter(\.$isActive == true)
             .all()
-        guard !keys.isEmpty else { return }
         for key in keys {
             key.isActive = false
-            try await key.save(on: app.db)
+            try await key.save(on: db)
         }
-        await audit(
-            "ssf.api_keys_deactivated", user: user, eventType: eventType,
-            extra: ["deactivatedKeys": "\(keys.count)"])
-    }
-
-    private func disable(_ user: User, eventType: String) async throws {
-        if user.disabledAt == nil {
-            user.disabledAt = Date()
-        }
-        try await invalidateSessions(of: user)
-        await audit("ssf.user_disabled", user: user, eventType: eventType)
-    }
-
-    private func enable(_ user: User, eventType: String) async throws {
-        guard user.disabledAt != nil, user.scimActive else { return }
-        user.disabledAt = nil
-        try await user.save(on: app.db)
-        await audit("ssf.user_enabled", user: user, eventType: eventType)
+        return keys.count
     }
 
     // MARK: - Subject resolution
