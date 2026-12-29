@@ -120,6 +120,39 @@ struct SandboxLostMicroVMTests {
         }
     }
 
+    @Test("A sandbox that was created again can still be restored from an older checkpoint")
+    func restoreAfterCreatingAgain() async throws {
+        try await withRuntime(jailed: false) { runtime, root in
+            let id = UUID().uuidString
+            let snapshotId = UUID().uuidString
+            try await runtime.seedLostForTest(id)
+            let archive = await runtime.snapshotDirectory(id, snapshotId: snapshotId)
+            try FileManager.default.createDirectory(atPath: archive, withIntermediateDirectories: true)
+            for file in SandboxSnapshotArtifactKind.knownCases {
+                try Data("checkpoint".utf8).write(to: URL(fileURLWithPath: archive + "/" + file.filename))
+            }
+            try Self.configImage(for: id, nonce: "the-checkpoint-nonce")
+                .write(to: URL(fileURLWithPath: archive + "/config.img"))
+            let socket = try #require(await runtime.sandboxes[id]).vsockUdsPath
+            try FileManager.default.createDirectory(
+                atPath: URL(fileURLWithPath: socket).deletingLastPathComponent().path, withIntermediateDirectories: true
+            )
+            let pong =
+                #"{"type":"pong","sandbox_id":"\#(id)","nonce":"the-checkpoint-nonce","#
+                + #""control_protocol_version":\#(SandboxGuestControlProtocol.currentVersion)}"#
+            try Data("\(socket)\n\(pong)\n".utf8)
+                .write(to: URL(fileURLWithPath: root.path + "/firecracker.guest"))
+
+            try await runtime.restoreSandbox(
+                sandboxId: id, snapshotId: snapshotId, artifacts: nil, networkAttachments: [])
+            let restored = try #require(await runtime.sandboxes[id])
+            #expect(restored.identityNonce == "the-checkpoint-nonce")
+            #expect(restored.guestControlProtocolVersion == SandboxGuestControlProtocol.currentVersion)
+            #expect(try Data(contentsOf: URL(fileURLWithPath: restored.rootfsPath)) == Data("checkpoint".utf8))
+            try await runtime.deleteSandbox(sandboxId: id)
+        }
+    }
+
     @Test("After a host reboot a sandbox is stopped and keeps its disk")
     func adoptedWithoutAProcess() async throws {
         try await withRuntime { runtime, _ in
@@ -198,6 +231,14 @@ struct SandboxLostMicroVMTests {
 
     fileprivate static let spec = SandboxSpec(image: "fixture", cpus: 1, memoryBytes: 128 * 1024 * 1024)
 
+    fileprivate static func configImage(for id: String, nonce: String) throws -> Data {
+        try SandboxConfigDrive(
+            sandboxId: id, identityNonce: nonce,
+            guestConfig: SandboxGuestConfig(entrypoint: ["/bin/true"], cmd: [], env: [], workingDir: "/", user: "0:0"),
+            spec: spec
+        ).blockImage(minimumBytes: SandboxConfigDrive.standardBlockImageBytes)
+    }
+
     private func withRuntime(
         jailed: Bool = true, _ body: (FirecrackerSandboxRuntime, URL) async throws -> Void
     ) async throws {
@@ -256,11 +297,8 @@ extension FirecrackerSandboxRuntime {
         let config = plan.hostPath(forInJail: SandboxJailPlan.configPathInJail)
         try FileManager.default.createDirectory(atPath: plan.jailRoot, withIntermediateDirectories: true)
         try Data("disk".utf8).write(to: URL(fileURLWithPath: rootfs))
-        try SandboxConfigDrive(
-            sandboxId: configFor ?? id, identityNonce: "the-first-nonce",
-            guestConfig: SandboxGuestConfig(entrypoint: ["/bin/true"], cmd: [], env: [], workingDir: "/", user: "0:0"),
-            spec: SandboxLostMicroVMTests.spec
-        ).blockImage(minimumBytes: SandboxConfigDrive.standardBlockImageBytes).write(to: URL(fileURLWithPath: config))
+        try SandboxLostMicroVMTests.configImage(for: configFor ?? id, nonce: "the-first-nonce")
+            .write(to: URL(fileURLWithPath: config))
         if jailNewSandboxes && geteuid() == 0 {
             for path in [rootfs, config] { try chownPath(path, uid: uid, gid: uid) }
         }
