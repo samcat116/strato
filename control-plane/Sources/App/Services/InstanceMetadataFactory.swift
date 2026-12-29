@@ -51,6 +51,7 @@ extension InstanceMetadata {
         instanceSPIFFEID: String?,
         identityAudiences: [String] = [],
         identityTTLSeconds: Int? = nil,
+        bucketAccess: InstanceBucketAccess? = nil,
         siteResolverCapable: Bool? = nil
     ) -> InstanceMetadata {
         InstanceMetadata(
@@ -103,7 +104,9 @@ extension InstanceMetadata {
             // network's setting into a per-VM field that outlives it, so
             // turning the network's switch back on would leave every VM on it
             // still refused.
-            serviceEnabled: vm.effectiveMetadataEnabled
+            serviceEnabled: vm.effectiveMetadataEnabled,
+            // The credentials come from the VM's identity.
+            bucketAccess: instanceSPIFFEID == nil ? nil : bucketAccess
         )
     }
 }

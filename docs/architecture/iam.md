@@ -421,7 +421,7 @@ to no organization.
   `ResourceBindingCleanup` for nodes that cascade:
   - VMs and sandboxes take their snapshots.
   - A project takes its images, networks, security groups, floating IPs, DNS
-    zones and records, volumes and snapshots, and service accounts.
+    zones and records, volumes and snapshots, buckets, and service accounts.
   - A folder or organization takes the projects under it.
   - Cascading *principals* are handled the same way: a project takes its
     service accounts, an organization its groups and directly registered
@@ -502,7 +502,7 @@ organization as well, so an admin of the folder alone cannot raise the limit the
 organization set.
 
 **Labels and annotations.** Organizations, folders, projects, VMs, sandboxes,
-images, volumes, all snapshots, networks, floating IPs, load balancers, security
+images, volumes, all snapshots, buckets, networks, floating IPs, load balancers, security
 groups, DNS zones and records, service accounts, sites, agents, and
 [groups](#groups) each carry
 both, as string maps with at most 64 entries. Neither is inherited. An agent

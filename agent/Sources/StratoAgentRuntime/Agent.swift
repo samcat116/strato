@@ -352,6 +352,8 @@ actor Agent {
     // Manages the S3 gateway of this agent's site when the control plane picked
     // it for that. Nil in simulation mode.
     var objectStorage: ObjectStorageManager?
+    /// The S3 credentials of this host's VMs, for the metadata service.
+    var bucketCredentials: BucketCredentials?
     // The networking backend actually selected at startup (config value plus
     // platform fallbacks). Drives the typed networking report at registration:
     // a Linux agent configured for user-mode networking must not claim

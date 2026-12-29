@@ -105,12 +105,23 @@ extension Agent {
         let spawner = MetadataServerProcessSpawner(
             ipBinaryPath: ipBinaryPath, logLevel: logger.logLevel.rawValue,
             hopLimit: configuration.metadataHopLimit,
-            identityMinter: GuestIdentityMinter { [weak self] vmId, audience, ttlSeconds in
-                guard let self else { throw GuestIdentityMintingError.unavailable }
-                return try await self.mintGuestIdentity(
-                    vmId: vmId, audience: audience, ttlSeconds: ttlSeconds)
-            },
+            identityMinter: GuestIdentityMinter(
+                { [weak self] vmId, audience, ttlSeconds in
+                    guard let self else { throw GuestIdentityMintingError.unavailable }
+                    return try await self.mintGuestIdentity(
+                        vmId: vmId, audience: audience, ttlSeconds: ttlSeconds)
+                },
+                bucketCredentials: { [weak self] vmId in
+                    guard let credentials = await self?.bucketCredentials else {
+                        throw GuestIdentityMintingError.unavailable
+                    }
+                    return try await credentials.credentials(for: vmId)
+                }),
             logger: logger)
+        bucketCredentials = BucketCredentials(logger: logger) { [weak self] vmId in
+            guard let self else { throw GuestIdentityMintingError.unavailable }
+            return try await self.mintBucketToken(vmId: vmId)
+        }
         metadataServers = MetadataServerSupervisor(spawner: spawner, logger: logger)
 
         // Start serving before the first sync, from the namespaces this host
@@ -149,6 +160,12 @@ extension Agent {
         guard let metadataServers else { return }
         let origin = await metadataStore.origin()
         let servable = await metadataStore.snapshot()
+        await bucketCredentials?.update(
+            Dictionary(
+                uniqueKeysWithValues: servable.compactMap { id, metadata in
+                    guard metadata.isServiceEnabled, let access = metadata.optionalBucketAccess else { return nil }
+                    return (id, access)
+                }))
         await metadataServers.reconcile(desired: networks) { networkId in
             // One network's slice. Built here rather than in the listener so a
             // child only ever holds the instances it may serve — a listener
@@ -177,6 +194,15 @@ extension Agent {
                 continuation.resume()
             }
         }
+    }
+
+    /// The token that the host trades for a VM's S3 credentials (#1682). Whether
+    /// the VM may use a bucket is for the control plane to judge again.
+    func mintBucketToken(vmId: UUID) async throws -> String {
+        try await makeMTLSArtifactDownloader().mintGuestIdentity(
+            controlPlaneBaseURL: controlPlaneHTTPBase, vmId: vmId, audience: InstanceBucketAccess.audience,
+            ttlSeconds: 300
+        ).token
     }
 
     func mintGuestIdentity(

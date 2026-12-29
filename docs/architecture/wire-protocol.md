@@ -72,7 +72,7 @@ ID, not an ordered version.
 | `storage/volume-snapshot-export-v1` | exports volume snapshots to the control plane's object store and creates volumes from such copies | — |
 | `storage/ceph-cluster-v4` | takes part in the Ceph cluster that Strato runs at its site: follows `ceph_cluster`, reports the same field, and may report the `ceph_cluster` dependency with its `ceph_cluster_host` capability | its host can't be one of the cluster's |
 | `storage/ceph-observer-v1` | looks at a cluster that an operator connected, as `ceph_observer` asks | is never sent the field |
-| `storage/object-storage-v2` | manages its site's S3 gateway, as `object_storage` asks, and reports the same field | is never chosen to manage one |
+| `storage/object-storage-v5` | manages its site's S3 gateway, as `object_storage` asks, and reports the same field | is never chosen to manage one |
 
 The control plane sends `ceph_cluster`, `ceph_observer` and `object_storage` only
 to agents that have the capability. `ceph_observer` and `object_storage` carry

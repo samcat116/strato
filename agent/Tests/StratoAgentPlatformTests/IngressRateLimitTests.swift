@@ -28,6 +28,25 @@ struct IngressRateLimitTests {
         #expect(!limit.commands[1].tolerates("Error: Parent Qdisc doesn't exists."))
     }
 
+    @Test("Connections to the S3 gateway pass before the limit")
+    func leavesOutAPort() throws {
+        let limit = try #require(
+            IngressRateLimit(
+                device: "rsv0", ratePPS: 1024, unlimitedTCPPort: 443, startingOver: true, tcBinaryPath: "/sbin/tc"))
+        #expect(
+            limit.commands.map { $0.arguments.prefix(2).joined(separator: " ") } == [
+                "qdisc del", "qdisc add", "filter add", "filter replace",
+            ])
+        #expect(limit.commands[0].tolerates("Error: Invalid handle."))
+        #expect(
+            limit.commands[2].arguments.suffix(9)
+                == [
+                    "1", "protocol", "ip", "flower", "ip_proto", "tcp", "dst_port", "443", "action", "pass",
+                ].suffix(9))
+        let arguments = limit.commands[3].arguments
+        #expect(arguments[try #require(arguments.firstIndex(of: "prio")) + 1] == "2")
+    }
+
     @Test("A device counts as limited while its ingress discipline is there")
     func readsLimitedDevices() throws {
         // From iproute2 6.1, with one resolver port that Open vSwitch stripped.

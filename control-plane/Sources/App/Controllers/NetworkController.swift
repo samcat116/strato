@@ -87,6 +87,7 @@ struct NetworkController: RouteCollection {
             ? ResolverCapability.Index(incapable: [])
             : try await ResolverCapability.index(on: req.db)
         let uplink = try await SiteUplinkAddressService.index(for: visible, on: req.db)
+        let objectStorage = try await PrivateObjectStorage.index(for: visible, on: req.db)
         return visible.map { network in
             let id = network.id
             let attached = (id.map { vmCounts[$0] ?? 0 } ?? 0) + (id.map { sandboxCounts[$0] ?? 0 } ?? 0)
@@ -96,7 +97,7 @@ struct NetworkController: RouteCollection {
                     network: network,
                     attachedZoneCount: id.map { zoneCounts[$0] ?? 0 } ?? 0,
                     incapableAgentNames: capability.incapableAgentNames(forSite: network.$site.id)),
-                uplink: uplink)
+                uplink: uplink, objectStorage: objectStorage)
         }
     }
 
@@ -197,6 +198,7 @@ struct NetworkController: RouteCollection {
             externalAccess: request.externalAccess ?? true,
             metadataEnabled: request.metadataEnabled ?? true,
             resolverEnabled: request.resolverEnabled ?? true,
+            privateObjectStorage: request.privateObjectStorage ?? false,
             siteID: siteId
         )
         let labels = try await req.authorizedInitialLabels(
@@ -244,7 +246,8 @@ struct NetworkController: RouteCollection {
         // attached to it, so there is nothing it can be failing to resolve.
         return NetworkResponse(
             from: network, attachedInterfaceCount: 0, zoneResolutionWarning: nil,
-            uplink: try await SiteUplinkAddressService.index(for: [network], on: req.db))
+            uplink: try await SiteUplinkAddressService.index(for: [network], on: req.db),
+            objectStorage: try await PrivateObjectStorage.index(for: [network], on: req.db))
     }
 
     // MARK: - Get Network
@@ -258,7 +261,8 @@ struct NetworkController: RouteCollection {
         return NetworkResponse(
             from: network, attachedInterfaceCount: count,
             zoneResolutionWarning: try await zoneResolutionWarning(for: network, on: req.db),
-            uplink: try await SiteUplinkAddressService.index(for: [network], on: req.db))
+            uplink: try await SiteUplinkAddressService.index(for: [network], on: req.db),
+            objectStorage: try await PrivateObjectStorage.index(for: [network], on: req.db))
     }
 
     // MARK: - Update Network
@@ -368,6 +372,9 @@ struct NetworkController: RouteCollection {
         if let resolverEnabled = request.resolverEnabled {
             network.resolverEnabled = resolverEnabled
         }
+        if let privateObjectStorage = request.privateObjectStorage {
+            network.privateObjectStorage = privateObjectStorage
+        }
         // Allocated on the way *on* and kept on the way off, so re-enabling never
         // moves a live address — moving one would change what guests were told
         // over DHCP and strand every lease until it renewed. Deferred to the
@@ -468,6 +475,7 @@ struct NetworkController: RouteCollection {
                 let oldMetadataEnabled = current.metadataEnabled
                 let oldResolverEnabled = current.resolverEnabled
                 let oldResolverIndex = current.resolverIndex
+                let oldPrivateObjectStorage = current.privateObjectStorage
                 let oldPrimaryDNSZoneID = current.$primaryDNSZone.id
                 if let expected = request.expectedPrimaryDnsZoneId, expected != oldPrimaryDNSZoneID {
                     throw Abort(
@@ -568,6 +576,9 @@ struct NetworkController: RouteCollection {
                 if request.resolverEnabled != nil {
                     current.resolverEnabled = prepared.resolverEnabled
                 }
+                if request.privateObjectStorage != nil {
+                    current.privateObjectStorage = prepared.privateObjectStorage
+                }
                 // Resolver allocation precedes any DNS-zone lock below. Both
                 // locks live until this transaction commits, and the global
                 // advisory-lock order is resolver_index -> dns_zone.
@@ -620,6 +631,7 @@ struct NetworkController: RouteCollection {
                     current.metadataEnabled != oldMetadataEnabled
                     || current.resolverEnabled != oldResolverEnabled
                     || current.resolverIndex != oldResolverIndex
+                    || current.privateObjectStorage != oldPrivateObjectStorage
                 let routingChanged =
                     addressingChanged
                     || current.externalAccess != oldExternalAccess
@@ -676,7 +688,8 @@ struct NetworkController: RouteCollection {
         return NetworkResponse(
             from: network, attachedInterfaceCount: interfaceCount,
             zoneResolutionWarning: try await zoneResolutionWarning(for: network, on: req.db),
-            uplink: try await SiteUplinkAddressService.index(for: [network], on: req.db))
+            uplink: try await SiteUplinkAddressService.index(for: [network], on: req.db),
+            objectStorage: try await PrivateObjectStorage.index(for: [network], on: req.db))
     }
 
     // MARK: - Announcing private subnets
@@ -733,7 +746,8 @@ struct NetworkController: RouteCollection {
         return NetworkResponse(
             from: network, attachedInterfaceCount: try await attachedInterfaceCount(for: network, on: req.db),
             zoneResolutionWarning: try await zoneResolutionWarning(for: network, on: req.db),
-            uplink: try await SiteUplinkAddressService.index(for: [network], on: req.db))
+            uplink: try await SiteUplinkAddressService.index(for: [network], on: req.db),
+            objectStorage: try await PrivateObjectStorage.index(for: [network], on: req.db))
     }
 
     // MARK: - Delete Network
