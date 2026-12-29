@@ -146,7 +146,9 @@ struct DoubleFireJob: Sendable, CustomTestStringConvertible {
         ) { loop, _ in await VMFleetRunDispatcher.sweep(app: loop.app) },
         sweep(
             "job: give old role bindings a policy",
-            "UPDATE role_bindings SET policy_id = NULL WHERE node_id = '{project}'"
+            """
+            UPDATE role_bindings SET policy_id = NULL WHERE node_id = '{project}' AND policy_id <> '{accessPolicy}'
+            """
         ) { loop, _ in _ = try? await PolicyLinker.linkBindings(on: loop.app.db, logger: loop.app.logger) },
         sweep(
             "job: remove image files",
