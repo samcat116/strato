@@ -137,7 +137,7 @@ enum DoubleFireDiff {
     private static let clients = try! NSRegularExpression(pattern: #""clients": \[\{[^\[\]]*\}\]"#)
     private static let secretColumns = try! NSRegularExpression(
         pattern:
-            #""([a-z_]*(hash|token|secret|prefix|mac_address|code|storage_path|payload|digest|public_key|challenge|encrypted_value|last_polled_at)[a-z_]*)": ("(\\.|[^"\\])*"|null)"#
+            #""([a-z_]*(hash|token|secret|prefix|mac_address|code|storage_path|payload|digest|public_key|challenge|encrypted_value|last_polled_at|traceparent)[a-z_]*)": ("(\\.|[^"\\])*"|null)"#
     )
 
     static func between(

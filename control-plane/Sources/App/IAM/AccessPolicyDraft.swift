@@ -1,0 +1,147 @@
+import Foundation
+import Vapor
+
+/// What a policy should say, before it is checked and saved (#2002).
+struct AccessPolicyDraft: Sendable {
+    var name: String
+    var description: String?
+    let effect: AccessPolicyEffect
+    var permissions: [String]
+    /// Only on a policy made from a binding of a custom role. Giving the policy
+    /// permissions of its own drops it.
+    var customRoleID: UUID?
+    var everyone: Bool
+    var names: AccessPolicyStore.Names
+    var condition: String?
+    var endsAt: Date?
+
+    static let maximumPermissions = 256
+    /// The pairs of who and where that one policy may have. Each is a row.
+    static let maximumPairs = 1000
+
+    /// Checks everything that needs no database, and puts the rest in its stored
+    /// form.
+    func validated(nameChanged: Bool, permissionsChanged: Bool) throws -> AccessPolicyDraft {
+        var draft = self
+        if nameChanged { try Self.requireName(name) }
+        if permissionsChanged || customRoleID == nil {
+            draft.permissions = try Self.permissions(permissions, effect: effect)
+        }
+        draft.condition = condition?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.condition?.isEmpty == true { draft.condition = nil }
+
+        guard effect == .block || !everyone else {
+            throw Abort(.badRequest, reason: "Only a block can be for everyone. Name who gets access instead")
+        }
+        guard effect == .block || names.except.isEmpty else {
+            throw Abort(.badRequest, reason: "Only a block can have exceptions. Leave them out of 'who' instead")
+        }
+        if everyone, !names.who.isEmpty {
+            throw Abort(.badRequest, reason: "Send either 'everyone' or 'who', not both")
+        }
+        guard everyone || !names.who.isEmpty else {
+            throw Abort(.badRequest, reason: "Say who the policy is for in 'who'")
+        }
+        guard !names.places.isEmpty else {
+            throw Abort(.badRequest, reason: "Say where the policy applies in 'where'")
+        }
+        let rows =
+            effect == .allow
+            ? names.who.count * names.places.count
+            : names.who.count + names.except.count + names.places.count
+        guard rows <= Self.maximumPairs else {
+            throw Abort(
+                .badRequest,
+                reason: "One policy can hold \(Self.maximumPairs) pairs of who and where. Name a group or a folder")
+        }
+        if let place = names.places.first(where: { $0.type == .user || $0.type == .platform }) {
+            throw Abort(.badRequest, reason: "A policy can't apply to a \(place.type.rawValue)")
+        }
+        return draft
+    }
+
+    /// A name that also works as the name of a file.
+    private static func requireName(_ name: String) throws {
+        let letters = name.unicodeScalars
+        guard (1...AccessPolicyStore.maximumNameLength).contains(letters.count),
+            letters.allSatisfy({ ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }),
+            letters.first != "-", letters.last != "-"
+        else {
+            throw Abort(
+                .badRequest,
+                reason:
+                    "A policy's name can have lowercase letters, digits and hyphens, at most \(AccessPolicyStore.maximumNameLength), and can't start or end with a hyphen"
+            )
+        }
+        // The command line and the files take a name or an ID in the same spot.
+        guard UUID(uuidString: name) == nil else {
+            throw Abort(.badRequest, reason: "A policy's name can't look like an ID")
+        }
+    }
+
+    /// The permissions without duplicates, in the order they came.
+    private static func permissions(_ texts: [String], effect: AccessPolicyEffect) throws -> [String] {
+        guard !texts.isEmpty else {
+            throw Abort(.badRequest, reason: "List at least one permission")
+        }
+        guard texts.count <= maximumPermissions else {
+            throw Abort(.badRequest, reason: "A policy can list at most \(maximumPermissions) permissions")
+        }
+        var seen = Set<String>()
+        return try texts.filter { seen.insert($0).inserted }.map { text in
+            if let problem = problem(with: PolicyPermission(text), effect: effect) {
+                throw Abort(.badRequest, reason: problem)
+            }
+            return text
+        }
+    }
+
+    /// Why a policy can't list this entry, or nil if it can.
+    ///
+    /// An entry that covers nothing is refused: it would read as access or as
+    /// protection, and be neither.
+    private static func problem(with entry: PolicyPermission, effect: AccessPolicyEffect) -> String? {
+        switch entry {
+        case .action(let action):
+            if IAMRoleRegistry.platformActions.contains(action) { return IAMRoleRegistry.platformActionReason }
+            if IAMRoleRegistry.identityActions.contains(action) {
+                return "No policy decides '\(action)': people reach their own record, and system administrators any"
+            }
+            return IAMRoleRegistry.allActions.contains(action) ? nil : "Unknown permission '\(action)'"
+        case .set(.admin, .some):
+            return "'\(entry.text)' isn't a set. Use 'admin' for everything, or '\(entry.service ?? "vm"):editor'"
+        case .set(_, .some(let service)):
+            return entry.actions.isEmpty
+                ? "'\(entry.text)' covers nothing: no permission in that set starts with '\(service):'" : nil
+        case .set(_, nil):
+            return nil
+        case .service(let service):
+            if effect == .allow {
+                return "Only a block can use '\(entry.text)'. To allow, list permissions or use '\(service):editor'"
+            }
+            if service == IAMRoleRegistry.platformService { return IAMRoleRegistry.platformActionReason }
+            return entry.actions.isEmpty ? "Unknown permission '\(entry.text)'" : nil
+        case .everything:
+            return effect == .allow ? "Only a block can use '*'. To allow everything, use 'admin'" : nil
+        }
+    }
+
+    var entries: [PolicyPermission] { permissions.map(PolicyPermission.init) }
+}
+
+extension PolicyPermission {
+    fileprivate var service: String? {
+        if case .set(_, let service) = self { return service }
+        return nil
+    }
+}
+
+extension AccessPolicyDraft {
+    /// A saved policy as a draft, for an edit to start from.
+    init(_ policy: AccessPolicy, names: AccessPolicyStore.Names) {
+        self.init(
+            name: policy.name, description: policy.description, effect: policy.effect,
+            permissions: policy.permissions, customRoleID: policy.customRoleID, everyone: policy.everyone,
+            names: names, condition: policy.condition, endsAt: policy.endsAt)
+    }
+}
