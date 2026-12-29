@@ -26,14 +26,20 @@ import Vapor
 struct IAMPrincipalFacts: Sendable, Equatable {
     /// The policies that make a person system admin now (`SystemAdmins`).
     let systemAdminPolicyIDs: [UUID]
-    let groupIDs: [UUID]
+    let groups: [GroupMembers.Membership]
     let organizationIDs: [UUID]
 
     /// What there is to know about a principal in no group, and about an id with
     /// no row behind it.
-    static let none = IAMPrincipalFacts(systemAdminPolicyIDs: [], groupIDs: [], organizationIDs: [])
+    static let none = IAMPrincipalFacts(systemAdminPolicyIDs: [], groups: [], organizationIDs: [])
 
     var isSystemAdmin: Bool { !systemAdminPolicyIDs.isEmpty }
+    var groupIDs: [UUID] { groups.map(\.id) }
+
+    /// Every name under which a policy can mean the principal these are about.
+    func identities(of principal: IAMPrincipal) -> [IAMPrincipal] {
+        GroupMembers.identities(of: principal, in: groups)
+    }
 
     /// Load the facts for `principal`, answering from `cache` when it holds them.
     ///
@@ -63,12 +69,12 @@ struct IAMPrincipalFacts: Sendable, Equatable {
         // The two loads are independent, so they go out together.
         async let groups = GroupMembers.groups(of: pending, on: db)
         async let standing = standing(of: pending.filter { $0.type == .user }.map(\.id), on: db)
-        let (groupIDs, people) = try await (groups, standing)
+        let (memberships, people) = try await (groups, standing)
 
         for principal in pending {
             let own = principal.type == .user ? people[principal.id] : nil
             let loaded = IAMPrincipalFacts(
-                systemAdminPolicyIDs: own?.systemAdminPolicyIDs ?? [], groupIDs: groupIDs[principal] ?? [],
+                systemAdminPolicyIDs: own?.systemAdminPolicyIDs ?? [], groups: memberships[principal] ?? [],
                 organizationIDs: own?.organizationIDs ?? [])
             cache?.store(facts: loaded, of: principal)
             facts[principal] = loaded

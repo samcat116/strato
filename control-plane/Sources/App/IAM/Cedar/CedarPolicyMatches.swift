@@ -23,8 +23,12 @@ struct CedarPolicyMatches: Equatable, Sendable {
     ///   text no longer validates, can't be evaluated. An allow then gives
     ///   nothing, and a block blocks as if its condition held.
     init(slice: CedarEntitySlice, action: String, compiled: Set<UUID>) {
-        let allows = slice.allows.filter { $0.policy.permissions.covers(action) }
-        let blocks = slice.blocks.filter { $0.policy.permissions.covers(action) }
+        let allows = slice.allows.filter {
+            $0.policy.permissions.covers(action) && slice.labelsFit($0, effect: .allow, action: action)
+        }
+        let blocks = slice.blocks.filter {
+            $0.policy.permissions.covers(action) && slice.labelsFit($0, effect: .block, action: action)
+        }
         func decidesItself(_ match: IAMPolicyMatch) -> Bool {
             match.policy.conditional && compiled.contains(match.policy.id)
         }
@@ -123,6 +127,25 @@ struct CedarPolicyMatches: Equatable, Sendable {
     }
 }
 
+extension CedarEntitySlice {
+    /// Whether a policy that is narrowed by labels applies to this action (#2010).
+    /// One that isn't always does.
+    fileprivate func labelsFit(_ match: IAMPolicyMatch, effect: AccessPolicyEffect, action: String) -> Bool {
+        let narrowing = match.policy.narrowing
+        guard narrowing.places[match.place] != nil, let node = chain.first else { return true }
+        let carried = match.policy.organizationID.flatMap { self.carried[$0] } ?? [:]
+        guard IAMRoleRegistry.asksAboutContents(action, of: node.type) else {
+            return narrowing.applies(at: match.place, to: labels, carried: carried)
+        }
+        // The resource doesn't exist yet, or it is one of many. An allow for only
+        // some can't answer that. A block waits for the labels of what is created,
+        // which are asked about once more (`authorizedInitialLabels`), and a list
+        // leaves out each row that a block covers.
+        guard effect == .block, let newLabels else { return false }
+        return narrowing.applies(at: match.place, to: newLabels, carried: carried)
+    }
+}
+
 /// A policy with a condition, as the compiled set holds it.
 struct ConditionalPolicyDescriptor: Equatable, Sendable {
     let id: UUID
@@ -168,10 +191,10 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
     }
 
     /// The callers a policy that names these principals can match. Anyone can be
-    /// in a group.
+    /// in a group, and so carry its labels.
     static func callers(naming principals: some Sequence<IAMPrincipalType>, everyone: Bool) -> Set<IAMPrincipalType> {
         let principals = Set(principals)
-        return everyone || principals.contains(.group) ? [.user, .serviceAccount, .workload] : principals
+        return everyone || !principals.isDisjoint(with: [.group, .label]) ? [.user, .serviceAccount, .workload] : principals
     }
 
     static func all(on db: any Database) async throws -> [ConditionalPolicyDescriptor] {

@@ -90,11 +90,13 @@ extension IAMNodeType {
 }
 
 extension IAMPrincipalType {
-    /// The Cedar entity type standing for this principal type.
+    /// The Cedar entity type standing for this principal type. A label has none:
+    /// Cedar is told the caller that carries it (`EntitySliceLoader`), and gets
+    /// the nearest type, whose ID here matches nothing.
     var cedarEntityType: CedarEntityType {
         switch self {
         case .user: return .user
-        case .group: return .group
+        case .group, .label: return .group
         case .serviceAccount: return .serviceAccount
         case .workload: return .workload
         }

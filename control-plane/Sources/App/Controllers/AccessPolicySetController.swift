@@ -48,6 +48,7 @@ extension AccessPolicyController {
         try Validate.list(file.who, "who", max: AccessPolicyDraft.maximumPairs)
         try Validate.list(file.except, "except", max: AccessPolicyDraft.maximumPairs)
         try Validate.list(file.where, "where", max: AccessPolicyDraft.maximumPairs)
+        for place in file.where { try Validate.list(place.labels + place.sameLabels, "labels", max: Validate.maxLabels) }
         try Validate.text(file.when, "when")
     }
 
@@ -111,7 +112,8 @@ extension AccessPolicyController {
         }
         let references = try await PolicyNameLookup(req: req, organizationID: organizationID).references(
             who: shown.reduce(into: []) { $0.formUnion($1.names.who.union($1.names.except)) },
-            places: shown.reduce(into: []) { $0.formUnion($1.names.places) })
+            places: shown.reduce(into: []) { $0.formUnion($1.names.places) },
+            labels: shown.reduce(into: [:]) { $0.merge($1.names.labels) { first, _ in first } })
         return Export(
             policies: shown.map { policy, own in
                 PolicyFileSet.File(
@@ -119,8 +121,11 @@ extension AccessPolicyController {
                     permissions: policy.permissions, everyone: policy.everyone ? true : nil,
                     who: policy.everyone ? nil : own.who.compactMap { references.who[$0] }.sorted(),
                     except: own.except.isEmpty ? nil : own.except.compactMap { references.who[$0] }.sorted(),
-                    where: own.places.compactMap { references.places[$0] }.sorted(), until: policy.endsAt,
-                    when: policy.condition)
+                    where: own.places.flatMap { place in
+                        own.ways(at: place).compactMap { labels in
+                            references.places[place].map { PolicyFileSet.File.Place($0, labels) }
+                        }
+                    }.sorted(), unlabeled: own.narrowing.unlabeled, until: policy.endsAt, when: policy.condition)
             }, skipped: skipped)
     }
 }

@@ -98,7 +98,7 @@ enum SystemAdmins {
                     .joined(separator: "-"),
                 effect: .allow, permissions: [permission], createdBy: createdBy)
             try await AccessPolicyStore.insertWithFreeName(policy, on: db)
-            try await AccessPolicyStore.insertNames(of: policy, who: [.user(userID)], places: [.platform], on: db)
+            try await AccessPolicyStore.insertNames(of: policy, .init(who: [.user(userID)], places: [.platform]), on: db)
             return true
         }
     }

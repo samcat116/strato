@@ -29,6 +29,8 @@ enum AccessPolicyOrigin: String, Codable, Sendable, CaseIterable {
 /// - For an allow, one `role_bindings` row for each pair of who and where.
 /// - For a block, one `policy_entries` row for each who, except and where.
 ///
+/// What a row can't hold, the labels that narrow a place, is in `labels`.
+///
 /// A policy whose last name or place is gone is deleted by a trigger, because it
 /// can't match anything again.
 ///
@@ -77,6 +79,10 @@ final class AccessPolicy: Model, @unchecked Sendable {
     @OptionalField(key: "condition")
     var condition: String?
 
+    /// The labels it matches on (#2010). Nil when it matches on none.
+    @OptionalField(key: "labels")
+    var labels: StoredPolicyLabels?
+
     /// When it stops applying. Checked on every read, so nothing has to run then.
     @OptionalField(key: "ends_at")
     var endsAt: Date?
@@ -109,7 +115,7 @@ final class AccessPolicy: Model, @unchecked Sendable {
     init(
         id: UUID = UUID(), organizationID: UUID?, name: String, description: String? = nil,
         effect: AccessPolicyEffect, permissions: [String], customRoleID: UUID? = nil, everyone: Bool = false,
-        condition: String? = nil, endsAt: Date? = nil, origin: AccessPolicyOrigin = .manual,
+        condition: String? = nil, labels: StoredPolicyLabels? = nil, endsAt: Date? = nil, origin: AccessPolicyOrigin = .manual,
         originRef: String? = nil, createdBy: UUID? = nil
     ) {
         self.id = id
@@ -121,6 +127,7 @@ final class AccessPolicy: Model, @unchecked Sendable {
         self.customRoleID = customRoleID
         self.everyone = everyone
         self.condition = condition
+        self.labels = labels
         self.endsAt = endsAt
         self.origin = origin
         self.originRef = originRef
@@ -131,7 +138,7 @@ final class AccessPolicy: Model, @unchecked Sendable {
     /// The role a server from before policies can read this as: one whole role
     /// and nothing else that narrows or widens it.
     var roleForOlderServers: UUID? {
-        guard effect == .allow, condition == nil else { return nil }
+        guard effect == .allow, condition == nil, labels == nil else { return nil }
         if let customRoleID { return customRoleID }
         guard permissions.count == 1 else { return nil }
         return PolicyPermission(permissions[0]).wholeRole?.seededID

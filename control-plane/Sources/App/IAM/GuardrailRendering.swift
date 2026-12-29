@@ -206,6 +206,9 @@ struct GuardrailRendering: Sendable {
             case .group:
                 guard let group = try await Group.find(principalID, on: db) else { return false }
                 return group.$organization.id != organizationID
+            case .label:
+                // Counts only for what is in its organization.
+                return false
             case .serviceAccount, .workload:
                 // Machine principals are members of nothing (issue #491), so
                 // an external-principal ceiling always covers them — matching

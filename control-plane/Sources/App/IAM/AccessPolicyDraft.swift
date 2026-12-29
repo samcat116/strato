@@ -49,6 +49,7 @@ struct AccessPolicyDraft: Sendable {
         guard !names.places.isEmpty else {
             throw Abort(.badRequest, reason: "Say where the policy applies in 'where'")
         }
+        try draft.requireLabels()
         let rows =
             effect == .allow
             ? names.who.count * names.places.count
@@ -64,6 +65,38 @@ struct AccessPolicyDraft: Sendable {
         return draft
     }
 
+    /// Checks the labels it matches on (#2010), and puts them in one order.
+    private mutating func requireLabels() throws {
+        names.labels = names.labels.filter { names.who.contains($0.key) || names.except.contains($0.key) }
+        for label in names.labels.values { try label.validate() }
+
+        var ways = names.narrowing.places.filter { names.places.contains($0.key) }
+        for (place, choices) in ways {
+            for choice in choices { try choice.validate() }
+            ways[place] = Set(choices.map(\.normalized))
+        }
+        names.narrowing.places = ways
+        let count = ways.values.reduce(0) { $0 + $1.count }
+        guard count <= Self.maximumPairs else {
+            throw Abort(.badRequest, reason: "One policy can narrow places in at most \(Self.maximumPairs) ways")
+        }
+        switch (effect, ways.isEmpty, names.narrowing.unlabeled) {
+        case (.block, false, nil):
+            throw Abort(
+                .badRequest,
+                reason:
+                    "Say in 'unlabeled' what happens to resources without the label: 'block' or 'allow'. Labels aren't inherited, so many can lack it"
+            )
+        case (.allow, _, .some):
+            throw Abort(
+                .badRequest,
+                reason: "Only a block has 'unlabeled'. What lacks the label isn't covered by an allow")
+        case (.block, true, .some):
+            throw Abort(.badRequest, reason: "'unlabeled' is for a block that is narrowed by a label in 'where'")
+        default: break
+        }
+    }
+
     /// Whether it makes people system admins, which no other policy can.
     var isForInstallation: Bool { permissions.contains(SystemAdmins.permission) }
 
@@ -77,8 +110,9 @@ struct AccessPolicyDraft: Sendable {
                     "'\(permission)' is for the whole installation. It must be the only permission of an allow that applies to the installation and nowhere else"
             )
         }
-        guard !everyone, names.except.isEmpty, condition == nil else {
-            throw Abort(.badRequest, reason: "A policy with '\(permission)' can't have exceptions or a condition")
+        guard !everyone, names.except.isEmpty, condition == nil, names.narrowing == PolicyNarrowing() else {
+            throw Abort(
+                .badRequest, reason: "A policy with '\(permission)' can't have exceptions, a condition or labels")
         }
         guard !names.who.isEmpty else { throw Abort(.badRequest, reason: "Say who the policy is for in 'who'") }
         guard names.who.count <= Self.maximumPairs, names.who.allSatisfy({ $0.type == .user }) else {

@@ -44,9 +44,10 @@ struct GroupMachineController: RouteCollection {
             if let machine = row.machine { joined[machine] = row.createdAt }
         }
         let names = try await AccessPolicyController.named(Set(joined.keys), on: req.db)
-        return names.map { machine, name in
-            Machine(
-                type: name.type, id: name.id, name: name.name, project: name.project,
+        return names.compactMap { machine, name in
+            guard let type = Name.Kind(rawValue: name.type) else { return nil }
+            return Machine(
+                type: type, id: name.id, name: name.name, project: name.project,
                 joinedAt: joined[machine] ?? nil)
         }
         .sorted { ($0.name ?? "", $0.id.uuidString) < ($1.name ?? "", $1.id.uuidString) }

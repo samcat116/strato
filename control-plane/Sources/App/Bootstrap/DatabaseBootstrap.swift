@@ -372,5 +372,6 @@ extension Application {
         migrations.add(MoveSystemAdminsToPolicies())
         // After the history that it adds to.
         migrations.add(AddLabelsToGroups())
+        migrations.add(AddLabelsToPolicies())
     }
 }
