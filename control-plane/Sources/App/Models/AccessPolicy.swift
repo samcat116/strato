@@ -111,9 +111,10 @@ final class AccessPolicy: Model, @unchecked Sendable {
     var updatedAt: Date?
 
     /// From when on not being used says something. A permission that was added
-    /// yesterday isn't one that nobody needs.
-    var countsUsageFrom: Date? {
-        [usageSince, updatedAt].compactMap(\.self).max()
+    /// yesterday isn't one that nobody needs, and a custom role decides which ones
+    /// the policy has.
+    func countsUsage(with role: IAMRoleDefinition?) -> Date? {
+        [usageSince, updatedAt, role?.updatedAt].compactMap(\.self).max()
     }
 
     init() {}

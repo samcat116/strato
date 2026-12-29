@@ -23071,8 +23071,8 @@ components:
           type: string
           format: date-time
           description: >-
-            From when on its uses count: when recording began, or its last change if
-            that was later.
+            From when on its uses count: when recording began, or the last change of
+            it or its custom role if that was later.
         revision:
           type: integer
           description: Goes up with every change.
@@ -23089,7 +23089,7 @@ components:
           format: date-time
           description: >-
             From when on the uses of the policy as it is now are recorded. Starts
-            again when the policy is changed.
+            again when the policy or its custom role is changed.
         enoughHistory:
           type: boolean
           description: Whether that is at least 90 days ago. Until then nothing is called unused.

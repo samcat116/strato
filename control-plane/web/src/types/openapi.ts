@@ -12663,7 +12663,7 @@ export interface components {
             lastUsed?: string;
             /**
              * Format: date-time
-             * @description From when on its uses count: when recording began, or its last change if that was later.
+             * @description From when on its uses count: when recording began, or the last change of it or its custom role if that was later.
              */
             usageSince?: string;
             /** @description Goes up with every change. */
@@ -12678,7 +12678,7 @@ export interface components {
         AccessPolicyUsage: {
             /**
              * Format: date-time
-             * @description From when on the uses of the policy as it is now are recorded. Starts again when the policy is changed.
+             * @description From when on the uses of the policy as it is now are recorded. Starts again when the policy or its custom role is changed.
              */
             since?: string;
             /** @description Whether that is at least 90 days ago. Until then nothing is called unused. */
