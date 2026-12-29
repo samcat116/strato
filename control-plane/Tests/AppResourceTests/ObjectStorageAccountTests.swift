@@ -207,6 +207,21 @@ struct ObjectStorageAccountTests {
         }
     }
 
+    @Test("Space on a site that no longer serves the project can shrink and be given up")
+    func leftBehind() async throws {
+        try await withGateway { fixture, _ in
+            #expect(try await reserve(fixture, 5).status == .ok)
+            let site = try #require(try await Site.find(fixture.site.requireID(), on: fixture.app.db))
+            site.$organization.id = try await fixture.builder.createOrganization(name: "Elsewhere").requireID()
+            try await site.save(on: fixture.app.db)
+
+            #expect(try await current(fixture).reservedGB == 5)
+            #expect(try await reserve(fixture, 6).status == .notFound)
+            #expect(try await reserve(fixture, 4).status == .ok)
+            #expect(try await fixture.send(.DELETE, path(fixture)).status == .accepted)
+        }
+    }
+
     @Test("A gateway with projects on it is kept, unless they are given up with it")
     func gatewayStays() async throws {
         try await withGateway { fixture, agent in

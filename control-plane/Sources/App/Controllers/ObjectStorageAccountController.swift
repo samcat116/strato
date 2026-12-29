@@ -60,13 +60,26 @@ struct ObjectStorageAccountController: RouteCollection {
     }
 
     /// The gateway of the site that the path names. A site that doesn't serve
-    /// the project looks like one that doesn't exist.
+    /// the project looks like one that doesn't exist, unless the project has space
+    /// there from before its folder moved, which someone has to be able to give up.
     private func gateway(_ req: Request, for project: Project) async throws -> ObjectStorageGateway? {
-        let siteID = try req.requireUUIDParameter("siteId", reason: "Invalid site ID")
-        guard let site = try await Site.find(siteID, on: req.db),
-            try await NetworkController.siteScopeContains(project: project, site: site, on: req.db)
+        try await Self.gateway(
+            ofSite: req.requireUUIDParameter("siteId", reason: "Invalid site ID"), for: project, on: req.db)
+    }
+
+    static func gateway(
+        ofSite siteID: UUID, for project: Project, on db: any Database
+    ) async throws -> ObjectStorageGateway? {
+        let gateway = try await ObjectStorageGateway.query(on: db).filter(\.$site.$id == siteID).first()
+        if let gateway,
+            try await ObjectStorageAccounts.account(of: project.requireID(), on: gateway.requireID(), in: db) != nil
+        {
+            return gateway
+        }
+        guard let site = try await Site.find(siteID, on: db),
+            try await NetworkController.siteScopeContains(project: project, site: site, on: db)
         else { throw Abort(.notFound, reason: "Site not found") }
-        return try await ObjectStorageGateway.query(on: req.db).filter(\.$site.$id == siteID).first()
+        return gateway
     }
 
     private func sync(_ gateway: ObjectStorageGateway, _ req: Request) async {

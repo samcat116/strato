@@ -16,17 +16,19 @@ enum ObjectStorageAccounts {
         let projectID = try project.requireID()
         try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: projectID, on: db)
         guard try await ObjectStorageGateway.keepRow(gatewayID, on: db) else { throw noGateway }
-        guard let existing = try await account(of: projectID, on: gatewayID, in: db) else {
-            // The project may have moved while the request waited for the lock, even
-            // to where the site doesn't serve it.
-            guard let current = try await Project.find(projectID, on: db),
-                let organizationID = try await current.getRootOrganizationId(on: db)
-            else { throw Abort(.notFound, reason: "Project not found") }
+        // The project may have moved while the request waited for the lock.
+        guard let current = try await Project.find(projectID, on: db),
+            let organizationID = try await current.getRootOrganizationId(on: db)
+        else { throw Abort(.notFound, reason: "Project not found") }
+        let existing = try await account(of: projectID, on: gatewayID, in: db)
+        if bytes > existing?.reservedBytes ?? 0 {
             guard
                 let site = try await ObjectStorageGateway.query(on: db).filter(\.$id == gatewayID).with(\.$site)
                     .first()?.site,
                 try await NetworkController.siteScopeContains(project: current, site: site, on: db)
-            else { throw Abort(.notFound, reason: "Site not found") }
+            else { throw Abort(.notFound, reason: "The site doesn't serve this project") }
+        }
+        guard let existing else {
             try await QuotaEnforcementService.reserveObjectStorage(for: current, bytes: bytes, on: db)
             let account = ObjectStorageAccount(
                 gatewayID: gatewayID, projectID: projectID,
@@ -40,7 +42,7 @@ enum ObjectStorageAccounts {
         guard existing.reservedBytes != bytes else { return existing }
         // Before the change, as the quotas are recounted first.
         try await QuotaEnforcementService.reserveObjectStorage(
-            for: project, bytes: bytes - existing.reservedBytes, on: db)
+            for: current, bytes: bytes - existing.reservedBytes, on: db)
         existing.reservedBytes = bytes
         existing.generation += 1
         existing.lastError = nil
