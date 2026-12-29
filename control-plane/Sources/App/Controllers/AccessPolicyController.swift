@@ -57,10 +57,12 @@ struct AccessPolicyController: RouteCollection {
         let `where`: [IAMNode]
         let until: Date?
         let when: String?
+        let lockLabelKeys: [String]?
 
         mutating func validate() throws {
             try AccessPolicyController.validate(
-                description: description, who: who, except: except, where: `where`, when: when)
+                description: description, who: who, except: except, where: `where`, when: when,
+                lockLabelKeys: lockLabelKeys)
         }
     }
 
@@ -103,9 +105,11 @@ struct AccessPolicyController: RouteCollection {
         let `where`: [IAMNode]?
         let until: Edit<Date>
         let when: Edit<String>
+        let lockLabelKeys: [String]?
 
         enum CodingKeys: String, CodingKey {
             case revision, name, description, effect, permissions, everyone, who, except, `where`, until, when
+            case lockLabelKeys
         }
 
         init(from decoder: any Decoder) throws {
@@ -124,11 +128,13 @@ struct AccessPolicyController: RouteCollection {
             `where` = try container.decodeIfPresent([IAMNode].self, forKey: .where)
             until = try Edit(container, .until)
             when = try Edit(container, .when)
+            lockLabelKeys = try container.decodeIfPresent([String].self, forKey: .lockLabelKeys)
         }
 
         mutating func validate() throws {
             try AccessPolicyController.validate(
-                description: description.given, who: who, except: except, where: `where`, when: when.given)
+                description: description.given, who: who, except: except, where: `where`, when: when.given,
+                lockLabelKeys: lockLabelKeys)
         }
     }
 
@@ -165,13 +171,17 @@ struct AccessPolicyController: RouteCollection {
     }
 
     private static func validate(
-        description: String?, who: [Name]?, except: [Name]?, where places: [IAMNode]?, when: String?
+        description: String?, who: [Name]?, except: [Name]?, where places: [IAMNode]?, when: String?,
+        lockLabelKeys: [String]?
     ) throws {
         try Validate.text(description)
         try Validate.list(who, "who", max: AccessPolicyDraft.maximumPairs)
         try Validate.list(except, "except", max: AccessPolicyDraft.maximumPairs)
         try Validate.list(places, "where", max: AccessPolicyDraft.maximumPairs)
         try Validate.text(when, "when")
+        try Validate.labels(
+            lockLabelKeys.map { Dictionary($0.map { ($0, "") }, uniquingKeysWith: { first, _ in first }) },
+            "lockLabelKeys")
     }
 
     // MARK: - Responses
@@ -226,6 +236,9 @@ struct AccessPolicyController: RouteCollection {
         let createdBy: UUID?
         let createdAt: Date?
         let updatedAt: Date?
+        /// The label keys that this write locked where the policy applies. Nil when
+        /// it locked none, or nothing was written.
+        var lockedLabelKeys: [String]?
     }
 
     struct Preview: Content {
@@ -240,6 +253,8 @@ struct AccessPolicyController: RouteCollection {
         let affected: [Affected]
         /// How many more there are where the caller can't read policies.
         let hiddenAffected: Int
+        /// The label keys that saving would lock where the policy applies.
+        let lockedLabelKeys: [String]
 
         struct Affected: Content {
             let id: UUID
@@ -319,9 +334,9 @@ struct AccessPolicyController: RouteCollection {
     /// POST /api/policies
     func create(req: Request) async throws -> Response {
         let payload = try req.content.decodeValidated(CreateRequest.self)
-        let id = try await AccessPolicyWriter(req: req).create(Self.draft(payload, on: req.db))
+        let (id, locked) = try await AccessPolicyWriter(req: req).create(Self.draft(payload, on: req.db))
         let response = Response(status: .created)
-        try response.content.encode(try await show(id, req: req))
+        try response.content.encode(try await show(id, locked: locked, req: req))
         return response
     }
 
@@ -352,9 +367,10 @@ struct AccessPolicyController: RouteCollection {
         }
         draft.endsAt = payload.until.applied(to: draft.endsAt)
         draft.condition = payload.when.applied(to: draft.condition)
+        draft.lockLabelKeys = payload.lockLabelKeys
 
-        try await AccessPolicyWriter(req: req).update(current, to: draft)
-        return try await show(current.id, req: req)
+        let locked = try await AccessPolicyWriter(req: req).update(current, to: draft)
+        return try await show(current.id, locked: locked, req: req)
     }
 
     /// DELETE /api/policies/:policyID[?revision=]
@@ -414,7 +430,7 @@ struct AccessPolicyController: RouteCollection {
                     id: $0.id, name: $0.name, kind: $0.guardrail ? .guardrail : .policy, actions: $0.actions,
                     conditional: $0.conditional)
             },
-            hiddenAffected: report.related.count - visible.count)
+            hiddenAffected: report.related.count - visible.count, lockedLabelKeys: checked.lockedLabelKeys)
     }
 
     /// POST /api/policies/lookup
@@ -444,12 +460,14 @@ struct AccessPolicyController: RouteCollection {
         return .init(policy: policy, names: names, id: id, revision: policy.revision)
     }
 
-    private func show(_ id: UUID, req: Request) async throws -> Policy {
+    private func show(_ id: UUID, locked: [String] = [], req: Request) async throws -> Policy {
         guard let policy = try await AccessPolicy.find(id, on: req.db) else {
             throw Abort(.notFound, reason: "Policy not found")
         }
-        return try await show(
+        var shown = try await show(
             policy, names: AccessPolicyStore.names(of: [id], on: req.db)[id] ?? .init(), req: req)
+        shown.lockedLabelKeys = locked.isEmpty ? nil : locked
+        return shown
     }
 
     private func show(_ policy: AccessPolicy, names: AccessPolicyStore.Names, req: Request) async throws -> Policy {
@@ -545,7 +563,7 @@ struct AccessPolicyController: RouteCollection {
             names: .init(
                 who: try await set(of: payload.who ?? [], on: db),
                 except: try await set(of: payload.except ?? [], on: db), places: Set(payload.where)),
-            condition: payload.when, endsAt: payload.until)
+            condition: payload.when, endsAt: payload.until, lockLabelKeys: payload.lockLabelKeys)
     }
 
     private static func set(of names: [Name], on db: any Database) async throws -> Set<IAMPrincipal> {
