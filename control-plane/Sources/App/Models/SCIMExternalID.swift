@@ -86,12 +86,15 @@ extension SCIMExternalID {
             .filter(\.$organization.$id == organizationID)
             .filter(\.$resourceType == resourceType.rawValue)
             .filter(\.$internalId == internalId)
+            .sort(\.$updatedAt, .descending)
             .first()
 
         return mapping?.externalId
     }
 
-    /// Create or update an external ID mapping
+    /// Create or update an external ID mapping. A resource has one external ID, so
+    /// the one it had before stops finding it: OIDC sign-in goes by it too.
+    ///
     /// Uses retry logic to handle race conditions where two requests try to create the same mapping concurrently.
     static func upsert(
         organizationID: UUID,
@@ -112,7 +115,7 @@ extension SCIMExternalID {
             {
                 existing.internalId = internalId
                 try await existing.save(on: db)
-                return
+                break
             }
 
             let mapping = SCIMExternalID(
@@ -121,7 +124,7 @@ extension SCIMExternalID {
             )
             do {
                 try await mapping.save(on: db)
-                return
+                break
             } catch {
                 guard !db.inTransaction, attempt < 3,
                     DatabaseTransactionFailure.uniqueConstraint(error)
@@ -131,6 +134,13 @@ extension SCIMExternalID {
                 // are outside this catch and propagate without replay.
             }
         }
+
+        try await SCIMExternalID.query(on: db)
+            .filter(\.$organization.$id == organizationID)
+            .filter(\.$resourceType == resourceType.rawValue)
+            .filter(\.$internalId == internalId)
+            .filter(\.$externalId != externalId)
+            .delete()
     }
 
     /// Delete mapping for a specific internal resource

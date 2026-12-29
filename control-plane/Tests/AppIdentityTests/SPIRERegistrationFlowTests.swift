@@ -42,6 +42,27 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         )
     }
 
+    @Test(
+        "The default address for nodes keeps the control plane's host, IPv6 included",
+        arguments: [
+            ("https://cp.example.com:8443/", "cp.example.com:8085"),
+            ("cp.example.com", "cp.example.com:8085"),
+            ("192.0.2.10:8080", "192.0.2.10:8085"),
+            ("https://[fd31:64ad:14::40]:8443", "[fd31:64ad:14::40]:8085"),
+            ("[fd31:64ad:14::40]", "[fd31:64ad:14::40]:8085"),
+            ("fd31:64ad:14::40", "[fd31:64ad:14::40]:8085"),
+        ])
+    func defaultPublicAddress(externalHostname: String, expected: String) async throws {
+        let configuration = try await ControlPlaneConfiguration.load(
+            environmentVariables: [
+                "SPIRE_ENABLED": "true",
+                "SPIRE_SERVER_API_ADDRESS": "127.0.0.1:8085",
+                "EXTERNAL_HOSTNAME": externalHostname,
+            ],
+            for: .testing)
+        #expect(try SPIRERegistrationConfig.fromConfiguration(configuration)?.serverPublicAddress == expected)
+    }
+
     @discardableResult
     private func installFakeSPIRE(on app: Application, fake: FakeSPIREServerAPI) -> FakeSPIREServerAPI {
         app.spireRegistrationService = SPIRERegistrationService(
