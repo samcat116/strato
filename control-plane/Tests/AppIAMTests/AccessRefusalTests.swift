@@ -113,6 +113,7 @@ struct AccessRefusalTests {
             #expect(!check.allowed && check.why == refused.refusal)
 
             // Explaining asks more questions, and none of them was the caller's.
+            await fixture.app.iamDecisionRecorder.flush()
             let logged = try await IAMDecisionLog.query(on: fixture.app.db)
                 .filter(\.$subject == IAMPrincipal.user(fixture.viewer.requireID()).subject).all()
             #expect(logged.map(\.action) == ["vm:restart"])

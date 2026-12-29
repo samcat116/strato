@@ -47,14 +47,14 @@ final class OrganizationAccessServiceTests {
     ) async {
         do {
             try await operation()
-            Issue.record("Expected Abort(\(status)) but no error was thrown")
-        } catch let abort as Abort {
+            Issue.record("Expected an error with \(status) but no error was thrown")
+        } catch let abort as any AbortError {
             #expect(abort.status == status)
             if let reason {
                 #expect(abort.reason == reason)
             }
         } catch {
-            Issue.record("Expected Abort, got \(error)")
+            Issue.record("Expected an AbortError, got \(error)")
         }
     }
 
@@ -88,7 +88,10 @@ final class OrganizationAccessServiceTests {
 
             let member = try await builder.createUser(username: "user-a2", email: "a2@example.com")
             try await builder.addUserToOrganization(user: member, organization: org, role: "member")
-            await self.expectAbort(.forbidden, reason: "Requires 'org:update' on this organization") {
+            await self.expectAbort(
+                .forbidden,
+                reason: "This takes org:update on the organization \(org.name), and no policy gives you that."
+            ) {
                 try await OrganizationAccessService.requireAdmin(
                     organizationID: org.id!, on: self.authedRequest(app, user: member))
             }
@@ -156,7 +159,9 @@ final class OrganizationAccessServiceTests {
             let editorRequest = self.authedRequest(app, user: editor)
             try await OrganizationAccessService.requireProjectAction(
                 "project:update", project: project, on: editorRequest)
-            await self.expectAbort(.forbidden, reason: "Requires 'iam:setPolicy' on this project") {
+            await self.expectAbort(
+                .forbidden, reason: "This takes iam:setPolicy on the project P, and no policy gives you that."
+            ) {
                 try await OrganizationAccessService.requireProjectPolicyAdmin(project: project, on: editorRequest)
             }
 
@@ -165,7 +170,9 @@ final class OrganizationAccessServiceTests {
             try await RoleBindingService.grant(
                 principalType: .user, principalID: viewer.id!, role: .viewer,
                 nodeType: .project, nodeID: project.id!, createdBy: nil, on: app.db)
-            await self.expectAbort(.forbidden, reason: "Requires 'iam:setPolicy' on this project") {
+            await self.expectAbort(
+                .forbidden, reason: "This takes iam:setPolicy on the project P, and no policy gives you that."
+            ) {
                 try await OrganizationAccessService.requireProjectPolicyAdmin(
                     project: project, on: self.authedRequest(app, user: viewer))
             }

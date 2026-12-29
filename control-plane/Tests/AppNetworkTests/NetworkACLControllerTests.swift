@@ -111,7 +111,7 @@ final class NetworkACLControllerTests {
                             _ = try await NetworkACLController().getACL(req: req)
                         }
                         Issue.record("Expected network authorization error")
-                    } catch let abort as Abort {
+                    } catch let abort as any AbortError {
                         #expect(abort.status == status)
                         if let reason {
                             #expect(abort.reason == reason)
