@@ -341,6 +341,10 @@ agent's VM storage directory:
 Agents of different versions read these files, so fields can be added but not
 renamed or removed.
 
+A third file, `control-plane.json`, is only for the guard. It says how the agent
+that installs the update reaches the control plane, because part of the agent's
+config can be in the environment of its service, which the guard doesn't have.
+
 **When the guard goes back** (`AgentUpdateJudge`)
 
 | What it sees | Time |
