@@ -213,6 +213,7 @@ extension Agent {
                 // reconciler so freshly enqueued work items are visible to the
                 // precondition gate — the update only runs on a sync that
                 // arrives with the lanes already drained.
+                handleAgentUpdateReview(message.optionalAgentUpdateReview)
                 await handleDesiredAgentUpdate(message.optionalDesiredAgentUpdate)
             case .consoleConnect:
                 let message = try decodeInboundMessage(
@@ -674,8 +675,8 @@ extension Agent {
     /// by the control plane rather than dispatched as a command, so the
     /// preconditions below hold for it too. Level-triggered: a blocked update
     /// is re-evaluated on every sync and the current reason is reported back on
-    /// observed-state reports; a failed artifact is not retried within this
-    /// process lifetime.
+    /// observed-state reports; a failed artifact is retried only once somebody
+    /// assigns the update again.
     func handleDesiredAgentUpdate(
         _ update: DesiredAgentUpdate?, reportWorkloadStatus: Bool = true, updater: AgentUpdater? = nil
     ) async {
@@ -694,7 +695,8 @@ extension Agent {
             autoUpdateStatus = nil
             return
         }
-        if attemptedAutoUpdateArtifacts.contains(update.sha256) {
+        let artifact = update.sha256.lowercased()
+        if let attempted = attemptedAutoUpdateArtifacts[artifact], update.assignedAtMs <= attempted {
             // Keep the failure status recorded at attempt time; the control
             // plane halts the rollout on it rather than waiting out silence.
             return
@@ -712,13 +714,15 @@ extension Agent {
             inFlightReconcileItems: inFlightReconcileItems,
             liveMigrations: await liveMigrations?.observed.count ?? 0
         )
-        if let reason = AutoUpdateGate.blockedReason(conditions) {
-            let changed = autoUpdateStatus?.reason != reason
-            autoUpdateStatus = ObservedAgentUpdateStatus(
+        if let reason = AutoUpdateGate.blockedReason(conditions) ?? reasonToWaitForLastUpdate() {
+            let status = ObservedAgentUpdateStatus(
                 targetVersion: update.targetVersion,
                 disposition: ObservedAgentUpdateStatus.dispositionBlocked,
-                reason: reason
+                reason: reason,
+                assignedAtMs: update.optionalAssignedAtMs
             )
+            let changed = autoUpdateStatus != status
+            autoUpdateStatus = status
             if changed {
                 logger.notice(
                     "Desired agent update is blocked",
@@ -739,11 +743,11 @@ extension Agent {
                 // Redacted: the URL's query string may be a presigned credential.
                 "artifactURL": .string(update.redactedArtifactURL),
             ])
-        attemptedAutoUpdateArtifacts.insert(update.sha256)
+        attemptedAutoUpdateArtifacts[artifact] = update.assignedAtMs
 
         let outcome: AgentUpdateOutcome
         do {
-            let updater = updater ?? AgentUpdater(logger: logger, download: makeUpdateArtifactDownload())
+            let updater = if let updater { updater } else { await makeAgentUpdater(for: update) }
             outcome = try await updater.applyUpdate(
                 artifactURL: update.artifactURL,
                 sha256: update.sha256,
@@ -761,7 +765,8 @@ extension Agent {
             autoUpdateStatus = ObservedAgentUpdateStatus(
                 targetVersion: update.targetVersion,
                 disposition: ObservedAgentUpdateStatus.dispositionFailed,
-                reason: reason
+                reason: reason,
+                assignedAtMs: update.optionalAssignedAtMs
             )
             // Push the failure immediately so the rollout halts on the real
             // error instead of waiting out its health budget.

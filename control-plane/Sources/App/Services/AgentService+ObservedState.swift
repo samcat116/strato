@@ -464,9 +464,9 @@ extension AgentService {
 
     /// Folds an agent's self-reported update status (issue #434) into its
     /// row, mutating the in-memory model for the caller's save. Reports about
-    /// a version other than the row's current assignment are ignored — a
-    /// stale in-flight report must not be attributed to a newer rollout
-    /// target.
+    /// a version other than the row's current assignment, or about an earlier
+    /// attempt at the same version, are ignored — a stale in-flight report must
+    /// not be attributed to a newer rollout target or to a retry.
     func applyReportedUpdateStatus(_ status: ObservedAgentUpdateStatus?, to agent: Agent) {
         guard let status else {
             // Nothing in the way (or nothing desired): clear a stale blocked
@@ -478,6 +478,9 @@ extension AgentService {
         guard let assigned = agent.updateDesiredVersion,
             AgentVersionTarget.canonical(status.targetVersion) == AgentVersionTarget.canonical(assigned)
         else { return }
+        if status.hasAssignedAtMs, let assignedAt = agent.updateAssignedAtMs, status.assignedAtMs < assignedAt {
+            return
+        }
 
         switch status.disposition {
         case ObservedAgentUpdateStatus.dispositionFailed:

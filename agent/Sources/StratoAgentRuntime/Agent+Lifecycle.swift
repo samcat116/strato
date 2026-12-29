@@ -49,6 +49,7 @@ extension Agent {
         let liveMigrations = makeLiveMigrationCoordinator()
         await liveMigrations.loadJournal()
         self.liveMigrations = liveMigrations
+        joinAgentUpdate()
 
         // Simulation mode drives no real network backend. `NetworkOrchestrator`
         // already degrades to a no-op when `networkService` is nil, so
@@ -618,6 +619,7 @@ extension Agent {
                 }
                 return true
             } catch AgentError.registrationRejected(let reason) {
+                updateParticipant?.refuse(reason: "was rejected by the control plane: \(reason)")
                 throw AgentError.registrationRejected(reason)
             } catch {
                 guard !shutdownRequested else { return false }

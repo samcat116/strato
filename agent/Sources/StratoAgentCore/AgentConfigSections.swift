@@ -112,7 +112,7 @@ public struct AgentTelemetryConfig: Sendable, Equatable {
 }
 
 /// SPIFFE/SPIRE configuration
-public struct SPIFFEConfig: Sendable {
+public struct SPIFFEConfig: Codable, Sendable, Equatable {
     /// Whether SPIFFE authentication is enabled
     public let enabled: Bool
 

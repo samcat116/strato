@@ -551,6 +551,23 @@ extension Strato_Agent_V1_AgentUnregisterMessage {
     }
 }
 
+extension Strato_Agent_V1_AgentUpdateReview {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalVerdict: Strato_Agent_V1_AgentUpdateVerdict? {
+        get { hasVerdict ? verdict : nil }
+        set {
+            if let newValue { verdict = newValue } else { clearVerdict() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalReason: String? {
+        get { hasReason ? reason : nil }
+        set {
+            if let newValue { reason = newValue } else { clearReason() }
+        }
+    }
+}
+
 extension Strato_Agent_V1_AppliedBlockDevicePolicy {
     /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
     public var optionalActive: Bool? {
@@ -968,6 +985,13 @@ extension Strato_Agent_V1_DesiredAgentUpdate {
         get { hasTarballMember ? tarballMember : nil }
         set {
             if let newValue { tarballMember = newValue } else { clearTarballMember() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAssignedAtMs: Int64? {
+        get { hasAssignedAtMs ? assignedAtMs : nil }
+        set {
+            if let newValue { assignedAtMs = newValue } else { clearAssignedAtMs() }
         }
     }
 }
@@ -1980,6 +2004,13 @@ extension Strato_Agent_V1_DesiredStateMessage {
         get { hasPrivateObjectStorage ? privateObjectStorage : nil }
         set {
             if let newValue { privateObjectStorage = newValue } else { clearPrivateObjectStorage() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAgentUpdateReview: Strato_Agent_V1_AgentUpdateReview? {
+        get { hasAgentUpdateReview ? agentUpdateReview : nil }
+        set {
+            if let newValue { agentUpdateReview = newValue } else { clearAgentUpdateReview() }
         }
     }
 }
@@ -6287,6 +6318,13 @@ extension Strato_Agent_V1_ObservedAgentUpdateStatus {
         get { hasReason ? reason : nil }
         set {
             if let newValue { reason = newValue } else { clearReason() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAssignedAtMs: Int64? {
+        get { hasAssignedAtMs ? assignedAtMs : nil }
+        set {
+            if let newValue { assignedAtMs = newValue } else { clearAssignedAtMs() }
         }
     }
 }
