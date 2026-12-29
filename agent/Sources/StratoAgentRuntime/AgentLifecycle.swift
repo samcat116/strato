@@ -134,14 +134,12 @@ struct AgentService: Service, CustomStringConvertible {
 
 /// One of the agent's background loops as a service.
 ///
-/// The agent starts work on it with ``start(_:)`` where it used to keep a
-/// `Task` of its own. The group ends that work at this loop's place in the
-/// shutdown order.
+/// The agent starts work on it with ``start(_:)``. The group ends that work at
+/// this loop's place in the shutdown order.
 final class AgentLoopService: Service, CustomStringConvertible {
     /// How long a stopping loop is waited for. A loop that is in the middle of
-    /// a slow probe or a registration is left behind after this, as it was
-    /// when `Agent.stop()` cancelled these without joining them: the process
-    /// is exiting, and the agent keeps its state-directory lock until then.
+    /// a slow probe or a registration is left behind after this: the process is
+    /// exiting, and the agent keeps its state-directory lock until then.
     static let stopBudgetSeconds = 1
 
     private struct State {

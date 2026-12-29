@@ -37,10 +37,6 @@ public struct MetadataChanges: Sendable {
         }
     }
 
-    public var isEmpty: Bool {
-        labels.isEmpty && removedLabels.isEmpty && annotations.isEmpty && removedAnnotations.isEmpty
-    }
-
     /// Removing a key that isn't there changes nothing, so a script can run twice.
     public func applied(to current: ResourceMetadata) -> ResourceMetadata {
         var result = current
