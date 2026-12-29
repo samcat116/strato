@@ -326,6 +326,8 @@ function usePolicyFile(
   const [typed, setTyped] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [isResolving, setResolving] = useState(false);
+  /** How many names from the form are being looked up. */
+  const [finding, setFinding] = useState(0);
   const latest = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -418,17 +420,22 @@ function usePolicyFile(
       slash > 0
         ? { type: text.slice(0, slash), path: text.slice(slash + 1) }
         : { type: field === "who" ? "user" : "project", path: text };
-    const found = await lookUp(
-      field === "who" ? [reference] : [],
-      field === "where" ? [reference] : []
-    );
-    return found[field][0];
+    setFinding((count) => count + 1);
+    try {
+      const found = await lookUp(
+        field === "who" ? [reference] : [],
+        field === "where" ? [reference] : []
+      );
+      return found[field][0];
+    } finally {
+      setFinding((count) => count - 1);
+    }
   };
 
   return {
     text: typed ?? policyFile(draft),
     problem,
-    isResolving,
+    isResolving: isResolving || finding > 0,
     setText,
     reset,
     find,

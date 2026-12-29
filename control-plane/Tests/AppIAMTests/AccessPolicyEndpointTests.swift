@@ -266,6 +266,15 @@ struct AccessPolicyEndpointTests {
             ])
             let renamed = try await fixture.send(.PATCH, "/\(policy.id)", ["revision": 2, "name": "taken"])
             #expect(renamed.status == .conflict && renamed.body.string.contains("already has a policy"))
+            // A preview says so too, for a new policy and for a new name of this one.
+            for replaces in [[:], ["replaces": policy.id.uuidString]] {
+                let body: [String: Any] = [
+                    "name": "taken", "effect": "allow", "permissions": ["viewer"],
+                    "who": [Self.ref("group", fixture.group.id)], "where": [Self.ref("project", fixture.project.id)],
+                ]
+                let preview = try await fixture.send(.POST, "/preview", body.merging(replaces) { $1 })
+                #expect(preview.status == .conflict && preview.body.string.contains("already has a policy"))
+            }
 
             // Every name replaced at once: the policy itself stays.
             let swapped = try await fixture.send(
