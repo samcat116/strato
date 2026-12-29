@@ -162,6 +162,7 @@ package actor PostgresFixtureScope {
 
     package func register(_ app: Application) { apps.append(app) }
     package func register(database: String) { databases.append(database) }
+    package func release(database: String) { databases.removeAll { $0 == database } }
 
     package func finish() async -> [(Application?, any Error)] {
         var failures: [(Application?, any Error)] = []

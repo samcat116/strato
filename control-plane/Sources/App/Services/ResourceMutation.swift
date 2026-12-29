@@ -201,6 +201,9 @@ struct ResourceMutation {
         let resourceID = try resource.requireID()
         let (accepted, placementAgentIDs) = try await db.transaction { db in
             try await IdempotencyService.reserve(idempotencyContext, actor: actor, on: db)
+            if let artifact = resource as? any SnapshotArtifactResource {
+                try await artifact.keepParent(on: db)
+            }
             try await beforeResourceLock(db)
             guard try await resource.lockAndRefresh(on: db) else {
                 throw Abort(

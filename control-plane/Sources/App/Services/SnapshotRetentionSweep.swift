@@ -76,13 +76,17 @@ enum SnapshotRetentionSweep {
 
             do {
                 _ = try await SnapshotArtifactMutation.delete(
-                    artifact, actor: .system, on: db, app: app)
+                    artifact, actor: .system, on: db, app: app, refusingRepeats: true)
                 app.logger.notice(
                     "Deleting a snapshot artifact past its retention deadline",
                     metadata: [
                         "resourceKind": .string(A.operationResourceKind.rawValue),
                         "resourceId": .string(artifactID.uuidString),
                     ])
+            } catch let error as any AbortError where [.conflict, .notFound].contains(error.status) {
+                app.logger.debug(
+                    "Skipping the expiry of a snapshot artifact: \(error.reason)",
+                    metadata: ["resourceId": .string(artifactID.uuidString)])
             } catch {
                 app.logger.error(
                     "Failed to expire a snapshot artifact: \(error)",

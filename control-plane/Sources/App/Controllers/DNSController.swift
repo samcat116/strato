@@ -488,6 +488,9 @@ struct DNSController: RouteCollection {
             try await DNSZoneService.lockZone(zoneID, on: db)
             try await DNSZoneService.assertAttachedNetworksUnchanged(
                 affectedNetworkIDs, zoneID: zoneID, on: db)
+            guard try await DNSRecord.lockRow(record.requireID(), on: db) else {
+                throw Abort(.notFound, reason: "Record not found")
+            }
             try await record.delete(on: db)
             try await DNSZoneService.advanceNetworkGenerations(affectedNetworkIDs, on: db)
         }

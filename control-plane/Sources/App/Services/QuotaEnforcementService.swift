@@ -330,17 +330,8 @@ struct QuotaEnforcementService {
     ) async throws -> String? {
         guard let project = try await Project.find(projectID, on: db) else { return nil }
         let quotas = try await applicableQuotas(for: project, environment: environment, on: db)
-        // No advisory lock: like `releaseWorkload`, this runs outside the
-        // admission transaction and resync-to-real-usage is idempotent.
-        var violated: String?
-        for quota in quotas {
-            try await resyncReservations(quota, on: db)
-            try await quota.save(on: db)
-            if violated == nil, quota.isEnabled, quota.reservedStorage > quota.maxStorage {
-                violated = quota.name
-            }
-        }
-        return violated
+        let recounted = try await recount(quotas, on: db)
+        return recounted.first { $0.isEnabled && $0.reservedStorage > $0.maxStorage }?.name
     }
 
     /// Shared check-then-reserve sequence over every applicable quota:
@@ -482,8 +473,18 @@ struct QuotaEnforcementService {
     static func releaseWorkload(projectID: UUID, environment: String, on db: Database) async throws {
         guard let project = try await Project.find(projectID, on: db) else { return }
         let quotas = try await applicableQuotas(for: project, environment: environment, on: db)
+        _ = try await recount(quotas, on: db)
+    }
 
-        try await resyncAndSaveReservations(quotas, on: db)
+    /// Recounts the quotas under their locks. Of two deletes at once, the second
+    /// counts only after the first has committed. Without the locks each would
+    /// still count the other's row, and the quota would keep one of them.
+    private static func recount(_ quotas: [ResourceQuota], on db: any Database) async throws -> [ResourceQuota] {
+        try await db.transaction { db in
+            let locked = try await lockedQuotas(quotas, on: db)
+            try await resyncAndSaveReservations(locked, on: db)
+            return locked
+        }
     }
 
     /// Recounts and persists a set of already-resolved quotas. This accepts the
