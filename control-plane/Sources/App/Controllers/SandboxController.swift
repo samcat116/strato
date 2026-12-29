@@ -356,7 +356,8 @@ struct SandboxController: RouteCollection {
     // MARK: - Lifecycle
 
     func start(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a sandbox")
+        _ = try req.requireActingUser("Mutating a sandbox")
+        let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:start")
 
         try sandbox.requireNotTerminating()
@@ -365,9 +366,8 @@ struct SandboxController: RouteCollection {
                 .badRequest, reason: "Sandbox cannot be started in current state: \(sandbox.status.protocolValue)")
         }
 
-        let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
-            .boot, on: sandbox, actor: .user(userID), dispatch: .stateSync,
+            .boot, on: sandbox, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
             try await SandboxSuspensionService.admitWake(sandbox, on: db)
@@ -378,7 +378,8 @@ struct SandboxController: RouteCollection {
     }
 
     func stop(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a sandbox")
+        _ = try req.requireActingUser("Mutating a sandbox")
+        let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:stop")
 
         try sandbox.requireNotTerminating()
@@ -393,9 +394,8 @@ struct SandboxController: RouteCollection {
         struct StopRequest: Content { let suspend: Bool? }
         let requested =
             (req.body.data?.readableBytes ?? 0) == 0 ? nil : try req.content.decode(StopRequest.self).suspend
-        let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
-            .shutdown, on: sandbox, actor: .user(userID), dispatch: .stateSync,
+            .shutdown, on: sandbox, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
             sandbox.suspensionAfterSnapshotId = nil
@@ -415,7 +415,8 @@ struct SandboxController: RouteCollection {
     }
 
     func restart(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a sandbox")
+        _ = try req.requireActingUser("Mutating a sandbox")
+        let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:restart")
 
         try sandbox.requireNotTerminating()
@@ -434,9 +435,8 @@ struct SandboxController: RouteCollection {
         // VM's reboot — an imperative RPC with no generation to converge on,
         // and so still an operation until STR-151 — this one already rides the
         // desired-state sync, which is why it converts with the rest.
-        let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
-            .reboot, on: sandbox, actor: .user(userID), dispatch: .stateSync,
+            .reboot, on: sandbox, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
             try await SandboxSuspensionService.admitWake(sandbox, on: db)
@@ -522,6 +522,7 @@ struct SandboxController: RouteCollection {
         _ execRequest: GuestExecRequest, route: String, on req: Request
     ) async throws -> ExecAdmission {
         let user = try req.requireActingUser("Mutating a sandbox")
+        let actor = try req.requireMutationActor()
         try execRequest.validate()
 
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
@@ -533,7 +534,7 @@ struct SandboxController: RouteCollection {
 
         if sandbox.status == .suspended || sandbox.desiredStatus == .suspended {
             let accepted = try await req.resourceMutation.accept(
-                .boot, on: sandbox, actor: .user(try user.requireID()), dispatch: .stateSync,
+                .boot, on: sandbox, actor: actor, dispatch: .stateSync,
                 on: req.db, app: req.application
             ) { @Sendable db in
                 try await SandboxSuspensionService.admitWake(sandbox, on: db)
@@ -569,7 +570,7 @@ struct SandboxController: RouteCollection {
         let sessionID = UUID()
         let admittedAt = try await SandboxActivityService.admitPending(
             id: sandboxID, sessionID: sessionID, agentID: agentId, agentKey: agent.identity.key, on: req.db)
-        let auditContext = GuestExecutionAudit.makeContext(
+        let auditContext = await GuestExecutionAudit.makeContext(
             resource: .sandbox, resourceID: sandboxID, projectID: sandbox.$project.id,
             correlationID: sessionID.uuidString, argv: execRequest.command, on: req)
         await req.audit.recordFailOpen(GuestExecutionAudit.makeExecRequestedRecord(auditContext, route: route))
@@ -595,7 +596,8 @@ struct SandboxController: RouteCollection {
     // MARK: - Delete
 
     func delete(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a sandbox")
+        _ = try req.requireActingUser("Mutating a sandbox")
+        let actor = try req.requireMutationActor()
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:delete")
 
         // Deletion via state sync, exactly like VMs: desired becomes
@@ -604,7 +606,6 @@ struct SandboxController: RouteCollection {
         // is removed only once the last finalizer clears. Unplaced sandboxes
         // and offline agents keep a direct path.
         let sandboxID = try sandbox.requireID()
-        let userID = try user.requireID()
         let app = req.application
         let agentOnline: Bool
         if let hypervisorId = sandbox.hypervisorId {
@@ -621,7 +622,7 @@ struct SandboxController: RouteCollection {
             }
 
         let accepted = try await req.resourceMutation.accept(
-            .delete, on: sandbox, actor: .user(userID), dispatch: strategy,
+            .delete, on: sandbox, actor: actor, dispatch: strategy,
             on: req.db, app: app,
             idempotencyResponseBody: { @Sendable sandbox, accepted, db in
                 try await AcceptedMutation(

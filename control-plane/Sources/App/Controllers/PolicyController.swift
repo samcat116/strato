@@ -148,7 +148,7 @@ struct PolicyController: RouteCollection {
 
     /// POST /api/iam/policies
     func create(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let payload = try req.content.decodeValidated(CreatePolicyRequest.self)
         let owner = try IAMPolicySetOwner(creating: payload.ownerType, id: payload.ownerId, kind: .policy)
         try await owner.requireExists(on: req.db)
@@ -169,12 +169,12 @@ struct PolicyController: RouteCollection {
                 ownerType: owner.type,
                 ownerID: owner.id,
                 prepared: prepared,
-                createdBy: user.id,
+                createdBy: req.actingUserID,
                 enabled: payload.enabled ?? true,
                 on: db
             )
             try await PolicySetVersionService.bump(
-                reason: "policy created: \(payload.name)", changedBy: user.id, on: db)
+                reason: "policy created: \(payload.name)", changedBy: req.actingUserID, on: db)
             return policy
         }
         await req.application.announcePolicySetChange()
@@ -189,7 +189,7 @@ struct PolicyController: RouteCollection {
 
     /// PATCH /api/iam/policies/:policyID
     func update(req: Request) async throws -> PolicyDTO {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let existing = try await find(req)
         let owner = try owner(of: existing)
         try await owner.requirePolicyAdmin(write: true, req: req)
@@ -239,7 +239,7 @@ struct PolicyController: RouteCollection {
                 throw PolicyError.duplicateName(name)
             }
             try await PolicySetVersionService.bump(
-                reason: "policy updated: \(name)", changedBy: user.id, on: db)
+                reason: "policy updated: \(name)", changedBy: req.actingUserID, on: db)
             return policy
         }
         await req.application.announcePolicySetChange()
@@ -253,7 +253,7 @@ struct PolicyController: RouteCollection {
 
     /// DELETE /api/iam/policies/:policyID
     func delete(req: Request) async throws -> HTTPStatus {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let policy = try await find(req)
         try await owner(of: policy).requirePolicyAdmin(write: true, req: req)
         guard let id = policy.id else {
@@ -267,7 +267,7 @@ struct PolicyController: RouteCollection {
             }
             try await IAMPolicy.query(on: db).filter(\.$id == id).delete()
             try await PolicySetVersionService.bump(
-                reason: "policy deleted: \(name)", changedBy: user.id, on: db)
+                reason: "policy deleted: \(name)", changedBy: req.actingUserID, on: db)
         }
         await req.application.announcePolicySetChange()
 
@@ -363,7 +363,6 @@ struct PolicyController: RouteCollection {
     private func recordAuthoredCrossOrgGrant(
         policyID: UUID, owner: IAMPolicySetOwner, grant: AuthoredCrossOrgGrant, req: Request
     ) async {
-        let actor = req.auth.get(User.self)
         var metadata: [String: String] = [
             "via": "authored_policy",
             "policyId": policyID.uuidString,
@@ -373,8 +372,8 @@ struct PolicyController: RouteCollection {
         await req.audit.record(
             AuditRecord(
                 eventType: AuditEventType.crossOrgGrant.rawValue,
-                userID: actor?.id,
-                username: actor?.username,
+                userID: req.actingUserID,
+                username: req.auditUsername,
                 apiKeyID: req.apiKey?.id,
                 organizationID: try? await CrossOrgBindingGate.rootOrganizationID(
                     of: owner.node, on: req.db),
@@ -384,7 +383,7 @@ struct PolicyController: RouteCollection {
                 resourceID: owner.node.id.uuidString,
                 action: "iam:grantExternal",
                 sourceIP: req.auditClientIP,
-                metadata: metadata
+                metadata: metadata.merging(await req.auditActorMetadata()) { $1 }
             ))
     }
 

@@ -176,7 +176,8 @@ struct VMController: RouteCollection {
     }
 
     func attachInterface(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Attaching a VM network interface")
+        _ = try req.requireActingUser("Attaching a VM network interface")
+        let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:update")
         guard vm.hypervisorType == .qemu else {
             throw Abort(.conflict, reason: "Post-create network-interface changes are supported only for QEMU VMs")
@@ -187,13 +188,12 @@ struct VMController: RouteCollection {
         let vmID = try vm.requireID()
         let requestedGroups = try await SecurityGroupService.resolveRequestedGroupIDs(
             request.securityGroupIds, projectID: projectID, on: req.db)
-        let userID = try user.requireID()
 
         let accepted = try await DatabaseTransactionRetry.retrying(
             on: req.db, uniqueConstraints: DatabaseTransactionRetry.ipamConstraints
         ) {
             try await req.resourceMutation.accept(
-                .attach, on: vm, actor: .user(userID), dispatch: .stateSync,
+                .attach, on: vm, actor: actor, dispatch: .stateSync,
                 on: req.db, app: req.application
             ) { @Sendable db in
                 let agent = try await Self.requirePlacedAgentForNetworkHotplug(vm, on: db)
@@ -298,7 +298,8 @@ struct VMController: RouteCollection {
     }
 
     private func mutateInterface(req: Request, requestedKind: VMOperationKind?) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a VM network interface")
+        _ = try req.requireActingUser("Mutating a VM network interface")
+        let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:update")
         guard vm.hypervisorType == .qemu else {
             throw Abort(.conflict, reason: "Post-create network-interface changes are supported only for QEMU VMs")
@@ -329,9 +330,8 @@ struct VMController: RouteCollection {
             throw Abort(.conflict, reason: "This network interface has no failed mutation to retry")
         }
 
-        let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
-            kind, on: vm, actor: .user(userID), dispatch: .stateSync,
+            kind, on: vm, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
             _ = try await Self.requirePlacedAgentForNetworkHotplug(vm, on: db)
@@ -676,10 +676,10 @@ struct VMController: RouteCollection {
     /// Metadata-only updates keep their historical `200` + VM body. Changing
     /// labels also takes `IAMRoleRegistry.labelAction` (STR-465).
     func update(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a VM")
+        _ = try req.requireActingUser("Mutating a VM")
+        let actor = try req.requireMutationActor()
         let existingVM = try await fetchVMWithAction(req: req, action: "vm:update")
         let existingVMID = try existingVM.requireID()
-        let actor = MutationActor.user(try user.requireID())
 
         // Decodable rather than Content: `balloonTarget` needs to tell an
         // absent key from an explicit null, which needs a hand-written decode,
@@ -1487,7 +1487,8 @@ struct VMController: RouteCollection {
         req: Request, vmID: UUID, run: VMRunCommandRequest, executionID: UUID = UUID(),
         on db: any Database, recordAudit: Bool = true
     ) async throws -> VMCommandExecution {
-        let user = try req.requireActingUser("Running a command on a VM")
+        _ = try req.requireActingUser("Running a command on a VM")
+        let actor = try req.requireActingPrincipal()
         let vm = try await req.authorizedVM(vmID, action: "vm:runCommand")
 
         guard vm.isRunning else {
@@ -1512,7 +1513,7 @@ struct VMController: RouteCollection {
                 reason: "Agent '\(agent.name)' does not support VM guest exec for \(vm.hypervisorType.protocolValue)")
         }
 
-        let auditContext = GuestExecutionAudit.makeContext(
+        let auditContext = await GuestExecutionAudit.makeContext(
             resourceID: vmID,
             projectID: vm.$project.id,
             correlationID: executionID.uuidString,
@@ -1524,7 +1525,7 @@ struct VMController: RouteCollection {
             let execution = VMCommandExecution(
                 id: executionID,
                 vmID: vmID,
-                actorID: try user.requireID(),
+                actor: actor,
                 agentKey: agent.identity.key,
                 deadline: acceptedAt.date.addingTimeInterval(
                     VMCommandExecutionService.completionBudget),
@@ -1601,7 +1602,7 @@ struct VMController: RouteCollection {
 
         let sessionUUID = UUID()
         let sessionId = sessionUUID.uuidString
-        let auditContext = GuestExecutionAudit.makeContext(
+        let auditContext = await GuestExecutionAudit.makeContext(
             resourceID: vmID,
             projectID: vm.$project.id,
             correlationID: sessionId,
@@ -1654,7 +1655,8 @@ struct VMController: RouteCollection {
     }
 
     func delete(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a VM")
+        _ = try req.requireActingUser("Mutating a VM")
+        let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:delete")
 
         // Deletion via state sync: desired becomes `.absent`, the VM is
@@ -1667,7 +1669,6 @@ struct VMController: RouteCollection {
         // must not make their VMs undeletable, and there is no agent to
         // confirm anything anyway.
         let vmID = try vm.requireID()
-        let userID = try user.requireID()
         let app = req.application
         let agentOnline: Bool
         if let hypervisorId = vm.hypervisorId {
@@ -1712,7 +1713,7 @@ struct VMController: RouteCollection {
             }
 
         let accepted = try await req.resourceMutation.accept(
-            .delete, on: vm, actor: .user(userID), dispatch: strategy,
+            .delete, on: vm, actor: actor, dispatch: strategy,
             on: req.db, app: app,
             idempotencyResponseBody: { @Sendable vm, accepted, db in
                 try await AcceptedMutation(
@@ -1756,7 +1757,7 @@ struct VMController: RouteCollection {
                         .delete,
                         resourceKind: .volume,
                         resourceID: try bootVolume.requireID(),
-                        actor: .user(userID),
+                        actor: actor,
                         on: db)
                 }
             }
@@ -1771,7 +1772,8 @@ struct VMController: RouteCollection {
     }
 
     func pause(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a VM")
+        _ = try req.requireActingUser("Mutating a VM")
+        let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:pause")
 
         try vm.requireNotTerminating()
@@ -1782,9 +1784,8 @@ struct VMController: RouteCollection {
         // No transitional status exists for pause; the VM stays `.running`
         // until the agent confirms, and the in-flight state is the gap between
         // `generation` and `observedGeneration` the conditions report.
-        let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
-            .pause, on: vm, actor: .user(userID), dispatch: .stateSync,
+            .pause, on: vm, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable _ in
             vm.setDesiredStatus(.paused)
@@ -1794,7 +1795,8 @@ struct VMController: RouteCollection {
     }
 
     func resume(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a VM")
+        _ = try req.requireActingUser("Mutating a VM")
+        let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:resume")
 
         try vm.requireNotTerminating()
@@ -1803,9 +1805,8 @@ struct VMController: RouteCollection {
         }
 
         // Counterpart of pause: the VM stays `.paused` until the agent confirms.
-        let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
-            .resume, on: vm, actor: .user(userID), dispatch: .stateSync,
+            .resume, on: vm, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable _ in
             vm.setDesiredStatus(.running)
@@ -1827,7 +1828,8 @@ struct VMController: RouteCollection {
     }
 
     func start(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a VM")
+        _ = try req.requireActingUser("Mutating a VM")
+        let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:start")
 
         try vm.requireNotTerminating()
@@ -1867,9 +1869,8 @@ struct VMController: RouteCollection {
         // observed-state reports decide whether it converged (issue #260). No
         // transitional `.starting` is stored — in-flight state is the gap
         // between desired and observed.
-        let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
-            .boot, on: vm, actor: .user(userID), dispatch: .stateSync,
+            .boot, on: vm, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable _ in
             vm.setDesiredStatus(.running)
@@ -1879,7 +1880,8 @@ struct VMController: RouteCollection {
     }
 
     func stop(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a VM")
+        _ = try req.requireActingUser("Mutating a VM")
+        let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:stop")
 
         try vm.requireNotTerminating()
@@ -1887,9 +1889,8 @@ struct VMController: RouteCollection {
             throw Abort(.badRequest, reason: "VM cannot be stopped in current state: \(vm.status.protocolValue)")
         }
 
-        let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
-            .shutdown, on: vm, actor: .user(userID), dispatch: .stateSync,
+            .shutdown, on: vm, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable _ in
             vm.setDesiredStatus(.shutdown)
@@ -1899,7 +1900,8 @@ struct VMController: RouteCollection {
     }
 
     func restart(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a VM")
+        _ = try req.requireActingUser("Mutating a VM")
+        let actor = try req.requireMutationActor()
         let vm = try await fetchVMWithAction(req: req, action: "vm:restart")
 
         try vm.requireNotTerminating()
@@ -1918,9 +1920,8 @@ struct VMController: RouteCollection {
         // survives and converges.
         try await Self.requireEdgeNonceCapableAgent(vm.hypervisorId, app: req.application)
 
-        let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
-            .reboot, on: vm, actor: .user(userID), dispatch: .stateSync,
+            .reboot, on: vm, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable _ in
             vm.requestReboot()

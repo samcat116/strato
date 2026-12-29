@@ -239,7 +239,7 @@ struct RoleController: RouteCollection {
 
     /// POST /api/iam/roles
     func create(req: Request) async throws -> Response {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let payload = try req.content.decodeValidated(CreateRoleRequest.self)
         let owner = try IAMPolicySetOwner(creating: payload.ownerType, id: payload.ownerId, kind: .role)
         try await owner.requireExists(on: req.db)
@@ -258,11 +258,11 @@ struct RoleController: RouteCollection {
                 ownerType: owner.type,
                 ownerID: owner.id,
                 prepared: prepared,
-                createdBy: user.id,
+                createdBy: req.actingUserID,
                 on: db
             )
             try await PolicySetVersionService.bump(
-                reason: "role created: \(payload.name)", changedBy: user.id, on: db)
+                reason: "role created: \(payload.name)", changedBy: req.actingUserID, on: db)
             return role
         }
         await req.application.announcePolicySetChange()
@@ -274,7 +274,7 @@ struct RoleController: RouteCollection {
 
     /// PATCH /api/iam/roles/:roleID
     func update(req: Request) async throws -> RoleDTO {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let existing = try await find(req)
         try requireUnmanaged(existing)
         guard let owner = try owner(of: existing), let id = existing.id else {
@@ -311,7 +311,7 @@ struct RoleController: RouteCollection {
                 throw RoleError.duplicateName(name)
             }
             try await PolicySetVersionService.bump(
-                reason: "role updated: \(name)", changedBy: user.id, on: db)
+                reason: "role updated: \(name)", changedBy: req.actingUserID, on: db)
             return role
         }
         await req.application.announcePolicySetChange()
@@ -321,7 +321,7 @@ struct RoleController: RouteCollection {
 
     /// DELETE /api/iam/roles/:roleID
     func delete(req: Request) async throws -> HTTPStatus {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let role = try await find(req)
         try requireUnmanaged(role)
         guard let owner = try owner(of: role), let id = role.id else {
@@ -345,7 +345,7 @@ struct RoleController: RouteCollection {
             guard bindings == 0 else { throw RoleError.roleInUse(name, bindings) }
             try await IAMRoleDefinition.query(on: db).filter(\.$id == id).delete()
             try await PolicySetVersionService.bump(
-                reason: "role deleted: \(name)", changedBy: user.id, on: db)
+                reason: "role deleted: \(name)", changedBy: req.actingUserID, on: db)
         }
         await req.application.announcePolicySetChange()
 

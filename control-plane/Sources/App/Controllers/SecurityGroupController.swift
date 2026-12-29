@@ -87,7 +87,7 @@ struct SecurityGroupController: RouteCollection {
     /// POST /api/security-groups
     @Sendable
     func createGroup(req: Request) async throws -> SecurityGroupResponse {
-        let user = try req.auth.require(User.self)
+        _ = try req.auth.require(User.self)
         let request = try req.content.decodeValidated(CreateSecurityGroupRequest.self)
 
         let project = try await req.authorizedProjectForCreate(
@@ -105,7 +105,7 @@ struct SecurityGroupController: RouteCollection {
             projectID: projectId,
             name: name,
             description: request.description,
-            createdByID: try user.requireID()
+            createdByID: req.actingUserID
         )
         do {
             try await req.db.transaction { db in

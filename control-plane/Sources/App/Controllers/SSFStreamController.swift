@@ -53,7 +53,7 @@ struct SSFStreamController: RouteCollection {
 
     func create(req: Request) async throws -> Response {
         let organizationID = try await authorizedOrganizationID("ssf:manage", on: req)
-        let user = try req.requireActingUser("Creating an SSF stream")
+        _ = try req.requireActingUser("Creating an SSF stream")
 
         let request = try req.content.decodeValidated(CreateSSFStreamRequest.self)
         try SSFValidation.validateTransmitterURL(
@@ -69,7 +69,7 @@ struct SSFStreamController: RouteCollection {
             expectedAudience: request.expectedAudience ?? [],
             deliveryMethod: request.deliveryMethod,
             eventsRequested: request.eventsRequested ?? [],
-            createdByID: try user.requireID()
+            createdByID: req.actingUserID
         )
         try await req.db.transaction { db in
             // Two identical streams would apply each of the transmitter's
