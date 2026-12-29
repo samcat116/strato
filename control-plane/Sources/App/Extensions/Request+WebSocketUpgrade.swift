@@ -13,6 +13,9 @@ extension Request {
         guard headers[canonicalForm: "upgrade"].contains(where: { $0.lowercased() == "websocket" }) else {
             throw Abort(.upgradeRequired, reason: "This endpoint only speaks WebSocket")
         }
-        return webSocket(maxFrameSize: maxFrameSize) { _, socket in onUpgrade(socket) }
+        return webSocket(maxFrameSize: maxFrameSize) { request, socket in
+            guard request.application.openWebSockets.add(socket) else { return }
+            onUpgrade(socket)
+        }
     }
 }

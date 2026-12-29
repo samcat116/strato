@@ -151,6 +151,13 @@ struct AppleVirtualizationRuntimeTests {
             try await service.rebootVM(vmId: id)
             #expect(try await service.getVMStatus(vmId: id) == .running)
             #expect(await service.hasLiveSession(vmId: id))
+            // The agent stops. A paused VM must not outlast it either. This
+            // guest has no system that could obey, so it is forced.
+            try await service.pauseVM(vmId: id)
+            let stopping = ContinuousClock.now
+            await service.shutdown()
+            #expect(ContinuousClock.now - stopping < .seconds(service.shutdownBudgetSeconds))
+            #expect(await service.hasLiveSession(vmId: id) == false)
         } catch {
             try await service.deleteVM(vmId: id)
             throw error

@@ -739,7 +739,7 @@ extension Agent {
         for (type, service) in hypervisorServices {
             do {
                 try await StageBudget.run(
-                    seconds: 5, stage: "hypervisor-shutdown", onTimeout: .abandon
+                    seconds: service.shutdownBudgetSeconds, stage: "hypervisor-shutdown", onTimeout: .abandon
                 ) {
                     await service.stopObservingLifecycle()
                     await service.shutdown()

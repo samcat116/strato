@@ -30,17 +30,23 @@ public struct CoreDNSDependencyModule: NodeDependencyModule {
     public let affectedCapabilities: [NodeCapability] = []
 
     private let version: @Sendable () async -> String?
+    private let runningVersion: @Sendable () async -> String?
     private let status: @Sendable () async -> Status
 
     public init(
-        version: @escaping @Sendable () async -> String?, status: @escaping @Sendable () async -> Status
+        version: @escaping @Sendable () async -> String?,
+        runningVersion: @escaping @Sendable () async -> String? = { nil },
+        status: @escaping @Sendable () async -> Status
     ) {
         self.version = version
+        self.runningVersion = runningVersion
         self.status = status
     }
 
     public func inspect() async -> NodeDependencyInspection {
         let status = await status()
+        async let installed = version()
+        async let running = status != .notNeeded ? runningVersion() : nil
         let reason: NodeDependencyFailureReason? =
             switch status {
             case .notNeeded, .idle, .serving: nil
@@ -66,8 +72,9 @@ public struct CoreDNSDependencyModule: NodeDependencyModule {
                         + "missing or out of date: \(failure)")
             }
         return NodeDependencyInspection(
-            supervisorState: .notApplicable, installedVersion: await version(), compatibility: .compatible,
-            functionalState: reason == nil ? .healthy : .unhealthy, reason: reason, isNeeded: status != .notNeeded)
+            supervisorState: .notApplicable, installedVersion: await installed, compatibility: .compatible,
+            functionalState: reason == nil ? .healthy : .unhealthy, reason: reason, isNeeded: status != .notNeeded
+        ).reportingRunningVersion(status != .notNeeded ? await running : nil, software: "CoreDNS")
     }
 }
 
@@ -89,16 +96,19 @@ public struct AlloyDependencyModule: NodeDependencyModule {
     private let systemd: any SystemdControlling
     private let isOldServiceOurs: @Sendable () async -> Bool
     private let version: @Sendable (_ service: String) async -> String?
+    private let runningVersion: @Sendable (_ service: String) async -> String?
 
     /// - Parameter isOldServiceOurs: Whether Strato's installer wrote `alloy.service`.
     public init(
         systemd: any SystemdControlling,
         isOldServiceOurs: @escaping @Sendable () async -> Bool,
-        version: @escaping @Sendable (_ service: String) async -> String?
+        version: @escaping @Sendable (_ service: String) async -> String?,
+        runningVersion: @escaping @Sendable (_ service: String) async -> String? = { _ in nil }
     ) {
         self.systemd = systemd
         self.isOldServiceOurs = isOldServiceOurs
         self.version = version
+        self.runningVersion = runningVersion
     }
 
     /// Whether the text of `alloy.service` is what Strato's installer writes.
@@ -117,7 +127,10 @@ public struct AlloyDependencyModule: NodeDependencyModule {
                 isNeeded: false)
         }
 
-        async let installed = version(alloy.name)
+        let serviceName = alloy.name
+        let isActive = alloy.supervisorState == .active
+        async let installed = version(serviceName)
+        async let running = isActive ? runningVersion(serviceName) : nil
         let helper = await systemd.inspect(unit: Self.helperService)
         var reason = Self.problem(alloy, effect: "this host's metrics and logs don't reach Strato")
         if reason == nil {
@@ -126,7 +139,8 @@ public struct AlloyDependencyModule: NodeDependencyModule {
         }
         return NodeDependencyInspection(
             supervisorState: alloy.supervisorState, installedVersion: await installed, compatibility: .compatible,
-            functionalState: reason == nil ? .healthy : .unhealthy, reason: reason)
+            functionalState: reason == nil ? .healthy : .unhealthy, reason: reason
+        ).reportingRunningVersion(await running, software: "Alloy")
     }
 
     private static func problem(_ unit: SystemdUnitObservation, effect: String) -> NodeDependencyFailureReason? {

@@ -70,8 +70,14 @@ actor JWTSVIDAuthorityStore {
     /// Floor between unknown-`kid`-triggered refreshes.
     private let unknownKeyRefreshCooldown: TimeInterval
 
+    /// How long the cached keys are used without another try after a refresh
+    /// failed. A try can take as long as the SPIRE client's timeout, and every
+    /// request would wait for it.
+    private let failedRefreshCooldown: TimeInterval
+
     private var cached: (verifiers: JWTSVIDVerifiers, fetchedAt: Date)?
     private var lastUnknownKeyRefresh: Date?
+    private var lastFailedRefresh: Date?
 
     /// The fetch currently in flight, if any, so concurrent callers join it
     /// instead of starting their own.
@@ -82,13 +88,15 @@ actor JWTSVIDAuthorityStore {
         audience: String,
         logger: Logger,
         refreshInterval: TimeInterval = 300,
-        unknownKeyRefreshCooldown: TimeInterval = 10
+        unknownKeyRefreshCooldown: TimeInterval = 10,
+        failedRefreshCooldown: TimeInterval = 10
     ) {
         self.source = source
         self.audience = audience
         self.logger = logger
         self.refreshInterval = refreshInterval
         self.unknownKeyRefreshCooldown = unknownKeyRefreshCooldown
+        self.failedRefreshCooldown = failedRefreshCooldown
     }
 
     var trustDomain: String { source.trustDomain }
@@ -127,10 +135,14 @@ actor JWTSVIDAuthorityStore {
         if let cached, Date().timeIntervalSince(cached.fetchedAt) < refreshInterval {
             return cached.verifiers
         }
+        if let cached, let lastFailedRefresh, Date().timeIntervalSince(lastFailedRefresh) < failedRefreshCooldown {
+            return cached.verifiers
+        }
         do {
             return try await fetchVerifiers()
         } catch {
             guard let cached else { throw error }
+            lastFailedRefresh = Date()
             logger.warning(
                 "JWT authority refresh failed; reusing cached keys",
                 metadata: [

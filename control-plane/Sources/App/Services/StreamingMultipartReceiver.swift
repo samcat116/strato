@@ -134,7 +134,7 @@ enum StreamingMultipartReceiver {
         }
 
         do {
-            for try await chunk in req.body {
+            for try await chunk in req.bodyChunks {
                 try Task.checkCancellation()
                 try parser.execute(chunk)
                 try state.throwIfFailed()

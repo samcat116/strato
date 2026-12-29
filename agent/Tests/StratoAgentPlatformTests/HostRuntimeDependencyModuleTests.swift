@@ -193,14 +193,35 @@ struct HostRuntimeDependencyModuleTests {
         #expect(await module.inspect().isHealthy)
     }
 
-    @Test("A missing sandbox guest image withdraws only sandbox placement")
-    func sandboxGuestImage() async {
-        let fileSystem = ScriptedHostFileSystem()
-        let module = SandboxGuestImageDependencyModule(path: "/var/lib/strato/guest.ext4", fileSystem: fileSystem)
-        #expect(module.affectedCapabilities == [.sandboxPlacement])
-        #expect(await module.inspect().functionalState == .unhealthy)
-        fileSystem.update { $0.files.insert("/var/lib/strato/guest.ext4") }
-        #expect(await module.inspect().isHealthy)
+    @Test("A missing, incomplete or foreign sandbox guest image withdraws only sandbox placement")
+    func sandboxGuestImage() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("strato-guest-image-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func module(_ architecture: CPUArchitecture) -> SandboxGuestImageDependencyModule {
+            SandboxGuestImageDependencyModule(path: directory.path, architecture: architecture)
+        }
+        #expect(module(.x8664).affectedCapabilities == [.sandboxPlacement])
+
+        let missing = await module(.x8664).inspect()
+        #expect(missing.functionalState == .unhealthy)
+        #expect(missing.reason?.message.contains("manifest not found") == true)
+
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(
+            """
+            {"schemaVersion": 2, "version": "v", "capabilities": [], "artifacts": [
+              {"arch": "x86_64", "kernel": "vmlinux", "initramfs": "initramfs", "bootArgs": ""}]}
+            """.utf8
+        ).write(to: directory.appendingPathComponent("guest.json"))
+        try Data().write(to: directory.appendingPathComponent("vmlinux"))
+        let incomplete = await module(.x8664).inspect()
+        #expect(incomplete.functionalState == .unhealthy)
+        #expect(incomplete.reason?.message.contains("artifact missing") == true)
+
+        try Data().write(to: directory.appendingPathComponent("initramfs"))
+        #expect(await module(.x8664).inspect().isHealthy)
+        #expect(await module(.arm64).inspect().reason?.message.contains("no artifacts for aarch64") == true)
     }
 
     @Test("A probe still blocked on a hung filesystem is reported, not stacked")

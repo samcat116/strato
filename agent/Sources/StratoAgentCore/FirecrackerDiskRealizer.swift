@@ -50,6 +50,10 @@ public actor LocalFirecrackerDiskRealizer: FirecrackerDiskRealizing {
 
 /// Maps native RBD attachments through krbd for Firecracker and reference
 /// counts mappings shared by multiple local realizations.
+///
+/// Operations on one image run one after another. They wait for `rbd` between
+/// reading a reference count and acting on it, and another operation in that
+/// gap could take a device that is about to be unmapped.
 public actor KRBDDiskRealizer: FirecrackerDiskRealizing {
     private struct Mapping: Sendable {
         let path: String
@@ -71,7 +75,14 @@ public actor KRBDDiskRealizer: FirecrackerDiskRealizing {
     private let mappingStatePath: String
     private let deviceExists: @Sendable (String) -> Bool
     private let readTextFile: @Sendable (String) throws -> String
-    private var mappings: [String: Mapping]
+    /// Nil until the inventory on disk has been read. See ``loadMappings()``.
+    private var inventory: [String: Mapping]?
+    private var mappings: [String: Mapping] {
+        get { inventory ?? [:] }
+        set { inventory = newValue }
+    }
+    /// Images with an operation in progress, and the operations waiting for it.
+    private var busyImages: [String: [CheckedContinuation<Void, Never>]] = [:]
 
     public init(
         rbdPath: String = CephRBDStorageBackend.defaultRBDPath,
@@ -89,27 +100,64 @@ public actor KRBDDiskRealizer: FirecrackerDiskRealizing {
         self.deviceExists = deviceExists
         self.readTextFile = readTextFile
         self.runSubprocess = runSubprocess
-        if let data = try? Data(contentsOf: URL(fileURLWithPath: mappingStatePath)),
-            let persisted = try? JSONDecoder().decode([String: String].self, from: data)
-        {
-            self.mappings = persisted.reduce(into: [:]) { result, entry in
-                result[entry.key] = Mapping(path: entry.value, references: 0)
-            }
-        } else {
-            self.mappings = [:]
+    }
+
+    /// Reads the inventory of kernel mappings, once.
+    ///
+    /// Only a missing file means that there are none. Any other failure keeps
+    /// the file and refuses the operation: starting empty would overwrite the
+    /// only record of devices that running VMs still use. The next operation
+    /// tries again, so repairing the file needs no restart.
+    private func loadMappings() throws {
+        guard inventory == nil else { return }
+        do {
+            let data = try Data(contentsOf: URL(fileURLWithPath: mappingStatePath))
+            inventory = try JSONDecoder().decode([String: String].self, from: data)
+                .mapValues { Mapping(path: $0, references: 0) }
+        } catch CocoaError.fileReadNoSuchFile {
+            inventory = [:]
+        } catch {
+            throw KRBDInventoryUnreadableError(path: mappingStatePath, reason: "\(error)")
         }
+    }
+
+    /// Runs `operation` once every earlier one on the same image has finished.
+    private func exclusively<T: Sendable>(
+        on attachment: DiskAttachment, _ operation: () async throws -> T
+    ) async throws -> T {
+        let image = imageCoordinate(of: attachment)
+        if busyImages[image] == nil {
+            busyImages[image] = []
+        } else {
+            await withCheckedContinuation { busyImages[image]?.append($0) }
+        }
+        defer {
+            // The image stays busy while it is handed to the next one waiting.
+            if busyImages[image]?.isEmpty == false {
+                busyImages[image]?.removeFirst().resume()
+            } else {
+                busyImages[image] = nil
+            }
+        }
+        try loadMappings()
+        return try await operation()
     }
 
     public func realize(
         _ attachment: DiskAttachment, readOnly: Bool
     ) async throws -> FirecrackerRealizedDisk {
-        guard
-            case .rbd(let protocolRbd) = attachment.value
-        else {
+        guard case .rbd(let rbd) = attachment.value else {
             return FirecrackerRealizedDisk(
                 canonical: attachment, realized: attachment, readOnly: readOnly)
         }
+        return try await exclusively(on: attachment) {
+            try await realize(attachment, rbd, readOnly: readOnly)
+        }
+    }
 
+    private func realize(
+        _ attachment: DiskAttachment, _ protocolRbd: Strato_Agent_V1_DiskAttachmentRbd, readOnly: Bool
+    ) async throws -> FirecrackerRealizedDisk {
         let key = mappingKey(for: attachment, readOnly: readOnly)
         if var existing = mappings[key] {
             if deviceExists(existing.path),
@@ -192,6 +240,14 @@ public actor KRBDDiskRealizer: FirecrackerDiskRealizing {
             return FirecrackerRealizedDisk(
                 canonical: attachment, realized: attachment, readOnly: readOnly)
         }
+        return try await exclusively(on: attachment) {
+            try await adoptMapping(of: attachment, readOnly: readOnly)
+        }
+    }
+
+    private func adoptMapping(
+        of attachment: DiskAttachment, readOnly: Bool
+    ) async throws -> FirecrackerRealizedDisk {
         let key = mappingKey(for: attachment, readOnly: readOnly)
         guard var mapping = mappings[key], deviceExists(mapping.path) else {
             throw StorageBackendError.hostMisconfiguration(
@@ -214,6 +270,10 @@ public actor KRBDDiskRealizer: FirecrackerDiskRealizing {
 
     public func release(_ disk: FirecrackerRealizedDisk) async throws {
         guard case .rbd = disk.canonical.value else { return }
+        try await exclusively(on: disk.canonical) { try await releaseMapping(of: disk) }
+    }
+
+    private func releaseMapping(of disk: FirecrackerRealizedDisk) async throws {
         let key = mappingKey(for: disk.canonical, readOnly: disk.readOnly)
         guard var mapping = mappings[key] else { return }
         if mapping.references > 1 {
@@ -259,14 +319,19 @@ public actor KRBDDiskRealizer: FirecrackerDiskRealizing {
         ].joined(separator: "/")
     }
 
-    private func uncertainMappingMarker(for attachment: DiskAttachment) -> String {
+    /// The image itself, whatever the credential and access mode.
+    private func imageCoordinate(of attachment: DiskAttachment) -> String {
         guard case .rbd(let protocolRbd) = attachment.value else {
-            preconditionFailure("Only RBD attachments have mapping markers")
+            preconditionFailure("Only RBD attachments have an image coordinate")
         }
-        let coordinate = [
+        return [
             protocolRbd.clusterID.lowercased(), protocolRbd.pool, protocolRbd.namespace, protocolRbd.image,
         ].joined(separator: "/")
-        let digest = SHA256.hash(data: Data(coordinate.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func uncertainMappingMarker(for attachment: DiskAttachment) -> String {
+        let digest = SHA256.hash(data: Data(imageCoordinate(of: attachment).utf8)).map { String(format: "%02x", $0) }
+            .joined()
         return mappingStatePath + ".building-" + digest
     }
 
@@ -398,5 +463,14 @@ struct KRBDMappingBlockedError: Error, LocalizedError, ClassifiableError {
     var failureClassification: FailureClassification { .blocked }
     var errorDescription: String? {
         "Kernel RBD map completion is unknown (\(markerPath)). Confirm the map process stopped, inspect rbd device list, and verify/recover the exact cluster, pool, namespace, and image mapping before removing this marker and retrying; process exit alone does not remove a kernel mapping."
+    }
+}
+
+struct KRBDInventoryUnreadableError: Error, LocalizedError, ClassifiableError {
+    let path: String
+    let reason: String
+    var failureClassification: FailureClassification { .blocked }
+    var errorDescription: String? {
+        "The record of this host's kernel RBD mappings (\(path)) can't be read: \(reason). Ceph disks on Firecracker are refused until it can, because running VMs may still use those devices. Repair or restore the file. Only if no Firecracker VM on this host uses a Ceph disk, unmap what rbd device list still shows and remove the file."
     }
 }

@@ -39,6 +39,26 @@ struct SCIMExternalIDRetryTests {
         try await app.shutdownForTesting()
     }
 
+    @Test("Concurrent changes of one resource's external ID leave exactly one")
+    func concurrentChange() async throws {
+        try await withTestApp { app in
+            let org = try await TestDataBuilder(db: app.db).createOrganization()
+            let resource = UUID()
+            // Both have saved their mapping before either removes the other's.
+            app.databases.middleware.use(SCIMInsertBarrier(gate: SCIMInsertGate(), afterInsert: true))
+            async let a: Void = SCIMExternalID.upsert(
+                organizationID: org.requireID(), resourceType: .group, externalId: "a", internalId: resource,
+                on: app.db)
+            async let b: Void = SCIMExternalID.upsert(
+                organizationID: org.requireID(), resourceType: .group, externalId: "b", internalId: resource,
+                on: app.db)
+            _ = try await (a, b)
+            let rows = try await SCIMExternalID.query(on: app.db).all()
+            #expect(rows.count == 1)
+            #expect(rows.first?.internalId == resource)
+        }
+    }
+
     @Test(
         "Only own-key INSERT errors retry; three attempts preserve the original PostgreSQL error",
         arguments: [
@@ -220,9 +240,11 @@ private actor SCIMInsertGate {
 
 private struct SCIMInsertBarrier: AsyncModelMiddleware {
     let gate: SCIMInsertGate
+    var afterInsert = false
     func create(model: SCIMExternalID, on db: any Database, next: any AnyAsyncModelResponder) async throws {
-        await gate.arrive()
+        if !afterInsert { await gate.arrive() }
         try await next.create(model, on: db)
+        if afterInsert { await gate.arrive() }
         await gate.created(model.internalId)
     }
     func update(model: SCIMExternalID, on db: any Database, next: any AnyAsyncModelResponder) async throws {

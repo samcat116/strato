@@ -313,4 +313,92 @@ struct KRBDDiskRealizerTests {
         #expect(persisted.isEmpty)
         #expect(await recorder.invocations.filter { $0.arguments.contains("unmap") }.count == 2)
     }
+
+    @Test("An image requested while its last mapping is being removed gets a mapping of its own")
+    func realizeWaitsForUnmap() async throws {
+        let recorder = KRBDCommandRecorder()
+        let state = temporaryMappingStatePath()
+        defer { try? FileManager.default.removeItem(at: state.directory) }
+        let (unmapping, started) = AsyncStream<Void>.makeStream()
+        let realizer = KRBDDiskRealizer(
+            rbdPath: "/fake/rbd", mappingStatePath: state.path,
+            deviceExists: { _ in true }, readTextFile: textReader(),
+            runSubprocess: { executable, arguments, _ in
+                if arguments.first == "unmap" {
+                    started.yield()
+                    // Time for the other request to reach the realizer.
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                return await recorder.run(executable, arguments)
+            })
+        let first = try await realizer.realize(attachment, readOnly: false)
+
+        async let released: Void = realizer.release(first)
+        for await _ in unmapping { break }
+        let second = try await realizer.realize(attachment, readOnly: false)
+        try await released
+
+        #expect(second.realized == .blockDevice(path: "/dev/rbd1"))
+        #expect(await recorder.invocations.filter { $0.arguments.contains("map") }.count == 2)
+        let persisted = try JSONDecoder().decode(
+            [String: String].self, from: Data(contentsOf: URL(fileURLWithPath: state.path)))
+        #expect(Array(persisted.values) == ["/dev/rbd1"])
+    }
+
+    @Test("First mappings of one image at the same time all succeed")
+    func concurrentFirstMappings() async throws {
+        let recorder = KRBDCommandRecorder()
+        let state = temporaryMappingStatePath()
+        defer { try? FileManager.default.removeItem(at: state.directory) }
+        let realizer = KRBDDiskRealizer(
+            rbdPath: "/fake/rbd", mappingStatePath: state.path,
+            deviceExists: { _ in true }, readTextFile: textReader(readOnlyDevices: ["rbd0", "rbd1"]),
+            runSubprocess: { executable, arguments, _ in
+                if arguments.contains("map") { try await Task.sleep(for: .milliseconds(20)) }
+                return await recorder.run(executable, arguments)
+            })
+        let attachment = attachment
+        let paths = try await withThrowingTaskGroup(of: DiskAttachment.self) { group in
+            for _ in 0..<5 {
+                group.addTask { try await realizer.realize(attachment, readOnly: true).realized }
+            }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+        #expect(paths == Array(repeating: .blockDevice(path: "/dev/rbd0"), count: 5))
+        #expect(await recorder.invocations.filter { $0.arguments.contains("map") }.count == 1)
+    }
+
+    @Test("A mapping record that can't be read is kept, and Ceph disks are refused until it can")
+    func unreadableInventoryIsKept() async throws {
+        let recorder = KRBDCommandRecorder()
+        let state = temporaryMappingStatePath()
+        defer { try? FileManager.default.removeItem(at: state.directory) }
+        let runner: SubprocessRunner = { executable, arguments, _ in await recorder.run(executable, arguments) }
+        let original = KRBDDiskRealizer(
+            rbdPath: "/fake/rbd", mappingStatePath: state.path,
+            deviceExists: { _ in true }, readTextFile: textReader(), runSubprocess: runner)
+        let disk = try await original.realize(attachment, readOnly: false)
+        let file = URL(fileURLWithPath: state.path)
+        let intact = try Data(contentsOf: file)
+        let damaged = intact.prefix(10)
+        try damaged.write(to: file)
+
+        let restarted = KRBDDiskRealizer(
+            rbdPath: "/fake/rbd", mappingStatePath: state.path,
+            deviceExists: { _ in true }, readTextFile: textReader(), runSubprocess: runner)
+        await #expect(throws: KRBDInventoryUnreadableError.self) {
+            try await restarted.realize(attachment, readOnly: false)
+        }
+        await #expect(throws: KRBDInventoryUnreadableError.self) {
+            try await restarted.adopt(attachment, readOnly: false)
+        }
+        await #expect(throws: KRBDInventoryUnreadableError.self) { try await restarted.release(disk) }
+        #expect(try Data(contentsOf: file) == damaged)
+        #expect(await recorder.invocations.filter { $0.arguments.contains("map") }.count == 1)
+
+        // Repaired: no restart needed.
+        try intact.write(to: file)
+        let adopted = try await restarted.adopt(attachment, readOnly: false)
+        #expect(adopted.realized == .blockDevice(path: "/dev/rbd0"))
+    }
 }
