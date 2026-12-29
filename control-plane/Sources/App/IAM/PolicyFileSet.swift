@@ -136,8 +136,8 @@ struct PolicyFileSet {
         let writes: [AccessPolicyWriter.Change]
         /// The policies the set has now.
         let members: Set<UUID>
-        /// Who the policies that the plan reads name, and where.
-        let names: [UUID: AccessPolicyStore.Names]
+        /// The policies that the plan reads, also those that stay as they are.
+        let read: [UUID: AccessPolicyWriter.Current]
     }
 
     private struct Step {
@@ -156,10 +156,16 @@ struct PolicyFileSet {
         let prepared = try await prepare(files)
         guard prepared.plan.fingerprint == fingerprint else { throw Self.outdated }
         guard !prepared.writes.isEmpty else { return prepared.plan }
-        let (set, organizationID, members, names) = (name, organizationID, prepared.members, prepared.names)
+        let (set, organizationID, members) = (name, organizationID, prepared.members)
+        let names = prepared.read.mapValues(\.names)
+        let revisions = prepared.read.mapValues(\.revision)
         try await writer.save(prepared.writes, in: organizationID, reason: "policy files applied: \(set)") { db in
-            // Each policy that changes is checked against its revision. This is for
-            // one that joined or left the set.
+            // The writer checks the revision of each policy that it changes. The plan
+            // also speaks for the others: who gains and loses access depends on them.
+            let found = try await AccessPolicy.query(on: db).filter(\.$id ~~ Array(revisions.keys)).all()
+            guard try found.reduce(into: [:], { $0[try $1.requireID()] = $1.revision }) == revisions
+            else { throw Self.outdated }
+            // One can join or leave the set.
             let now = try await Self.members(of: set, in: organizationID, on: db)
             guard Set(now.compactMap(\.id)) == members else { throw Self.outdated }
             // Someone who leaves is taken out of a policy without a new revision.
@@ -250,7 +256,7 @@ struct PolicyFileSet {
                 steps, same: same,
                 fingerprint: fingerprint(drafts, current: Array(current.values))),
             writes: writes, members: Set(members.compactMap(\.id)),
-            names: current.values.reduce(into: [:]) { $0[$1.id] = $1.names })
+            read: current.values.reduce(into: [:]) { $0[$1.id] = $1 })
     }
 
     /// A place gives a policy its organization, and a file can name a place by an
