@@ -5,6 +5,8 @@ import { Plus, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
+import { MetadataFilterBar } from "@/components/metadata/metadata-filter-bar";
+import { useMetadataFilters } from "@/components/ui/resource-list-controls";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { PageMessage } from "@/components/ui/page-states";
 import {
@@ -24,12 +26,15 @@ import {
 import { useOrganization } from "@/providers";
 import type { Project } from "@/lib/api/projects";
 
+const NO_PROJECTS: Project[] = [];
+
 export default function ProjectsPage() {
   const { currentOrg } = useOrganization();
   const orgId = currentOrg?.id;
 
   const projectsQuery = useProjectsForOrganization(orgId);
-  const { data: projects = [], isLoading: projectsLoading } = projectsQuery;
+  const { data: projects = NO_PROJECTS, isLoading: projectsLoading } = projectsQuery;
+  const { matching, bar: filterBar } = useMetadataFilters(projects);
   const hierarchyQuery = useHierarchy(orgId);
   const { permissions } = usePermissions([
     ...(orgId
@@ -73,8 +78,8 @@ export default function ProjectsPage() {
 
   const organizationHierarchy = hierarchyQuery.data?.organization;
   const rows = useMemo(
-    () => buildProjectTableRows(projects, organizationHierarchy, query),
-    [projects, organizationHierarchy, query]
+    () => buildProjectTableRows(matching, organizationHierarchy, query),
+    [matching, organizationHierarchy, query]
   );
   const folderOptions = useMemo(
     () => buildProjectFolderOptions(organizationHierarchy),
@@ -152,6 +157,10 @@ export default function ProjectsPage() {
           </div>
         </div>
 
+        <div className="border-b border-border px-4 py-3">
+          <MetadataFilterBar {...filterBar} />
+        </div>
+
         <ProjectsTable
           rows={rows}
           organizationName={currentOrg.name}
@@ -164,8 +173,8 @@ export default function ProjectsPage() {
           onEdit={setEditProject}
           onTransfer={setTransferProject}
           emptyMessage={
-            isSearching
-              ? `No projects match "${query.trim()}".`
+            isSearching || filterBar.filters.length > 0
+              ? "No projects match the search and filters."
               : "No projects yet. Create one to organize your VMs and images."
           }
         />

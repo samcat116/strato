@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import {
   Dialog,
   DialogContent,
@@ -59,6 +60,7 @@ export function CreateVolumeDialog({
     environment: null as EnvironmentChoice | null,
   });
   const [ioLimits, setIOLimits] = useState(NO_IO_LIMITS);
+  const metadata = useMetadataDraft();
 
   // The volume is created in the project selected in the header switcher.
   const { currentProject } = useProjectContext();
@@ -106,6 +108,8 @@ export function CreateVolumeDialog({
     const [kind, id = ""] = value.split(":");
     const snapshot =
       kind === "snapshot" ? exportedSnapshots.find((item) => item.id === id) : undefined;
+    // A volume made from a snapshot starts with the snapshot's labels.
+    if (snapshot || formData.sourceSnapshotId) metadata.reset(snapshot);
     setFormData((current) => ({
       ...current,
       sourceImageId: kind === "image" ? id : "",
@@ -132,6 +136,7 @@ export function CreateVolumeDialog({
       environment: null,
     });
     setIOLimits(NO_IO_LIMITS);
+    metadata.reset();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -166,6 +171,9 @@ export function CreateVolumeDialog({
       return;
     }
 
+    const changes = metadata.checkedChanges();
+    if (!changes) return;
+
     // Accepted, not created: the agent still has to place and materialize
     // it, and MutationWatcher toasts the outcome (backend STR-148).
     const payload = {
@@ -181,6 +189,7 @@ export function CreateVolumeDialog({
       sourceSnapshotId: formData.sourceSnapshotId || undefined,
       poolId: selectedPoolId || undefined,
       ...ioLimitsFromDraft(ioLimits),
+      ...changes,
     };
     await run({
       intentKey: JSON.stringify(["POST", "/api/volumes", payload]),
@@ -408,6 +417,14 @@ export function CreateVolumeDialog({
           <div className="grid grid-cols-2 gap-4">
             <VolumeIOLimitFields value={ioLimits} onChange={setIOLimits} />
           </div>
+          <MetadataFields
+            columns
+            draft={metadata}
+            node={projectNode(projectId)}
+            labels={
+              exportedSnapshots.find((item) => item.id === formData.sourceSnapshotId)?.labels
+            }
+          />
           {selectedPool?.clusterCapacity?.acceptsNewStorage === false && (
             <p role="alert" className="text-xs text-destructive">
               {selectedPool.clusterCapacity.state === "preparing"

@@ -6047,6 +6047,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{organizationID}/label-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List the labels an organization uses
+         * @description Every label key that resources in the organization have, with its values, the most used first, to suggest them where a label is typed. At most 1000 pairs. The labels of deleted resources stay in the list. Takes `label:manage` on the organization.
+         */
+        get: operations["listOrganizationLabelKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{projectID}/label-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List the labels a project uses
+         * @description Every label key that resources in the project have, with its values, the most used first, to suggest them where a label is typed. At most 1000 pairs. The labels of deleted resources stay in the list. Takes `label:manage` on the project. A caller who has it on the whole organization gets the organization's labels, so that a new project can start with the ones others use.
+         */
+        get: operations["listProjectLabelKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{organizationID}/oidc-providers": {
         parameters: {
             query?: never;
@@ -9607,12 +9653,14 @@ export interface components {
             projects: components["schemas"]["HierarchyProjectNode"][];
             quotas: components["schemas"]["HierarchyQuota"][];
         };
-        /** @description A folder node in the hierarchy tree. */
+        /** @description A folder node in the hierarchy tree. One that is only there to connect the tree, because the caller can't read it, has no labels or annotations. */
         HierarchyFolderNode: {
             /** Format: uuid */
             id: string;
             name: string;
             description: string;
+            labels?: components["schemas"]["ResourceLabels"];
+            annotations?: components["schemas"]["ResourceAnnotations"];
             path: string;
             depth: number;
             childOUs: components["schemas"]["HierarchyFolderNode"][];
@@ -12276,6 +12324,15 @@ export interface components {
             actorName?: string;
             /** Format: date-time */
             createdAt: string;
+        };
+        LabelKeyList: {
+            items: components["schemas"]["LabelKey"][];
+        };
+        /** @description A label key and the values it has. */
+        LabelKey: {
+            key: string;
+            /** @description The most used value first. */
+            values: string[];
         };
         LabelChangeListPage: {
             items: components["schemas"]["LabelChange"][];
@@ -24172,6 +24229,58 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    listOrganizationLabelKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The label keys, the most used first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelKeyList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listProjectLabelKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The label keys, the most used first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelKeyList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listOIDCProviders: {

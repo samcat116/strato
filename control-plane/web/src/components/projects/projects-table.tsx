@@ -1,6 +1,7 @@
 "use client";
 
 import { RowAction } from "@/components/ui/row-action";
+import { LabelBadges, metadataTargets, useLabelSelection } from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { errorMessage } from "@/lib/errors";
 import { confirmAction } from "@/providers/confirmation-provider";
@@ -83,8 +84,11 @@ export function ProjectsTable({
     return actions.canUpdate || actions.canTransfer || actions.canDelete;
   });
 
+  const selection = useLabelSelection(rows, ({ project }) => metadataTargets.project(project));
+
   return (
     <ResourceTable
+      selection={selection.table}
       columns={[
         "Project",
         "Location",
@@ -96,12 +100,14 @@ export function ProjectsTable({
       emptyMessage={emptyMessage}
       hasActions={hasAnyActions}
     >
-      {rows.map(({ project, folderPath }) => {
+      {rows.map((row) => {
+        const { project, folderPath } = row;
         const actions = actionsFor(project);
         const hasOverflowActions = actions.canTransfer || actions.canDelete;
 
         return (
           <TableRow key={project.id}>
+          {selection.cell(row)}
           <TableCell>
             <Link
               href={`/projects/${project.id}`}
@@ -114,6 +120,7 @@ export function ProjectsTable({
                 {project.description}
               </div>
             )}
+            <LabelBadges labels={project.labels} />
           </TableCell>
           <TableCell>
             {folderPath === null ? (

@@ -7,7 +7,10 @@ extension SandboxCommand {
     struct Snapshot: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Manage a sandbox's snapshots.",
-            subcommands: [List.self, Create.self, Delete.self, Restore.self, Export.self, Download.self],
+            subcommands: [
+                List.self, Create.self, Delete.self, Restore.self, Export.self, Download.self,
+                LabelsCommand<SandboxSnapshotMetadataTarget>.self,
+            ],
             defaultSubcommand: List.self
         )
 
@@ -15,6 +18,7 @@ extension SandboxCommand {
             static let configuration = CommandConfiguration(abstract: "List a sandbox's snapshots.")
 
             @OptionGroup var global: GlobalOptions
+            @OptionGroup var filters: MetadataFilterOptions
             @OptionGroup var paging: ListOptions
 
             @Argument(help: "Sandbox id.")
@@ -26,7 +30,8 @@ extension SandboxCommand {
                     let client = environment.makeClient()
                     let snapshots = try await paging.collect(id: { $0.id }) { limit, offset in
                         let page = try await client.listSandboxSnapshots(
-                            path: .init(sandboxID: sandboxID), query: .init(limit: limit, offset: offset)
+                            path: .init(sandboxID: sandboxID),
+                            query: .init(filter: filters.query, limit: limit, offset: offset)
                         ).ok.body.json
                         return (page.items, page.total, page.offset)
                     }
@@ -56,6 +61,7 @@ extension SandboxCommand {
                 discussion: "The sandbox keeps running unless --stop or --suspend is given.")
 
             @OptionGroup var mutation: MutationOptions
+            @OptionGroup var metadataOptions: NewMetadataOptions
 
             @Argument(help: "Sandbox id.")
             var sandboxID: String
@@ -77,7 +83,8 @@ extension SandboxCommand {
             func run() async throws {
                 try await mutation.perform { client in
                     let (accepted, snapshot) = try await requestSandboxSnapshot(
-                        client, sandboxID: sandboxID, name: name, stop: stop, suspend: suspend, ttlSeconds: ttl)
+                        client, sandboxID: sandboxID, name: name, labels: try metadataOptions.labels,
+                        annotations: try metadataOptions.annotations, stop: stop, suspend: suspend, ttlSeconds: ttl)
                     return (
                         accepted.id, snapshot.id, "Snapshot '\(snapshot.name)' (\(snapshot.id ?? "no id")) created."
                     )

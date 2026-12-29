@@ -669,14 +669,14 @@ struct GuestExecSessionTests {
     ) -> String {
         """
         {"name":"sandbox-1","environment":"test","image":"alpine","cpus":1,"memory":256,
-        "env":{},"status":"\(status)","conditions":{"converged":\(converged),
+        "env":{},"envValuesHidden":false,"status":"\(status)","conditions":{"converged":\(converged),
         "targetGeneration":\(target),"observedGeneration":\(observed)\(degraded)}}
         """
     }
 
     private static let acceptedWakeJSON = """
         {"resource":{"name":"sandbox-1","environment":"test","image":"alpine",
-        "cpus":1,"memory":256,"env":{},"status":"Starting","conditions":{"converged":false,"targetGeneration":2,"observedGeneration":1}},
+        "cpus":1,"memory":256,"env":{},"envValuesHidden":false,"status":"Starting","conditions":{"converged":false,"targetGeneration":2,"observedGeneration":1}},
         "targetGeneration":2,"mutationId":"00000000-0000-0000-0000-000000000001"}
         """
 

@@ -1,6 +1,12 @@
 "use client";
 
 import { RowAction } from "@/components/ui/row-action";
+import {
+  LabelBadges,
+  MetadataRowAction,
+  metadataTargets,
+  useLabelSelection,
+} from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { formatDateTime } from "@/lib/format-time";
 
@@ -21,6 +27,8 @@ function exportState(snapshot: VolumeSnapshot): string {
 
 interface SnapshotTableProps {
   snapshots: VolumeSnapshot[];
+  /** The whole filtered list, when `snapshots` is one page of it. */
+  allItems?: VolumeSnapshot[];
   volumes: Volume[];
   isLoading?: boolean;
   onRefresh?: () => void;
@@ -30,6 +38,7 @@ interface SnapshotTableProps {
 
 export function SnapshotTable({
   snapshots,
+  allItems,
   volumes,
   isLoading,
   onRefresh,
@@ -136,8 +145,11 @@ export function SnapshotTable({
   // asking twice does nothing.
   const canDelete = (snapshot: VolumeSnapshot) => snapshot.status !== "deleting";
 
+  const selection = useLabelSelection(snapshots, metadataTargets.volumeSnapshot, allItems);
+
   return (
     <ResourceTable
+      selection={selection.table}
       columns={[
         "Name",
         showVolumeColumn && "Volume",
@@ -155,6 +167,7 @@ export function SnapshotTable({
           : undefined;
         return (
           <TableRow key={snapshot.id}>
+            {selection.cell(snapshot)}
             <TableCell>
               <span className="font-medium text-foreground">
                 {snapshot.name}
@@ -169,6 +182,7 @@ export function SnapshotTable({
                   {snapshot.errorMessage}
                 </p>
               )}
+              <LabelBadges labels={snapshot.labels} />
             </TableCell>
             {showVolumeColumn && (
               <TableCell className="text-foreground/80">
@@ -201,6 +215,7 @@ export function SnapshotTable({
               )}
             </TableCell>
             <TableCell className="text-right">
+              <MetadataRowAction target={metadataTargets.volumeSnapshot(snapshot)} />
               {permissions[`restore:${snapshot.volumeId}`] && (
                 <RowAction
                   icon={RotateCcw}

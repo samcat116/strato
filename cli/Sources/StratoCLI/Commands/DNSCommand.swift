@@ -21,7 +21,7 @@ struct DNSCommand: AsyncParsableCommand {
             abstract: "Manage DNS zones.",
             subcommands: [
                 List.self, Get.self, Create.self, Update.self, Delete.self, Attach.self, Detach.self, Records.self,
-                Inbound.self,
+                Inbound.self, LabelsCommand<DNSZoneMetadataTarget>.self,
             ],
             defaultSubcommand: List.self
         )
@@ -30,6 +30,7 @@ struct DNSCommand: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "List DNS zones.")
 
             @OptionGroup var global: GlobalOptions
+            @OptionGroup var filters: MetadataFilterOptions
             @OptionGroup var paging: ListOptions
 
             @Option(name: .long, help: "Scope to one project id.")
@@ -42,7 +43,7 @@ struct DNSCommand: AsyncParsableCommand {
                     let projectID = try (project ?? environment.context.project).map(listFilterID)
                     let zones = try await paging.collect(id: { $0.id }) { limit, offset in
                         let page = try await client.listDNSZones(
-                            query: .init(projectId: projectID, limit: limit, offset: offset)
+                            query: .init(filter: filters.query, projectId: projectID, limit: limit, offset: offset)
                         ).ok.body.json
                         return (page.items, page.total, page.offset)
                     }
@@ -91,6 +92,8 @@ struct DNSCommand: AsyncParsableCommand {
                                 attachment.networkName,
                             ])
                         }
+                        table.addRow(["labels", formatMetadata(zone.labels?.additionalProperties)])
+                        table.addRow(["annotations", formatMetadata(zone.annotations?.additionalProperties)])
                         table.addRow(["created", formatDate(zone.createdAt)])
                         return table
                     }
@@ -102,6 +105,7 @@ struct DNSCommand: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "Create a DNS zone.")
 
             @OptionGroup var global: GlobalOptions
+            @OptionGroup var metadataOptions: NewMetadataOptions
 
             @Argument(help: "Fully-qualified zone name, e.g. acme.internal.")
             var name: String
@@ -119,7 +123,8 @@ struct DNSCommand: AsyncParsableCommand {
                         body: .json(
                             .init(
                                 name: name, description: description,
-                                projectId: try resolveProject(project, environment: env)))
+                                projectId: try resolveProject(project, environment: env),
+                                labels: try metadataOptions.labels, annotations: try metadataOptions.annotations))
                     ).ok.body.json
                     switch global.output {
                     case .table:
@@ -315,7 +320,9 @@ struct DNSCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "record",
             abstract: "Manage authored records in a DNS zone.",
-            subcommands: [List.self, Get.self, Create.self, Update.self, Delete.self],
+            subcommands: [
+                List.self, Get.self, Create.self, Update.self, Delete.self, LabelsCommand<DNSRecordMetadataTarget>.self,
+            ],
             defaultSubcommand: List.self
         )
 
@@ -323,6 +330,7 @@ struct DNSCommand: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "List a zone's authored records.")
 
             @OptionGroup var global: GlobalOptions
+            @OptionGroup var filters: MetadataFilterOptions
             @OptionGroup var paging: ListOptions
 
             @Argument(help: "Zone id.")
@@ -334,7 +342,7 @@ struct DNSCommand: AsyncParsableCommand {
                     let client = environment.makeClient()
                     let records = try await paging.collect(id: { $0.id }) { limit, offset in
                         let page = try await client.listDNSRecords(
-                            path: .init(zoneId: zone), query: .init(limit: limit, offset: offset)
+                            path: .init(zoneId: zone), query: .init(filter: filters.query, limit: limit, offset: offset)
                         ).ok.body.json
                         return (page.items, page.total, page.offset)
                     }
@@ -368,6 +376,7 @@ struct DNSCommand: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "Author a record in a zone.")
 
             @OptionGroup var global: GlobalOptions
+            @OptionGroup var metadataOptions: NewMetadataOptions
 
             @Argument(help: "Zone id.")
             var zone: String
@@ -402,7 +411,9 @@ struct DNSCommand: AsyncParsableCommand {
                     let record = try await environment.makeClient().createDNSRecord(
                         path: .init(zoneId: zone),
                         body: .json(
-                            .init(name: name, _type: recordType, value: value, ttl: ttl, view: recordView))
+                            .init(
+                                name: name, _type: recordType, value: value, ttl: ttl, view: recordView,
+                                labels: try metadataOptions.labels, annotations: try metadataOptions.annotations))
                     ).ok.body.json
                     switch global.output {
                     case .table:

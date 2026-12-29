@@ -8,16 +8,18 @@ struct ServiceAccountCommand: AsyncParsableCommand {
         commandName: "service-account", abstract: "Manage service accounts and registrations.",
         subcommands: [
             List.self, Create.self, Get.self, Update.self, Delete.self, SetRole.self, ClearRole.self,
-            Registrations.self, Register.self, Unregister.self,
+            Registrations.self, Register.self, Unregister.self, LabelsCommand<ServiceAccountMetadataTarget>.self,
         ])
 
     struct List: APIResultCommand {
         static let configuration = CommandConfiguration(
             commandName: "list", abstract: "List a project's service accounts.")
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @Argument(help: "Project id.") var project: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.listServiceAccounts(path: .init(projectID: project)).ok.body.json
+            try await client.listServiceAccounts(path: .init(projectID: project), query: .init(filter: filters.query))
+                .ok.body.json
         }
     }
 
@@ -28,7 +30,7 @@ struct ServiceAccountCommand: AsyncParsableCommand {
         @Option(
             name: .long,
             help:
-                "CreateServiceAccountRequest JSON file. Required fields include name. Optional fields include description."
+                "CreateServiceAccountRequest JSON file. Required fields include name. Optional fields include description, labels, annotations."
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
@@ -50,7 +52,9 @@ struct ServiceAccountCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(commandName: "update", abstract: "Update a service account.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Service account id.") var serviceAccount: String
-        @Option(name: .long, help: "UpdateServiceAccountRequest JSON file. Optional fields include description.")
+        @Option(
+            name: .long,
+            help: "UpdateServiceAccountRequest JSON file. Optional fields include description, labels, annotations.")
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await client.updateServiceAccount(

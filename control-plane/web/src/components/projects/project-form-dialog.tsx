@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { MetadataFields, useMetadataDraft } from "@/components/metadata";
 import {
   Dialog,
   DialogContent,
@@ -62,6 +63,7 @@ export function ProjectFormDialog({
   const [defaultEnvironment, setDefaultEnvironment] = useState("development");
   const [newEnvironment, setNewEnvironment] = useState("");
   const [location, setLocation] = useState(ORGANIZATION_ROOT);
+  const metadata = useMetadataDraft();
   const selectableFolders =
     project?.organizationalUnitId &&
     !folderOptions.some((folder) => folder.id === project.organizationalUnitId)
@@ -94,6 +96,7 @@ export function ProjectFormDialog({
         setEnvironments(DEFAULT_ENVIRONMENTS);
         setDefaultEnvironment("development");
         setLocation(ORGANIZATION_ROOT);
+        metadata.reset();
       }
       setNewEnvironment("");
     }
@@ -166,6 +169,7 @@ export function ProjectFormDialog({
           defaultEnvironment,
           organizationalUnitId:
             location === ORGANIZATION_ROOT ? undefined : location,
+          ...metadata.changes(),
         });
         toast.success(`Project "${trimmedName}" created`);
       }
@@ -325,6 +329,18 @@ export function ProjectFormDialog({
               </NativeSelect>
             </Field>
           </div>
+          {!isEdit && (
+            <MetadataFields
+              columns
+              draft={metadata}
+              node={
+                location === ORGANIZATION_ROOT
+                  ? { type: "organization", id: organizationId }
+                  : { type: "organizational_unit", id: location }
+              }
+              place={{ type: "organization", id: organizationId }}
+            />
+          )}
         </DialogForm>
       </DialogContent>
     </Dialog>
