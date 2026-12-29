@@ -325,7 +325,7 @@ struct AccessPolicyEndpointTests {
             #expect(try await fixture.send(.DELETE, "/\(id)").status == .conflict)
 
             // The provider stops mapping groups to roles, so nobody else would change it.
-            provider.adminClaimValues = []
+            provider.setAdminClaimValuesArray([])
             try await provider.save(on: app.db)
             #expect(try await shown().canChange)
             #expect(try await fixture.send(.PATCH, "/\(id)", change).status == .ok)
