@@ -72,6 +72,7 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
         // group without members and take away what they may do.
         let group = try await db.transaction { transaction in
             let group = try await lockGroup(id: id, on: transaction)
+            try await adopt(group, on: transaction)
             try await rename(group, to: resource.displayName, on: transaction)
             try await save(group, on: transaction)
             try await replaceMembers(of: group.requireID(), with: memberIDs(of: resource), on: transaction)
@@ -158,6 +159,7 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
         // All operations or none (RFC 7644, section 3.5.2).
         let (group, externalID) = try await db.transaction { transaction in
             let group = try await lockGroup(id: id, on: transaction)
+            try await adopt(group, on: transaction)
             var externalID: String?
             for operation in operations {
                 try await applyPatchOperation(operation, to: group, externalID: &externalID, on: transaction)
@@ -236,6 +238,19 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
             throw SCIMServerError.notFound(resourceType: "Group", id: id)
         }
         return group
+    }
+
+    /// From the first change on, the identity provider decides who is in a group,
+    /// also in one that somebody made here (#2003).
+    private func adopt(_ group: App.Group, on transaction: any Database) async throws {
+        guard !group.scimProvisioned else { return }
+        guard try await !GroupManager.hasMachines(group.requireID(), on: transaction) else {
+            throw SCIMServerError.conflict(
+                detail:
+                    "The group '\(group.name)' has machines in it. Only people can be in a synced group, so remove the machines first"
+            )
+        }
+        group.scimProvisioned = true
     }
 
     private func save(_ group: App.Group, on transaction: any Database) async throws {

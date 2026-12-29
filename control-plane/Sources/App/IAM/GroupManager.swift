@@ -72,7 +72,7 @@ struct GroupManager: Content, Equatable {
     static func requirePeopleOnly(in groupIDs: Set<UUID>, on db: any Database) async throws {
         for id in groupIDs.sorted(by: { $0.uuidString < $1.uuidString }) {
             guard try await Group.lockRow(id, on: db) else { continue }
-            guard try await GroupMachine.query(on: db).filter(\.$group.$id == id).count() == 0 else {
+            guard try await !hasMachines(id, on: db) else {
                 let name = try await Group.find(id, on: db)?.name ?? id.uuidString
                 throw Abort(
                     .conflict,
@@ -81,6 +81,10 @@ struct GroupManager: Content, Equatable {
                 )
             }
         }
+    }
+
+    static func hasMachines(_ groupID: UUID, on db: any Database) async throws -> Bool {
+        try await GroupMachine.query(on: db).filter(\.$group.$id == groupID).count() > 0
     }
 
     // MARK: - Changes by hand

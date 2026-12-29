@@ -121,6 +121,61 @@ struct SyncedGroupTests {
         }
     }
 
+    @Test("SCIM takes over a group that was made here with its first change, unless machines are in it")
+    func adopted() async throws {
+        try await withFixture { fixture in
+            _ = try await fixture.scimToken()
+            let handler = GroupSCIMHandler(
+                db: fixture.app.db, organizationID: try fixture.organization.requireID())
+            let context = SCIMRequestContext(
+                auth: .anonymous, baseURL: URL(string: "http://localhost:8080/scim/v2")!,
+                request: SCIMRequest(method: .PATCH, path: "/Groups"))
+            let id = try fixture.group.requireID()
+            let member = SCIMPatchValue.array([.object(["value": .string(fixture.id("bob").uuidString)])])
+            func addBob() async throws {
+                _ = try await handler.patch(
+                    id: id.uuidString, operations: [SCIMPatchOperation(op: .add, path: "members", value: member)],
+                    context: context)
+            }
+
+            let project = try await fixture.builder.createProject(name: "Home", organization: fixture.organization)
+            let account = ServiceAccount(name: "deployer", projectID: try project.requireID())
+            try await account.save(on: fixture.app.db)
+            let machine = try #require(
+                GroupMachine(IAMPrincipal(type: .serviceAccount, id: account.requireID()), groupID: id))
+            try await machine.save(on: fixture.app.db)
+            await #expect(throws: SCIMServerError.self) { try await addBob() }
+            #expect(try await fixture.members().isEmpty)
+            #expect(try await fixture.shown().managedBy == nil)
+
+            try await machine.delete(on: fixture.app.db)
+            try await addBob()
+            #expect(try await fixture.shown().managedBy?.type == .scim)
+            #expect(try await fixture.members() == ["bob": .scim])
+            #expect(try await fixture.add("alice").status == .conflict)
+            #expect(try await fixture.remove("bob") == .conflict)
+        }
+    }
+
+    @Test("Updating marks a group that the identity provider is linked to as synced")
+    func linkedBeforeUpdate() async throws {
+        try await withFixture { fixture in
+            _ = try await fixture.scimToken()
+            let db = fixture.app.db
+            let migration = RecordGroupMemberSource()
+            try await migration.revert(on: db)
+            let other = App.Group(
+                name: "Design", description: "", organizationID: try fixture.organization.requireID())
+            try await other.save(on: db)
+            try await SCIMExternalID.upsert(
+                organizationID: fixture.organization.requireID(), resourceType: .group, externalId: "ext-1",
+                internalId: fixture.group.requireID(), on: db)
+            try await migration.prepare(on: db)
+            #expect(try await fixture.shown().managedBy?.type == .scim)
+            #expect(try await App.Group.find(other.requireID(), on: db)?.scimProvisioned == false)
+        }
+    }
+
     @Test("Who was added by hand before the update is listed, and can be removed")
     func leftovers() async throws {
         try await withFixture(synced: true) { fixture in
