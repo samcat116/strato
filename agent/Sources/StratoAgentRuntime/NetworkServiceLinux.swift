@@ -123,6 +123,10 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// The rate limits that could not be set, by service port. Each reconcile
     /// pass tries them again.
     var missingRateLimits: [String: IngressRateLimit] = [:]
+    /// The S3 gateway's port, by the resolver ports whose rate limit leaves it out.
+    var unlimitedGatewayPorts: [String: Int] = [:]
+    /// Made for the first network that asks for private object storage.
+    var objectGatewayProxy: ObjectGatewayProxy?
     var connecting: Task<Void, any Error>?
     var disconnecting = false
     var southboundConnecting: Task<Void, any Error>?

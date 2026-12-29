@@ -1503,6 +1503,8 @@ RestartSec=10
 # agent re-adopts the hypervisor processes it left running. Signal only the
 # agent itself.
 KillMode=process
+# Each connection from a guest to the site's S3 gateway takes two.
+LimitNOFILE=8192:524288
 # Graceful shutdown takes seconds. Don't sit in final-sigterm for the 90s
 # default if something in the process ever fails to exit.
 TimeoutStopSec=30

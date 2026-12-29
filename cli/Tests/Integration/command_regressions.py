@@ -104,7 +104,7 @@ def check(binary, home, server):
 
     network = dict(id=first, name="net", subnet="10.0.0.0/24", projectId=second, attachedInterfaceCount=0,
                    dhcpEnabled=True, dnsServers=[], externalAccess=True, metadataEnabled=True,
-                   resolverEnabled=True, siteId=first,
+                   resolverEnabled=True, privateObjectStorage=False, siteId=first,
                    conditions=dict(converged=True, targetGeneration=1, observedGeneration=1))
     net_create = ["network", "create", "net", "--project", second, "--site", first, "--subnet", network["subnet"]]
     run(net_create + ["--no-ipv6", "--subnet6", "fd00::/64"], error="--no-ipv6")

@@ -1,0 +1,186 @@
+import Foundation
+import StratoShared
+
+/// What VMs may do without an access key (#1682).
+///
+/// Each VM has a role in the project's account, `vm-` and an ID of Strato's. The gateway
+/// gives temporary credentials for it to whoever has an identity token of that
+/// VM. It checks the token with the keys that the issuer publishes.
+extension ObjectGatewayClient {
+    private static let rolePrefix = "vm-"
+
+    /// Makes the gateway have the role as it is wanted. Repeating it changes
+    /// nothing. A change also applies to credentials that were given out before.
+    func realize(
+        _ role: DesiredObjectRole, in account: DesiredObjectAccount, issuer: String?, as manager: S3Credentials
+    ) async throws {
+        let name = DesiredObjectRole.name(roleId: role.roleID)
+        let policy = Self.policy(
+            reads: role.reads.values.sorted(), writes: role.writes.values.sorted(), tenant: account.tenant)
+        guard let policy, let spiffeID = role.optionalSpiffeID, let issuer else {
+            return try await deleteRole(name, as: manager)
+        }
+        let trust = Self.trust(in: spiffeID, issuer: issuer, account: account)
+        let operation = "make a VM's role"
+        let current = try await iam("GetRole", ["RoleName": name], as: manager)
+        if Self.errorCode(current) == "NoSuchEntity" {
+            let response = try await iam(
+                "CreateRole", ["RoleName": name, "AssumeRolePolicyDocument": trust], as: manager)
+            guard response.status == 200 else { throw refusal(response, to: operation) }
+        } else {
+            guard current.status == 200 else { throw refusal(current, to: "show a VM's role") }
+            if !Self.has(current, trust, in: "AssumeRolePolicyDocument") {
+                let response = try await iam(
+                    "UpdateAssumeRolePolicy", ["RoleName": name, "PolicyDocument": trust], as: manager)
+                guard response.status == 200 else { throw refusal(response, to: operation) }
+            }
+        }
+        let names = ["RoleName": name, "PolicyName": Self.policyName]
+        let existing = try await iam("GetRolePolicy", names, as: manager)
+        guard existing.status == 200 || Self.errorCode(existing) == "NoSuchEntity" else {
+            throw refusal(existing, to: "show a VM's role")
+        }
+        if existing.status == 200, Self.has(existing, policy, in: "PolicyDocument") { return }
+        let response = try await iam(
+            "PutRolePolicy", names.merging(["PolicyDocument": policy]) { $1 }, as: manager)
+        guard response.status == 200 else { throw refusal(response, to: "open buckets to a VM") }
+    }
+
+    /// Deletes all VMs' roles except `roleIDs`.
+    func deleteRoles(except roleIDs: [String] = [], as manager: S3Credentials) async throws {
+        let wanted = Set(roleIDs.map { DesiredObjectRole.name(roleId: $0) })
+        for name in try await roleNames(as: manager) where name.hasPrefix(Self.rolePrefix) && !wanted.contains(name) {
+            try await deleteRole(name, as: manager)
+        }
+    }
+
+    /// Whoever had credentials for the role can do nothing from then on.
+    private func deleteRole(_ name: String, as manager: S3Credentials) async throws {
+        for (action, parameters) in [
+            ("DeleteRolePolicy", ["RoleName": name, "PolicyName": Self.policyName]),
+            ("DeleteRole", ["RoleName": name]),
+        ] {
+            let response = try await iam(action, parameters, as: manager)
+            guard response.status == 200 || Self.errorCode(response) == "NoSuchEntity" else {
+                throw refusal(response, to: "delete a VM's role")
+            }
+        }
+    }
+
+    private func roleNames(as manager: S3Credentials) async throws -> [String] {
+        var names: [String] = []
+        var marker: String?
+        repeat {
+            var parameters = ["MaxItems": "1000"]
+            parameters["Marker"] = marker
+            let response = try await iam("ListRoles", parameters, as: manager)
+            guard response.status == 200 else { throw refusal(response, to: "list roles") }
+            // The gateway puts the tenant in front.
+            names += Self.values(of: "RoleName", in: response).map { String($0.split(separator: "$").last ?? "") }
+            let next = Self.values(of: "Marker", in: response).first
+            guard next == nil || next != marker else { throw ObjectGatewayError.unexpectedAnswer("list roles") }
+            marker = Self.values(of: "IsTruncated", in: response).first == "true" ? next : nil
+        } while marker != nil
+        return names
+    }
+
+    // MARK: The issuer
+
+    /// Makes the account trust the issuer's tokens for object storage, and those
+    /// of no other issuer.
+    func trust(_ issuer: String, in account: DesiredObjectAccount, as manager: S3Credentials) async throws {
+        let operation = "trust the identity tokens' issuer"
+        let provider = Self.providerARN(issuer, in: account)
+        guard try await !forgetIssuers(except: provider, as: manager) else { return }
+        // The gateway insists on a thumbprint, but only looks at it when it can't
+        // check the issuer's certificate otherwise.
+        let created = try await iam(
+            "CreateOpenIDConnectProvider",
+            [
+                "Url": issuer, "ClientIDList.member.1": InstanceBucketAccess.audience,
+                "ThumbprintList.member.1": String(repeating: "0", count: 40),
+            ], as: manager)
+        guard created.status == 200 || Self.errorCode(created) == "EntityAlreadyExists" else {
+            throw refusal(created, to: operation)
+        }
+    }
+
+    /// Returns whether the account knows `provider`.
+    @discardableResult
+    func forgetIssuers(except provider: String? = nil, as manager: S3Credentials) async throws -> Bool {
+        let response = try await iam("ListOpenIDConnectProviders", [:], as: manager)
+        guard response.status == 200 else { throw refusal(response, to: "list identity providers") }
+        let known = Self.values(of: "Arn", in: response)
+        for other in known where other != provider {
+            let response = try await iam(
+                "DeleteOpenIDConnectProvider", ["OpenIDConnectProviderArn": other], as: manager)
+            guard response.status == 200 || Self.errorCode(response) == "NoSuchEntity" else {
+                throw refusal(response, to: "forget an identity provider")
+            }
+        }
+        return provider.map(known.contains) ?? false
+    }
+
+    /// Finds out whether the gateway gives out temporary credentials, and takes
+    /// them. Both have to be turned on.
+    func checkTemporaryCredentials(as manager: S3Credentials) async throws {
+        let form = ["Action": "GetSessionToken", "Version": "2011-06-15", "DurationSeconds": "900"]
+        let response = try await signed(
+            "POST", at: adminEndpoint, path: "/", query: [:],
+            headers: ["content-type": "application/x-www-form-urlencoded"],
+            body: Data(AWSRequestSignature.queryString(form).utf8), credentials: manager, service: "sts")
+        guard response.status == 200, let session = TemporaryS3Credentials(response.body) else {
+            throw ObjectGatewayError.noTemporaryCredentials
+        }
+        let list = try await signed(
+            "GET", at: adminEndpoint, path: "/", query: [:],
+            headers: ["x-amz-security-token": session.sessionToken],
+            credentials: S3Credentials(accessKey: session.accessKey, secretKey: session.secretKey))
+        guard list.status == 200 else { throw ObjectGatewayError.noTemporaryCredentials }
+    }
+
+    // MARK: Documents
+
+    static func providerARN(_ issuer: String, in account: DesiredObjectAccount) -> String {
+        "arn:aws:iam::\(account.accountID):oidc-provider/\(withoutScheme(issuer))"
+    }
+
+    /// Lets one VM alone take the role.
+    private static func trust(in spiffeID: String, issuer: String, account: DesiredObjectAccount) -> String {
+        let name = withoutScheme(issuer)
+        return #"{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":["#
+            + #""\#(providerARN(issuer, in: account))"]},"Action":["sts:AssumeRoleWithWebIdentity"],"#
+            + #""Condition":{"StringEquals":{"\#(name):sub":"\#(spiffeID)","#
+            + #""\#(name):aud":"\#(InstanceBucketAccess.audience)"}}}]}"#
+    }
+
+    private static func withoutScheme(_ url: String) -> String {
+        url.range(of: "://").map { String(url[$0.upperBound...]) } ?? url
+    }
+
+    /// Whether an answer has exactly this document.
+    static func has(_ response: ObjectGatewayHTTPResponse, _ document: String, in element: String) -> Bool {
+        // In XML, its quotes are escaped.
+        String(decoding: response.body, as: UTF8.self).replacing("&quot;", with: "\"")
+            .contains("<\(element)>\(document)</\(element)>")
+    }
+
+    /// What is in all elements of a name. For text without anything to escape.
+    static func values(of element: String, in response: ObjectGatewayHTTPResponse) -> [String] {
+        String(decoding: response.body, as: UTF8.self).components(separatedBy: "<\(element)>").dropFirst()
+            .compactMap { rest in rest.range(of: "</\(element)>").map { String(rest[..<$0.lowerBound]) } }
+    }
+
+    /// Asks for something of the account's users and roles.
+    func iam(
+        _ action: String, _ parameters: [String: String], as manager: S3Credentials
+    ) async throws -> ObjectGatewayHTTPResponse {
+        let isLook = action.hasPrefix("Get") || action.hasPrefix("List")
+        if !isLook, await !mayChange() { throw ObjectGatewayError.superseded }
+        let form = parameters.merging(["Action": action, "Version": "2010-05-08"]) { $1 }
+        return try await signed(
+            "POST", at: adminEndpoint, path: "/", query: [:],
+            headers: ["content-type": "application/x-www-form-urlencoded"],
+            body: Data(AWSRequestSignature.queryString(form).utf8), credentials: manager, service: "iam")
+    }
+}

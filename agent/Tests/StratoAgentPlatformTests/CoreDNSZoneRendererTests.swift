@@ -37,13 +37,48 @@ struct CoreDNSZoneRendererTests {
     /// One network's worth of inputs, which is what most of these assert on.
     private func render(
         zones: [DesiredDNSZone], upstreams: [String] = [], searchDomain: String? = nil,
-        bindAddresses: [String] = ["169.254.1.0", "fd00:ec2:1::100"]
+        bindAddresses: [String] = ["169.254.1.0", "fd00:ec2:1::100"], objectGatewayHost: String? = nil
     ) -> CoreDNSZoneRenderer.Rendering {
         CoreDNSZoneRenderer.render(networks: [
             CoreDNSZoneRenderer.Network(
                 networkId: networkId, bindAddresses: bindAddresses, zones: zones,
-                upstreams: upstreams, searchDomain: searchDomain)
+                upstreams: upstreams, searchDomain: searchDomain, objectGatewayHost: objectGatewayHost)
         ])
+    }
+
+    // MARK: - The S3 gateway
+
+    @Test("The S3 gateway's name leads to this host, over IPv4 only")
+    func objectGateway() throws {
+        let corefile = try #require(file(render(zones: [], objectGatewayHost: "s3.example.com"), "Corefile"))
+        #expect(
+            corefile.contains(
+                """
+                s3.example.com:53 {
+                    bind 169.254.1.0 fd00:ec2:1::100
+                    template IN A {
+                        answer "{{ .Name }} 60 IN A 169.254.1.0"
+                    }
+                    template ANY ANY {
+                        rcode NOERROR
+                    }
+                    errors
+                }
+                """))
+        let ipv6Only = render(zones: [], bindAddresses: ["fd00:ec2:1::100"], objectGatewayHost: "s3.example.com")
+        #expect(try !#require(file(ipv6Only, "Corefile")).contains("s3.example.com"))
+    }
+
+    @Test("A network's own zone of that name stays, as two would keep CoreDNS from starting")
+    func objectGatewayZoneExists() throws {
+        let rendering = render(
+            zones: [
+                zone(records: [DesiredDNSRecord(name: "web.corp.example.com", type: "A", values: ["10.0.0.5"], ttl: 60)]
+                )
+            ], objectGatewayHost: "corp.example.com")
+        let corefile = try #require(file(rendering, "Corefile"))
+        #expect(!corefile.contains("template"))
+        #expect(rendering.diagnostics.contains { $0.contains("private object storage") })
     }
 
     // MARK: - Forward zones
