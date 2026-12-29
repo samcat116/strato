@@ -141,7 +141,7 @@ From the API, it is a policy like any other:
   "effect": "allow",
   "permissions": ["system-admin"],
   "who": [{ "type": "user", "id": "1f2dacf3-9353-4bee-aca3-d21412636eb4" }],
-  "where": [{ "type": "platform", "id": "00000000-0000-0000-0000-000000000000" }],
+  "where": [{ "type": "platform", "id": "00000000-0000-0000-0000-0000000000ff" }],
   "until": "2027-02-01T00:00:00Z"
 }
 ```
