@@ -50,28 +50,43 @@ extension ServiceAccount: LabeledResource {}
 extension Site: LabeledResource {}
 extension Agent: LabeledResource {}
 
-extension LabeledResource {
-    /// Takes the labels and annotations a copy of `source` was authorized to
-    /// start with. Annotations need no permission, so the caller's replace the
-    /// source's when it sent any.
-    func startAsCopy(of source: some LabeledResource, labels: [String: String], annotations: [String: String]?) {
-        self.labels = labels
-        self.annotations = annotations ?? source.annotations
+/// The labels that a request may store, decided before it took any lock.
+protocol AuthorizedLabels: Sendable {
+    /// Puts the labels on `resource`, which the caller saves in the same
+    /// transaction. Prefer `save(labelsBy:authorized:on:)` where the save is at
+    /// hand. Refused with `409` when the decision doesn't hold anymore.
+    func apply<Resource: Model & LabeledResource>(
+        to resource: Resource, on db: any Database
+    ) async throws where Resource.IDValue == UUID
+}
+
+/// The labels that a new resource may start with in `container`.
+struct AuthorizedInitialLabels: AuthorizedLabels {
+    let values: [String: String]
+    let container: IAMNode
+    /// The locks of these keys that hold in `container`. The caller may pass
+    /// them, or copies a label that is there already.
+    let locks: Set<UUID>
+
+    func apply<Resource: Model & LabeledResource>(
+        to resource: Resource, on db: any Database
+    ) async throws where Resource.IDValue == UUID {
+        resource.labels = values
+        guard !values.isEmpty else { return }
+        let chain = try await LabelKeyLocks.holdPlace(in: container, on: db)
+        try await LabelKeyLocks.requireOnly(locks, along: chain, keys: Set(values.keys), on: db)
     }
 }
 
 /// A change of labels that the caller may make, decided on the labels a resource
 /// had before the request took any lock.
-struct AuthorizedLabelChange: Sendable {
+struct AuthorizedLabelChange: AuthorizedLabels {
     let node: IAMNode
     let old: [String: String]
     let new: [String: String]
     /// The locks of the changed keys that the caller may pass.
     let locks: Set<UUID>
 
-    /// Puts the new labels on `resource`, which the caller saves in the same
-    /// transaction. Prefer `save(labelsBy:changing:on:)` where the save is at hand.
-    ///
     /// Refused with `409` when somebody else changed the labels since they were
     /// read. The new ones replace all of them, so storing them would undo that
     /// change, and nobody decided whether this caller may: the label could be
@@ -97,8 +112,8 @@ struct AuthorizedLabelChange: Sendable {
                 reason: "Somebody else just changed these labels. Nothing was saved. Load them again and retry.")
         }
         let chain = try await LabelKeyLocks.holdPlace(of: node, on: db)
-        let applying = try await LabelKeyLocks.along(chain, keys: LabelKeyLocks.changed(from: old, to: new), on: db)
-        guard try applying.allSatisfy({ try locks.contains($0.requireID()) }) else { throw LabelKeyLocks.changedPlace }
+        try await LabelKeyLocks.requireOnly(
+            locks, along: chain, keys: LabelKeyLocks.changed(from: old, to: new), on: db)
         resource.labels = new
     }
 }
@@ -122,7 +137,7 @@ extension Request {
     /// stored without its labels. Sending back the labels a resource already
     /// has is not a change, so an editor can save a form that contains them.
     ///
-    /// Hand the result to `save(labelsBy:changing:on:)`, which refuses when the
+    /// Hand the result to `save(labelsBy:authorized:on:)`, which refuses when the
     /// labels aren't the ones this decided on anymore.
     func authorizedLabelChange(
         _ requested: [String: String]?, of resource: some LabeledResource, at node: IAMNode
@@ -152,11 +167,11 @@ extension Request {
     /// asked without them before, so that nobody without the action gets here.
     func authorizedInitialLabels(
         _ requested: [String: String]?, in container: IAMNode, creatingWith action: String
-    ) async throws -> [String: String] {
+    ) async throws -> AuthorizedInitialLabels {
         let labels = requested ?? [:]
         if !labels.isEmpty { try await requireLabelChange(from: [:], to: labels, on: container) }
         try await requireCreation(action, on: container, labels: labels)
-        return labels
+        return try await initialLabels(labels, in: container)
     }
 
     /// The labels a copy of `source` starts with: the source's own, which takes
@@ -171,14 +186,24 @@ extension Request {
     func authorizedCopyLabels(
         _ requested: [String: String]?, of source: some LabeledResource, from sourceProjectID: UUID,
         in container: IAMNode, creatingWith action: String, on node: IAMNode? = nil
-    ) async throws -> [String: String] {
+    ) async throws -> AuthorizedInitialLabels {
         let labels = requested ?? source.labels
         let kept = Set(labels.keys).filter { labels[$0] == source.labels[$0] }
         try await requireLabelLocksAllowCopy(
             of: kept, from: IAMNode(type: .project, id: sourceProjectID), to: container)
         if labels != source.labels { try await requireLabelChange(from: source.labels, to: labels, on: container) }
         try await requireCreation(action, on: node ?? container, labels: labels)
-        return labels
+        return try await initialLabels(labels, in: container)
+    }
+
+    private func initialLabels(
+        _ labels: [String: String], in container: IAMNode
+    ) async throws -> AuthorizedInitialLabels {
+        guard !labels.isEmpty else { return AuthorizedInitialLabels(values: [:], container: container, locks: []) }
+        let chain = try await IAMResourceTree.resolve(container, cache: iamCache, on: db).chain
+        let locks = try await LabelKeyLocks.along(chain, keys: Set(labels.keys), on: db)
+        return AuthorizedInitialLabels(
+            values: labels, container: container, locks: Set(try locks.map { try $0.requireID() }))
     }
 
     /// Stores what the body changes of a snapshot's labels and annotations. The
@@ -194,7 +219,7 @@ extension Request {
             }
             try snapshot.requireNotTerminating()
             if let annotations = update.annotations { snapshot.annotations = annotations }
-            try await snapshot.save(labelsBy: self.requireMutationActor(), changing: labels, on: db)
+            try await snapshot.save(labelsBy: self.requireMutationActor(), authorized: labels, on: db)
         }
     }
 

@@ -91,8 +91,27 @@ enum LabelKeyLocks {
     /// so one of the two sees what the other did.
     @discardableResult
     static func holdPlace(of node: IAMNode, on db: any Database) async throws -> [IAMNode] {
+        try await holdPlace(of: node, skipping: 1, on: db)
+    }
+
+    /// The same for something new in `container`.
+    static func holdPlace(in container: IAMNode, on db: any Database) async throws -> [IAMNode] {
+        try await holdPlace(of: container, skipping: 0, on: db)
+    }
+
+    /// Refuses unless `locks` has every lock of `keys` along a chain that is held.
+    static func requireOnly(
+        _ locks: Set<UUID>, along chain: [IAMNode], keys: Set<String>, on db: any Database
+    ) async throws {
+        let applying = try await along(chain, keys: keys, on: db)
+        guard try applying.allSatisfy({ try locks.contains($0.requireID()) }) else { throw changedPlace }
+    }
+
+    private static func holdPlace(
+        of node: IAMNode, skipping skipped: Int, on db: any Database
+    ) async throws -> [IAMNode] {
         func container(_ chain: [IAMNode]) -> IAMNode? {
-            chain.dropFirst().first { $0.type == .project || $0.type == .organizationalUnit }
+            chain.dropFirst(skipped).first { $0.type == .project || $0.type == .organizationalUnit }
         }
         guard db.inTransaction, let sql = db as? any SQLDatabase else {
             throw Abort(.internalServerError, reason: "Changing labels takes a transaction")
@@ -108,8 +127,7 @@ enum LabelKeyLocks {
     }
 
     /// Waits for every label change in a project or folder that is about to move,
-    /// and keeps new ones out until the transaction ends. The insert of a new
-    /// resource waits too, because of its foreign key.
+    /// and keeps new ones out until the transaction ends.
     fileprivate static func holdSubtree(of node: IAMNode, on db: any Database) async throws {
         guard let sql = db as? any SQLDatabase else { preconditionFailure("SQL required") }
         guard node.type == .organizationalUnit else {
@@ -126,7 +144,7 @@ enum LabelKeyLocks {
         ).run()
     }
 
-    static var changedPlace: Abort {
+    private static var changedPlace: Abort {
         Abort(
             .conflict,
             reason: "This was just moved to where a label is locked. Nothing was saved. Load it again and retry.")

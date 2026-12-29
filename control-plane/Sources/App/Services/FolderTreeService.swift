@@ -95,7 +95,7 @@ enum FolderTreeService {
     /// under the organization's folder-tree lock, so a concurrent move cannot
     /// push the parent deeper between the check and the insert (STR-373).
     static func create(
-        name: String, description: String, labels: [String: String] = [:], annotations: [String: String] = [:],
+        name: String, description: String, labels: AuthorizedInitialLabels? = nil, annotations: [String: String] = [:],
         organizationID: UUID, parentID: UUID?, actor: MutationActor, on db: Database
     ) async throws -> OrganizationalUnit {
         try await db.transaction { db in
@@ -125,11 +125,9 @@ enum FolderTreeService {
                 parentOUID: parentID,
                 path: placement.path,
                 depth: placement.depth,
-                labels: labels,
                 annotations: annotations
             )
-            try await LabelChange.attribute(to: actor, on: db)
-            try await ou.create(on: db)
+            try await ou.save(labelsBy: actor, authorized: labels, on: db)
             return ou
         }
     }

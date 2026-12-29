@@ -139,7 +139,7 @@ struct OrganizationalUnitController: RouteCollection {
         }
         if let annotations = updateRequest.annotations { ou.annotations = annotations }
 
-        try await ou.save(labelsBy: req.requireMutationActor(), changing: labels, on: req.db)
+        try await ou.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
 
         // Get counts for response
         let childOuCount = try await OrganizationalUnit.query(on: req.db)

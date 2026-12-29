@@ -148,11 +148,11 @@ struct ServiceAccountController: RouteCollection {
         }
 
         let account = ServiceAccount(name: name, description: body.description ?? "", projectID: projectID)
-        account.labels = try await req.authorizedInitialLabels(
+        let labels = try await req.authorizedInitialLabels(
             body.labels, in: IAMNode(type: .project, id: projectID), creatingWith: "serviceaccount:create")
         account.annotations = body.annotations ?? [:]
         do {
-            try await account.save(labelsBy: req.requireMutationActor(), on: req.db)
+            try await account.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             // A concurrent create won the (project, name) uniqueness race
             // after our pre-check; same answer as losing the pre-check.
@@ -189,7 +189,7 @@ struct ServiceAccountController: RouteCollection {
         let labels = try await req.authorizedMetadataChange(
             body.labels, annotations: body.annotations, to: account,
             at: IAMNode(type: .serviceAccount, id: accountID))
-        try await account.save(labelsBy: req.requireMutationActor(), changing: labels, on: req.db)
+        try await account.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
         let roles = try await projectRolesByAccount(
             accountIDs: [accountID], projectID: account.$project.id, on: req.db)
         return response(

@@ -958,7 +958,6 @@ struct ProjectsAPIService: APIProtocol {
             path: "",  // Filled in after save: the path embeds the generated id.
             defaultEnvironment: defaultEnvironment,
             environments: environments,
-            labels: labels,
             annotations: create.annotations?.additionalProperties ?? [:]
         )
 
@@ -970,7 +969,7 @@ struct ProjectsAPIService: APIProtocol {
         let creator = try req.requireActingPrincipal()
         let creatorUserID = req.actingUserID
         try await req.db.transaction { transaction in
-            try await project.save(labelsBy: req.requireMutationActor(), on: transaction)
+            try await project.save(labelsBy: req.requireMutationActor(), authorized: labels, on: transaction)
             project.path = try await project.buildPath(on: transaction)
             try await project.save(on: transaction)
             try await RoleBindingService.grant(

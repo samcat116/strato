@@ -208,12 +208,12 @@ extension SandboxCreationWorkflow {
                 name: name, projectID: projectID, environment: environment,
                 env: request.environmentVariables(for: fork), ttlSeconds: request.ttlSeconds)
             sandbox.resourceClass = resourceClass
-            sandbox.startAsCopy(of: source.snapshot, labels: labels, annotations: request.annotations)
+            sandbox.annotations = request.annotations ?? source.snapshot.annotations
             return sandbox
         }
 
         let admitted = try await admit(
-            sandboxes, project: project, environment: environment, network: network,
+            sandboxes, labels: labels, project: project, environment: environment, network: network,
             restoreSnapshotID: snapshot.requireID(), req: req,
             responseBody: { accepted, db in
                 var forks: [AcceptedMutation<SandboxDetailResponse>] = []

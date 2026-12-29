@@ -366,7 +366,6 @@ enum VMCreationWorkflow {
             metadataEnabled: metadataEnabled,
             metadataSource: metadataSource
         )
-        vm.labels = labels
         vm.annotations = createRequest.annotations ?? [:]
         vm.resourceClass = resourceClass
         vm.cmdline = cmdlineValue
@@ -482,7 +481,7 @@ enum VMCreationWorkflow {
                     )
 
                     // Save VM to database first to generate ID
-                    try await vm.save(labelsBy: actor, on: db)
+                    try await vm.save(labelsBy: actor, authorized: labels, on: db)
 
                     // Generate unique paths and configurations using the generated ID
                     let vmID = try vm.requireID()

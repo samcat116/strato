@@ -102,6 +102,8 @@ struct LabelAccessTests {
         var organizationalUnitId: UUID?
         var organizationId: UUID?
         var newParentOuId: UUID?
+        var type: String?
+        var value: String?
     }
 
     private static let isScratch = #"resource.hasTag("class") && resource.getTag("class").contains("scratch")"#
@@ -436,6 +438,56 @@ struct LabelAccessTests {
             let labels = try #require(await VM.find(vm.id, on: fixture.app.db)).labels
             #expect(labels == (labelFirst ? ["class": "secret"] : [:]))
             #expect(chain.contains(IAMNode(type: .organizationalUnit, id: folderID)) == !labelFirst)
+        }
+    }
+
+    @Test(
+        "Something created while its place is moved to where a label is locked can't bring that label in",
+        arguments: ["service account", "DNS record", "project"])
+    func creatingWhileMoving(what: String) async throws {
+        try await withFixture { fixture in
+            let builder = TestDataBuilder(db: fixture.app.db)
+            let organizationID = try fixture.organization.requireID()
+            let folderID = try fixture.folder.requireID()
+            let source = try await builder.createOU(
+                name: "Drafts", description: "d", organization: fixture.organization)
+            let sourceID = try source.requireID()
+            let project = try await builder.createProject(name: "Draft", description: "d", ou: source)
+            let projectID = try project.requireID()
+            #expect(try await fixture.lock("class", inFolder: true).status == .created)
+
+            var body = Body(name: "new", labels: ["class": "secret"])
+            let path: String
+            switch what {
+            case "service account": path = "/api/projects/\(projectID)/service-accounts"
+            case "project":
+                path = "/api/organizations/\(organizationID)/ous/\(sourceID)/projects"
+                body.description = "d"
+            default:
+                let zone = DNSZone(name: "labels.internal", projectID: projectID, createdByID: nil)
+                try await zone.save(on: fixture.app.db)
+                path = "/api/dns-zones/\(try zone.requireID())/records"
+                body.type = "A"
+                body.value = "10.0.0.5"
+            }
+            let request = body
+            let waiting = try await fixture.app.db.transaction { db in
+                let sql = try #require(db as? any SQLDatabase)
+                try await sql.raw("SELECT id FROM organizational_units WHERE id = \(bind: sourceID) FOR UPDATE").run()
+                try await sql.raw("SELECT id FROM projects WHERE id = \(bind: projectID) FOR UPDATE").run()
+                try await sql.raw(
+                    "UPDATE organizational_units SET parent_ou_id = \(bind: folderID) WHERE id = \(bind: sourceID)"
+                ).run()
+                let created = Task { try await fixture.send(.POST, path, as: fixture.admin, request) }
+                try await waitForSomebodyBlocked(by: sql)
+                return created
+            }
+            let refused = try await waiting.value
+            #expect(refused.status == .conflict, "\(refused.body.string)")
+            #expect(refused.body.string.contains("locked"), "\(refused.body.string)")
+            // The same request is allowed once it is decided there, by who may.
+            let made = try await fixture.send(.POST, path, as: fixture.admin, request)
+            #expect([.ok, .created].contains(made.status), "\(made.body.string)")
         }
     }
 

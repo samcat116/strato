@@ -820,7 +820,7 @@ struct VMController: RouteCollection {
                             reason: "Failed to advance the locked VM generation")
                     }
                 }
-                try await existingVM.save(labelsBy: actor, changing: labels, on: db)
+                try await existingVM.save(labelsBy: actor, authorized: labels, on: db)
                 try await IdempotencyService.completeSynchronousResponse(
                     req.idempotencyContext,
                     actor: actor,

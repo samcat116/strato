@@ -92,7 +92,7 @@ extension VMController {
             agentId: agentId,
             expiresAt: nil,
             createdByID: req.actingUserID)
-        snapshot.startAsCopy(of: vm, labels: labels, annotations: request.annotations)
+        snapshot.annotations = request.annotations ?? vm.annotations
         // The capture has a budget to converge in; past it the stuck-convergence
         // sweep marks the artifact degraded rather than leaving a client polling
         // a checkpoint that will never appear.
@@ -135,7 +135,7 @@ extension VMController {
             snapshot.extendConvergenceDeadline(
                 by: OperationResourceKind.vmCheckpoint.completionBudgetSeconds(for: .create),
                 from: acceptedAt)
-            try await snapshot.save(labelsBy: actor, on: db)
+            try await snapshot.save(labelsBy: actor, authorized: labels, on: db)
             return try await SnapshotArtifactMutation.recordCapture(
                 snapshot, actor: actor, idempotencyContext: req.idempotencyContext, on: db)
         }

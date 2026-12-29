@@ -90,7 +90,7 @@ extension SandboxController {
             captureMode: stopAfterSnapshot ? .stop : .resume,
             expiresAt: nil,
             createdByID: req.actingUserID)
-        snapshot.startAsCopy(of: sandbox, labels: labels, annotations: request.annotations)
+        snapshot.annotations = request.annotations ?? sandbox.annotations
         // Admission estimate: the memory file dominates and is bounded by
         // guest RAM. Replaced by the agent's actual sizes once its observed
         // report carries them.
@@ -158,7 +158,7 @@ extension SandboxController {
             snapshot.extendConvergenceDeadline(
                 by: OperationResourceKind.sandboxSnapshot.completionBudgetSeconds(for: .create),
                 from: acceptedAt)
-            try await snapshot.save(labelsBy: actor, on: db)
+            try await snapshot.save(labelsBy: actor, authorized: labels, on: db)
             return try await SnapshotArtifactMutation.recordCapture(
                 snapshot, actor: actor, idempotencyContext: req.idempotencyContext, on: db)
         }

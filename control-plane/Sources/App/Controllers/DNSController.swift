@@ -107,11 +107,11 @@ struct DNSController: RouteCollection {
             projectID: projectID,
             createdByID: req.actingUserID
         )
-        zone.labels = try await req.authorizedInitialLabels(
+        let labels = try await req.authorizedInitialLabels(
             request.labels, in: IAMNode(type: .project, id: projectID), creatingWith: "dns:create")
         zone.annotations = request.annotations ?? [:]
         do {
-            try await zone.save(labelsBy: req.requireMutationActor(), on: req.db)
+            try await zone.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A DNS zone named '\(name)' already exists in this project")
         }
@@ -178,7 +178,7 @@ struct DNSController: RouteCollection {
                                 + "administrator has to turn that off first")
                     }
                 }
-                try await zone.save(labelsBy: req.requireMutationActor(), changing: labels, on: db)
+                try await zone.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
 
                 // A search domain that still spells this primary zone is
                 // following it, so a rename has to move both columns together.
@@ -367,7 +367,7 @@ struct DNSController: RouteCollection {
             view: request.view ?? .both,
             createdByID: req.actingUserID
         )
-        record.labels = try await req.authorizedInitialLabels(
+        let labels = try await req.authorizedInitialLabels(
             request.labels, in: IAMNode(type: .dnsZone, id: zoneID), creatingWith: "dns:create")
         record.annotations = request.annotations ?? [:]
         let affectedNetworkIDs = try await DNSZoneService.attachedNetworkIDs(zoneID, on: req.db)
@@ -398,11 +398,7 @@ struct DNSController: RouteCollection {
                 try await DNSZoneService.assertRRsetSettingsAgree(
                     zone: zone, name: name, type: request.type, ttl: record.ttl, view: record.view, on: db)
 
-                // Its foreign key names the zone, which a move of the project doesn't hold.
-                if !record.labels.isEmpty {
-                    try await LabelKeyLocks.holdPlace(of: IAMNode(type: .dnsZone, id: zoneID), on: db)
-                }
-                try await record.save(labelsBy: req.requireMutationActor(), on: db)
+                try await record.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
                 try await DNSZoneService.advanceNetworkGenerations(affectedNetworkIDs, on: db)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
@@ -461,7 +457,7 @@ struct DNSController: RouteCollection {
                 try await DNSZoneService.lockZone(zoneID, on: db)
                 try await DNSZoneService.assertAttachedNetworksUnchanged(
                     affectedNetworkIDs, zoneID: zoneID, on: db)
-                try await record.save(labelsBy: req.requireMutationActor(), changing: labels, on: db)
+                try await record.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
                 if ttlOrViewChanged {
                     try await DNSZoneService.applyRRsetSettings(
                         zoneID: zoneID, name: record.name, type: record.type,

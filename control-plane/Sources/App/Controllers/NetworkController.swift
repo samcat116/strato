@@ -202,7 +202,7 @@ struct NetworkController: RouteCollection {
             resolverEnabled: request.resolverEnabled ?? true,
             siteID: siteId
         )
-        network.labels = try await req.authorizedInitialLabels(
+        let labels = try await req.authorizedInitialLabels(
             request.labels, in: IAMNode(type: .project, id: projectId), creatingWith: "network:create")
         network.annotations = request.annotations ?? [:]
         do {
@@ -225,7 +225,7 @@ struct NetworkController: RouteCollection {
                 }
                 let acceptedAt = try await ClusterClock.read(on: db)
                 network.convergenceDeadline = acceptedAt.date.addingTimeInterval(180)
-                try await network.save(labelsBy: req.requireMutationActor(), on: db)
+                try await network.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
                 if network.externalAccess {
                     try await SiteUplinkAddressService.refresh(siteID: siteId, on: db)
                 }
@@ -648,7 +648,7 @@ struct NetworkController: RouteCollection {
                             reason: "Network generation did not advance")
                     }
                 }
-                try await current.save(labelsBy: req.requireMutationActor(), changing: labels, on: db)
+                try await current.save(labelsBy: req.requireMutationActor(), authorized: labels, on: db)
                 if current.externalAccess != oldExternalAccess {
                     try await SiteUplinkAddressService.refresh(siteID: current.$site.id, on: db)
                 }
