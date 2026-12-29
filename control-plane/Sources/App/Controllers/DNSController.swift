@@ -212,23 +212,19 @@ struct DNSController: RouteCollection {
         let zone = try await fetchZone(req: req, action: "dns:delete")
         let zoneID = try zone.requireID()
 
+        // Attachments are the zone's blast radius: deleting one that networks
+        // still resolve would silently stop answering for every VM on them.
+        // Detach first, so losing resolution is always an explicit act.
+        let attachments = try await DNSZoneNetwork.query(on: req.db)
+            .filter(\.$zone.$id == zoneID)
+            .count()
+        guard attachments == 0 else {
+            throw Abort(
+                .conflict,
+                reason: "DNS zone is attached to \(attachments) network(s); detach them first")
+        }
+
         try await req.db.transaction { db in
-            // An attachment takes the same lock, and waits here.
-            try await DNSZoneService.lockZone(zoneID, on: db)
-            guard try await DNSZone.lockRow(zoneID, on: db) else {
-                throw Abort(.notFound, reason: "DNS zone not found")
-            }
-            // Attachments are the zone's blast radius: deleting one that networks
-            // still resolve would silently stop answering for every VM on them.
-            // Detach first, so losing resolution is always an explicit act.
-            let attachments = try await DNSZoneNetwork.query(on: db)
-                .filter(\.$zone.$id == zoneID)
-                .count()
-            guard attachments == 0 else {
-                throw Abort(
-                    .conflict,
-                    reason: "DNS zone is attached to \(attachments) network(s); detach them first")
-            }
             // Records cascade with the zone; bindings have no FK to the
             // resources they protect, so the zone's node bindings *and* its
             // records' are dropped here (STR-137) — before the delete, which

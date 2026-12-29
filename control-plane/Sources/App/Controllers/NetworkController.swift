@@ -749,33 +749,29 @@ struct NetworkController: RouteCollection {
         _ = try req.auth.require(User.self)
         let network = try await fetchNetworkWithAction(req: req, action: "network:delete")
 
+        let interfaceCount = try await attachedInterfaceCount(for: network, on: req.db)
+        let loadBalancerCount = try await LoadBalancer.query(on: req.db)
+            .filter(\.$logicalNetwork.$id == network.requireID())
+            .count()
+        guard interfaceCount == 0 else {
+            throw Abort(
+                .conflict,
+                reason: "Network is in use by \(interfaceCount) interface(s); detach them first"
+            )
+        }
+        guard loadBalancerCount == 0 else {
+            throw Abort(
+                .conflict,
+                reason: "Network is in use by \(loadBalancerCount) load balancer(s); delete them first"
+            )
+        }
+
         let networkID = try network.requireID()
         try await DatabaseTransactionRetry.run(on: req.db) { db in
             try await QuotaEnforcementService.lockProjectNetworkMutations(
                 projectID: network.$project.id, on: db)
-            // Counted under the row's lock, which a new interface or load
-            // balancer has to wait for. The load balancers' foreign key
-            // cascades, so one created after an earlier count would go too.
-            guard try await LogicalNetwork.lockRow(networkID, on: db),
-                let current = try await LogicalNetwork.find(networkID, on: db)
-            else {
+            guard let current = try await LogicalNetwork.find(networkID, on: db) else {
                 throw Abort(.notFound, reason: "Network no longer exists")
-            }
-            let interfaceCount = try await attachedInterfaceCount(for: current, on: db)
-            guard interfaceCount == 0 else {
-                throw Abort(
-                    .conflict,
-                    reason: "Network is in use by \(interfaceCount) interface(s); detach them first"
-                )
-            }
-            let loadBalancerCount = try await LoadBalancer.query(on: db)
-                .filter(\.$logicalNetwork.$id == networkID)
-                .count()
-            guard loadBalancerCount == 0 else {
-                throw Abort(
-                    .conflict,
-                    reason: "Network is in use by \(loadBalancerCount) load balancer(s); delete them first"
-                )
             }
             try await current.delete(on: db)
             try await QuotaEnforcementService.release(for: current, on: db)
