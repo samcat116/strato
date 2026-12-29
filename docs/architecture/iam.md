@@ -570,6 +570,12 @@ anything below, setting that label, changing it, or removing it also takes
   none. Keys can't be locked at a project, so for a guardrail there, whoever has
   `label:manage` on the project can change whether it applies. The same goes for
   authored policies, which lock nothing by themselves.
+- **Saving a policy that blocks locks the keys that its condition newly reads**,
+  at each organization and folder it applies to, and at a place it gets later.
+  `lockLabelKeys` works as for a guardrail, and a preview says which keys would be
+  locked. Policy files have no such choice: a plan lists the keys as `locked labels`. An allow locks nothing unless asked, because an admin below who relabels
+  something to let it in could allow the same there. The exception is an allow
+  with one of the `systemAdminOnlyActions`, which locks like a block.
 - Deleting a rule leaves its locks.
 
 `GET /api/{organizations,projects}/{id}/label-keys` says for each key where it is

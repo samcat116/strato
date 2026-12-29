@@ -13322,6 +13322,8 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+            /** @description The label keys that this write locked where the policy applies. Left out when it locked none, and when nothing was written. */
+            lockedLabelKeys?: string[];
         };
         AccessPolicyListPage: {
             items: components["schemas"]["AccessPolicy"][];
@@ -13379,7 +13381,7 @@ export interface components {
              * @enum {string}
              */
             kind: "add" | "change" | "take_over" | "remove";
-            /** @description The fields that differ. */
+            /** @description The fields that differ. `locked labels` lists the label keys that this locks where the policy applies, because a block depends on them. */
             fields: {
                 field: string;
                 before: string[];
@@ -13445,6 +13447,8 @@ export interface components {
             until?: string;
             /** @description A Cedar expression that must also hold, such as `resource has environment && resource.environment == "production"`. */
             when?: string;
+            /** @description The label keys to lock at every organization and folder in `where`, so that nobody below can change the label to get around the policy. Left out, a block locks the keys that `when` newly reads there, and so does an allow for what only a system administrator can allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at those places. Keys can't be locked at a project or a single resource. */
+            lockLabelKeys?: string[];
         };
         AccessPolicyPreviewRequest: {
             /**
@@ -13472,6 +13476,8 @@ export interface components {
             until?: string;
             /** @description A Cedar expression that must also hold, such as `resource has environment && resource.environment == "production"`. */
             when?: string;
+            /** @description The label keys to lock at every organization and folder in `where`, so that nobody below can change the label to get around the policy. Left out, a block locks the keys that `when` newly reads there, and so does an allow for what only a system administrator can allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at those places. Keys can't be locked at a project or a single resource. */
+            lockLabelKeys?: string[];
         };
         /** @description Fields left out stay as they are. `null` removes a description, an end or a condition. A list replaces the whole list. */
         AccessPolicyUpdateRequest: {
@@ -13496,6 +13502,8 @@ export interface components {
             until?: string | null;
             /** @description A Cedar expression that must also hold, such as `resource has environment && resource.environment == "production"`. */
             when?: string | null;
+            /** @description The label keys to lock at every organization and folder in `where`, so that nobody below can change the label to get around the policy. Left out, a block locks the keys that `when` newly reads there, and so does an allow for what only a system administrator can allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at those places. Keys can't be locked at a project or a single resource. */
+            lockLabelKeys?: string[];
         };
         AccessPolicyPreview: {
             /** @description Every permission it covers today. */
@@ -13508,6 +13516,8 @@ export interface components {
             affected: components["schemas"]["AccessPolicyPreviewAffected"][];
             /** @description How many more there are where the caller can't read policies. */
             hiddenAffected: number;
+            /** @description The label keys that saving would lock where the policy applies. */
+            lockedLabelKeys?: string[];
         };
         AccessPolicyPreviewAffected: {
             /** Format: uuid */
