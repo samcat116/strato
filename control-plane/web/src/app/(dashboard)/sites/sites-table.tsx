@@ -1,6 +1,7 @@
 "use client";
 
 import type { Dispatch, SetStateAction } from "react";
+import { useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -11,6 +12,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Tags,
   Trash2,
 } from "lucide-react";
 import { AccessAction } from "@/components/policies";
@@ -23,8 +25,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import type { useResourceList } from "@/components/ui/resource-list-controls";
+import type { useLabeledResourceList } from "@/components/ui/resource-list-controls";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LabelBadges, metadataTargets, MetadataDialog, useLabelSelection } from "@/components/metadata";
+import { MetadataFilterBar } from "@/components/metadata/metadata-filter-bar";
 import {
   Table,
   TableBody,
@@ -50,7 +54,7 @@ interface SitesTableProps {
   vms: VM[];
   agentsKnown: boolean;
   vmsKnown: boolean;
-  list: ReturnType<typeof useResourceList<Site>>;
+  list: ReturnType<typeof useLabeledResourceList<Site>>;
   statusFilter: StatusFilter;
   setStatusFilter: Dispatch<SetStateAction<StatusFilter>>;
   canCreate: boolean;
@@ -72,7 +76,7 @@ export function SitesTable({
   vms,
   agentsKnown,
   vmsKnown,
-  list: { controls, pageItems },
+  list: { controls, pageItems, filteredItems },
   statusFilter,
   setStatusFilter,
   canCreate,
@@ -86,6 +90,9 @@ export function SitesTable({
   onUplinkAddresses,
   onDelete,
 }: SitesTableProps) {
+  const selection = useLabelSelection(pageItems, metadataTargets.site, filteredItems);
+  const [labeling, setLabeling] = useState<Site | null>(null);
+
   return (
     <section className="overflow-hidden rounded-[11px] border border-border bg-card">
       <div className="flex flex-col gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -117,7 +124,11 @@ export function SitesTable({
           )}
         </div>
       </div>
-    
+      <div className="border-b border-border px-4 py-3">
+        <MetadataFilterBar {...controls.metadataFilter} />
+      </div>
+
+      {selection.table?.bar && <div className="px-4 pt-3">{selection.table.bar}</div>}
       {isLoading ? (
         <div className="space-y-2 p-4">
           {Array.from({ length: 4 }).map((_, index) => (
@@ -145,6 +156,7 @@ export function SitesTable({
         <Table>
           <TableHeader>
             <TableRow className="border-border hover:bg-transparent">
+              {selection.table && <TableHead className="w-8 pl-4">{selection.table.header}</TableHead>}
               <TableHead className="w-10 px-4" />
               <TableHead className="text-[10.5px] font-semibold uppercase tracking-[0.4px] text-muted-foreground">Site</TableHead>
               <TableHead className="text-[10.5px] font-semibold uppercase tracking-[0.4px] text-muted-foreground">Region</TableHead>
@@ -171,6 +183,7 @@ export function SitesTable({
                 : undefined;
               return (
                 <TableRow key={site.id} className="border-border hover:bg-background/60">
+                  {selection.cell(site)}
                   <TableCell className="px-4">
                     <span className="block h-2.5 w-2.5 rounded-full" style={{ background: STATUS_STYLES[status].dot }} title={STATUS_STYLES[status].label} />
                   </TableCell>
@@ -179,6 +192,7 @@ export function SitesTable({
                     <div className="max-w-48 truncate font-mono text-[11px] text-muted-foreground">
                       {site.locationLabel || site.description || "No location set"}
                     </div>
+                    <LabelBadges labels={site.labels} />
                   </TableCell>
                   <TableCell className="font-mono text-[12.5px] text-muted-foreground">{site.regionCode || "—"}</TableCell>
                   <TableCell className="font-mono text-[12.5px] text-muted-foreground">{agentsKnown ? members.length : "—"}</TableCell>
@@ -216,6 +230,9 @@ export function SitesTable({
                           <DropdownMenuItem onClick={() => onEdit(site)}>
                             <Pencil className="h-4 w-4" />Edit site
                           </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => setLabeling(site)}>
+                            <Tags className="h-4 w-4" />Labels and annotations
+                          </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => onCephStorage(site)}>
                             <Database className="h-4 w-4" />Ceph storage
                           </DropdownMenuItem>
@@ -248,6 +265,9 @@ export function SitesTable({
             <Button variant="outline" size="icon-sm" aria-label="Next page" disabled={controls.page >= controls.totalPages} onClick={() => controls.onPageChange(controls.page + 1)}><ChevronRight className="h-4 w-4" /></Button>
           </div>
         </div>
+      )}
+      {labeling && (
+        <MetadataDialog target={metadataTargets.site(labeling)} onClose={() => setLabeling(null)} />
       )}
     </section>
   );

@@ -6,7 +6,7 @@ import { Plus, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
+import { ResourceListControls, useLabeledResourceList } from "@/components/ui/resource-list-controls";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { VMTable, CreateVMDialog } from "@/components/vms";
 import { useVMs, useInvalidateVMs, usePermissions } from "@/lib/hooks";
@@ -30,7 +30,7 @@ export default function VMsPage() {
     if (!currentProject) return vms;
     return vms.filter((vm) => vm.projectId === currentProject.id);
   }, [vms, currentProject]);
-  const list = useResourceList(scopedVMs, (vm) => `${vm.name} ${vm.description ?? ""} ${vm.status}`);
+  const list = useLabeledResourceList(scopedVMs, (vm) => `${vm.name} ${vm.description ?? ""} ${vm.status}`);
 
   return (
     <PageShell>
@@ -72,6 +72,7 @@ export default function VMsPage() {
           <ResourceListControls label="virtual machines" {...list.controls} />
           <VMTable
             vms={list.pageItems}
+            allItems={list.filteredItems}
             isLoading={isLoading}
             onRefresh={invalidateVMs}
           />

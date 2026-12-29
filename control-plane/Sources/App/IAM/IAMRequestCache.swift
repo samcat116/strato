@@ -126,6 +126,8 @@ final class IAMRequestCache: Sendable {
         let action: String
         let node: IAMNode
         let restriction: CredentialRestriction
+        /// The labels the request asks for, which policies can read.
+        var newLabels: [String: String]?
     }
 
     /// The identity of one principal's bindings at one node (#735). Bindings
@@ -145,6 +147,7 @@ final class IAMRequestCache: Sendable {
         var chains: [IAMNode: IAMResourceTree.Resolution] = [:]
         var bindings: [BindingKey: [IAMBindingFact]] = [:]
         var blocks: [IAMNode: [IAMBlockFact]] = [:]
+        var containerLabels: [IAMNode: [String: String]] = [:]
         var decisions: [DecisionKey: CedarCheckDecision] = [:]
     }
 
@@ -193,6 +196,15 @@ final class IAMRequestCache: Sendable {
 
     func store(blocks: [IAMBlockFact], at node: IAMNode) {
         state.withLockedValue { $0.blocks[node] = blocks }
+    }
+
+    /// The labels of an organization, folder or project that a check was about.
+    func containerLabels(of node: IAMNode) -> [String: String]? {
+        state.withLockedValue { $0.containerLabels[node] }
+    }
+
+    func store(containerLabels: [String: String], of node: IAMNode) {
+        state.withLockedValue { $0.containerLabels[node] = containerLabels }
     }
 
     func decision(for key: DecisionKey) -> CedarCheckDecision? {

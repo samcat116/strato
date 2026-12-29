@@ -55,10 +55,13 @@ struct HierarchyTreeBuilder {
         for folder: OrganizationalUnit, in snapshot: HierarchySnapshot
     ) -> OrganizationalUnitNode {
         let folderID = folder.id!
+        let isReadable = snapshot.isDecided(folder)
         return OrganizationalUnitNode(
             id: folderID,
             name: folder.name,
             description: folder.description,
+            labels: isReadable ? folder.labels : nil,
+            annotations: isReadable ? folder.annotations : nil,
             path: folder.path,
             depth: folder.depth,
             childOUs: snapshot.childFolders(of: folderID).map { folderNode(for: $0, in: snapshot) },

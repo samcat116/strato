@@ -381,6 +381,7 @@ paths:
         for walking a whole list.
       tags: [Virtual Machines]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/OrganizationIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -1232,6 +1233,7 @@ paths:
       summary: List a virtual machine's checkpoints
       tags: [VM Snapshots]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
       responses:
@@ -1372,6 +1374,7 @@ paths:
       summary: List sandboxes
       tags: [Sandboxes]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/OrganizationIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -1954,6 +1957,7 @@ paths:
       summary: List a sandbox's snapshots
       tags: [Sandbox Snapshots]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
       responses:
@@ -2182,6 +2186,7 @@ paths:
       summary: List a project's images
       tags: [Images]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
       responses:
@@ -2191,6 +2196,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ImageListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2422,6 +2428,7 @@ paths:
         request per parent volume.
       tags: [Volumes]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - name: project_id
           in: query
           required: true
@@ -2448,6 +2455,7 @@ paths:
       summary: List volumes
       tags: [Volumes]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ProjectIdQuery"
         - name: status
           in: query
@@ -2777,6 +2785,7 @@ paths:
       summary: List a volume's snapshots
       tags: [Volumes]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
       responses:
@@ -2894,6 +2903,7 @@ paths:
       summary: List logical networks
       tags: [Networks]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ProjectIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -3125,6 +3135,7 @@ paths:
       summary: List load balancers
       tags: [Load Balancers]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ProjectIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -3423,6 +3434,7 @@ paths:
       summary: List floating IPs
       tags: [Floating IPs]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ProjectIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -3577,6 +3589,7 @@ paths:
       summary: List security groups
       tags: [Security Groups]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ProjectIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -3780,6 +3793,7 @@ paths:
       summary: List DNS zones
       tags: [DNS]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ProjectIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -3938,6 +3952,7 @@ paths:
       summary: List a zone's authored records
       tags: [DNS]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
       responses:
@@ -4908,6 +4923,8 @@ paths:
       summary: List the caller's organizations
       description: Returns every organization the authenticated user is a member of, each annotated with the caller's role.
       tags: [Organizations]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The caller's organizations.
@@ -4917,6 +4934,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/OrganizationDetail"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       operationId: createOrganization
@@ -4951,6 +4969,8 @@ paths:
         System-admin only. Unlike `GET /api/organizations`, results are not
         scoped to the caller's memberships, and `userRole` is always null.
       tags: [Organizations]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: Every organization, sorted by name.
@@ -4960,6 +4980,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/OrganizationDetail"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /api/organizations/invitations:
@@ -5238,6 +5259,8 @@ paths:
         named `OrganizationalUnit` on the wire and in the database; the
         user-facing term is "folder".
       tags: [Folders]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The organization's top-level folders.
@@ -5413,6 +5436,8 @@ paths:
       operationId: listChildFolders
       summary: List a folder's immediate children
       tags: [Folders]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The folder's direct child folders, sorted by name.
@@ -5992,6 +6017,8 @@ paths:
         folders (organizational units), sorted by name. A role on a project,
         or on a folder or organization above it, is what makes it readable.
       tags: [Projects]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The caller's projects.
@@ -6001,6 +6028,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ProjectSummary"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /api/projects/{projectID}:
     parameters:
@@ -6200,6 +6228,8 @@ paths:
         Every project in the organization's hierarchy, including projects nested
         under its folders.
       tags: [Projects]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The organization's projects.
@@ -6256,6 +6286,8 @@ paths:
       operationId: listFolderProjects
       summary: List a folder's projects
       tags: [Projects]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The folder's projects.
@@ -6884,6 +6916,7 @@ paths:
         against its last heartbeat.
       tags: [Agents]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/OrganizationIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -6894,6 +6927,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AgentListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /api/storage-devices:
@@ -7473,6 +7507,7 @@ paths:
         `view` on.
       tags: [Sites]
       parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
         - $ref: "#/components/parameters/OrganizationIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
@@ -7483,6 +7518,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SiteListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
     post:
@@ -8264,6 +8300,8 @@ paths:
       summary: List a project's service accounts
       description: Requires `serviceaccount:list` on the project.
       tags: [Service Accounts]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
       responses:
         "200":
           description: The project's service accounts.
@@ -9582,6 +9620,272 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/label-changes:
+    get:
+      operationId: listLabelChanges
+      summary: List label changes across all organizations
+      description: >-
+        Every label that was added, changed or removed, newest first, with who
+        did it. Changes stay after the resource is deleted. The labels a
+        resource had at a past time are its changes up to then, applied in
+        order. Takes `platform:readAuditEvents`.
+      tags: [Audit]
+      parameters:
+        - $ref: "#/components/parameters/LabelChangeOrganizationIdQuery"
+        - $ref: "#/components/parameters/LabelChangeResourceTypeQuery"
+        - $ref: "#/components/parameters/LabelChangeResourceIdQuery"
+        - $ref: "#/components/parameters/LabelChangeKeyQuery"
+        - $ref: "#/components/parameters/LabelChangeFromQuery"
+        - $ref: "#/components/parameters/LabelChangeToQuery"
+        - $ref: "#/components/parameters/ListLimitQuery"
+        - $ref: "#/components/parameters/ListOffsetQuery"
+      responses:
+        "200":
+          description: A page of label changes, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelChangeListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/organizations/{organizationID}/label-changes:
+    parameters:
+      - name: organizationID
+        in: path
+        required: true
+        description: The organization's id.
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listOrganizationLabelChanges
+      summary: List label changes in one organization
+      description: >-
+        The label changes of resources that were in the organization at the
+        time, newest first. Requires organization admin, like its audit events.
+      tags: [Audit]
+      parameters:
+        - $ref: "#/components/parameters/LabelChangeResourceTypeQuery"
+        - $ref: "#/components/parameters/LabelChangeResourceIdQuery"
+        - $ref: "#/components/parameters/LabelChangeKeyQuery"
+        - $ref: "#/components/parameters/LabelChangeFromQuery"
+        - $ref: "#/components/parameters/LabelChangeToQuery"
+        - $ref: "#/components/parameters/ListLimitQuery"
+        - $ref: "#/components/parameters/ListOffsetQuery"
+      responses:
+        "200":
+          description: A page of label changes, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelChangeListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/organizations/{organizationID}/label-keys:
+    parameters:
+      - name: organizationID
+        in: path
+        required: true
+        description: The organization's id.
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listOrganizationLabelKeys
+      summary: List the labels an organization uses
+      description: >-
+        Every label key that resources in the organization have, with its values, the
+        most used first, to suggest them where a label is typed. At most 1000
+        pairs. The labels of deleted resources stay in the list. Takes
+        `label:manage` on the organization.
+
+
+        Locked keys and keys that rules read come first, and are there even when
+        no resource has them.
+      tags: [IAM]
+      parameters:
+        - name: folder_id
+          in: query
+          description: >-
+            For something in this folder: also the locks and rules set there.
+            Takes `label:manage` on the folder; the labels in use are only listed
+            for a caller who has it on the organization.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The label keys, locked ones and those that rules read first, then the most used.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelKeyList"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/organizations/{organizationID}/label-locks:
+    parameters:
+      - name: organizationID
+        in: path
+        required: true
+        description: The organization's id.
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listLabelLocks
+      summary: List locked label keys
+      description: >-
+        The label keys that are locked in the whole organization, and in the
+        folders that the caller can read. On a resource below the place, such a
+        label can only be set, changed or removed with `label:manage` at that
+        place. A copy keeps it.
+      tags: [IAM]
+      responses:
+        "200":
+          description: The locks, sorted by key.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LabelLock"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createLabelLock
+      summary: Lock a label key
+      description: >-
+        Locks a label key in the whole organization or in one folder. Takes
+        `label:manage` there. Labels that resources have already stay as they are.
+      tags: [IAM]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateLabelLockRequest"
+      responses:
+        "201":
+          description: The key is locked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelLock"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/organizations/{organizationID}/label-locks/{lockID}:
+    parameters:
+      - name: organizationID
+        in: path
+        required: true
+        description: The organization's id.
+        schema:
+          type: string
+          format: uuid
+      - name: lockID
+        in: path
+        required: true
+        description: The lock's id.
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: deleteLabelLock
+      summary: Unlock a label key
+      description: >-
+        Takes `label:manage` at the place where the key is locked. Policies that
+        read the label stay in force, so whoever may change labels on a resource
+        can then change whether they apply to it.
+      tags: [IAM]
+      responses:
+        "204":
+          description: The key is unlocked.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/iam/label-coverage:
+    get:
+      operationId: getLabelCoverage
+      summary: Count the resources without a label
+      description: >-
+        How many resources of each type in a place lack a label key. Labels
+        aren't inherited, so a rule that depends on one says nothing about the
+        resources without it. Takes `label:manage` or `iam:readPolicy` at the place.
+      tags: [IAM]
+      parameters:
+        - name: nodeType
+          in: query
+          required: true
+          description: "`organization`, `organizational_unit` (a folder) or `project`."
+          schema:
+            type: string
+        - name: nodeId
+          in: query
+          required: true
+          description: The place's id.
+          schema:
+            type: string
+            format: uuid
+        - name: key
+          in: query
+          required: true
+          description: The label key.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The counts, for the types that the place has any resources of.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelCoverage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/projects/{projectID}/label-keys:
+    parameters:
+      - name: projectID
+        in: path
+        required: true
+        description: The project's id.
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listProjectLabelKeys
+      summary: List the labels a project uses
+      description: >-
+        Every label key that resources in the project have, with its values, the
+        most used first, to suggest them where a label is typed. At most 1000
+        pairs. The labels of deleted resources stay in the list. Takes
+        `label:manage` on the project. A caller who has it on the whole
+        organization gets the organization's labels, so that a new project can
+        start with the ones others use.
+
+
+        Locked keys and keys that rules read come first, and are there even when
+        no resource has them.
+      tags: [IAM]
+      responses:
+        "200":
+          description: The label keys, locked ones and those that rules read first, then the most used.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelKeyList"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/organizations/{organizationID}/oidc-providers:
     parameters:
       - name: organizationID
@@ -11776,6 +12080,72 @@ components:
         unbounded rather than matching nothing.
       schema:
         type: string
+    MetadataFilterQuery:
+      name: filter
+      in: query
+      required: false
+      description: >-
+        Keeps only what matches, by the resource's own labels or annotations:
+        `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>`
+        for what lacks the key, and the same with `annotation:`. The first `=`
+        ends the key; write one that belongs to the key as `\=`, and a backslash
+        as `\\`. Repeat the parameter to combine up to 20 of them; all of
+        them have to match. Nothing is inherited, so a project's labels don't
+        match what is in it.
+      style: form
+      explode: true
+      schema:
+        type: array
+        maxItems: 20
+        items:
+          type: string
+        example: ["label:team=web", "!annotation:owner"]
+    LabelChangeOrganizationIdQuery:
+      name: organizationID
+      in: query
+      required: false
+      description: Return only changes in this organization.
+      schema:
+        type: string
+        format: uuid
+    LabelChangeResourceTypeQuery:
+      name: resourceType
+      in: query
+      required: false
+      description: Return only changes on this type of resource (for example, `virtual_machine`).
+      schema:
+        type: string
+    LabelChangeResourceIdQuery:
+      name: resourceID
+      in: query
+      required: false
+      description: Return only changes on this resource.
+      schema:
+        type: string
+        format: uuid
+    LabelChangeKeyQuery:
+      name: key
+      in: query
+      required: false
+      description: Return only changes of the label with this key.
+      schema:
+        type: string
+    LabelChangeFromQuery:
+      name: from
+      in: query
+      required: false
+      description: Return only changes at or after this time (ISO 8601 or Unix seconds).
+      schema:
+        type: string
+    LabelChangeToQuery:
+      name: to
+      in: query
+      required: false
+      description: >-
+        Return only changes at or before this time (ISO 8601 or Unix seconds).
+        A time without a fraction includes its whole second.
+      schema:
+        type: string
     ListLimitQuery:
       name: limit
       in: query
@@ -12295,7 +12665,7 @@ components:
         selector:
           type: string
           maxLength: 8192
-          description: "Intersect project=<uuid>,environment=<name>,tag:<key>=<value>; or ids=<uuid;uuid>. `tag:` matches annotations. Environment/tag filters require a project. At most 100 targets."
+          description: "Intersect project=<uuid>,environment=<name>,label:<key>=<value>,annotation:<key>=<value>; or ids=<uuid;uuid>. Label and annotation terms can be repeated, and take the same forms as a list's `filter`. `tag:` is the older name of `annotation:`. Environment, label and annotation filters require a project. At most 100 targets."
         command:
           type: array
           minItems: 1
@@ -17273,7 +17643,10 @@ components:
 
     HierarchyFolderNode:
       type: object
-      description: A folder node in the hierarchy tree.
+      description: >-
+        A folder node in the hierarchy tree. One that is only there to connect
+        the tree, because the caller can't read it, has no labels or
+        annotations.
       required: [id, name, description, path, depth, childOUs, projects, quotas]
       properties:
         id:
@@ -17283,6 +17656,10 @@ components:
           type: string
         description:
           type: string
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
         path:
           type: string
         depth:
@@ -22648,6 +23025,11 @@ components:
             placeholders; a builder UI reads this to choose the editor.
         enabled:
           type: boolean
+        labelKeys:
+          type: array
+          description: The label keys that an authored forbid reads, sorted.
+          items:
+            type: string
         createdBy:
           type: string
           format: uuid
@@ -22676,6 +23058,11 @@ components:
             ceiling is in force either way.
           items:
             $ref: "#/components/schemas/IAMShadowedBinding"
+        lockedLabelKeys:
+          type: array
+          description: The label keys that this write locked at the guardrail's node.
+          items:
+            type: string
 
     IAMShadowedBinding:
       type: object
@@ -22793,6 +23180,16 @@ components:
             shape (forbid-only, contained to the attach node, not self-locking).
             Use lowercase UUIDs in entity references, including in conditions.
             Sent instead of the matchers — the two together are a `400`.
+        lockLabelKeys:
+          type: array
+          description: >-
+            The label keys to lock at the guardrail's node, so that nobody below
+            it can change the label to escape the guardrail. Left out, the keys
+            that the text newly reads are locked, except on a project, where keys
+            can't be locked. Send an empty list to lock none. Takes `label:manage`
+            on the node.
+          items:
+            type: string
         enabled:
           type: boolean
           default: true
@@ -22821,6 +23218,16 @@ components:
           description: >-
             Advanced (#610): edit an authored guardrail's Cedar text. Rejected
             on a matcher-built guardrail.
+        lockLabelKeys:
+          type: array
+          description: >-
+            The label keys to lock at the guardrail's node, so that nobody below
+            it can change the label to escape the guardrail. Left out, the keys
+            that the text newly reads are locked, except on a project, where keys
+            can't be locked. Send an empty list to lock none. Takes `label:manage`
+            on the node.
+          items:
+            type: string
         enabled:
           type: boolean
 
@@ -23026,6 +23433,158 @@ components:
         total:
           type: integer
           description: Total matching events, ignoring `limit`/`offset`.
+        limit:
+          type: integer
+        offset:
+          type: integer
+    LabelChange:
+      type: object
+      description: One label that was added, changed or removed.
+      required: [id, resourceType, resourceID, key, actorType, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        resourceType:
+          type: string
+          description: The type of the labeled resource, such as `virtual_machine` or `project`.
+        resourceID:
+          type: string
+          format: uuid
+        resourceName:
+          type: string
+          description: The resource's name at the time. A floating IP goes by its address.
+        organizationID:
+          type: string
+          format: uuid
+          description: The organization the resource was in at the time.
+        projectID:
+          type: string
+          format: uuid
+        key:
+          type: string
+        oldValue:
+          type: string
+          description: Absent when the label was added.
+        newValue:
+          type: string
+          description: Absent when the label was removed.
+        actorType:
+          type: string
+          enum: [user, service_account, workload, system]
+          description: >-
+            `system` stands for a label that was there when the history began,
+            and for a change that no caller asked for.
+        actorID:
+          type: string
+          format: uuid
+        actorName:
+          type: string
+          description: The caller's current name. Absent once the caller is deleted.
+        createdAt:
+          type: string
+          format: date-time
+    LabelKeyList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LabelKey"
+    LabelKey:
+      type: object
+      description: A label key and the values it has.
+      required: [key, values]
+      properties:
+        key:
+          type: string
+        values:
+          type: array
+          description: The most used value first.
+          items:
+            type: string
+        locks:
+          type: array
+          description: >-
+            The locks on this key that apply to something in the place. Changing
+            the label there takes `label:manage` at the place of each.
+          items:
+            $ref: "#/components/schemas/LabelLock"
+        usedInRules:
+          type: boolean
+          description: >-
+            Whether a policy or guardrail that can apply there reads this label.
+            Rules never read annotations.
+    LabelLock:
+      type: object
+      description: A label key that is locked at an organization or folder.
+      required: [id, key, place, canManage]
+      properties:
+        id:
+          type: string
+          format: uuid
+        key:
+          type: string
+        place:
+          type: object
+          required: [type, id, name]
+          properties:
+            type:
+              type: string
+              enum: [organization, organizational_unit]
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+        canManage:
+          type: boolean
+          description: >-
+            Whether the caller has `label:manage` at the place, so may change such
+            a label below it and unlock the key.
+        createdAt:
+          type: string
+          format: date-time
+    CreateLabelLockRequest:
+      type: object
+      required: [key]
+      properties:
+        key:
+          type: string
+        folderId:
+          type: string
+          format: uuid
+          description: The folder to lock it in. Left out, it is locked in the whole organization.
+    LabelCoverage:
+      type: object
+      required: [key, items]
+      properties:
+        key:
+          type: string
+        items:
+          type: array
+          items:
+            type: object
+            required: [resourceType, total, missing]
+            properties:
+              resourceType:
+                $ref: "#/components/schemas/IAMNodeType"
+              total:
+                type: integer
+              missing:
+                type: integer
+                description: How many of them don't have the label.
+    LabelChangeListPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LabelChange"
+        total:
+          type: integer
         limit:
           type: integer
         offset:

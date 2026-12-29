@@ -23,7 +23,7 @@ extension OrgCommand {
         @Option(
             name: .long,
             help:
-                "CreateOrganizationRequest JSON file. Required fields include name. Optional fields include description."
+                "CreateOrganizationRequest JSON file. Required fields include name. Optional fields include description, labels, annotations."
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
@@ -35,9 +35,10 @@ extension OrgCommand {
         static let configuration = CommandConfiguration(
             commandName: "list-all", abstract: "List every organization (system admin).")
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
 
         func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.listAllOrganizations().ok.body.json
+            try await client.listAllOrganizations(query: .init(filter: filters.query)).ok.body.json
         }
     }
 
@@ -45,7 +46,10 @@ extension OrgCommand {
         static let configuration = CommandConfiguration(commandName: "update", abstract: "Update an organization.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Org id.") var org: String
-        @Option(name: .long, help: "UpdateOrganizationRequest JSON file. Optional fields include name, description.")
+        @Option(
+            name: .long,
+            help: "UpdateOrganizationRequest JSON file. Optional fields include name, description, labels, annotations."
+        )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await client.updateOrganization(path: .init(organizationID: org), body: .json(requestDocument(file))).ok
@@ -158,9 +162,12 @@ extension OrgCommand {
         static let configuration = CommandConfiguration(
             commandName: "projects", abstract: "List an organization's projects.")
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @Argument(help: "Org id.") var org: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.listOrganizationProjects(path: .init(organizationID: org)).ok.body.json
+            try await client.listOrganizationProjects(
+                path: .init(organizationID: org), query: .init(filter: filters.query)
+            ).ok.body.json
         }
     }
 }

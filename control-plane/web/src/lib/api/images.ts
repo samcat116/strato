@@ -1,5 +1,6 @@
 // Image API endpoints
 
+import type { Metadata } from "@/lib/metadata";
 import { api } from "./client";
 import { listAllPages } from "./pagination";
 import type {
@@ -10,6 +11,10 @@ import type {
   ImageUploadForm,
   UpdateImageRequest,
 } from "@/types/api";
+
+/** What describes an uploaded image. The form carries the maps as JSON. */
+export type ImageUploadFields = Omit<ImageUploadForm, "file" | "name" | keyof Metadata> &
+  Metadata & { name: string };
 
 /** Posts a form through XMLHttpRequest, because fetch reports no upload progress. */
 function uploadForm<T>(
@@ -81,7 +86,7 @@ export const imagesApi = {
   async upload(
     projectId: string,
     file: File,
-    metadata: Omit<ImageUploadForm, "file" | "name"> & { name: string },
+    metadata: ImageUploadFields,
     onProgress?: (progress: number) => void
   ): Promise<Image> {
     const formData = new FormData();
@@ -107,6 +112,12 @@ export const imagesApi = {
     }
     if (metadata.defaultCmdline) {
       formData.append("defaultCmdline", metadata.defaultCmdline);
+    }
+    if (metadata.labels) {
+      formData.append("labels", JSON.stringify(metadata.labels));
+    }
+    if (metadata.annotations) {
+      formData.append("annotations", JSON.stringify(metadata.annotations));
     }
 
     return uploadForm<Image>(

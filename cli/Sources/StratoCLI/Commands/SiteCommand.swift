@@ -8,18 +8,21 @@ struct SiteCommand: AsyncParsableCommand {
         commandName: "site", abstract: "Manage sites, agents and uplinks.",
         subcommands: [
             List.self, Create.self, Get.self, Update.self, Delete.self, Uplink.self, UplinkUpdate.self, Addresses.self,
-            AddressesUpdate.self, MoveToUplink.self, AssignAgent.self,
+            AddressesUpdate.self, MoveToUplink.self, AssignAgent.self, LabelsCommand<SiteMetadataTarget>.self,
         ])
 
     struct List: APIResultCommand {
         static let configuration = CommandConfiguration(commandName: "list", abstract: "List sites.")
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @OptionGroup var paging: ListOptions
         @Option(name: .long, help: "Org UUID.", transform: listFilterID) var org: String?
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await paging.collect(id: { $0.id }) { limit, offset in
-                let page = try await client.listSites(query: .init(organizationId: org, limit: limit, offset: offset))
-                    .ok.body.json
+                let page = try await client.listSites(
+                    query: .init(filter: filters.query, organizationId: org, limit: limit, offset: offset)
+                )
+                .ok.body.json
                 return (page.items, page.total, page.offset)
             }
         }
