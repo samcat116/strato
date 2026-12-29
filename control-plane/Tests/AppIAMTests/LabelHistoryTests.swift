@@ -317,6 +317,7 @@ struct LabelHistoryTests {
             ).all(decodingColumn: "table_name", as: String.self)
             #expect(Set(labeled) == Set(LabeledTables.all.map(\.name)))
 
+            try await AddManagedObjectStorageGateways().revert(on: fixture.app.db)
             try await AddPrivateObjectStorage().revert(on: fixture.app.db)
             try await AddObjectStorageUsage().revert(on: fixture.app.db)
             try await CreateObjectStorageRoles().revert(on: fixture.app.db)
@@ -331,6 +332,7 @@ struct LabelHistoryTests {
             try await CreateObjectStorageRoles().prepare(on: fixture.app.db)
             try await AddObjectStorageUsage().prepare(on: fixture.app.db)
             try await AddPrivateObjectStorage().prepare(on: fixture.app.db)
+            try await AddManagedObjectStorageGateways().prepare(on: fixture.app.db)
             let page = try #require(await fixture.history().page)
             #expect(Set(page.items.map(\.key)) == ["team", "tier"])
             #expect(page.items.allSatisfy { $0.oldValue == nil && $0.actorType == "system" })

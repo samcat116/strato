@@ -74,7 +74,7 @@ struct ObjectStorageCommand: AsyncParsableCommand {
     struct Gateway: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Manage the S3 gateway of a site.",
-            subcommands: [GatewayGet.self, GatewaySet.self, GatewayRemove.self])
+            subcommands: [GatewayGet.self, GatewaySet.self, GatewayRun.self, GatewayRemove.self])
     }
 
     struct GatewayGet: APIResultCommand {
@@ -89,7 +89,8 @@ struct ObjectStorageCommand: AsyncParsableCommand {
 
     struct GatewaySet: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "set", abstract: "Register a Ceph Object Gateway as a site's S3 gateway, or change it.")
+            commandName: "set",
+            abstract: "Register a Ceph Object Gateway that you run as a site's S3 gateway, or change it.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Site id.") var site: String
         @Option(
@@ -104,10 +105,66 @@ struct ObjectStorageCommand: AsyncParsableCommand {
         }
     }
 
+    struct GatewayRun: APIResultCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "run",
+            abstract: "Have a site's own Ceph cluster run its S3 gateway, or change the one it runs.",
+            discussion:
+                "What you leave out stays as it is, so to renew the certificate only give --certificate-file and --key-file. The gateway has the new settings once `gateway get` shows managed.isRunning."
+        )
+        @OptionGroup var global: GlobalOptions
+        @Argument(help: "Site id.") var site: String
+        @Option(name: .long, help: "The name that S3 clients use. You have to point it at the address in your DNS.")
+        var hostname: String?
+        @Option(name: .long, help: "An unused IP address in the network of the cluster's hosts.")
+        var address: String?
+        @Option(name: .long, help: "The port that S3 clients use. 443 for a new gateway.") var port: Int?
+        @Option(
+            name: .long, help: "PEM file with the certificate, followed by those between it and its authority.")
+        var certificateFile: String?
+        @Option(name: .long, help: "PEM file with the certificate's private key, without a passphrase.")
+        var keyFile: String?
+        @Option(name: .long, help: "PEM file with certificates that the site's agents have to trust for the gateway.")
+        var caFile: String?
+        @Option(
+            name: .long,
+            help:
+                "How objects are kept: replicated, erasure-2-2 (disks on 4 hosts) or erasure-4-2 (6 hosts). Can't be changed later."
+        )
+        var dataLayout: Components.Schemas.ObjectStorageDataLayout?
+
+        func request(_ client: any APIProtocol) async throws -> some Encodable {
+            var current: Components.Schemas.ObjectStorageGateway?
+            do {
+                current = try await client.getSiteObjectStorage(path: .init(siteId: site)).ok.body.json
+            } catch {
+                guard case .api(status: 404, message: _) = CLIError.from(error) else { throw error }
+            }
+            let managed = current?.managed?.value1
+            guard let hostname = hostname ?? managed?.hostname, let address = address ?? managed?.virtualAddress else {
+                throw CLIError.config("A new gateway needs --hostname and --address.")
+            }
+            func text(_ file: String?) throws -> String? {
+                try file.map { try String(contentsOfFile: $0, encoding: .utf8) }
+            }
+            return try await client.updateSiteManagedObjectStorage(
+                path: .init(siteId: site),
+                body: .json(
+                    .init(
+                        hostname: hostname, port: port ?? managed?.port, virtualAddress: address,
+                        certificate: text(certificateFile), privateKey: text(keyFile),
+                        caCertificates: text(caFile) ?? (managed == nil ? nil : current?.caCertificates),
+                        dataLayout: dataLayout.map { .init(value1: $0) }))
+            ).accepted.body.json
+        }
+    }
+
     struct GatewayRemove: APIResultCommand {
         static let configuration = CommandConfiguration(
             commandName: "remove",
-            abstract: "Make Strato forget a site's S3 gateway. Nothing is deleted on the gateway.")
+            abstract:
+                "Make Strato forget a site's S3 gateway, or stop one that the site's Ceph cluster runs. No objects are deleted."
+        )
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Site id.") var site: String
         @Flag(
@@ -124,3 +181,5 @@ struct ObjectStorageCommand: AsyncParsableCommand {
         }
     }
 }
+
+extension Components.Schemas.ObjectStorageDataLayout: @retroactive ExpressibleByArgument {}

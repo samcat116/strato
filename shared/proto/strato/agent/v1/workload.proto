@@ -1827,6 +1827,50 @@ message DesiredCephController {
   // Absent unless Ceph is to change its version.
   // Optional:
   DesiredCephUpgrade upgrade = 9;
+  // The S3 gateway to run on the hosts with a monitor. Absent when the cluster is
+  // to have none, and one that Strato set up is then stopped. Its data stays.
+  // Optional:
+  DesiredCephObjectGateway object_gateway = 10;
+}
+
+// An S3 gateway on each of the cluster's hosts with a monitor, behind an address
+// that moves to another of them when its host fails.
+message DesiredCephObjectGateway {
+  // The name that S3 clients use.
+  // Required:
+  optional string hostname = 1;
+  // Required:
+  optional int64 port = 2;
+  // The address that moves, with the length of its network's prefix, such as
+  // `10.0.0.50/24`. Every host has an address in that network.
+  // Required:
+  optional string virtual_address = 3;
+  // The certificate for `hostname` and those between it and its authority, then
+  // the private key, all as PEM.
+  // Required:
+  optional string certificate_and_key = 4;
+  // The gateway's administrator, whom the agent creates.
+  // Required:
+  optional string access_key = 5;
+  // Required:
+  optional string secret_key = 6;
+  // How objects are spread over hosts. Absent means copies, as many as the
+  // cluster keeps of volumes. It can't change once there are objects.
+  // Optional:
+  DesiredCephErasureCode erasure_code = 7;
+  // Stands for these settings of this gateway. It never comes back, also not for
+  // another gateway on the same cluster. Only the control plane reads it.
+  // Required:
+  optional string revision = 8;
+}
+
+// Splits each object into parts on different hosts. Any `data_parts` of them are
+// enough to read it.
+message DesiredCephErasureCode {
+  // Required:
+  optional int64 data_parts = 1;
+  // Required:
+  optional int64 coding_parts = 2;
 }
 
 // Collection presence is separate from its contents; the enclosing field
@@ -2004,6 +2048,31 @@ message ObservedCephController {
   // How far `DesiredCephController.upgrade` got.
   // Optional:
   ObservedCephUpgrade upgrade = 10;
+  // Absent when `DesiredCephController.object_gateway` is.
+  // Optional:
+  ObservedCephObjectGateway object_gateway = 11;
+}
+
+message ObservedCephObjectGateway {
+  // Whether it was set up as wanted, and runs on one host at least.
+  // Required:
+  optional bool is_running = 1;
+  // The hosts whose gateway runs.
+  // Required:
+  ObservedCephObjectGatewayHostnamesSection hostnames = 2;
+  // Why it couldn't be set up.
+  // Optional:
+  optional string last_error = 3;
+  // The `DesiredCephObjectGateway.revision` that this is about.
+  // Required:
+  optional string revision = 4;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message ObservedCephObjectGatewayHostnamesSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
 }
 
 message ObservedCephUpgrade {
