@@ -88,17 +88,19 @@ enum SystemAdmins {
     @discardableResult
     static func add(_ user: User, createdBy: UUID?, on db: any Database) async throws -> Bool {
         let userID = try user.requireID()
-        try await lock(on: db)
-        let exists = try await bindings(on: db).filter(\.$principalID == userID).filter(\.$expiresAt == nil).first()
-        guard exists == nil else { return false }
-        let policy = AccessPolicy(
-            organizationID: nil,
-            name: [AccessPolicyStore.slug(user.username, limit: 40), permission].filter { !$0.isEmpty }
-                .joined(separator: "-"),
-            effect: .allow, permissions: [permission], createdBy: createdBy)
-        try await AccessPolicyStore.insertWithFreeName(policy, on: db)
-        try await AccessPolicyStore.insertNames(of: policy, who: [.user(userID)], places: [.platform], on: db)
-        return true
+        return try await db.transaction { db in
+            try await lock(on: db)
+            let exists = try await bindings(on: db).filter(\.$principalID == userID).filter(\.$expiresAt == nil).first()
+            guard exists == nil else { return false }
+            let policy = AccessPolicy(
+                organizationID: nil,
+                name: [AccessPolicyStore.slug(user.username, limit: 40), permission].filter { !$0.isEmpty }
+                    .joined(separator: "-"),
+                effect: .allow, permissions: [permission], createdBy: createdBy)
+            try await AccessPolicyStore.insertWithFreeName(policy, on: db)
+            try await AccessPolicyStore.insertNames(of: policy, who: [.user(userID)], places: [.platform], on: db)
+            return true
+        }
     }
 }
 
