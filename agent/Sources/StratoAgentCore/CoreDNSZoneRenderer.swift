@@ -97,10 +97,9 @@ public enum CoreDNSZoneRenderer {
     /// namespace buys. CoreDNS keys a server block on its zone *and* its bind
     /// addresses, so two networks can both serve `corp.example.com` with
     /// different contents from the same process — verified against 1.12.0
-    /// before this was built on, and by `ResolverUpdateLifecycleTests` since.
-    /// The addresses being distinct per network is what makes that work, and is
-    /// the same property that lets the host route each reply back to the right
-    /// switch.
+    /// before this was built on. The addresses being distinct per network is
+    /// what makes that work, and is the same property that lets the host route
+    /// each reply back to the right switch.
     ///
     /// Zone files are namespaced by network for exactly that reason: two
     /// networks may hold the same zone name with different records, so a flat
