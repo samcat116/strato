@@ -80,10 +80,11 @@ extension StratoAgent {
             let identityIPC = MetadataIdentityIPCClient(output: .standardOutput)
             let responder = MetadataResponder(
                 snapshot: .cold(networkId: network),
-                identityMinter: GuestIdentityMinter { vmId, audience, ttlSeconds in
-                    try await identityIPC.mint(
-                        vmId: vmId, audience: audience, ttlSeconds: ttlSeconds)
-                },
+                identityMinter: GuestIdentityMinter(
+                    { vmId, audience, ttlSeconds in
+                        try await identityIPC.mint(
+                            vmId: vmId, audience: audience, ttlSeconds: ttlSeconds)
+                    }, bucketCredentials: { try await identityIPC.bucketCredentials(vmId: $0) }),
                 logger: logger)
             let server = MetadataHTTPServer(
                 group: group, responder: responder, hopLimit: hopLimit, logger: logger)

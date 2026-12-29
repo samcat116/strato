@@ -6,11 +6,22 @@ import StratoShared
 /// does not receive the agent's SPIFFE key material or control-plane client.
 public struct GuestIdentityMinter: Sendable {
     public typealias Operation = @Sendable (UUID, String, Int) async throws -> GuestJWTSVIDResponse
+    public typealias BucketOperation = @Sendable (UUID) async throws -> TemporaryS3Credentials
 
     private let operation: Operation
+    private let bucketOperation: BucketOperation
 
-    public init(_ operation: @escaping Operation) {
+    public init(
+        _ operation: @escaping Operation,
+        bucketCredentials: @escaping BucketOperation = { _ in throw GuestIdentityMintingError.unavailable }
+    ) {
         self.operation = operation
+        self.bucketOperation = bucketCredentials
+    }
+
+    /// The VM's temporary S3 credentials (#1682).
+    public func bucketCredentials(vmId: UUID) async throws -> TemporaryS3Credentials {
+        try await bucketOperation(vmId)
     }
 
     public func mint(vmId: UUID, audience: String, ttlSeconds: Int) async throws -> GuestJWTSVIDResponse {

@@ -15,7 +15,8 @@ import SQLKit
 /// Nothing in the table references another one, because the record outlives the
 /// resource and whoever changed it.
 struct RecordLabelChanges: AsyncMigration {
-    /// Every table with labels, and what its rows are called.
+    /// The tables that had labels by then, and what their rows are called. Later
+    /// ones call `record(on:as:in:)` where they are made.
     static let tables: [(name: String, type: IAMNodeType)] = [
         ("organizations", .organization), ("organizational_units", .organizationalUnit), ("projects", .project),
         ("vms", .virtualMachine), ("sandboxes", .sandbox), ("images", .image), ("volumes", .volume),
@@ -137,23 +138,28 @@ struct RecordLabelChanges: AsyncMigration {
                 FROM \(ident: table.name) r WHERE r.labels <> '{}'::jsonb
                 """
             ).run()
-            try await sql.raw(
-                """
-                CREATE CONSTRAINT TRIGGER record_new_labels AFTER INSERT ON \(ident: table.name)
-                DEFERRABLE INITIALLY DEFERRED
-                FOR EACH ROW WHEN (NEW.labels <> '{}'::jsonb)
-                EXECUTE FUNCTION record_label_changes(\(literal: table.type.rawValue))
-                """
-            ).run()
-            try await sql.raw(
-                """
-                CREATE CONSTRAINT TRIGGER record_changed_labels AFTER UPDATE OF labels ON \(ident: table.name)
-                DEFERRABLE INITIALLY DEFERRED
-                FOR EACH ROW WHEN (NEW.labels IS DISTINCT FROM OLD.labels)
-                EXECUTE FUNCTION record_label_changes(\(literal: table.type.rawValue))
-                """
-            ).run()
+            try await Self.record(on: table.name, as: table.type, in: sql)
         }
+    }
+
+    /// Records the changes of labels in `table` from now on.
+    static func record(on table: String, as type: IAMNodeType, in sql: any SQLDatabase) async throws {
+        try await sql.raw(
+            """
+            CREATE CONSTRAINT TRIGGER record_new_labels AFTER INSERT ON \(ident: table)
+            DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW WHEN (NEW.labels <> '{}'::jsonb)
+            EXECUTE FUNCTION record_label_changes(\(literal: type.rawValue))
+            """
+        ).run()
+        try await sql.raw(
+            """
+            CREATE CONSTRAINT TRIGGER record_changed_labels AFTER UPDATE OF labels ON \(ident: table)
+            DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW WHEN (NEW.labels IS DISTINCT FROM OLD.labels)
+            EXECUTE FUNCTION record_label_changes(\(literal: type.rawValue))
+            """
+        ).run()
     }
 
     func revert(on database: any Database) async throws {
@@ -167,4 +173,9 @@ struct RecordLabelChanges: AsyncMigration {
         try await sql.raw("DROP TABLE label_changes").run()
         try await sql.raw("DROP FUNCTION label_changes_reject_row_change()").run()
     }
+}
+
+/// Every table with labels.
+enum LabeledTables {
+    static let all = RecordLabelChanges.tables + [(ObjectStorageBucket.schema, .bucket)]
 }

@@ -128,7 +128,8 @@ access from a real VM, or a token minted by Strato's SPIRE server.
 - **Quota is approximate across several gateways.** Each RGW caches usage, so
   a project can briefly go past its limit.
 - **VMs need a route to the gateway.** At first that means a network with
-  external access. A private endpoint on isolated networks is later work.
+  external access. [ADR 0024](./0024-private-object-storage-through-the-host.md)
+  adds a way for isolated networks.
 
 ## Alternatives considered
 

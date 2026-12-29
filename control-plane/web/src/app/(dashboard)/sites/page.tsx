@@ -10,6 +10,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { KpiCard, reservedPercent } from "@/components/overview";
+import { GatewayDialog } from "@/components/object-storage";
 import { CephStorageDialog } from "@/components/sites/ceph-storage-dialog";
 import { UplinkDialog } from "@/components/sites/uplink-dialog";
 import { UplinkAddressesDialog } from "@/components/sites/uplink-addresses-dialog";
@@ -91,6 +92,7 @@ export default function SitesPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingSite, setEditingSite] = useState<Site | null>(null);
   const [cephSite, setCephSite] = useState<Site | null>(null);
+  const [gatewaySite, setGatewaySite] = useState<Site | null>(null);
   const [uplinkSite, setUplinkSite] = useState<Site | null>(null);
   const [uplinkAddressesSite, setUplinkAddressesSite] = useState<Site | null>(null);
   const [form, setForm] = useState<SiteFormState>(EMPTY_FORM);
@@ -405,11 +407,19 @@ export default function SitesPage() {
         onCreate={openCreate}
         onEdit={openEdit}
         onCephStorage={setCephSite}
+        onObjectStorage={setGatewaySite}
         onUplink={setUplinkSite}
         onUplinkAddresses={setUplinkAddressesSite}
         onDelete={handleDelete}
       />
 
+      {gatewaySite && (
+        <GatewayDialog
+          key={gatewaySite.id}
+          site={gatewaySite}
+          onClose={() => setGatewaySite(null)}
+        />
+      )}
       {uplinkSite && (
         <UplinkDialog
           key={uplinkSite.id}

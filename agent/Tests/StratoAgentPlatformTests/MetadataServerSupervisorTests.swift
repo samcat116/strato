@@ -435,7 +435,7 @@ struct MetadataControlProtocolTests {
                 requestId: request.requestId,
                 svid: GuestJWTSVIDResponse(
                     token: "late", spiffeId: "spiffe://strato.local/vm/late",
-                    audiences: [request.audience], expiresAt: Date().addingTimeInterval(300))))
+                    audiences: ["late"], expiresAt: Date().addingTimeInterval(300))))
         await client.finish()
     }
 
