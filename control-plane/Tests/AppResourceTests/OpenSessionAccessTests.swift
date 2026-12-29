@@ -211,7 +211,7 @@ struct OpenSessionAccessTests {
 
             try await Loss.role.happen(to: user, on: app.db)
             #expect(try await fixture.nextForAgent().type == .consoleDisconnect)
-            #expect(app.consoleSessionManager.getSession(sessionId: connect.sessionId) == nil)
+            #expect(app.consoleSessionManager.getSession(sessionId: connect.sessionID) == nil)
             #expect(channel.isActive)
             try await channel.close()
         }
