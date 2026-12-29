@@ -79,7 +79,7 @@ lives in and who may write it. All tiers use one language and one evaluator.
 | **0 — Structure** | Legal parentage, resource types | Strato (schema) | Write time → `400` |
 | **1 — Platform policy** | Built-in policies such as `platform-system-admin` | Strato | Evaluation; immutable to customers |
 | **2 — Guardrails** | Ceilings on what tier 3 can grant | Org, folder, and project admins | Evaluation; explained at write time |
-| **3 — Grants** | Role bindings and authored policies | Customers | Evaluation |
+| **3 — Grants** | Policies, role bindings and authored policies | Customers | Evaluation |
 
 ## Guardrails (tier 2)
 
@@ -210,14 +210,63 @@ Limits:
 
 ## Grants (tier 3)
 
+### Policies
+
+A policy (`policies`) says what is allowed or blocked, for whom, where, and
+until when. It replaces roles, bindings and guardrails step by step. So far it
+is how every binding is stored: giving someone a role makes a policy with that
+one role, person and place. The API for policies that say more follows.
+
+- **Permissions** (`PolicyPermission`) are actions, or the sets `viewer`,
+  `operator`, `editor` and `admin`, or the part of a set for one service
+  (`vm:editor`). Sets are kept as written and read with each request, so they
+  include the actions that later releases add to them. Only a block may use
+  `vm:*` and `*`.
+- **Who and where** are rows. An allow has one `role_bindings` row for each
+  pair of principal and place. A block has one `policy_entries` row for each
+  principal it names (`who`), leaves out (`except`), and each place (`where`),
+  or `everyone` set.
+- **A block wins** over every allow, including those of system administrators,
+  and reaches everything below its places.
+- **`condition`** is a Cedar expression that must hold too.
+- **`ends_at`** is checked with each request, like `expires_at`, which repeats it
+  on the bindings.
+- **`origin`** says what made it: a person (`manual`), a sign-in provider's role
+  mapping (`sign_in`), an `invitation`, or `files`.
+- A trigger deletes a policy when its last pair, its last place, or the last
+  name of a block goes. A block for named people never turns into one for
+  everyone.
+
+**Endpoints that know only roles** (members, workload grants, service account
+roles) change a policy only when it is exactly one role for one principal in one
+place. For any other they answer `409` and name it. A provider's role mapping
+leaves those alone.
+
+**Servers from before policies** can run next to newer ones. They read the
+bindings. A policy that is one whole role is that role to them. Any other row
+carries `RoleBinding.noRoleID` and a `condition`, and they skip it: they allow
+less, never more. `PolicyLinker` gives a policy to each binding that such a
+server wrote, at startup and in the maintenance loop. A block has to be a
+guardrail too for them to honor it (`iam_guardrails.policy_id`). Newer servers
+ignore those rows.
+
+**The last administrator** of an organization can't be removed or demoted.
+`OrganizationAdmins` decides who counts: people named directly in a policy or
+binding that contains `admin`, without a condition or an end date, whose account
+can sign in.
+
 ### Role bindings
 
-`role_bindings` is the sole grant store:
+`role_bindings` holds the pairs of the policies that allow:
 
 ```
 (principal_type, principal_id, role_id, node_type, node_id,
- condition, expires_at, created_by, created_at)
+ policy_id, condition, expires_at, created_by, created_at)
 ```
+
+`policy_id` decides what a row gives. A row without one gives its role. That is
+a row from an older server that isn't linked yet, or one on a node that belongs
+to no organization.
 
 - **Principals** are users, groups, service accounts, and registered
   workloads. Machine principals hold nothing by membership — no groups, no
@@ -259,14 +308,8 @@ Limits:
   them against the real `ON DELETE CASCADE` foreign keys, so a new cascading
   child fails the build instead of leaking bindings.
 
-::: warning Binding conditions are not implemented
-The `condition` column exists, but nothing compiles a condition into a Cedar
-`when` clause. The schema refuses a conditioned row
-(`CHECK (condition IS NULL)`), and the entity slice skips and counts any it
-finds rather than flattening it into an unconditional grant. Express
-environment- or MFA-shaped restrictions with a custom role's `cedarText`, or
-fence an environment from above with a guardrail.
-:::
+`condition` on a binding only makes older servers skip the row. The schema
+refuses one without a policy, and the entity slice skips and counts any it finds.
 
 ### Roles are global action groups
 
@@ -483,7 +526,8 @@ column is derived from the text (`CedarAuthoredPolicyInspector`).
 Both the transfer endpoint and project edits return `409` for a move to
 another organization while any of the following remain:
 
-- Active role bindings on the project or its resources, including `admin` grants
+- Active policies or role bindings on the project or its resources, including
+  policies that block something there, and `admin` grants
   that older releases gave the creators of resources.
 - Policies, custom roles or guardrails attached directly to the project.
 - Source organization policies, custom roles or authored guardrails that
@@ -896,6 +940,17 @@ The schema, static policies, loader, and compiled-set cache are in
 - **Bindings enter as request data, not policies.** The loader flattens the
   principal's active bindings along the ancestor chain into `context.grants`;
   the static role policies test membership in those sets.
+- **Policies are data too** (`CedarPolicyMatches`). The loader finds the ones on
+  the ancestor chain that name the caller, `IAMDecisionEngine` keeps those that
+  cover the action, and `context.policies` lists who they name. Two fixed Cedar
+  policies decide: `policies-allow` and `policies-block`. The number of policies
+  therefore doesn't grow the compiled set, and a change counts with the next
+  request.
+- **Only a policy with a `condition` compiles**, to one permit or forbid with id
+  `policy-<policy id>`, which asks the context whether its row matched and adds
+  the condition. While a replica hasn't compiled it, or can't, the policy gives
+  nothing if it allows, and blocks without its condition if it blocks. A write
+  that touches a condition bumps the policy-set version.
 - **Guardrails compile to `forbid` policies**, one per row, id
   `guardrail-<row id>`. The attach node becomes `resource in <node>` over the
   chain's parent edges. `GuardrailRendering` owns every rendering of a
@@ -937,14 +992,17 @@ fast path.
 ancestor walk (`IAMResourceTree`) and a group expansion. `IAMDecisionEngine`
 then decides what each candidate can actually do, in a non-recording pass.
 
-- Each answer carries the reason it was included: `binding` (with the role,
-  the node it was granted on, and the group it was inherited through),
+- Each answer carries the reason it was included: `binding` (with the policy,
+  the role if it is one, the node it was granted on, and the group it was
+  inherited through),
   `orgMembership`, or `systemAdmin`. A principal appears once per distinct
   grant.
 - Principals from other orgs are reported, not filtered.
-- **Ceilings are reflected exactly.** A principal that a guardrail or authored
-  forbid neutralises is marked `ceilinged` rather than removed, and a
+- **Ceilings are reflected exactly.** A principal that a guardrail, a policy that
+  blocks or an authored forbid neutralises is marked `ceilinged` rather than removed, and a
   `ceilings` section names what constrains the resource.
+- **A policy with a condition** is listed for everyone it names and marked
+  `conditional`, because the condition is about a request.
 - **Authored permits are best-effort.** A reverse lookup cannot invert an
   authored permit's principal scope or conditions. A `policies` section lists
   every enabled permit whose resource scope is on the queried node's chain and
@@ -962,6 +1020,9 @@ decision lands in `iam_decision_logs`, separate from the mutation
   `credential`, `policy`, `grant`, `default-deny`), the credential the request
   arrived on, the policy-set version, the containing org, and the count of
   conditioned bindings the slice skipped.
+- **The determining ids name policies**, not the two fixed ones: `policy-<id>` for
+  each policy that decided. So a role given through the API shows up with tier
+  `policy`. `grant` means a binding that has no policy yet.
 - **Cedar-side failures are verdicts** (`skipped`, `error`). A replica that
   never compiled its set shows up as `skipped` rows.
 - **Coverage.** Every check `IAMAuthorizer` evaluates is recorded.

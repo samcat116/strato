@@ -27,10 +27,7 @@ enum OrganizationOwnershipAudit {
     static func organizationsWithoutAdmin(on db: Database, now: Date = Date()) async throws -> [Finding] {
         let organizations = try await Organization.query(on: db).sort(\.$name).all()
         let administered = Set(
-            try await RoleBinding.query(on: db)
-                .filter(\.$nodeType == IAMNodeType.organization.rawValue)
-                .filter(\.$roleID == IAMRole.admin.seededID)
-                .active(at: now)
+            try await OrganizationAdmins.bindings(at: now, on: db)
                 .all()
                 .map(\.nodeID))
         let ownerless = organizations.filter { organization in

@@ -20979,7 +20979,20 @@ components:
         role:
           type: string
           format: uuid
-          description: The canonical role id that carries the action; absent for non-binding sources.
+          description: >-
+            The canonical role id that carries the action; absent for
+            non-binding sources and for a policy that no single role describes.
+        policyID:
+          type: string
+          format: uuid
+          description: The policy behind the binding; absent for the other sources.
+        policyName:
+          type: string
+        conditional:
+          type: boolean
+          description: >-
+            The policy has a condition, so it gives the action only to a request
+            that meets it.
         grantedOn:
           allOf:
             - $ref: "#/components/schemas/IAMNode"
@@ -21030,7 +21043,8 @@ components:
       type: object
       description: >-
         A ceiling in force on the queried resource — a guardrail inherited down
-        the tree, or an authored forbid policy scoped to it (#610). Which grants
+        the tree, a policy that blocks, or an authored forbid policy scoped to
+        it (#610). Which grants
         it neutralises is on the entries (`ceilinged`); this is the summary of
         what constrains the resource.
       required: [kind, id, name, node]
@@ -21046,7 +21060,7 @@ components:
         node:
           allOf:
             - $ref: "#/components/schemas/IAMNode"
-          description: The container a guardrail hangs on, or the owner of a policy.
+          description: The container a guardrail hangs on, the place a policy blocks, or the owner of an authored policy.
 
     IAMWhoCanResponse:
       type: object

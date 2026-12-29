@@ -97,6 +97,11 @@ final class Guardrail: Model, @unchecked Sendable {
     @OptionalField(key: "created_by")
     var createdBy: UUID?
 
+    /// The policy this row is a copy of, for servers from before policies
+    /// (#2002). Only the policy decides here, and only the policy can be changed.
+    @OptionalField(key: "policy_id")
+    var policyID: UUID?
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
