@@ -51,6 +51,7 @@ struct WebAuthnService {
         return options
     }
 
+    /// Call it in a transaction, so that a challenge can't be spent twice.
     func finishRegistration(
         challenge: String,
         credentialCreationData: RegistrationCredential,
@@ -58,22 +59,6 @@ struct WebAuthnService {
         operation: String = "registration",
         on database: Database
     ) async throws -> UserCredential {
-        // Decode base64url challenge back to bytes
-        let challengeBytes = try challenge.base64URLDecodedBytes()
-
-        let credential = try await webAuthnManager.finishRegistration(
-            challenge: challengeBytes,
-            credentialCreationData: credentialCreationData,
-            confirmCredentialIDNotRegisteredYet: { credentialID in
-                // During registration, credentialID comes as a string, so convert to binary same way we will during auth
-                let credentialIDData = URLEncodedBase64(credentialID).urlDecoded.decoded ?? Data()
-                let existingCredential = try await UserCredential.query(on: database)
-                    .filter(\.$credentialID == credentialIDData)
-                    .first()
-                return existingCredential == nil
-            }
-        )
-
         // Find the user by challenge. The operation filter namespaces challenges
         // so, e.g., an invite-authorized "claim" challenge cannot be redeemed
         // through the open "registration" finish path (and vice versa). The
@@ -89,10 +74,29 @@ struct WebAuthnService {
             }
         guard
             let authChallenge = try await challengeQuery.first(),
-            let userID = authChallenge.userID
+            let userID = authChallenge.userID,
+            // The same finish sent twice at once waits here, and then finds
+            // the challenge spent.
+            try await AuthenticationChallenge.lockRow(authChallenge.requireID(), on: database)
         else {
             throw WebAuthnError.challengeNotFound
         }
+
+        // Decode base64url challenge back to bytes
+        let challengeBytes = try challenge.base64URLDecodedBytes()
+
+        let credential = try await webAuthnManager.finishRegistration(
+            challenge: challengeBytes,
+            credentialCreationData: credentialCreationData,
+            confirmCredentialIDNotRegisteredYet: { credentialID in
+                // During registration, credentialID comes as a string, so convert to binary same way we will during auth
+                let credentialIDData = URLEncodedBase64(credentialID).urlDecoded.decoded ?? Data()
+                let existingCredential = try await UserCredential.query(on: database)
+                    .filter(\.$credentialID == credentialIDData)
+                    .first()
+                return existingCredential == nil
+            }
+        )
 
         // Create user credential - store the actual binary credential ID, not the string
         let credentialIDData = URLEncodedBase64(credential.id).urlDecoded.decoded ?? Data()
