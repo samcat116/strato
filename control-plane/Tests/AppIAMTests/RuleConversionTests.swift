@@ -175,7 +175,9 @@ struct RuleConversionTests {
             let (hands, names) = try await fixture.converted("production-hands-off")
             #expect(hands.effect == .block && hands.everyone && hands.permissions == ["vm:delete", "volume:*"])
             #expect(hands.condition == "resource has environment && resource.environment == \"production\"")
-            #expect(hands.description == "Production: hands off!" && names.places == [fixture.projectNode])
+            // Every model also has a `description` for debugging, which isn't optional.
+            #expect((hands.description as String?) == "Production: hands off!")
+            #expect(names.places == [fixture.projectNode])
             #expect(try await fixture.converted("night").names.who == [fixture.who["group"]!])
             // Older servers still compile guardrails, so each block left a copy there.
             let copies = try await Guardrail.query(on: fixture.app.db).all()
