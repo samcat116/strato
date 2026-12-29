@@ -47,6 +47,28 @@ struct SandboxRuntimeProbeTests {
         #expect(report.unavailabilityReason == nil)
     }
 
+    @Test("not capable when the guest image is for another CPU")
+    func foreignGuestImage() throws {
+        let dir = try makeGuestImage(capabilities: [], arch: "aarch64")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let report = SandboxRuntimeProbe.probe(
+            firecracker: firecrackerAvailable, guestImagePath: dir, architecture: .x8664)
+
+        #expect(!report.capable)
+        #expect(report.unavailabilityReason?.contains("no artifacts for x86_64") == true)
+    }
+
+    @Test("not capable when a file of the guest image is missing", arguments: ["vmlinux", "initramfs"])
+    func incompleteGuestImage(missing: String) throws {
+        let dir = try makeGuestImage(
+            capabilities: [], files: ["vmlinux", "initramfs"].filter { $0 != missing })
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let report = SandboxRuntimeProbe.probe(firecracker: firecrackerAvailable, guestImagePath: dir)
+
+        #expect(!report.capable)
+        #expect(report.unavailabilityReason?.contains("artifact missing: \(dir)/\(missing)") == true)
+    }
+
     @Test("a directory with a current manifest satisfies the guest image check")
     func directoryCountsAsPresent() throws {
         let dir = try makeGuestImage(capabilities: [])
@@ -120,7 +142,10 @@ struct SandboxRuntimeProbeTests {
     // MARK: - Sandbox networking (STR-103)
 
     /// A guest image directory whose `guest.json` advertises `capabilities`.
-    private func makeGuestImage(capabilities: [String]?, schemaVersion: Int = 2) throws -> String {
+    private func makeGuestImage(
+        capabilities: [String]?, schemaVersion: Int = 2, arch: String = CPUArchitecture.current.guestImageArch,
+        files: [String] = ["vmlinux", "initramfs"]
+    ) throws -> String {
         let dir = NSTemporaryDirectory() + "sandbox-probe-guest-" + UUID().uuidString
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let capabilityField =
@@ -133,12 +158,12 @@ struct SandboxRuntimeProbeTests {
               "version": "v", "gitSHA": "s",
               \(capabilityField)
               "artifacts": [
-                {"arch": "x86_64", "kernel": "vmlinux-x86_64",
-                 "initramfs": "initramfs-x86_64.cpio.gz", "bootArgs": "console=ttyS0"}
+                {"arch": "\(arch)", "kernel": "vmlinux", "initramfs": "initramfs", "bootArgs": "console=ttyS0"}
               ]
             }
             """
         try manifest.write(toFile: dir + "/guest.json", atomically: true, encoding: .utf8)
+        for file in files { try Data().write(to: URL(fileURLWithPath: dir + "/" + file)) }
         return dir
     }
 
@@ -183,7 +208,7 @@ struct SandboxRuntimeProbeTests {
         let report = networkingReport(guestImagePath: dir)
         #expect(!report.capable)
         #expect(!report.networkingCapable)
-        #expect(report.unavailabilityReason?.contains("could not be read") == true)
+        #expect(report.unavailabilityReason?.contains("manifest is unreadable") == true)
     }
 
     @Test("user-mode networking blocks a sandbox NIC — there is no user-mode form of one")
