@@ -426,7 +426,8 @@ struct AccessPolicyEndpointTests {
                 user: fixture.organizationAdmin.user, organization: elsewhere, role: "admin")
 
             let bad: [[String: Any?]] = [
-                ["name": "Has Spaces"], ["name": "-x"], ["name": String(repeating: "a", count: 64)],
+                ["name": "Has Spaces"], ["name": "-x"], ["name": UUID().uuidString.lowercased()],
+                ["name": String(repeating: "a", count: 64)],
                 ["permissions": [String]()], ["permissions": ["vm:nothing"]], ["permissions": ["*"]],
                 ["permissions": ["vm:*"]], ["permissions": ["vm:admin"]], ["permissions": ["nope:editor"]],
                 ["permissions": ["platform:manageRules"]], ["permissions": ["user:read"]],

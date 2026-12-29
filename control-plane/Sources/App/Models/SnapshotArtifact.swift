@@ -189,3 +189,19 @@ enum SnapshotRetention {
         return now.date.addingTimeInterval(TimeInterval(seconds))
     }
 }
+
+extension SnapshotArtifactResource {
+    /// Keeps the row that this was captured from, before locking this one.
+    ///
+    /// Changing the snapshot twice in a transaction makes PostgreSQL check its
+    /// foreign key, which waits for whoever holds the parent. A restore holds
+    /// the parent and then waits for the snapshot, so both would be stuck.
+    func keepParent(on db: any Database) async throws {
+        switch Self.artifactKind {
+        case .volumeSnapshot: _ = try await Volume.keepRow(parentID, on: db)
+        case .vmCheckpoint: _ = try await VM.keepRow(parentID, on: db)
+        case .sandboxSnapshot: _ = try await Sandbox.keepRow(parentID, on: db)
+        default: break
+        }
+    }
+}

@@ -337,6 +337,9 @@ struct GuardrailController: RouteCollection {
             throw Abort(.internalServerError, reason: "Guardrail row is missing its id")
         }
         try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
+            guard try await Guardrail.lockRow(id, on: db) else {
+                throw Abort(.notFound, reason: "Guardrail not found")
+            }
             try await Guardrail.query(on: db).filter(\.$id == id).delete()
             try await PolicySetVersionService.bump(
                 reason: "guardrail deleted: \(name)", changedBy: req.actingUserID, on: db)

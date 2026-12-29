@@ -242,6 +242,10 @@ struct LoadBalancerController: RouteCollection {
         let listener = try await findListener(req, loadBalancerID: loadBalancerID)
         let listenerID = try listener.requireID()
         try await DatabaseTransactionRetry.run(on: req.db) { db in
+            _ = try await Self.locked(loadBalancerID, on: db)
+            guard try await LoadBalancerListener.lockRow(listenerID, on: db) else {
+                throw Abort(.notFound, reason: "Listener not found on this load balancer")
+            }
             try await Self.markPendingAndBump(loadBalancerID, on: db)
             try await LoadBalancerListener.query(on: db).filter(\.$id == listenerID).delete()
         }
@@ -292,6 +296,10 @@ struct LoadBalancerController: RouteCollection {
                 .first()
         else { throw Abort(.notFound, reason: "Backend not found on this load balancer") }
         try await DatabaseTransactionRetry.run(on: req.db) { db in
+            _ = try await Self.locked(loadBalancerID, on: db)
+            guard try await LoadBalancerBackend.lockRow(backendID, on: db) else {
+                throw Abort(.notFound, reason: "Backend not found on this load balancer")
+            }
             try await Self.markPendingAndBump(loadBalancerID, on: db)
             try await LoadBalancerBackend.query(on: db).filter(\.$id == backendID).delete()
         }

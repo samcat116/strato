@@ -377,6 +377,9 @@ struct UserController: RouteCollection {
             // the documented attached-volume refusal.
             try await requireDeletableCreatorReferences(userID, on: db)
 
+            // A grant to the user at the same time has to end first.
+            guard try await User.lockRow(userID, on: db) else { throw Abort(.notFound) }
+
             // Mirror rows (memberships, group memberships, project members)
             // cascade with the user row; role bindings have no FK by design
             // and must be swept by principal — across every org, because a

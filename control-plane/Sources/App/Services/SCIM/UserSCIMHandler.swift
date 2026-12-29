@@ -47,7 +47,11 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         if try await User.query(on: db).filter(\.$email == user.email).first() != nil {
             throw SCIMServerError.conflict(detail: "Email already belongs to an account")
         }
-        try await user.save(on: db)
+        do {
+            try await user.save(on: db)
+        } catch  where DatabaseTransactionFailure.uniqueConstraint(error) != nil {
+            throw SCIMServerError.conflict(detail: "An account with this username or email already exists")
+        }
 
         guard let userID = user.id else {
             throw SCIMServerError.internalError(detail: "Failed to create user")
