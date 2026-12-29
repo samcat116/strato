@@ -14,6 +14,10 @@ import Yams
 ///       - group: Payments
 ///     where:
 ///       - project: billing
+///
+/// Who can also be `label: team=payments`, everyone who carries it. A place can say
+/// `label:` and `same-label:` next to its name, for only some of what is there. A
+/// block says with `unlabeled:` what it does with what lacks the label.
 public enum PolicyFile {
     public typealias Policy = Components.Schemas.AccessPolicyFile
 
@@ -23,7 +27,7 @@ public enum PolicyFile {
     }
 
     private static let fields: Set = [
-        "name", "description", "allow", "block", "who", "except", "where", "until", "when",
+        "name", "description", "allow", "block", "who", "except", "where", "unlabeled", "until", "when",
     ]
 
     // MARK: - Reading
@@ -54,12 +58,15 @@ public enum PolicyFile {
         guard blocks || !everyone else { throw Problem(reason: "Only a block can be for \"everyone\".") }
         guard blocks || values["except"] == nil else { throw Problem(reason: "Only a block can have \"except\".") }
         guard let name = try string(values, "name") else { throw Problem(reason: "The policy needs a \"name\".") }
+        let permissions = try permissions(values, blocks ? "block" : "allow")
+        let places = try references(values, "where", takesLabels: true)
+        let unlabeled = try unlabeled(values, isNeeded: blocks && places.contains(where: \.isNarrowed))
         return Policy(
             name: name, description: try string(values, "description"), effect: blocks ? .block : .allow,
-            permissions: try permissions(values, blocks ? "block" : "allow"), everyone: everyone ? true : nil,
-            who: everyone ? nil : try references(values, "who"),
-            except: values["except"] == nil ? nil : try references(values, "except"),
-            _where: try references(values, "where"), until: try string(values, "until").map(end),
+            permissions: permissions, everyone: everyone ? true : nil,
+            who: everyone ? nil : try references(values, "who").map(\.name),
+            except: values["except"] == nil ? nil : try references(values, "except").map(\.name),
+            _where: places.map(\.payload), unlabeled: unlabeled, until: try string(values, "until").map(end),
             when: try string(values, "when"))
     }
 
@@ -88,7 +95,57 @@ public enum PolicyFile {
         }
     }
 
-    private static func references(_ values: [String: Node], _ key: String) throws -> [String] {
+    /// Someone or somewhere, as `type/name`. A place can have labels too.
+    private struct Reference {
+        var name: String
+        var labels: [String] = []
+        var sameLabels: [String] = []
+
+        var isNarrowed: Bool { !labels.isEmpty || !sameLabels.isEmpty }
+
+        var payload: Components.Schemas.AccessPolicyFileWhere {
+            guard isNarrowed else { return .case1(name) }
+            return .AccessPolicyFilePlace(
+                .init(
+                    place: name, labels: labels.isEmpty ? nil : labels,
+                    sameLabels: sameLabels.isEmpty ? nil : sameLabels))
+        }
+    }
+
+    private static func unlabeled(
+        _ values: [String: Node], isNeeded: Bool
+    ) throws -> Policy.UnlabeledPayload? {
+        guard let text = try string(values, "unlabeled") else {
+            guard !isNeeded else {
+                throw Problem(
+                    reason: "Add \"unlabeled: block\" or \"unlabeled: allow\" to say what happens to resources "
+                        + "without the label.")
+            }
+            return nil
+        }
+        guard isNeeded else {
+            throw Problem(reason: "\"unlabeled\" is only for a block with a label in \"where\".")
+        }
+        guard let value = Policy.UnlabeledPayload(rawValue: text) else {
+            throw Problem(reason: "\"unlabeled\" is block or allow.")
+        }
+        return value
+    }
+
+    private static func labels(_ node: Node?, _ key: String) throws -> [String] {
+        guard let node, !isEmpty(node) else { return [] }
+        return try (node.sequence.map(Array.init) ?? [node]).map { item in
+            guard let text = item.scalar?.string, !text.isEmpty else {
+                throw Problem(
+                    reason: "\(line(item))\"\(key)\" takes a label such as team=payments, or a list of them.")
+            }
+            return text
+        }
+    }
+
+    private static func references(
+        _ values: [String: Node], _ key: String, takesLabels: Bool = false
+    ) throws -> [Reference] {
         guard let node = values[key] else { throw Problem(reason: "The policy needs \"\(key)\".") }
         func problem(_ node: Node) -> Problem {
             Problem(
@@ -97,10 +154,17 @@ public enum PolicyFile {
         }
         guard let items = node.sequence else { throw problem(node) }
         return try items.map { item in
-            guard let pair = item.mapping, pair.count == 1, let (type, path) = pair.first,
+            guard let fields = item.mapping else { throw problem(item) }
+            let named = fields.filter { field in
+                !(takesLabels && ["label", "same-label"].contains(field.key.scalar?.string ?? ""))
+            }
+            guard named.count == 1, let (type, path) = named.first.map({ ($0.key, $0.value) }),
                 let type = type.scalar?.string, let name = path.scalar?.string, !name.isEmpty
             else { throw problem(item) }
-            return "\(type)/\(name)"
+            guard takesLabels else { return Reference(name: "\(type)/\(name)") }
+            return Reference(
+                name: "\(type)/\(name)", labels: try labels(fields["label"], "label"),
+                sameLabels: try labels(fields["same-label"], "same-label"))
         }
     }
 
@@ -144,18 +208,31 @@ public enum PolicyFile {
         fields.append((Node(policy.effect.rawValue), Node(policy.permissions.map(scalar))))
         fields.append(("who", policy.everyone == true ? "everyone" : names(policy.who ?? [])))
         if let except = policy.except, !except.isEmpty { fields.append(("except", names(except))) }
-        fields.append(("where", names(policy._where)))
+        fields.append(("where", Node(policy._where.map(place))))
+        if let unlabeled = policy.unlabeled { fields.append(("unlabeled", Node(unlabeled.rawValue))) }
         if let until = policy.until { fields.append(("until", Node(dayOrTime(until)))) }
         if let condition = policy.when { fields.append(("when", scalar(condition))) }
         return try Yams.serialize(node: Node(fields), width: -1, allowUnicode: true)
     }
 
-    private static func names(_ references: [String]) -> Node {
-        Node(
-            references.map { reference in
-                let parts = reference.split(separator: "/", maxSplits: 1).map(String.init)
-                return Node([(Node(parts[0]), scalar(parts.count == 2 ? parts[1] : ""))])
-            })
+    private static func names(_ references: [String]) -> Node { Node(references.map { Node([name($0)]) }) }
+
+    private static func name(_ reference: String) -> (Node, Node) {
+        let parts = reference.split(separator: "/", maxSplits: 1).map(String.init)
+        return (Node(parts[0]), scalar(parts.count == 2 ? parts[1] : ""))
+    }
+
+    private static func place(_ place: Components.Schemas.AccessPolicyFileWhere) -> Node {
+        func oneOrMore(_ key: String, _ texts: [String]?) -> [(Node, Node)] {
+            guard let texts, let first = texts.first else { return [] }
+            return [(Node(key), texts.count == 1 ? scalar(first) : Node(texts.map(scalar)))]
+        }
+        return switch place {
+        case .case1(let reference): Node([name(reference)])
+        case .AccessPolicyFilePlace(let place):
+            Node(
+                [name(place.place)] + oneOrMore("label", place.labels) + oneOrMore("same-label", place.sameLabels))
+        }
     }
 
     /// Quoted when YAML would read it as something other than text, for other

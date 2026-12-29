@@ -26,9 +26,9 @@ public struct PolicyClient: Sendable {
     }
 
     public struct Names: Sendable {
-        public var who: [Components.Schemas.AccessPolicyName]
-        public var except: [Components.Schemas.AccessPolicyName]
-        public var places: [Components.Schemas.IAMNode]
+        public var who: [Components.Schemas.AccessPolicyWho]
+        public var except: [Components.Schemas.AccessPolicyWho]
+        public var places: [Components.Schemas.AccessPolicyPlace]
     }
 
     public func names(who: [String], except: [String], places: [String]) async throws -> Names {
@@ -37,10 +37,12 @@ public struct PolicyClient: Sendable {
             body: .json(.init(organizationId: organizationID(), who: who + except, _where: places))
         ).ok.body.json
         let principals = try found.who.map { match in
-            guard let type = Components.Schemas.AccessPolicyNameType(rawValue: match._type) else {
+            guard let type = Components.Schemas.AccessPolicyWhoType(rawValue: match._type) else {
                 throw unknown(match._type)
             }
-            return Components.Schemas.AccessPolicyName(_type: type, id: match.id)
+            // A label goes by its key and value.
+            return Components.Schemas.AccessPolicyWho(
+                _type: type, id: type == .label ? nil : match.id, key: match.key, value: match.value)
         }
         return Names(
             who: Array(principals.prefix(who.count)), except: Array(principals.dropFirst(who.count)),
@@ -57,11 +59,12 @@ public struct PolicyClient: Sendable {
         _ references: [String]
     ) async throws -> [(type: Components.Schemas.GroupMachineType, id: String)] {
         try await zip(references, names(who: references, except: [], places: []).who).map { reference, found in
-            guard let type = Components.Schemas.GroupMachineType(rawValue: found._type.rawValue) else {
+            guard let type = Components.Schemas.GroupMachineType(rawValue: found._type.rawValue), let id = found.id
+            else {
                 throw CLIError.config(
                     "'\(reference)' is not a machine. Name a VM, a sandbox or a service account, such as vm/web-1.")
             }
-            return (type, found.id)
+            return (type, id)
         }
     }
 

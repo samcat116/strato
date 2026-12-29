@@ -23061,11 +23061,7 @@ components:
         where:
           type: array
           description: The name of a place, or an object when labels narrow it.
-          items:
-            oneOf:
-              - type: string
-                example: project/billing
-              - $ref: "#/components/schemas/AccessPolicyFilePlace"
+          items: { $ref: "#/components/schemas/AccessPolicyFileWhere" }
         unlabeled:
           type: string
           enum: [allow, block]
@@ -23074,6 +23070,12 @@ components:
             also blocks what lacks one of them.
         until: { type: string, format: date-time }
         when: { type: string }
+
+    AccessPolicyFileWhere:
+      oneOf:
+        - type: string
+          example: project/billing
+        - $ref: "#/components/schemas/AccessPolicyFilePlace"
 
     AccessPolicyFilePlace:
       type: object

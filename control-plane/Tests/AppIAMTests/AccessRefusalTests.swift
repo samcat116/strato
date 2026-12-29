@@ -73,7 +73,7 @@ struct AccessRefusalTests {
                 everyone: true)
             try await policy.create(on: app.db)
             try await AccessPolicyStore.insertNames(
-                of: policy, who: [], places: [IAMNode(type: .project, id: project.requireID())], on: app.db)
+                of: policy, .init(places: [IAMNode(type: .project, id: project.requireID())]), on: app.db)
             return try policy.requireID()
         }
     }

@@ -12642,7 +12642,7 @@ export interface components {
             /** @description Only for a block. Who it skips. */
             except?: string[];
             /** @description The name of a place, or an object when labels narrow it. */
-            where: (string | components["schemas"]["AccessPolicyFilePlace"])[];
+            where: components["schemas"]["AccessPolicyFileWhere"][];
             /**
              * @description Only for a block that is narrowed by labels, which must say it. Whether it also blocks what lacks one of them.
              * @enum {string}
@@ -12652,6 +12652,7 @@ export interface components {
             until?: string;
             when?: string;
         };
+        AccessPolicyFileWhere: string | components["schemas"]["AccessPolicyFilePlace"];
         AccessPolicyFilePlace: {
             /** @example folder/production */
             place: string;

@@ -57,6 +57,45 @@ struct PolicyFileTests {
                         """))
     }
 
+    @Test("Labels stand for who carries them, and narrow a place")
+    func labels() throws {
+        let text = """
+            name: restricted
+            block:
+            - vm:exec
+            who:
+            - label: team=payments
+            - group: Interns
+            except:
+            - label: on-call
+            where:
+            - folder: Production
+              label: class=restricted
+              same-label: team
+            - folder: Production
+              label:
+              - class=secret
+              - audited
+            - project: billing
+            unlabeled: allow
+
+            """
+        let policy = try PolicyFile.parse(text)
+        #expect(
+            policy
+                == .init(
+                    name: "restricted", effect: .block, permissions: ["vm:exec"],
+                    who: ["label/team=payments", "group/Interns"], except: ["label/on-call"],
+                    _where: [
+                        .AccessPolicyFilePlace(
+                            .init(place: "folder/Production", labels: ["class=restricted"], sameLabels: ["team"])),
+                        .AccessPolicyFilePlace(.init(place: "folder/Production", labels: ["class=secret", "audited"])),
+                        "project/billing",
+                    ], unlabeled: .allow))
+        let written = try PolicyFile.text(policy)
+        #expect(written == text)
+    }
+
     @Test("What is written reads as the same policy")
     func writing() throws {
         let policies: [PolicyFile.Policy] = try [
@@ -92,6 +131,13 @@ struct PolicyFileTests {
             ("allow: [viewer]", "needs a \"name\""),
             ("name: a\nname: b\nallow: [viewer]", "is there twice"),
             ("name: a\nblock: [x]\nwho: everyone\nwhere: [{org: a}]\nuntil: soon", "must be a day such as"),
+            ("name: a\nblock: [x]\nwho: everyone\nwhere:\n- org: a\n  label: x", "Add \"unlabeled: block\""),
+            (
+                "name: a\nblock: [x]\nwho: everyone\nwhere: [{org: a}]\nunlabeled: block",
+                "only for a block with a label"
+            ),
+            ("name: a\nallow: [x]\nwho: [{user: b, label: x}]\nwhere: [{org: a}]", "list of names with their type"),
+            ("name: a\nallow: [x]\nwho: [{user: b}]\nwhere:\n- org: a\n  label: {x: y}", "takes a label such as"),
             ("name: a\n  allow: [", "Line 2"),
             ("name: a\n---\nname: b", "Line"),
         ])
@@ -181,4 +227,8 @@ struct PolicyFileTests {
                   everyone on folder/Production is no longer blocked from vm:delete, under a condition
                 """)
     }
+}
+
+extension Components.Schemas.AccessPolicyFileWhere: @retroactive ExpressibleByStringLiteral {
+    public init(stringLiteral value: String) { self = .case1(value) }
 }

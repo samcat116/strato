@@ -54,7 +54,7 @@ struct AccessPolicyTests {
                 everyone: everyone, condition: condition, endsAt: endsAt)
             try await policy.create(on: app.db)
             try await AccessPolicyStore.insertNames(
-                of: policy, who: who, except: except, places: places, on: app.db)
+                of: policy, .init(who: who, except: except, places: places), on: app.db)
             return policy
         }
 

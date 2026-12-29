@@ -10,6 +10,7 @@ struct PolicyCommand: AsyncParsableCommand {
         discussion: """
             Name who and where by type and name or ID, such as user/bob@example.com, group/payments,
             project/billing or vm/billing/web-1. Put the project in front when a name fits more than one.
+            label/team=payments means everyone in the groups that carry the label.
 
             Custom policies written in Cedar moved to 'strato custom-policy'.
             """,
@@ -53,7 +54,12 @@ struct PolicyCommand: AsyncParsableCommand {
                 let names = try await policies.names(
                     who: who.map { [$0] } ?? [], except: [], places: place.map { [$0] } ?? [])
                 let node = names.places.first.map { "\($0._type.rawValue)/\($0.id)" }
-                let principal = names.who.first.map { "\($0._type.rawValue)/\($0.id)" }
+                let principal = try names.who.first.map {
+                    guard let id = $0.id else {
+                        throw CLIError.config("--who takes one person, group or machine here, not a label.")
+                    }
+                    return "\($0._type.rawValue)/\(id)"
+                }
                 let organization = node == nil && principal == nil ? try await policies.organizationID() : nil
                 let found = try await paging.collect(id: { $0.id }) { limit, offset in
                     let page = try await policies.client.listAccessPolicies(
@@ -94,7 +100,8 @@ struct PolicyCommand: AsyncParsableCommand {
         @Option(
             name: .long,
             help: """
-                Who it is for: user/EMAIL, group/NAME, vm/NAME, sandbox/NAME, service-account/NAME. \
+                Who it is for: user/EMAIL, group/NAME, label/KEY=VALUE, vm/NAME, sandbox/NAME, \
+                service-account/NAME. \
                 A block can be for everyone. Repeat for more.
                 """)
         var who: [String] = []
@@ -105,13 +112,24 @@ struct PolicyCommand: AsyncParsableCommand {
                 "Where it applies, with everything inside: org/NAME, folder/NAME, project/NAME, vm/NAME. Repeat for more."
         )
         var places: [String] = []
+        @Option(
+            name: .long,
+            help: "Only what has this label there, such as class=restricted, or class for any value. Repeat for more.")
+        var label: [String] = []
+        @Option(name: .long, help: "Only what has the same value of this label as who asks. Repeat for more.")
+        var sameLabel: [String] = []
+        @Option(name: .long, help: "What a block with --label does with what lacks the label: block or allow.")
+        var unlabeled: Unlabeled?
         @Option(name: .long, help: "When it ends: 12h, 30d, 2w, a day such as 2027-01-31, or an ISO 8601 time.")
         var until: String?
         @Option(name: .long, help: "A Cedar expression that must also hold.") var when: String?
         @Option(name: .long, help: "Description.") var description: String?
         @Flag(name: .long, help: "Show what it would do, and save nothing.") var dryRun = false
 
+        enum Unlabeled: String, ExpressibleByArgument { case block, allow }
+
         var everyone: Bool { who.contains("everyone") }
+        var isNarrowed: Bool { !label.isEmpty || !sameLabel.isEmpty }
 
         func validate() throws {
             guard allow.isEmpty || block.isEmpty else {
@@ -120,11 +138,20 @@ struct PolicyCommand: AsyncParsableCommand {
             guard !everyone || who.count == 1 else {
                 throw ValidationError("'everyone' already includes the others in --who.")
             }
+            guard !isNarrowed || !places.isEmpty else {
+                throw ValidationError("--label and --same-label narrow the places in --where, so give those too.")
+            }
             if let until { _ = try PolicyEnd.parse(until) }
         }
 
         func names(_ policies: PolicyClient) async throws -> PolicyClient.Names {
-            try await policies.names(who: everyone ? [] : who, except: except, places: places)
+            let labels = try label.map(PolicyLabel.parse)
+            var names = try await policies.names(who: everyone ? [] : who, except: except, places: places)
+            for index in names.places.indices {
+                if !labels.isEmpty { names.places[index].labels = labels }
+                if !sameLabel.isEmpty { names.places[index].sameLabels = sameLabel }
+            }
+            return names
         }
     }
 
@@ -138,6 +165,8 @@ struct PolicyCommand: AsyncParsableCommand {
                   --who user/bob@example.com --where vm/web-1 --until 30d
                 strato policy create no-deletes --block vm:delete --who everyone \\
                   --except group/platform --where folder/production
+                strato policy create payments-machines --allow vm:operator \
+                  --who label/team=payments --where folder/production --label team=payments
                 """)
         @OptionGroup var scope: Scope
         @OptionGroup var content: Content
@@ -149,6 +178,13 @@ struct PolicyCommand: AsyncParsableCommand {
             }
             guard !content.who.isEmpty else { throw ValidationError("Say who it is for with --who.") }
             guard !content.places.isEmpty else { throw ValidationError("Say where it applies with --where.") }
+            let needsUnlabeled = content.isNarrowed && !content.block.isEmpty
+            guard needsUnlabeled == (content.unlabeled != nil) else {
+                throw ValidationError(
+                    needsUnlabeled
+                        ? "Say with --unlabeled block or allow what happens to what lacks the label."
+                        : "--unlabeled is only for a block with --label or --same-label.")
+            }
         }
 
         func run() async throws {
@@ -159,6 +195,7 @@ struct PolicyCommand: AsyncParsableCommand {
                     name: name, description: content.description, effect: content.block.isEmpty ? .allow : .block,
                     permissions: content.allow + content.block, everyone: content.everyone, who: names.who,
                     except: names.except, _where: names.places,
+                    unlabeled: content.unlabeled.flatMap { .init(rawValue: $0.rawValue) },
                     until: try content.until.map { try PolicyEnd.parse($0) },
                     when: content.when)
                 if content.dryRun {
@@ -218,7 +255,9 @@ struct PolicyCommand: AsyncParsableCommand {
                             everyone: content.everyone ? true : nil,
                             who: content.who.isEmpty || content.everyone ? nil : names.who,
                             except: content.except.isEmpty && !noExcept ? nil : names.except,
-                            _where: content.places.isEmpty ? nil : names.places, until: until, when: content.when))
+                            _where: content.places.isEmpty ? nil : names.places,
+                            unlabeled: content.unlabeled.flatMap { .init(rawValue: $0.rawValue) }, until: until,
+                            when: content.when))
                 ).ok.body.json
                 try PolicyCommand.report(saved, "changed", format: scope.global.output)
             }
@@ -236,15 +275,25 @@ struct PolicyCommand: AsyncParsableCommand {
                 throw CLIError.config("This policy uses a custom role. Pass --allow to preview it with permissions.")
             }
             let keepsWho = content.who.isEmpty
+            func same(_ named: [Components.Schemas.AccessPolicyNamedPrincipal]) -> [Components.Schemas.AccessPolicyWho]
+            {
+                named.map { .init(_type: $0._type, id: $0.key == nil ? $0.id : nil, key: $0.key, value: $0.value) }
+            }
+            let places: [Components.Schemas.AccessPolicyPlace] =
+                content.places.isEmpty
+                ? current._where.map {
+                    .init(_type: $0._type, id: $0.id, labels: $0.labels, sameLabels: $0.sameLabels)
+                } : names.places
+            let isNarrowed = places.contains { $0.labels != nil || $0.sameLabels != nil }
+            let unlabeled = content.unlabeled?.rawValue ?? (isNarrowed ? current.unlabeled?.rawValue : nil)
             return .init(
                 name: name ?? current.name, description: content.description ?? current.description,
                 effect: current.effect, permissions: permissions.isEmpty ? current.permissions : permissions,
                 everyone: keepsWho ? current.everyone : content.everyone,
-                who: keepsWho ? current.who.map { .init(_type: $0._type, id: $0.id) } : names.who,
+                who: keepsWho ? same(current.who) : names.who,
                 except: content.except.isEmpty && !noExcept
-                    ? current.except.map { .init(_type: $0._type, id: $0.id) } : names.except,
-                _where: content.places.isEmpty
-                    ? current._where.map { .init(_type: $0._type, id: $0.id) } : names.places,
+                    ? same(current.except) : names.except,
+                _where: places, unlabeled: unlabeled.flatMap { .init(rawValue: $0) },
                 until: noUntil ? nil : until ?? current.until, when: noWhen ? nil : content.when ?? current.when)
         }
     }
@@ -285,7 +334,9 @@ struct PolicyCommand: AsyncParsableCommand {
                 .init(
                     replaces: replaces, name: request.name, description: request.description, effect: request.effect,
                     permissions: request.permissions, everyone: request.everyone, who: request.who,
-                    except: request.except, _where: request._where, until: request.until, when: request.when))
+                    except: request.except, _where: request._where,
+                    unlabeled: request.unlabeled.flatMap { .init(rawValue: $0.rawValue) }, until: request.until,
+                    when: request.when))
         ).ok.body.json
         switch format {
         case .table: print(PolicySummary.preview(preview, blocks: request.effect == .block))

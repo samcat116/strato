@@ -133,7 +133,7 @@ struct AccessPolicyEndpointTests {
                 "where": [Self.ref("project", fixture.project.id)],
             ])
             #expect(policy.who.map(\.name) == ["Night Shift", "box", "db", "web"])
-            #expect(policy.who.map(\.type) == [.group, .sandbox, .virtualMachine, .virtualMachine])
+            #expect(policy.who.map(\.type) == ["group", "sandbox", "virtual_machine", "virtual_machine"])
             #expect(policy.who.map(\.project) == [nil, "Shop", "Shop", "Shop"])
             #expect(policy.where.map(\.name) == ["Shop"])
             #expect(policy.canChange)
@@ -279,7 +279,7 @@ struct AccessPolicyEndpointTests {
             // Every name replaced at once: the policy itself stays.
             let swapped = try await fixture.send(
                 .PATCH, "/\(policy.id)", ["revision": 2, "who": [Self.ref("group", fixture.group.id)]])
-            #expect(try swapped.content.decode(Policy.self).who.map(\.type) == [.group])
+            #expect(try swapped.content.decode(Policy.self).who.map(\.type) == ["group"])
             #expect(try await !fixture.can(member, "vm:restart", vm))
         }
     }
