@@ -402,6 +402,11 @@ struct SystemAdminPolicyTests {
             #expect(names.contains("root-system-admin"))
             #expect(names.contains("system-admin"))
             #expect(names.count { $0.hasPrefix("bob-system-admin") } == 3, "\(names)")
+            // By this ID an older server looks up who has access to the installation.
+            // It fails on a policy without an organization.
+            let old = try await RoleBinding.query(on: db)
+                .filter(\.$nodeID == IAMRoleDefinition.platformOwnerID).count()
+            #expect(old == 0)
             #expect(try await fixture.isAdmin(fixture.root))
             #expect(try await fixture.isAdmin(fixture.bob))
             #expect(try await !fixture.isAdmin(fixture.olga))
