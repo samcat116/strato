@@ -27,7 +27,7 @@ info:
       enables it, authenticating a registered service account or workload
       rather than a user (see below).
     - `cookieAuth` — the `vapor-session` cookie set after a WebAuthn/passkey
-      login. HTTPS sign-ins offer Device Bound Session Credentials. Once enrolled,
+      login, named `__Host-vapor-session` over HTTPS. HTTPS sign-ins offer Device Bound Session Credentials. Once enrolled,
       the browser also supplies the short-lived `__Host-strato-dbsc` cookie.
       Send bearer credentials separately from enrolled browser sessions.
 
@@ -282,6 +282,7 @@ tags:
 security:
   - bearerAuth: []
   - cookieAuth: []
+  - secureCookieAuth: []
 
 paths:
   /health:
@@ -4339,6 +4340,7 @@ paths:
       tags: [Authentication]
       security:
         - cookieAuth: []
+        - secureCookieAuth: []
       parameters:
         - in: header
           name: Secure-Session-Response
@@ -4383,6 +4385,7 @@ paths:
       tags: [Authentication]
       security:
         - cookieAuth: []
+        - secureCookieAuth: []
       parameters:
         - in: header
           name: Sec-Secure-Session-Id
@@ -10773,7 +10776,16 @@ components:
       type: apiKey
       in: cookie
       name: vapor-session
-      description: The session cookie set after a WebAuthn/passkey login.
+      description: >-
+        The session cookie set after a WebAuthn/passkey login on a deployment
+        served over plain HTTP.
+    secureCookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-vapor-session
+      description: >-
+        The session cookie set after a WebAuthn/passkey login on a deployment
+        served over HTTPS.
     scimBearerAuth:
       type: http
       scheme: bearer
