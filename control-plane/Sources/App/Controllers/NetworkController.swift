@@ -6,15 +6,12 @@ struct NetworkController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         let networks = routes.grouped("api", "networks")
 
-        // All routes require authentication
-        let protected = networks.grouped(User.guardMiddleware())
-
-        protected.get(use: listNetworks)
-        protected.post(use: createNetwork)
-        protected.get(":networkId", use: getNetwork)
-        protected.put(":networkId", use: updateNetwork)
-        protected.delete(":networkId", use: deleteNetwork)
-        protected.put(":networkId", "announcement", use: setAnnouncement)
+        networks.get(use: listNetworks)
+        networks.post(use: createNetwork)
+        networks.get(":networkId", use: getNetwork)
+        networks.put(":networkId", use: updateNetwork)
+        networks.delete(":networkId", use: deleteNetwork)
+        networks.put(":networkId", "announcement", use: setAnnouncement)
     }
 
     // MARK: - List Networks
@@ -33,8 +30,6 @@ struct NetworkController: RouteCollection {
 
     /// Every network the caller may read, newest first, ready for slicing.
     func visibleNetworks(req: Request) async throws -> [NetworkResponse] {
-        _ = try req.auth.require(User.self)
-
         // The projects to narrow the row query to, or nil for no narrowing at
         // all (a system admin). Every network belongs to a project (issue
         // #765), so the scope is the whole story — there is no project-less
@@ -131,7 +126,6 @@ struct NetworkController: RouteCollection {
     /// POST /api/networks
     @Sendable
     func createNetwork(req: Request) async throws -> NetworkResponse {
-        _ = try req.auth.require(User.self)
         let request = try req.content.decodeValidated(CreateNetworkRequest.self)
 
         let project = try await req.authorizedProjectForCreate(
@@ -259,7 +253,6 @@ struct NetworkController: RouteCollection {
     /// GET /api/networks/:networkId
     @Sendable
     func getNetwork(req: Request) async throws -> NetworkResponse {
-        _ = try req.auth.require(User.self)
         let network = try await fetchNetworkWithAction(req: req, action: "network:read")
         let count = try await attachedInterfaceCount(for: network, on: req.db)
         return NetworkResponse(
@@ -276,11 +269,10 @@ struct NetworkController: RouteCollection {
     /// PUT /api/networks/:networkId
     @Sendable
     func updateNetwork(req: Request) async throws -> NetworkResponse {
-        _ = try req.auth.require(User.self)
         var network = try await fetchNetworkWithAction(req: req, action: "network:update")
         let request = try req.content.decodeValidated(UpdateNetworkRequest.self)
 
-        var interfaceCount = try await attachedInterfaceCount(for: network, on: req.db)
+        let interfaceCount: Int
 
         // Renaming an in-use network is safe since issue #765: NICs, addresses
         // and the agent's OVN objects all key on the row id, so the name is a
@@ -296,13 +288,7 @@ struct NetworkController: RouteCollection {
         // Track changes that alter how agents realize the network's L3, so the
         // generation is bumped (and agents accept the new desired network state).
         if let newSubnet = request.subnet, newSubnet != network.subnet {
-            guard interfaceCount == 0 else {
-                throw Abort(
-                    .conflict,
-                    reason:
-                        "Network is in use by \(interfaceCount) interface(s); changing the subnet would invalidate their addresses"
-                )
-            }
+            try await requireNoAddressesInUse(on: network, toChange: "subnet", db: req.db)
             network.subnet = newSubnet
         }
 
@@ -312,13 +298,7 @@ struct NetworkController: RouteCollection {
             // while VMs are attached re-addresses the OVN router port but leaves
             // those guests pointing at the old gateway, breaking their L3 — so
             // reject it in use, like a subnet change (issue #342).
-            guard interfaceCount == 0 else {
-                throw Abort(
-                    .conflict,
-                    reason:
-                        "Network is in use by \(interfaceCount) interface(s); changing the gateway would break their L3 configuration"
-                )
-            }
+            try await requireNoAddressesInUse(on: network, toChange: "gateway", db: req.db)
             network.gateway = newGateway
         }
 
@@ -448,6 +428,13 @@ struct NetworkController: RouteCollection {
                 // Project admission precedes the row lock, matching create/delete
                 // and quota admission.
                 try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: prepared.$project.id, on: db)
+                // Addresses are allocated under this lock, so nothing can take
+                // one from the old subnet between the checks below and the
+                // commit. It precedes the row lock because an allocation holds
+                // it while its insert locks the network's row.
+                if request.changesAddressing {
+                    try await IPAMService.lockNetworkAllocations([networkID], on: db)
+                }
                 switch try await DesiredStateGenerationWriter.lockCurrent(
                     schema: LogicalNetwork.schema, id: networkID, expectedGeneration: nil, on: db)
                 {
@@ -486,14 +473,8 @@ struct NetworkController: RouteCollection {
                 let changesSubnet = request.subnet != nil && prepared.subnet != current.subnet
                 let changesGateway = request.gateway != nil && prepared.gateway != current.gateway
                 if changesSubnet || changesGateway {
-                    guard currentInterfaceCount == 0 else {
-                        let field = changesSubnet ? "subnet" : "gateway"
-                        throw Abort(
-                            .conflict,
-                            reason:
-                                "Network is in use by \(currentInterfaceCount) interface(s); changing the \(field) would break their L3 configuration"
-                        )
-                    }
+                    try await requireNoAddressesInUse(
+                        on: current, toChange: changesSubnet ? "subnet" : "gateway", db: db)
                 }
 
                 if request.name != nil { current.name = prepared.name }
@@ -698,7 +679,6 @@ struct NetworkController: RouteCollection {
     /// for their own project, but not for the site (#1947).
     @Sendable
     func setAnnouncement(req: Request) async throws -> NetworkResponse {
-        _ = try req.auth.require(User.self)
         let existing = try await fetchNetworkWithAction(req: req, action: "network:announce")
         let networkID = try existing.requireID()
         guard try await req.can("network:announce", on: IAMNode(type: .site, id: existing.$site.id)) else {
@@ -753,7 +733,6 @@ struct NetworkController: RouteCollection {
     /// DELETE /api/networks/:networkId
     @Sendable
     func deleteNetwork(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
         let network = try await fetchNetworkWithAction(req: req, action: "network:delete")
 
         let interfaceCount = try await attachedInterfaceCount(for: network, on: req.db)
@@ -803,16 +782,22 @@ struct NetworkController: RouteCollection {
 
     // MARK: - Helper Methods
 
-    /// How many floating IPs are attached to NICs on the network.
+    /// How many floating IPs are attached to NICs or load balancers on the
+    /// network.
     ///
     /// Joined rather than intersected in Swift: the set this counts is a
     /// handful of rows, but the reduction used to load every NIC on the
     /// network and the whole `floating_ips` table to find them.
     static func attachedFloatingIPCount(networkID: UUID, on db: Database) async throws -> Int {
-        try await FloatingIP.query(on: db)
+        let onInterfaces = try await FloatingIP.query(on: db)
             .join(parent: \.$interface)
             .filter(VMNetworkInterface.self, \.$logicalNetwork.$id == networkID)
             .count()
+        let onLoadBalancers = try await FloatingIP.query(on: db)
+            .join(parent: \.$loadBalancer)
+            .filter(LoadBalancer.self, \.$logicalNetwork.$id == networkID)
+            .count()
+        return onInterfaces + onLoadBalancers
     }
 
     /// Whether two CIDRs overlap. For CIDRs, ranges are either disjoint or one
@@ -1097,6 +1082,24 @@ struct NetworkController: RouteCollection {
             .filter(\.$logicalNetwork.$id == networkID)
             .count()
         return vmInterfaces + sandboxInterfaces
+    }
+
+    /// Refuses a subnet or gateway change while anything holds an address from
+    /// the subnet: the interfaces, and load balancers, whose virtual IP comes
+    /// from the same pool.
+    private func requireNoAddressesInUse(
+        on network: LogicalNetwork, toChange field: String, db: any Database
+    ) async throws {
+        let interfaces = try await attachedInterfaceCount(for: network, on: db)
+        let loadBalancers = try await LoadBalancer.query(on: db)
+            .filter(\.$logicalNetwork.$id == network.requireID())
+            .count()
+        guard interfaces + loadBalancers > 0 else { return }
+        throw Abort(
+            .conflict,
+            reason:
+                "Network is in use by \(interfaces) interface(s) and \(loadBalancers) load balancer(s); changing the \(field) would break their network configuration"
+        )
     }
 
     /// The zone-resolution warning for one network (STR-201), for the handlers

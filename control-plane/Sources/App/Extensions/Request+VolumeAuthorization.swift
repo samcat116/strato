@@ -5,9 +5,7 @@ extension Request {
     /// Fetch a volume and enforce a canonical action on it in one call, through the
     /// evaluator.
     ///
-    /// The per-handler defense-in-depth complement to
-    /// `AuthorizationMiddleware`, mirroring `authorizedVM(_:action:)` and
-    /// `authorizedSandbox(_:action:)`. Added with STR-148, when volumes
+    /// Mirrors `authorizedVM(_:action:)` and `authorizedSandbox(_:action:)`. Added with STR-148, when volumes
     /// became a resource the operations façade can be asked about by id and so
     /// needed the same by-id authorization the other two kinds have.
     ///

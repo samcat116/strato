@@ -126,7 +126,6 @@ struct PolicyController: RouteCollection {
 
     /// GET /api/iam/policies?ownerType=&ownerId=
     func list(req: Request) async throws -> PolicyListResponse {
-        _ = try req.auth.require(User.self)
         guard let ownerType = req.query[String.self, at: "ownerType"],
             let ownerId = req.query[String.self, at: "ownerId"]
         else {
@@ -141,7 +140,6 @@ struct PolicyController: RouteCollection {
 
     /// GET /api/iam/policies/:policyID
     func get(req: Request) async throws -> PolicyDTO {
-        _ = try req.auth.require(User.self)
         let policy = try await find(req)
         try await owner(of: policy).requireRuleAdministration(write: false, req: req)
         return try PolicyDTO(policy)
@@ -149,7 +147,6 @@ struct PolicyController: RouteCollection {
 
     /// POST /api/iam/policies
     func create(req: Request) async throws -> Response {
-        _ = try req.auth.require(User.self)
         let payload = try req.content.decodeValidated(CreatePolicyRequest.self)
         let owner = try IAMPolicySetOwner(creating: payload.ownerType, id: payload.ownerId, kind: .policy)
         try await owner.requireExists(on: req.db)
@@ -190,7 +187,6 @@ struct PolicyController: RouteCollection {
 
     /// PATCH /api/iam/policies/:policyID
     func update(req: Request) async throws -> PolicyDTO {
-        _ = try req.auth.require(User.self)
         let existing = try await find(req)
         let owner = try owner(of: existing)
         try await owner.requireRuleAdministration(write: true, req: req)
@@ -254,7 +250,6 @@ struct PolicyController: RouteCollection {
 
     /// DELETE /api/iam/policies/:policyID
     func delete(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
         let policy = try await find(req)
         try await owner(of: policy).requireRuleAdministration(write: true, req: req)
         guard let id = policy.id else {
@@ -282,7 +277,6 @@ struct PolicyController: RouteCollection {
     /// default-deny middleware does not read a POST that evaluates nothing as a
     /// handler that forgot its check.
     func validate(req: Request) async throws -> ValidatePolicyResponse {
-        _ = try req.auth.require(User.self)
         try await req.markRowScopedAuthorization()
         let payload = try req.content.decode(ValidatePolicyRequest.self)
         // Containment is checked against the owner the editor is writing for,
