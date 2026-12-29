@@ -342,7 +342,7 @@ struct AccessPolicyTests {
                 condition: "!(context has mfa)")
             try await tree.rebuild()
             let built = try await IAMDecisionEngine.compiledSet(tree.app)
-            #expect(built.conditionalPolicyIDs.count == 4 + services.count + 1)
+            #expect(built.conditionalPolicies.count == 4 + services.count + 1)
         }
     }
 
