@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   overview: vi.fn(),
   setCertificate: vi.fn(),
 }));
+const policies = vi.hoisted(() => ({ list: vi.fn() }));
 const projects = vi.hoisted(() => [
   { id: "project-0", name: "app" },
   { id: "project-1", name: "web" },
@@ -57,6 +58,7 @@ vi.mock("@/lib/hooks/use-projects", async (original) => ({
   ...(await original<object>()),
   useProjectsForOrganization: () => ({ data: projects }),
 }));
+vi.mock("@/lib/api/access-policies", () => ({ accessPoliciesApi: policies }));
 vi.mock("@/lib/api/workload-identity", () => ({ workloadIdentityApi: api }));
 vi.mock("@/lib/api/platform-services", async (original) => {
   const actual = await original<typeof import("@/lib/api/platform-services")>();
@@ -117,6 +119,7 @@ beforeEach(() => {
       };
     }
   );
+  policies.list.mockResolvedValue([]);
   api.issuer.mockResolvedValue({ available: false, guests: 0 });
 });
 afterEach(() => {
@@ -308,14 +311,6 @@ describe("the Workload Identity page", () => {
     );
   });
 
-  it("offers no new role on a project whose access the viewer can't read", async () => {
-    state.unreadable = ["project-1"];
-    state.identities = [identity("runner", {})];
-    renderPage();
-    expect(await screen.findByText(/^No role here/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Add Role" })).toBeNull();
-  });
-
   it("asks for another project when the chosen one can't be given out any more", async () => {
     state.grantable = ["project-0", "project-1"];
     const again = renderPage();
@@ -330,41 +325,29 @@ describe("the Workload Identity page", () => {
     expect(screen.getByRole("button", { name: "Connect Workload" })).toBeEnabled();
   });
 
-  it("keeps a role changeable on a project that the viewer can't read", async () => {
-    state.grantable = ["project-9"];
-    state.identities = [
-      identity("runner", {
-        projectId: "project-9",
-        projectName: "hidden",
-        roles: [{ ...viewer, nodeId: "project-9", nodeName: "hidden" }],
-      }),
-    ];
+  it("shows the policies that name an identity, a VM by its own ID", async () => {
+    policies.list.mockResolvedValue([
+      {
+        id: "p1", name: "runner-restarts", effect: "allow", permissions: ["vm:restart"], ended: false,
+        where: [{ type: "project", id: "project-1", name: "web" }],
+      },
+    ]);
+    state.identities = [identity("registration-1", { name: "runner", resourceId: "vm-1" })];
     renderPage();
-    expect(await screen.findByLabelText("Role on hidden")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "runner-restarts" })).toHaveAttribute(
+      "href", "/access/policies/p1"
+    );
+    expect(policies.list).toHaveBeenCalledWith({ who: "virtual_machine/vm-1" }, expect.anything());
+    expect(details().getByRole("link", { name: "Create Policy" })).toHaveAttribute(
+      "href", "/access/policies/new?who=virtual_machine/vm-1"
+    );
   });
 
-  it("offers a role to an outside workload on the one project the viewer manages", async () => {
-    state.identities = [
-      identity("inventory", {
-        kind: "workload",
-        group: "unused",
-        resourceId: undefined,
-        projectId: undefined,
-        projectName: undefined,
-      }),
-    ];
-    renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Add Role" }));
-    const options = within(details().getByLabelText("Project for the new role"));
-    expect(options.getAllByRole("option").map((option) => option.textContent)).toEqual(["web"]);
-  });
-
-  it("names access that comes from policies", async () => {
+  it("names access that comes from custom policies", async () => {
     state.openPolicies = ["anyone-reads"];
     state.identities = [identity("runner", { policies: [{ id: "p", name: "deploy-vms" }] })];
     renderPage();
     expect(await screen.findByRole("link", { name: "anyone-reads" })).toBeInTheDocument();
-    expect(details().getByText("Policy deploy-vms")).toBeInTheDocument();
-    expect(details().queryByText(/^No role here/)).not.toBeInTheDocument();
+    expect(details().getByText("Custom policy deploy-vms")).toBeInTheDocument();
   });
 });
