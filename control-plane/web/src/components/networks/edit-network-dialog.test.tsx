@@ -15,6 +15,7 @@ const network = {
   externalAccess: true,
   metadataEnabled: true,
   resolverEnabled: true,
+  privateObjectStorage: false,
   resolverAddresses: ["169.254.1.0", "fd00:ec2:1::1"],
 } as unknown as Network;
 
@@ -45,6 +46,20 @@ describe("EditNetworkDialog", () => {
     expect(screen.getByText("169.254.1.0, fd00:ec2:1::1")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Built-in DNS resolver"));
     expect(screen.queryByText("169.254.1.0, fd00:ec2:1::1")).toBeNull();
+  });
+
+  it("turns private object storage on, and says that it needs the resolver", async () => {
+    render(<EditNetworkDialog network={network} open onOpenChange={vi.fn()} />);
+    fireEvent.click(screen.getByLabelText("Private object storage"));
+    expect(screen.queryByText("Needs the built-in DNS resolver.")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Built-in DNS resolver"));
+    expect(screen.getByText("Needs the built-in DNS resolver.")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Built-in DNS resolver"));
+    save();
+
+    await waitFor(() => expect(networksApi.update).toHaveBeenCalled());
+    const [, changes] = vi.mocked(networksApi.update).mock.calls[0];
+    expect(JSON.parse(JSON.stringify(changes))).toEqual({ privateObjectStorage: true });
   });
 
   it("clears a search domain with an empty string", async () => {

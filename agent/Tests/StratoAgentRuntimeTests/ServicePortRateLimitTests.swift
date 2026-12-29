@@ -98,6 +98,24 @@ struct ServicePortRateLimitTests {
         #expect(try tc.log().dropFirst(before) == ["-j qdisc show"])
     }
 
+    @Test("A port that serves the S3 gateway gets a limit that leaves it out, once")
+    func leavesOutGateway() async throws {
+        let tc = try FakeTC()
+        let service = service(tc)
+        try Data().write(to: tc.directory.appendingPathComponent("rsv0.ingress"))
+        await service.restoreResolverRateLimits(on: ["rsv0"], gatewayPorts: ["rsv0": 443])
+        #expect(try tc.log().contains { $0.contains("dst_port 443") })
+
+        var before = try tc.log().count
+        await service.restoreResolverRateLimits(on: ["rsv0"], gatewayPorts: ["rsv0": 443])
+        #expect(try tc.log().dropFirst(before) == ["-j qdisc show"])
+
+        before = try tc.log().count
+        await service.restoreResolverRateLimits(on: ["rsv0"])
+        let after = try tc.log().dropFirst(before)
+        #expect(after.contains { $0.hasPrefix("qdisc del") } && !after.contains { $0.contains("443") })
+    }
+
     @Test("A filter that failed is tried again on the next pass, though its discipline is there")
     func retriesFailedFilter() async throws {
         let tc = try FakeTC()

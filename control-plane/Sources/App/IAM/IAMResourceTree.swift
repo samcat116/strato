@@ -409,6 +409,11 @@ enum IAMResourceTree {
                 try await LoadBalancer.query(on: db).filter(\.$id ~~ idList).all(),
                 id: \.id, projectID: { $0.$project.id })
 
+        case .bucket:
+            return projectParents(
+                try await ObjectStorageBucket.query(on: db).filter(\.$id ~~ idList).all(),
+                id: \.id, projectID: { $0.$project.id })
+
         case .securityGroup:
             return projectParents(
                 try await SecurityGroup.query(on: db).filter(\.$id ~~ idList).all(),
