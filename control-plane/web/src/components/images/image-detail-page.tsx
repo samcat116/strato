@@ -16,6 +16,7 @@ import {
   Settings,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { MetadataCard, metadataTargets } from "@/components/metadata";
 import { PlaceAccess } from "@/components/policies";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -369,6 +370,8 @@ export function ImageDetailPage({
           </CardContent>
         </Card>
       )}
+
+      <MetadataCard target={metadataTargets.image(projectId)(image)} />
       <PlaceAccess type="image" id={id} />
     </DetailPageShell>
   );

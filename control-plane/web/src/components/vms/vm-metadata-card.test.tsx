@@ -17,21 +17,23 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("saves only the list that was edited, even if the VM refreshes meanwhile", async () => {
+const editor = () => screen.getByLabelText("SSH authorized keys");
+
+it("saves only the keys, as they were typed, even if the VM refreshes meanwhile", async () => {
   const patch = vi.spyOn(vmsApi, "patchMetadata").mockResolvedValue(vm);
   const { rerender } = render(<VMMetadataCard vm={vm} />);
-  fireEvent.click(screen.getByRole("button", { name: "Edit Metadata" }));
-  fireEvent.change(screen.getByLabelText("Annotation 1 value"), { target: { value: "staging" } });
+  fireEvent.click(screen.getByRole("button", { name: "Edit SSH Keys" }));
+  fireEvent.change(editor(), { target: { value: "ssh-ed25519 CCCC three\n\n" } });
 
   rerender(
     <VMMetadataCard
       vm={{ ...vm, updatedAt: "2026-01-01T00:00:05Z", sshAuthorizedKeys: ["ssh-ed25519 BBBB two"] } as VM}
     />
   );
-  expect(screen.getByLabelText("Annotation 1 value")).toHaveValue("staging");
-  fireEvent.click(screen.getByRole("button", { name: "Save Metadata" }));
+  expect(editor()).toHaveValue("ssh-ed25519 CCCC three\n\n");
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
   await waitFor(() =>
-    expect(patch).toHaveBeenCalledWith("vm-1", { annotations: { environment: "staging" } })
+    expect(patch).toHaveBeenCalledWith("vm-1", { sshAuthorizedKeys: ["ssh-ed25519 CCCC three"] })
   );
 });

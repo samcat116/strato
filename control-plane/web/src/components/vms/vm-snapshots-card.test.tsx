@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { VM } from "@/types/api";
 import { VMSnapshotsCard } from "./vm-snapshots-card";
 
+vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: {} }) }));
+vi.mock("@/lib/hooks/use-label-keys", () => ({ useLabelKeys: () => [] }));
 vi.mock("@/lib/hooks", () => ({
   useVMSnapshots: () => ({ data: [], isLoading: false, error: null }),
 }));

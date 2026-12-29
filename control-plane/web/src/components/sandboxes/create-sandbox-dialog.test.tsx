@@ -5,6 +5,7 @@ import { CreateSandboxDialog } from "./create-sandbox-dialog";
 
 const { create } = vi.hoisted(() => ({ create: vi.fn() }));
 
+vi.mock("@/lib/hooks/use-label-keys", () => ({ useLabelKeys: () => [] }));
 vi.mock("@/lib/api/sandboxes", () => ({ sandboxesApi: { create } }));
 vi.mock("@/lib/hooks/use-accepted-mutation", () => ({
   useAcceptedMutation: () => ({

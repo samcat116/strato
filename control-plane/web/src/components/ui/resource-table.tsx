@@ -31,6 +31,7 @@ export function ResourceTable({
   isEmpty,
   emptyMessage,
   hasActions = true,
+  selection,
   children,
 }: {
   /** Column headings, without the trailing Actions column. */
@@ -42,6 +43,11 @@ export function ResourceTable({
   emptyMessage: ReactNode;
   /** Set to false for a read-only table. */
   hasActions?: boolean;
+  /**
+   * From `useLabelSelection`, for picking rows. Each row then starts with the
+   * hook's `cell`.
+   */
+  selection?: { header: ReactNode; bar: ReactNode };
   children: ReactNode;
 }) {
   if (isLoading) {
@@ -62,10 +68,11 @@ export function ResourceTable({
     );
   }
 
-  return (
+  const table = (
     <Table>
       <TableHeader className="bg-background">
         <TableRow className="hover:bg-transparent">
+          {selection && <TableHead className="w-8">{selection.header}</TableHead>}
           {columns.map((column) => {
             if (!column) return null;
             const { label, align, hidden } =
@@ -93,5 +100,13 @@ export function ResourceTable({
       </TableHeader>
       <TableBody>{children}</TableBody>
     </Table>
+  );
+  return selection ? (
+    <>
+      {selection.bar}
+      {table}
+    </>
+  ) : (
+    table
   );
 }

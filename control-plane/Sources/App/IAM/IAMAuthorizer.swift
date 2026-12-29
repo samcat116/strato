@@ -210,6 +210,7 @@ enum IAMAuthorizer {
         principal: IAMPrincipal,
         action: String,
         node: IAMNode,
+        newLabels: [String: String]? = nil,
         context: IAMCheckContext,
         state: IAMRequestAuthState,
         cache: IAMRequestCache? = nil,
@@ -223,7 +224,8 @@ enum IAMAuthorizer {
             span.attributes["iam.resource_type"] = node.type.rawValue
             span.attributes["iam.principal"] = principal.subject
             let key = IAMRequestCache.DecisionKey(
-                principal: principal, action: action, node: node, restriction: state.restriction)
+                principal: principal, action: action, node: node, restriction: state.restriction,
+                newLabels: newLabels)
             if let memoized = cache?.decision(for: key) {
                 span.attributes["iam.cache_hit"] = true
                 span.attributes["iam.decision"] = memoized.allowed ? "allow" : "deny"
@@ -234,6 +236,7 @@ enum IAMAuthorizer {
                 principal: principal,
                 action: action,
                 nodes: [node],
+                newLabels: newLabels,
                 context: context,
                 state: state,
                 cache: cache,
@@ -349,6 +352,7 @@ enum IAMAuthorizer {
         principal: IAMPrincipal,
         action: String,
         nodes: [IAMNode],
+        newLabels: [String: String]? = nil,
         context: IAMCheckContext,
         state: IAMRequestAuthState,
         cache: IAMRequestCache?,
@@ -361,7 +365,8 @@ enum IAMAuthorizer {
         let outcomes: [IAMCheckTarget: IAMDecisionEngine.Decision]
         do {
             outcomes = try await IAMDecisionEngine.decide(
-                targets, action: action, built: built, cache: cache, restriction: state.restriction, on: db)
+                targets, action: action, built: built, cache: cache, restriction: state.restriction,
+                newLabels: newLabels, on: db)
         } catch let failure as IAMDecisionEngine.EvaluationFailure {
             app.logger.error(
                 "Cedar evaluation failed; failing closed",
@@ -411,7 +416,8 @@ enum IAMAuthorizer {
             cache?.store(
                 decision: outcome.verdict,
                 for: IAMRequestCache.DecisionKey(
-                    principal: principal, action: action, node: node, restriction: state.restriction))
+                    principal: principal, action: action, node: node, restriction: state.restriction,
+                    newLabels: newLabels))
             decisions[node] = outcome.verdict
             records.append(
                 IAMDecisionRecord(
@@ -450,20 +456,26 @@ extension Request {
     /// evaluator has taken a typed principal since #491, so machine principals
     /// are evaluated by the same policy set against the same bindings.
     ///
+    /// - Parameter newLabels: the labels the request asks for, when it creates
+    ///   something at `node` or changes the labels of `node`. Policies read them
+    ///   as `context.newLabels`.
     /// - Throws: `.unauthorized` if unauthenticated; `.serviceUnavailable` /
     ///   `.internalServerError` when the evaluator cannot answer (fail
     ///   closed).
-    func can(_ action: String, on node: IAMNode) async throws -> Bool {
-        try await decision(action, on: node).allowed
+    func can(_ action: String, on node: IAMNode, newLabels: [String: String]? = nil) async throws -> Bool {
+        try await decision(action, on: node, newLabels: newLabels).allowed
     }
 
     /// `can` with what decided it.
-    func decision(_ action: String, on node: IAMNode) async throws -> CedarCheckDecision {
+    func decision(
+        _ action: String, on node: IAMNode, newLabels: [String: String]? = nil
+    ) async throws -> CedarCheckDecision {
         let principal = try requireActingPrincipal()
         return try await IAMAuthorizer.authorize(
             principal: principal,
             action: action,
             node: node,
+            newLabels: newLabels,
             context: IAMCheckContext(path: url.path, method: method.rawValue, requestID: id),
             state: iamAuthState,
             cache: iamCache,
@@ -533,13 +545,15 @@ extension Request {
     ///
     /// - Parameters:
     ///   - general: what a caller reads who may not see `node`.
+    ///   - newLabels: the labels the request asks for, as for `can`.
     ///   - hint: a sentence for after the explanation, with a way out.
     func authorize(
-        _ action: String, on node: IAMNode, _ general: String = "Insufficient permissions for this operation",
-        hint: String? = nil
+        _ action: String, on node: IAMNode, newLabels: [String: String]? = nil,
+        _ general: String = "Insufficient permissions for this operation", hint: String? = nil
     ) async throws {
-        guard try await can(action, on: node) else {
-            throw try await refusal(of: action, on: node, general, hint: hint)
+        let decision = try await decision(action, on: node, newLabels: newLabels)
+        guard decision.allowed else {
+            throw try await refusal(of: action, on: node, general, hint: hint, decision: decision)
         }
     }
 

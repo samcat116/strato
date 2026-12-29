@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
@@ -15,6 +16,7 @@ export function CreateServiceAccountDialog({
 }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const metadata = useMetadataDraft();
   const create = useCreateServiceAccount(projectId);
 
   return (
@@ -27,10 +29,11 @@ export function CreateServiceAccountDialog({
       pendingLabel="Creating…"
       successMessage={`Service account "${name.trim()}" created`}
       errorFallback="Failed to create service account"
-      onSubmit={() =>
+      onSubmit={async () =>
         create.mutateAsync({
           name: name.trim(),
           description: description.trim() || undefined,
+          ...metadata.changes(),
         })
       }
     >
@@ -51,6 +54,7 @@ export function CreateServiceAccountDialog({
           onChange={(event) => setDescription(event.target.value)}
         />
       </Field>
+      <MetadataFields draft={metadata} node={projectNode(projectId)} />
     </FormDialog>
   );
 }

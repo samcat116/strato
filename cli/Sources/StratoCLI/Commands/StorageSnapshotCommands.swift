@@ -6,11 +6,14 @@ extension VMCommand {
     struct Snapshot: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Manage VM checkpoints including guest memory, device state and disks.",
-            subcommands: [List.self, Create.self, Restore.self, Delete.self], defaultSubcommand: List.self)
+            subcommands: [
+                List.self, Create.self, Restore.self, Delete.self, LabelsCommand<VMSnapshotMetadataTarget>.self,
+            ], defaultSubcommand: List.self)
 
         struct List: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "List VM checkpoints.")
             @OptionGroup var global: GlobalOptions
+            @OptionGroup var filters: MetadataFilterOptions
             @OptionGroup var paging: ListOptions
             @Argument(help: "VM id.") var vm: String
 
@@ -19,7 +22,7 @@ extension VMCommand {
                     let client = try CLIEnvironment.resolve(global).makeClient()
                     let snapshots = try await paging.collect(id: { $0.id }) { limit, offset in
                         let page = try await client.listVMSnapshots(
-                            path: .init(vmID: vm), query: .init(limit: limit, offset: offset)
+                            path: .init(vmID: vm), query: .init(filter: filters.query, limit: limit, offset: offset)
                         ).ok.body.json
                         return (page.items, page.total, page.offset)
                     }
@@ -42,6 +45,7 @@ extension VMCommand {
             static let configuration = CommandConfiguration(
                 abstract: "Checkpoint a running or paused VM. Writable disks must use qcow2.")
             @OptionGroup private var options: MutationOptions
+            @OptionGroup var metadataOptions: NewMetadataOptions
             @Argument(help: "VM id.") var vm: String
             @Option(name: .long, help: "Checkpoint name.") var name: String?
             @Option(name: .long, help: "Checkpoint description.") var description: String?
@@ -50,7 +54,11 @@ extension VMCommand {
             func run() async throws {
                 try await options.perform { client in
                     let result = try await client.createVMSnapshot(
-                        path: .init(vmID: vm), body: .json(.init(name: name, description: description, ttlSeconds: ttl))
+                        path: .init(vmID: vm),
+                        body: .json(
+                            .init(
+                                name: name, description: description, labels: try metadataOptions.labels,
+                                annotations: try metadataOptions.annotations, ttlSeconds: ttl))
                     ).accepted.body.json
                     return (result.mutationId, result.resource.id, "Checkpoint \(result.resource.id ?? "") created.")
                 }
@@ -96,11 +104,15 @@ extension VolumeCommand {
     struct Snapshot: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Manage volume snapshots.",
-            subcommands: [List.self, Create.self, Restore.self, Export.self, Delete.self], defaultSubcommand: List.self)
+            subcommands: [
+                List.self, Create.self, Restore.self, Export.self, Delete.self,
+                LabelsCommand<VolumeSnapshotMetadataTarget>.self,
+            ], defaultSubcommand: List.self)
 
         struct List: AsyncParsableCommand {
             static let configuration = CommandConfiguration(abstract: "List snapshots of a volume or project.")
             @OptionGroup var global: GlobalOptions
+            @OptionGroup var filters: MetadataFilterOptions
             @OptionGroup var paging: ListOptions
             @Argument(help: "Volume id. Omit to list the project's snapshots.") var volume: String?
             @Option(name: .long, help: "Project id (defaults to the context's project).") var project: String?
@@ -117,12 +129,14 @@ extension VolumeCommand {
                         let page: Components.Schemas.VolumeSnapshotListPage
                         if let volume {
                             page = try await client.listVolumeSnapshots(
-                                path: .init(volumeId: volume), query: .init(limit: limit, offset: offset)
+                                path: .init(volumeId: volume),
+                                query: .init(filter: filters.query, limit: limit, offset: offset)
                             ).ok.body.json
                         } else {
                             page = try await client.listProjectVolumeSnapshots(
                                 query: .init(
-                                    projectId: try resolveProject(project, environment: env), limit: limit,
+                                    filter: filters.query, projectId: try resolveProject(project, environment: env),
+                                    limit: limit,
                                     offset: offset)
                             ).ok.body.json
                         }
@@ -149,6 +163,7 @@ extension VolumeCommand {
             static let configuration = CommandConfiguration(
                 abstract: "Snapshot a volume. Detach local volumes first. Ceph snapshots are crash consistent.")
             @OptionGroup private var options: MutationOptions
+            @OptionGroup var metadataOptions: NewMetadataOptions
             @Argument(help: "Volume id.") var volume: String
             @Option(name: .long, help: "Snapshot name.") var name: String
             @Option(name: .long, help: "Snapshot description.") var description: String?
@@ -158,7 +173,10 @@ extension VolumeCommand {
                 try await options.perform { client in
                     let result = try await client.createVolumeSnapshot(
                         path: .init(volumeId: volume),
-                        body: .json(.init(name: name, description: description, ttlSeconds: ttl))
+                        body: .json(
+                            .init(
+                                name: name, description: description, labels: try metadataOptions.labels,
+                                annotations: try metadataOptions.annotations, ttlSeconds: ttl))
                     ).accepted.body.json
                     return (result.mutationId, result.resource.id, "Snapshot \(result.resource.id ?? "") created.")
                 }

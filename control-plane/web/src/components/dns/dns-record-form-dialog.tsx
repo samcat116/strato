@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
@@ -51,6 +52,7 @@ export function DNSRecordFormDialog({
   });
   const [value, setValue] = useState(initial.value);
   const [ttl, setTTL] = useState(String(initial.ttl));
+  const metadata = useMetadataDraft();
 
   return (
     <FormDialog
@@ -80,6 +82,7 @@ export function DNSRecordFormDialog({
             ...data,
             name: name.trim() || "@",
             type,
+            ...metadata.changes(),
           });
         }
         onSaved();
@@ -140,6 +143,13 @@ export function DNSRecordFormDialog({
           required
         />
       </Field>
+      {!record && (
+        <MetadataFields
+          draft={metadata}
+          node={{ type: "dns_zone", id: zone.id }}
+          place={projectNode(zone.projectId)}
+        />
+      )}
     </FormDialog>
   );
 }

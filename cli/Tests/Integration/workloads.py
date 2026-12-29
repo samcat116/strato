@@ -128,8 +128,9 @@ def check(binary, server, home):
         metadata.write_text(json.dumps(patch))
         run(["vm", "metadata", ID, "--file", str(metadata)], VM)
         assert server.calls == [("PATCH", f"/api/vms/{ID}", {}, patch)]
-    session = dict(sessionId=OP, actorType="user", actorId=PROJECT, userId=PROJECT, username="test", attachedAt=EVENT["timestamp"],
-                   lastActivityAt=EVENT["timestamp"], terminationRequested=False)
+    session = dict(sessionId=OP, actorType="user", actorId=PROJECT, userId=PROJECT, username="test",
+                   attachedAt=EVENT["timestamp"], lastActivityAt=EVENT["timestamp"],
+                   terminationRequested=False)
     assert run(["vm", "sessions", "list", ID], [session]) == [session]
     assert server.calls == [("GET", f"/api/vms/{ID}/exec-sessions", {}, None)]
     assert run(["vm", "sessions", "terminate", ID, OP], status=202) == dict(vmId=ID, sessionId=OP)

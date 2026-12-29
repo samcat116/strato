@@ -3,6 +3,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { FileUp, HardDrive, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import {
   Dialog,
   DialogContent,
@@ -65,6 +66,8 @@ export function UploadImageDialog({
   const [sourceURL, setSourceURL] = useState("");
   const [checksum, setChecksum] = useState("");
 
+  const metadata = useMetadataDraft();
+
   // Popular-images tab
   const [selectedDistroId, setSelectedDistroId] = useState<string | null>(null);
   const [versionByDistro, setVersionByDistro] = useState<
@@ -85,6 +88,7 @@ export function UploadImageDialog({
     setUploadProgress(0);
     setSourceURL("");
     setChecksum("");
+    metadata.reset();
     setSelectedDistroId(null);
     setVersionByDistro({});
     setError(null);
@@ -185,7 +189,7 @@ export function UploadImageDialog({
 
     if (tab === "upload" && selectedFile) {
       setUploadProgress(0);
-      void runSubmit(() =>
+      void runSubmit(async () =>
         uploadImage.mutateAsync({
           file: selectedFile,
           metadata: {
@@ -194,6 +198,7 @@ export function UploadImageDialog({
             // Omitted on auto so the server detects rather than being handed a
             // claim; it only overrides detection when told a format explicitly.
             format: format === "auto" ? undefined : format,
+            ...metadata.changes(),
           },
           onProgress: setUploadProgress,
         }),
@@ -202,24 +207,26 @@ export function UploadImageDialog({
     }
 
     if (tab === "url") {
-      void runSubmit(() =>
+      void runSubmit(async () =>
         createFromURL.mutateAsync({
           name,
           architecture,
           sourceURL: trimmedURL,
           checksum: checksum.trim() ? checksum.trim().toLowerCase() : undefined,
+          ...metadata.changes(),
         }),
       );
       return;
     }
 
     if (selectedDistro && selectedVersion && selectedCatalogURL) {
-      void runSubmit(() =>
+      void runSubmit(async () =>
         createFromURL.mutateAsync({
           name: catalogImageName(selectedDistro, selectedVersion),
           description: `${selectedDistro.name} ${selectedVersion.label}`,
           architecture,
           sourceURL: selectedCatalogURL,
+          ...metadata.changes(),
         }),
       );
     }
@@ -510,6 +517,8 @@ export function UploadImageDialog({
               </div>
             </TabsContent>
           </Tabs>
+
+          <MetadataFields columns draft={metadata} node={projectNode(projectId)} />
 
           {error && (
             <p role="alert" className="text-sm text-destructive">

@@ -122,10 +122,10 @@ final class ResourceLabelsTests {
                 try await user.save(on: app.db)
                 tokens.append(try await user.generateAPIKey(on: app.db))
             }
-            try await test(
-                Fixture(
-                    app: app, organization: organization, folder: folder, project: project, vm: vm,
-                    admin: tokens[0], editor: tokens[1], updater: tokens[2]))
+            let fixture = Fixture(
+                app: app, organization: organization, folder: folder, project: project, vm: vm,
+                admin: tokens[0], editor: tokens[1], updater: tokens[2])
+            try await withLabelHistoryChecked(app) { try await test(fixture) }
         } catch {
             try? await app.shutdownForTesting()
             throw error
@@ -216,6 +216,50 @@ final class ResourceLabelsTests {
             for body in [Body(labels: ["": "x"]), Body(annotations: ["two\r\nlines": "x"])] {
                 let response = try await send(fixture, .PUT, path, as: fixture.admin, body)
                 #expect(response.status == .badRequest)
+            }
+        }
+    }
+
+    // MARK: - Finding
+
+    @Test("Every list finds resources by their labels and annotations", arguments: Kind.allCases)
+    func listsAreFiltered(kind: Kind) async throws {
+        try await withFixture { fixture in
+            let organization = try fixture.path(.organization)
+            let folders = "\(organization)/ous"
+            let folder = try fixture.path(.folder)
+            let labels = Body(labels: metadataFilterLabels, annotations: metadataFilterAnnotations)
+            var item = try fixture.path(kind)
+            try await send(fixture, .PUT, item, as: fixture.admin, labels)
+            var lists: [String]
+            switch kind {
+            case .organization: lists = ["/api/organizations"]
+            case .folder: lists = [folders]
+            case .project: lists = ["/api/projects", "\(organization)/projects", "\(folder)/projects"]
+            case .vm: lists = ["/api/vms", "/api/vms?cursor="]
+            }
+            func check() async throws {
+                let id = try #require(item.split(separator: "/").last.flatMap { UUID(uuidString: String($0)) })
+                for list in lists {
+                    try await expectMetadataFilters(fixture.app, list: list, find: id, as: fixture.admin)
+                }
+            }
+            try await check()
+
+            if kind == .organization {
+                let system = try await TestDataBuilder(db: fixture.app.db).createUser(
+                    username: "labels-system", email: "labels-system@example.com", isSystemAdmin: true)
+                try await expectMetadataFilters(
+                    fixture.app, list: "/api/organizations/all", find: fixture.organization.requireID(),
+                    as: system.generateAPIKey(on: fixture.app.db))
+            }
+            if kind == .folder {
+                var child = labels
+                (child.name, child.description) = ("Child", "d")
+                let created = try await send(fixture, .POST, "\(folder)/ous", as: fixture.admin, child)
+                item = "\(folders)/\(try created.content.decode(Created.self).id)"
+                lists = ["\(folder)/ous"]
+                try await check()
             }
         }
     }

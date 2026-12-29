@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   networks: { data: [] as unknown[] | undefined, error: null as Error | null, refetch: vi.fn() },
   user: { isSystemAdmin: true },
 }));
+vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: {} }) }));
+vi.mock("@/lib/hooks/use-label-keys", () => ({ useLabelKeys: () => [] }));
 vi.mock("@/providers", () => ({ useAuth: () => ({ user: mocks.user }) }));
 vi.mock("@/lib/hooks", () => ({
   useNetworks: () => mocks.networks,

@@ -12,7 +12,7 @@ extension ProjectCommand {
         @Option(
             name: .long,
             help:
-                "UpdateProjectRequest JSON file. Optional fields include name, description, defaultEnvironment, environments, organizationId, organizationalUnitId."
+                "UpdateProjectRequest JSON file. Optional fields include name, description, defaultEnvironment, environments, organizationId, organizationalUnitId, labels, annotations."
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
