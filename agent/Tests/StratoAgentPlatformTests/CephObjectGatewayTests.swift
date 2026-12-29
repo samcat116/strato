@@ -110,7 +110,7 @@ struct CephObjectGatewayTests {
     @Test("Daemons that still use the earlier settings don't count as running with the new ones")
     func earlierSettings() async throws {
         let reconciler = reconciler
-        #expect(try await apply(Self.gateway(), to: reconciler).controller.objectGateway.isRunning)
+        #expect(try await apply(Self.gateway(), passes: 3, to: reconciler).controller.objectGateway.isRunning)
         host.gatewayProblem = "it has another certificate"
         let changing = try await apply(Self.gateway(certificate: "NEW"), to: reconciler)
         #expect(changing.phase == "waiting for the S3 gateway to use its settings: it has another certificate")

@@ -25,7 +25,9 @@ struct CephObjectGatewayProbe {
             // The certificate for the gateway's name comes first.
             let certificate = try NIOSSLCertificate.fromPEMBytes(Array(wanted.certificateAndKey.utf8)).first?
                 .toDERBytes()
-            let context = try NIOSSLContext(configuration: .makeClientConfiguration())
+            var configuration = TLSConfiguration.makeClientConfiguration()
+            configuration.certificateVerification = .noHostnameVerification
+            let context = try NIOSSLContext(configuration: configuration)
             let hostname = wanted.hostname
             let channel = try await ClientBootstrap(group: .singletonMultiThreadedEventLoopGroup)
                 .connectTimeout(timeout)
