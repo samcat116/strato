@@ -73,6 +73,10 @@ struct AccessPolicyDraft: Sendable {
                     "A policy's name can have lowercase letters, digits and hyphens, at most \(AccessPolicyStore.maximumNameLength), and can't start or end with a hyphen"
             )
         }
+        // The command line and the files take a name or an ID in the same spot.
+        guard UUID(uuidString: name) == nil else {
+            throw Abort(.badRequest, reason: "A policy's name can't look like an ID")
+        }
     }
 
     /// The permissions without duplicates, in the order they came.
