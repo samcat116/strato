@@ -52,7 +52,7 @@ extension IAMNodeType {
     /// through its zone.
     var isInProject: Bool {
         switch self {
-        case .virtualMachine, .sandbox, .image, .network, .floatingIP, .loadBalancer, .securityGroup, .dnsZone,
+        case .virtualMachine, .sandbox, .image, .network, .floatingIP, .loadBalancer, .bucket, .securityGroup, .dnsZone,
             .volume, .volumeSnapshot, .sandboxSnapshot, .vmSnapshot, .serviceAccount:
             true
         case .organization, .organizationalUnit, .project, .dnsRecord, .site, .agent, .user, .platform:
