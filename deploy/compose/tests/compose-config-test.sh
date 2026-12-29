@@ -123,3 +123,12 @@ for source in compose installer chart tests; do
 done
 
 echo 'docker-compose.yml: the server, the installer and the chart pin the same SPIRE version'
+
+# SPIRE writes the issuer into tokens, and the control plane serves the keys there.
+issuers="$(jq -r '.services["spire-server", "control-plane"].environment.SPIFFE_JWT_ISSUER' <<<"$config" | sort -u)"
+if [[ "$issuers" != "https://strato.example.test/api/public/identity" ]]; then
+  printf 'not ok: SPIRE and the control plane have the issuers "%s"\n' "$issuers" >&2
+  exit 1
+fi
+
+echo 'docker-compose.yml: SPIRE and the control plane have the same token issuer'

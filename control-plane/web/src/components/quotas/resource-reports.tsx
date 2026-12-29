@@ -84,6 +84,7 @@ function UsageDetails({ usage }: { usage: Usage }) {
     ["volumes", "Volumes", "maxVolumes"],
     ["networks", "Networks", "maxNetworks"],
     ["loadBalancers", "Load balancers", "maxLoadBalancers"],
+    ["objectStorageGB", "Object storage (GiB)", "maxObjectStorageGB"],
   ] as const;
   return (
     <>
@@ -94,7 +95,9 @@ function UsageDetails({ usage }: { usage: Usage }) {
             actual = usage.actual[key],
             maximum = usage.limits[limit];
           if (reserved == null || actual == null) return [];
-          const scopedOut = usage.environment && (key === "networks" || key === "loadBalancers");
+          const scopedOut =
+            usage.environment &&
+            (key === "networks" || key === "loadBalancers" || key === "objectStorageGB");
           return [
             [
               label,

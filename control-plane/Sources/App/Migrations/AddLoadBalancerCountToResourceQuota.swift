@@ -2,6 +2,8 @@ import Fluent
 import SQLKit
 import Vapor
 
+/// Nothing has to be counted: the tables of load balancers are new here too. It
+/// can't use the model, which knows columns that later migrations add.
 struct AddLoadBalancerCountToResourceQuota: AsyncMigration {
     func prepare(on database: Database) async throws {
         guard let sql = database as? any SQLDatabase else {
@@ -13,11 +15,6 @@ struct AddLoadBalancerCountToResourceQuota: AsyncMigration {
         try await sql.raw(
             "ALTER TABLE resource_quotas ADD COLUMN load_balancer_count integer NOT NULL DEFAULT 0"
         ).run()
-
-        for quota in try await ResourceQuota.query(on: database).all() {
-            try await QuotaEnforcementService.resyncReservations(quota, on: database)
-            try await quota.save(on: database)
-        }
     }
 
     func revert(on database: Database) async throws {

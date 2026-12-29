@@ -291,6 +291,13 @@ struct QuotaCommand: AsyncParsableCommand {
                         if let count = quota.usage.loadBalancerCount {
                             table.addRow(["load balancers", String(count)])
                         }
+                        table.addRow([
+                            "max object storage gb",
+                            quota.limits.maxObjectStorageGB.map { String(format: "%g", $0) } ?? "unlimited",
+                        ])
+                        if let reserved = quota.usage.reservedObjectStorageGB {
+                            table.addRow(["object storage gb", String(format: "%g", reserved)])
+                        }
                     }
                     return table
                 }
