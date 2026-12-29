@@ -13,9 +13,13 @@ struct IAMNode: Content, Hashable, Sendable {
         self.id = id
     }
 
-    /// The deployment itself, the one node of type `platform`. It shares the
-    /// zero-UUID sentinel that platform-owned roles use.
-    static let platform = IAMNode(type: .platform, id: IAMRoleDefinition.platformOwnerID)
+    /// The deployment itself, the one node of type `platform`.
+    ///
+    /// A server from before system admins were policies calls it by the zero UUID. It
+    /// looks up bindings by that and so never finds theirs, whose policies it can't
+    /// read because they have no organization.
+    static let platform = IAMNode(
+        type: .platform, id: UUID(uuidString: "00000000-0000-0000-0000-0000000000ff")!)
 
     /// Parse a wire `(resourceType, resourceId)` pair into a tree node. An
     /// unknown type is a `400`, not a `403` — naming a type that does not

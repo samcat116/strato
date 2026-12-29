@@ -792,7 +792,8 @@ files can make anyone system admin.
 - **`users.is_system_admin`** remains for one release, for servers that aren't
   updated yet. Database triggers keep it and the policies in step both ways. No
   code reads it. Those servers don't know end dates, so the flag is false for
-  someone who is system admin until a date.
+  someone who is system admin until a date. `IAMNode.platform` has an ID that they
+  don't know, because their checks would fail on a policy without an organization.
 - **The audit log** gets `iam.platform_admin_granted` and
   `iam.platform_admin_revoked` for each person, whichever way it changed.
 

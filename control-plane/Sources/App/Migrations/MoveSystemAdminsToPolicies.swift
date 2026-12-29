@@ -32,7 +32,7 @@ struct MoveSystemAdminsToPolicies: AsyncMigration {
         ).run()
 
         // The IDs are `RoleBinding.noRoleID` and `IAMNode.platform`. An older
-        // server skips the row because of its condition.
+        // server doesn't find the row, because it knows that place by another ID.
         try await sql.raw(
             """
             CREATE FUNCTION follow_system_admin_flag() RETURNS trigger LANGUAGE plpgsql AS $$
