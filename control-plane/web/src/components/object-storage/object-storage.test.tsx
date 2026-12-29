@@ -27,6 +27,11 @@ import {
   SpaceDialog,
 } from ".";
 
+vi.mock("@/lib/hooks/use-label-keys", () => ({
+  useLabelKeys: () => [],
+  useOwnLabels: () => ({ isLoading: false, isError: false }),
+}));
+
 const sites = [
   { id: "s1", name: "east" },
   { id: "s2", name: "west" },
