@@ -19,11 +19,6 @@ export function managerNote({ type, provider, active }: GroupManager): string {
     : `This group was filled by sign-in with ${name}, which is off now, so you can change its people here.`;
 }
 
-/** Whether an administrator can take this person out by hand. */
-export function isRemovable(group: Group, member: GroupMember): boolean {
-  return !group.managedBy?.active || !member.source || member.source === "manual";
-}
-
 /** For someone in a filled group whom the provider didn't put there. */
 export function sourceNote(group: Group, member: GroupMember): string | undefined {
   if (!group.managedBy || (member.source && member.source !== "manual")) return undefined;
