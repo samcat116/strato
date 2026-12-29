@@ -139,6 +139,17 @@ describe("the policy editor", () => {
     expect(screen.getByRole("button", { name: "Save Policy" })).toBeDisabled();
   });
 
+  it("keeps what changed while a name was looked up", async () => {
+    let answer: (found: object) => void = () => {};
+    api.lookUp.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    show(<PolicyEditor organizationId="org" policy={policy()} />);
+    pick("Add who it is for", "user/mia");
+    fireEvent.click(screen.getByRole("button", { name: "Remove web-1" }));
+    answer({ who: [{ type: "user", id: "u-1", name: "mia" }], where: [] });
+    await waitFor(() => expect(file().value).toContain("- user: mia"));
+    expect(file().value).not.toContain("web-1");
+  });
+
   it("sends only what changed, with the revision it started from", async () => {
     show(<PolicyEditor organizationId="org" policy={policy({ until: "2027-02-01T00:00:00Z" })} />);
     api.update.mockRejectedValueOnce(new ApiError(409, "Someone changed this policy"));
