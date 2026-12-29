@@ -150,6 +150,22 @@ struct ObjectStorageRoleTests {
         }
     }
 
+    @Test("Access after none is a new role, so that earlier credentials stay worthless")
+    func again() async throws {
+        try await withVM { space, vm in
+            let bucket = try await space.made()
+            _ = try decoded(try await grant(to: bucket.id, for: vm, space))
+            try await space.report(try await space.desired())
+            let first = try #require(try await wanted(space).first)
+            // Taken away and given again before the agent heard of it.
+            _ = try decoded(try await space.send(.DELETE, try path(vm, bucket.id)))
+            #expect(try decoded(try await grant(to: bucket.id, for: vm, space)).status == .pending)
+            let roles = try await wanted(space)
+            #expect(roles.count == 1 && roles.first?.roleID != first.roleID)
+            #expect(try await published(vm, space) == nil)
+        }
+    }
+
     @Test("A deleted bucket or VM takes the access with it")
     func ends() async throws {
         try await withVM { space, vm in
