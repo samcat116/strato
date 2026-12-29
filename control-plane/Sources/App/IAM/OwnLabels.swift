@@ -18,15 +18,16 @@ enum OwnLabels {
         return GroupMembers.carried(in: groups)[organization.id] ?? [:]
     }
 
-    /// The keys that a policy matches on for something new in `node`: those of
-    /// policies that apply there and are narrowed by one of these labels.
+    /// The keys that give access to something new in `node`: those of policies that
+    /// allow something there and are narrowed by one of these labels. A block only
+    /// takes away from what has the label.
     static func keys(of carried: CarriedLabels, matchedIn node: IAMNode, on db: any Database) async throws -> Set<
         String
     > {
         let chain = try await IAMResourceTree.resolve(node, on: db).chain
         guard !carried.isEmpty, let organization = chain.first(where: { $0.type == .organization }) else { return [] }
         let policies = try await AccessPolicy.query(on: db)
-            .filter(\.$organizationID == organization.id).filter(\.$labels != nil).all()
+            .filter(\.$organizationID == organization.id).filter(\.$effect == .allow).filter(\.$labels != nil).all()
         return policies.reduce(into: []) { keys, policy in
             guard policy.endsAt.map({ $0 > Date() }) ?? true else { return }
             for place in policy.labels?.places ?? [] where chain.contains(IAMNode(type: place.type, id: place.id)) {
