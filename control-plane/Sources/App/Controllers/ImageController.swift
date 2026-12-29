@@ -256,9 +256,11 @@ struct ImageController: RouteCollection {
     }
 
     /// Saves an image, and answers a name that is taken with a conflict.
-    private static func save(_ image: Image, by actor: MutationActor, on db: any Database) async throws {
+    private static func save(
+        _ image: Image, by actor: MutationActor, changing labels: AuthorizedLabelChange? = nil, on db: any Database
+    ) async throws {
         do {
-            try await image.save(labelsBy: actor, on: db)
+            try await image.save(labelsBy: actor, changing: labels, on: db)
         } catch  where DatabaseTransactionFailure.uniqueConstraint(error) == "uq:images.project_id+images.name" {
             throw Abort(.conflict, reason: "An image named '\(image.name)' already exists in this project")
         }
@@ -872,14 +874,11 @@ struct ImageController: RouteCollection {
         if let cmdline = updateRequest.defaultCmdline {
             image.defaultCmdline = cmdline
         }
-        if let labels = try await req.authorizedLabelChange(
+        let labels = try await req.authorizedLabelChange(
             updateRequest.labels, of: image, at: IAMNode(type: .image, id: imageID))
-        {
-            image.labels = labels
-        }
         if let annotations = updateRequest.annotations { image.annotations = annotations }
 
-        try await Self.save(image, by: req.requireMutationActor(), on: req.db)
+        try await Self.save(image, by: req.requireMutationActor(), changing: labels, on: req.db)
         try await image.recomputeStatus(on: req.db)
 
         req.logger.info("Image updated", metadata: ["image_id": .string(imageID.uuidString)])

@@ -465,13 +465,13 @@ struct FloatingIPController: RouteCollection {
     func updateFloatingIP(req: Request) async throws -> FloatingIPResponse {
         let floatingIP = try await fetchFloatingIPWithAction(req: req, action: "floatingip:update")
         let request = try req.content.decodeValidated(UpdateFloatingIPRequest.self)
-        try await req.applyLabels(
+        let labels = try await req.authorizedMetadataChange(
             request.labels, annotations: request.annotations, to: floatingIP,
             at: IAMNode(type: .floatingIP, id: floatingIP.requireID()))
-        try await floatingIP.save(labelsBy: req.requireMutationActor(), on: req.db)
+        try await floatingIP.save(labelsBy: req.requireMutationActor(), changing: labels, on: req.db)
         return try FloatingIPResponse(
-            from: floatingIP, interface: try await loadedInterface(of: floatingIP, on: req.db),
-            loadBalancer: try await loadedLoadBalancer(of: floatingIP, on: req.db))
+            from: floatingIP, interface: try await Self.loadedInterface(of: floatingIP, on: req.db),
+            loadBalancer: try await Self.loadedLoadBalancer(of: floatingIP, on: req.db))
     }
 
     /// DELETE /api/floating-ips/:floatingIpId — release the address back to

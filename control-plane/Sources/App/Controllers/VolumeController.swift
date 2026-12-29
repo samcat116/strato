@@ -537,15 +537,12 @@ struct VolumeController: RouteCollection {
         if let description = request.description {
             volume.description = description
         }
-        if let labels = try await req.authorizedLabelChange(
+        let labels = try await req.authorizedLabelChange(
             request.labels, of: volume, at: IAMNode(type: .volume, id: volume.requireID()))
-        {
-            volume.labels = labels
-        }
         if let annotations = request.annotations { volume.annotations = annotations }
 
         do {
-            try await volume.save(labelsBy: req.requireMutationActor(), on: req.db)
+            try await volume.save(labelsBy: req.requireMutationActor(), changing: labels, on: req.db)
         } catch {
             throw volumeWriteError(error, name: volume.name)
         }

@@ -449,6 +449,9 @@ anything below, setting that label, changing it, or removing it also takes
 - Locking and unlocking take `label:manage` at that place. A lock takes nothing
   from whoever has that, and a lock further down never opens one above.
 - Labels that are set already stay as they are.
+- An update replaces all labels, and is decided on the labels the resource had
+  when the request began. If somebody else changes them before it is saved, it is
+  refused with `409`, so it can't undo a change to a locked label.
 - **Writing an authored guardrail locks the keys that its text newly reads**, at
   the guardrail's node. `lockLabelKeys` replaces that choice; an empty list locks
   none. Keys can't be locked at a project, so for a guardrail there, whoever has

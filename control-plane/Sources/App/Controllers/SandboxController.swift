@@ -332,7 +332,6 @@ struct SandboxController: RouteCollection {
             if let name = updateRequest.name {
                 sandbox.name = name
             }
-            if let labels { sandbox.labels = labels }
             if let annotations = updateRequest.annotations { sandbox.annotations = annotations }
             if let ttl = updateRequest.ttlSeconds {
                 guard ttl > 0 else {
@@ -343,7 +342,7 @@ struct SandboxController: RouteCollection {
 
             try await SandboxIdleFenceService.cancelForUserActivity(sandbox, on: db)
             SandboxActivityService.touch(sandbox, at: try await ClusterClock.read(on: db))
-            try await sandbox.save(labelsBy: req.requireMutationActor(), on: db)
+            try await sandbox.save(labelsBy: req.requireMutationActor(), changing: labels, on: db)
         }
         return try await Self.detailResponse(for: sandbox, on: req)
     }

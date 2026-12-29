@@ -172,12 +172,12 @@ struct SecurityGroupController: RouteCollection {
         if let description = request.description {
             group.groupDescription = description.isEmpty ? nil : description
         }
-        try await req.applyLabels(
+        let labels = try await req.authorizedMetadataChange(
             request.labels, annotations: request.annotations, to: group,
             at: IAMNode(type: .securityGroup, id: group.requireID()))
 
         do {
-            try await group.save(labelsBy: req.requireMutationActor(), on: req.db)
+            try await group.save(labelsBy: req.requireMutationActor(), changing: labels, on: req.db)
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A security group named '\(group.name)' already exists in this project")
         }

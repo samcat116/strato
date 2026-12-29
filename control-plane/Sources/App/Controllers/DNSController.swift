@@ -154,7 +154,7 @@ struct DNSController: RouteCollection {
         if let description = request.description {
             zone.zoneDescription = description.trimmingCharacters(in: .whitespacesAndNewlines).nilWhenEmpty
         }
-        try await req.applyLabels(
+        let labels = try await req.authorizedMetadataChange(
             request.labels, annotations: request.annotations, to: zone,
             at: IAMNode(type: .dnsZone, id: zone.requireID()))
         let renamed = zone.name != originalName
@@ -178,7 +178,7 @@ struct DNSController: RouteCollection {
                                 + "administrator has to turn that off first")
                     }
                 }
-                try await zone.save(labelsBy: req.requireMutationActor(), on: db)
+                try await zone.save(labelsBy: req.requireMutationActor(), changing: labels, on: db)
 
                 // A search domain that still spells this primary zone is
                 // following it, so a rename has to move both columns together.
@@ -442,7 +442,7 @@ struct DNSController: RouteCollection {
         if let view = request.view {
             record.view = view
         }
-        try await req.applyLabels(
+        let labels = try await req.authorizedMetadataChange(
             request.labels, annotations: request.annotations, to: record,
             at: IAMNode(type: .dnsRecord, id: record.requireID()))
         let ttlOrViewChanged = request.ttl != nil || request.view != nil
@@ -457,7 +457,7 @@ struct DNSController: RouteCollection {
                 try await DNSZoneService.lockZone(zoneID, on: db)
                 try await DNSZoneService.assertAttachedNetworksUnchanged(
                     affectedNetworkIDs, zoneID: zoneID, on: db)
-                try await record.save(labelsBy: req.requireMutationActor(), on: db)
+                try await record.save(labelsBy: req.requireMutationActor(), changing: labels, on: db)
                 if ttlOrViewChanged {
                     try await DNSZoneService.applyRRsetSettings(
                         zoneID: zoneID, name: record.name, type: record.type,

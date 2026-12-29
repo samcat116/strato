@@ -145,13 +145,12 @@ struct LoadBalancerController: RouteCollection {
                 if let name { current.name = name }
                 if let protocolName = request.protocol { current.protocolName = protocolName }
                 if let healthCheck = request.healthCheck { current.healthCheck = healthCheck }
-                if let labels { current.labels = labels }
                 if let annotations = request.annotations { current.annotations = annotations }
                 if realizedChange {
                     current.observedState = .pending
                     current.lastError = nil
                 }
-                try await current.save(labelsBy: req.requireMutationActor(), on: db)
+                try await current.save(labelsBy: req.requireMutationActor(), changing: labels, on: db)
                 if realizedChange { try await Self.bumpGeneration(of: id, on: db) }
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {

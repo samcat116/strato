@@ -288,7 +288,7 @@ struct SiteController: RouteCollection {
         site.longitude = update.longitude
         site.locationLabel = Self.normalized(update.locationLabel)
         site.regionCode = Self.normalized(update.regionCode)
-        try await req.applyLabels(
+        let labels = try await req.authorizedMetadataChange(
             update.labels, annotations: update.annotations, to: site, at: IAMNode(type: .site, id: site.requireID()))
         try await req.db.transaction { db in
             let siteID = try site.requireID()
@@ -327,7 +327,7 @@ struct SiteController: RouteCollection {
                     site.burstableResourceClass = try Self.replacementPolicy(policy, for: old, siteID: siteID)
                 }
             }
-            try await site.save(labelsBy: req.requireMutationActor(), on: db)
+            try await site.save(labelsBy: req.requireMutationActor(), changing: labels, on: db)
         }
         // Ceph gets new hosts and disks only while the site is active.
         _ = try await ManagedCephCluster.replan(siteID: site.requireID(), on: req.db)

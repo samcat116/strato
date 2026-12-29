@@ -1639,7 +1639,7 @@ struct AgentController: RouteCollection {
 
         let patch = try req.content.decodeValidated(AgentPatchRequest.self)
         let instant = try await ClusterClock.read(on: req.db)
-        try await req.applyLabels(
+        let labels = try await req.authorizedMetadataChange(
             patch.labels, annotations: patch.annotations, to: agent, at: IAMNode(type: .agent, id: agentId))
 
         if let autoUpdate = patch.autoUpdate, autoUpdate != agent.autoUpdate {
@@ -1664,7 +1664,7 @@ struct AgentController: RouteCollection {
                 // withdrawing from the fleet rollout must not cancel it.
                 agent.clearUpdateAssignment()
             }
-            try await agent.save(labelsBy: req.requireMutationActor(), on: req.db)
+            try await agent.save(labelsBy: req.requireMutationActor(), changing: labels, on: req.db)
             req.logger.info(
                 "Agent auto-update toggled",
                 metadata: [
@@ -1676,7 +1676,7 @@ struct AgentController: RouteCollection {
             // update now rather than on the next periodic backstop.
             await req.agentService.syncDesiredState(agentId: agentId.uuidString)
         } else if patch.labels != nil || patch.annotations != nil {
-            try await agent.save(labelsBy: req.requireMutationActor(), on: req.db)
+            try await agent.save(labelsBy: req.requireMutationActor(), changing: labels, on: req.db)
         }
 
         return try AgentResponse(

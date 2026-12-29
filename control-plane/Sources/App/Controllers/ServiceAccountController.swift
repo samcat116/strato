@@ -186,10 +186,10 @@ struct ServiceAccountController: RouteCollection {
         if let description = body.description {
             account.accountDescription = description
         }
-        try await req.applyLabels(
+        let labels = try await req.authorizedMetadataChange(
             body.labels, annotations: body.annotations, to: account,
             at: IAMNode(type: .serviceAccount, id: accountID))
-        try await account.save(labelsBy: req.requireMutationActor(), on: req.db)
+        try await account.save(labelsBy: req.requireMutationActor(), changing: labels, on: req.db)
         let roles = try await projectRolesByAccount(
             accountIDs: [accountID], projectID: account.$project.id, on: req.db)
         return response(

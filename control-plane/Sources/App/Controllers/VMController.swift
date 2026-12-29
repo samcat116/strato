@@ -750,11 +750,8 @@ struct VMController: RouteCollection {
         }
 
         let updateRequest = try req.content.decodeValidated(UpdateVMRequest.self)
-        if let labels = try await req.authorizedLabelChange(
+        let labels = try await req.authorizedLabelChange(
             updateRequest.labels, of: existingVM, at: IAMNode(type: .virtualMachine, id: existingVMID))
-        {
-            existingVM.labels = labels
-        }
         // Unlike labels, annotations are published to the guest, so changing one
         // is a desired-state change like in `patchMetadata`.
         let requestedAnnotations = updateRequest.annotations.flatMap {
@@ -823,7 +820,7 @@ struct VMController: RouteCollection {
                             reason: "Failed to advance the locked VM generation")
                     }
                 }
-                try await existingVM.save(labelsBy: actor, on: db)
+                try await existingVM.save(labelsBy: actor, changing: labels, on: db)
                 try await IdempotencyService.completeSynchronousResponse(
                     req.idempotencyContext,
                     actor: actor,
@@ -928,7 +925,7 @@ struct VMController: RouteCollection {
                             .internalServerError,
                             reason: "Failed to advance the locked VM generation")
                     }
-                    try await existingVM.save(labelsBy: actor, on: db)
+                    try await existingVM.save(labelsBy: actor, changing: labels, on: db)
                     try await IdempotencyService.completeSynchronousResponse(
                         req.idempotencyContext,
                         actor: actor,
@@ -963,6 +960,7 @@ struct VMController: RouteCollection {
                 }
                 // `accept` saves the VM, with the labels this request changes.
                 try await LabelChange.attribute(to: actor, on: db)
+                try await labels?.apply(to: existingVM, on: db)
                 // `accept` took and refreshed the row lock before entering this
                 // closure, so a placement that won the race is visible to the
                 // capability gate and a placement still waiting must schedule

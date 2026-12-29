@@ -197,7 +197,7 @@ enum IAMResourceTree {
                 for (id, step) in level {
                     let node = IAMNode(type: type, id: id)
                     steps[node] = step
-                    if type == .project || type == .organizationalUnit, let labels = step.leaf.labels {
+                    if let labels = step.leaf.labels {
                         cache?.store(containerLabels: labels, of: node)
                     }
                 }

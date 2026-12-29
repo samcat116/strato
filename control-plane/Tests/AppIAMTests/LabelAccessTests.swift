@@ -1,6 +1,7 @@
 import AppTestSupport
 import Fluent
 import Foundation
+import SQLKit
 import Testing
 import Vapor
 import VaporTesting
@@ -186,6 +187,27 @@ struct LabelAccessTests {
         }
     }
 
+    @Test("A zone keeps its labels for later checks when one of its records is looked up first")
+    func zoneLabelsAfterARecord() async throws {
+        try await withFixture { fixture in
+            let userID = try #require(await User.query(on: fixture.app.db).first()).requireID()
+            let zone = DNSZone(
+                name: "labels.internal", projectID: try fixture.project.requireID(), createdByID: userID)
+            zone.labels = ["class": "scratch"]
+            try await zone.save(on: fixture.app.db)
+            let record = DNSRecord(
+                zoneID: try zone.requireID(), name: "www", type: .a, value: "10.0.0.5", createdByID: userID)
+            try await record.save(on: fixture.app.db)
+
+            let cache = IAMRequestCache()
+            _ = try await IAMResourceTree.resolve(
+                IAMNode(type: .dnsRecord, id: record.requireID()), cache: cache, on: fixture.app.db)
+            let resolved = try await IAMResourceTree.resolve(
+                IAMNode(type: .dnsZone, id: zone.requireID()), cache: cache, on: fixture.app.db)
+            #expect(resolved.leaf.labels == ["class": "scratch"])
+        }
+    }
+
     @Test("A rule can require a label on what is created, and sees the labels that a change asks for")
     func rulesReadRequestedLabels() async throws {
         try await withFixture { fixture in
@@ -261,6 +283,55 @@ struct LabelAccessTests {
                 "class", at: place)
 
             #expect(try await fixture.setLabels(["class": "scratch"], ofVMAs: fixture.admin).status == .ok)
+        }
+    }
+
+    @Test(
+        "An update decided on labels that changed meanwhile is refused, so it can't undo a locked one",
+        arguments: ["vms", "projects", "organizational_units", "organizations"])
+    func lockedLabelChangedMeanwhile(table: String) async throws {
+        try await withFixture { fixture in
+            let organizationID = try fixture.organization.requireID()
+            let folderID = try fixture.folder.requireID()
+            let (id, path, caller) =
+                switch table {
+                case "vms": (try fixture.vm.requireID(), try fixture.vmPath, fixture.projectAdmin)
+                case "projects": (try fixture.project.requireID(), try fixture.projectPath, fixture.projectAdmin)
+                case "organizations": (organizationID, "/api/organizations/\(organizationID)", fixture.admin)
+                default: (folderID, "/api/organizations/\(organizationID)/ous/\(folderID)", fixture.admin)
+                }
+            try await fixture.lock("class")
+
+            let update = try await fixture.app.db.transaction { db in
+                let sql = try #require(db as? any SQLDatabase)
+                try await sql.raw(
+                    """
+                    UPDATE \(ident: table) SET labels = '{"class": "secret"}'::jsonb WHERE id = \(bind: id)
+                    """
+                ).run()
+                let update = Task {
+                    try await fixture.send(.PUT, path, as: caller, Body(labels: ["team": "web"]))
+                }
+                // It read the labels before this commits, and now waits for the row.
+                let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+                while try await sql.raw(
+                    """
+                    SELECT count(*)::int AS count FROM pg_locks WHERE NOT granted
+                    AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                    """
+                ).first(decodingColumn: "count", as: Int.self) == 0 {
+                    try #require(ContinuousClock.now < deadline, "The update never waited for the row")
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                return update
+            }
+
+            let refused = try await update.value
+            #expect(refused.status == .conflict, "\(refused.body.string)")
+            let sql = try #require(fixture.app.db as? any SQLDatabase)
+            let labels = try await sql.raw("SELECT labels FROM \(ident: table) WHERE id = \(bind: id)")
+                .first(decodingColumn: "labels", as: [String: String].self)
+            #expect(labels == ["class": "secret"])
         }
     }
 

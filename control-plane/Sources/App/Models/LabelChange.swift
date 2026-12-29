@@ -77,11 +77,15 @@ final class LabelChange: Model, @unchecked Sendable {
     }
 }
 
-extension LabeledResource where Self: Model {
+extension LabeledResource where Self: Model, IDValue == UUID {
     /// Saves this resource, and has the history of its labels name `actor`.
-    func save(labelsBy actor: MutationActor, on db: any Database) async throws {
+    /// `labels` is what an update changes of them (see `AuthorizedLabelChange`).
+    func save(
+        labelsBy actor: MutationActor, changing labels: AuthorizedLabelChange? = nil, on db: any Database
+    ) async throws {
         try await db.transaction { db in
             try await LabelChange.attribute(to: actor, on: db)
+            try await labels?.apply(to: self, on: db)
             try await self.save(on: db)
         }
     }

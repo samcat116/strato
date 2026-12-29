@@ -559,7 +559,6 @@ struct NetworkController: RouteCollection {
 
                 // Not part of what agents realize, so these never advance the
                 // generation.
-                if let labels { current.labels = labels }
                 if let annotations = request.annotations { current.annotations = annotations }
 
                 if request.dhcpEnabled != nil { current.dhcpEnabled = prepared.dhcpEnabled }
@@ -649,7 +648,7 @@ struct NetworkController: RouteCollection {
                             reason: "Network generation did not advance")
                     }
                 }
-                try await current.save(labelsBy: req.requireMutationActor(), on: db)
+                try await current.save(labelsBy: req.requireMutationActor(), changing: labels, on: db)
                 if current.externalAccess != oldExternalAccess {
                     try await SiteUplinkAddressService.refresh(siteID: current.$site.id, on: db)
                 }

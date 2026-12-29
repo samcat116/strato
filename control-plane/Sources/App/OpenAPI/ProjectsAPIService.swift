@@ -97,7 +97,7 @@ struct ProjectsAPIService: APIProtocol {
             update.labels?.additionalProperties, of: project, at: IAMNode(type: .project, id: projectID))
         if let labels, let destination {
             try await req.requireLabelLocksAllow(
-                LabelKeyLocks.changed(from: project.labels, to: labels), at: destination.node, "Changing it")
+                LabelKeyLocks.changed(from: labels.old, to: labels.new), at: destination.node, "Changing it")
         }
 
         // Metadata and parentage are one edit operation. Keep every validation,
@@ -128,7 +128,7 @@ struct ProjectsAPIService: APIProtocol {
             if let description = update.description {
                 project.description = description
             }
-            if let labels { project.labels = labels }
+            try await labels?.apply(to: project, on: db)
             if let annotations = update.annotations { project.annotations = annotations.additionalProperties }
 
             if let requestedEnvironments = update.environments {

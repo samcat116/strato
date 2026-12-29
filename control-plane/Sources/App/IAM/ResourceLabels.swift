@@ -1,3 +1,5 @@
+import Fluent
+import SQLKit
 import Vapor
 
 /// A resource that carries labels and annotations (STR-465).
@@ -58,6 +60,39 @@ extension LabeledResource {
     }
 }
 
+/// A change of labels that the caller may make, decided on the labels a resource
+/// had before the request took any lock.
+struct AuthorizedLabelChange: Sendable {
+    let old: [String: String]
+    let new: [String: String]
+
+    /// Puts the new labels on `resource`, which the caller saves in the same
+    /// transaction. Prefer `save(labelsBy:changing:on:)` where the save is at hand.
+    ///
+    /// Refused with `409` when somebody else changed the labels since they were
+    /// read. The new ones replace all of them, so storing them would undo that
+    /// change, and nobody decided whether this caller may: the label could be
+    /// locked, or the resource now be in reach of a policy it wasn't before.
+    func apply<Resource: Model & LabeledResource>(
+        to resource: Resource, on db: any Database
+    ) async throws where Resource.IDValue == UUID {
+        guard db.inTransaction, let sql = db as? any SQLDatabase else {
+            throw Abort(.internalServerError, reason: "Changing labels takes a transaction")
+        }
+        let row = try await sql.raw(
+            "SELECT labels FROM \(ident: Resource.schema) WHERE id = \(bind: resource.requireID()) FOR NO KEY UPDATE"
+        ).first()
+        guard let row else { throw Abort(.notFound, reason: "This resource no longer exists") }
+        let current = try row.decode(column: "labels", as: [String: String].self)
+        guard current == old || current == new else {
+            throw Abort(
+                .conflict,
+                reason: "Somebody else just changed these labels. Nothing was saved. Load them again and retry.")
+        }
+        resource.labels = new
+    }
+}
+
 /// The labels and annotations of a snapshot are the only part of it that a
 /// caller can change.
 struct UpdateSnapshotRequest: Content, ValidatedRequestBody {
@@ -70,33 +105,33 @@ struct UpdateSnapshotRequest: Content, ValidatedRequestBody {
 }
 
 extension Request {
-    /// The labels an update has to store, or nil when it changes none.
+    /// What an update changes of a resource's labels, or nil when it changes none.
     ///
     /// Throws `403` when the update changes labels and the caller may not, so
     /// call it before anything is saved: the whole request is refused, never
     /// stored without its labels. Sending back the labels a resource already
     /// has is not a change, so an editor can save a form that contains them.
     ///
-    /// Assign only a non-nil result. Writing back labels that looked unchanged
-    /// could undo a change somebody else made since `resource` was read, and
-    /// nothing was decided for that write.
+    /// Hand the result to `save(labelsBy:changing:on:)`, which refuses when the
+    /// labels aren't the ones this decided on anymore.
     func authorizedLabelChange(
         _ requested: [String: String]?, of resource: some LabeledResource, at node: IAMNode
-    ) async throws -> [String: String]? {
+    ) async throws -> AuthorizedLabelChange? {
         guard let requested, requested != resource.labels else { return nil }
-        try await requireLabelChange(from: resource.labels, to: requested, on: node)
-        return requested
+        let change = AuthorizedLabelChange(old: resource.labels, new: requested)
+        try await requireLabelChange(from: change.old, to: change.new, on: node)
+        return change
     }
 
-    /// Puts what an update changes on `resource`, which the caller then saves.
-    /// Not for a resource that is read again under a lock before it is saved:
-    /// that takes `authorizedLabelChange`.
-    func applyLabels(
+    /// `authorizedLabelChange` for an update that saves `resource` as it was
+    /// read: also puts the new annotations on it, once the labels are allowed.
+    func authorizedMetadataChange(
         _ labels: [String: String]?, annotations: [String: String]?, to resource: some LabeledResource,
         at node: IAMNode
-    ) async throws {
-        if let labels = try await authorizedLabelChange(labels, of: resource, at: node) { resource.labels = labels }
+    ) async throws -> AuthorizedLabelChange? {
+        let change = try await authorizedLabelChange(labels, of: resource, at: node)
         if let annotations { resource.annotations = annotations }
+        return change
     }
 
     /// The labels a new resource starts with. Setting any takes the label
@@ -142,9 +177,8 @@ extension Request {
                 throw Abort(.notFound, reason: "Snapshot no longer exists")
             }
             try snapshot.requireNotTerminating()
-            if let labels { snapshot.labels = labels }
             if let annotations = update.annotations { snapshot.annotations = annotations }
-            try await snapshot.save(labelsBy: self.requireMutationActor(), on: db)
+            try await snapshot.save(labelsBy: self.requireMutationActor(), changing: labels, on: db)
         }
     }
 
