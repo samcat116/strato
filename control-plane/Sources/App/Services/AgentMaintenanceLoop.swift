@@ -126,6 +126,8 @@ actor AgentMaintenanceLoop {
         try checkTickPreconditions()
         await CephImageBaseService(app: app).sweep()
         try checkTickPreconditions()
+        await ObjectStorageAuthority.sweep(app: app, at: instant)
+        try checkTickPreconditions()
         await VMMigrationService(app: app).sweep(at: instant)
         try checkTickPreconditions()
         await sweepOrphanedTerminatingResources(at: instant)

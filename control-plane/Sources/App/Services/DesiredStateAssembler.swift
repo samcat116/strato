@@ -580,7 +580,8 @@ struct DesiredStateAssembler {
             dnsZones: dnsZones,
             siteUplink: siteUplink,
             cephCluster: await cephCluster(for: agent, on: db),
-            cephObserver: await cephObserver(for: agent, on: db))
+            cephObserver: await cephObserver(for: agent, on: db),
+            objectStorage: await objectStorage(for: agent, on: db))
         message.migrations.values = liveMigrations
         let traces = await requestTraces(for: message, to: agent, on: db)
         if !traces.isEmpty { message.requestTraces.values = traces }
@@ -677,6 +678,19 @@ struct DesiredStateAssembler {
         } catch {
             app.logger.error(
                 "Failed to assemble the look at an external Ceph cluster: \(error)",
+                metadata: ["strato.agent.name": "\(agent.name)"])
+            return nil
+        }
+    }
+
+    /// Without it, the agent leaves the gateway alone, which is better than
+    /// keeping its VMs from being synced.
+    private func objectStorage(for agent: Agent, on db: any Database) async -> DesiredObjectStorage? {
+        do {
+            return try await ObjectStorageSync.desired(for: agent, secrets: app.secretsEncryption, on: db)
+        } catch {
+            app.logger.error(
+                "Failed to assemble the object storage of a site: \(error)",
                 metadata: ["strato.agent.name": "\(agent.name)"])
             return nil
         }

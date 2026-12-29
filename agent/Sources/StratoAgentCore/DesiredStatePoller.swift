@@ -83,6 +83,7 @@ public actor DesiredStatePoller<PollClock: Clock> where PollClock.Duration == Du
 
     private let fetch: Fetcher
     private let deliver: Deliver
+    private let onUnchanged: @Sendable () async -> Void
     private let logger: Logger
     private let protocolAgreement: Strato_Agent_V1_ProtocolAgreement?
     private let fullRefetchInterval: Duration
@@ -118,9 +119,12 @@ public actor DesiredStatePoller<PollClock: Clock> where PollClock.Duration == Du
     /// is usually the control plane's output, neither is anyone else.
     public private(set) var unusableResponses = 0
 
+    /// `onUnchanged` runs when the control plane confirms that the last sync
+    /// delivered still holds.
     public init(
         fetch: @escaping Fetcher,
         deliver: @escaping Deliver,
+        onUnchanged: @escaping @Sendable () async -> Void = {},
         logger: Logger,
         fullRefetchInterval: Duration = DesiredStatePoller.defaultFullRefetchInterval,
         protocolAgreement: Strato_Agent_V1_ProtocolAgreement? = nil,
@@ -129,6 +133,7 @@ public actor DesiredStatePoller<PollClock: Clock> where PollClock.Duration == Du
     ) {
         self.fetch = fetch
         self.deliver = deliver
+        self.onUnchanged = onUnchanged
         self.logger = logger
         self.protocolAgreement = protocolAgreement
         let interval = min(max(.seconds(1), fullRefetchInterval), Self.defaultFullRefetchInterval)
@@ -224,6 +229,7 @@ public actor DesiredStatePoller<PollClock: Clock> where PollClock.Duration == Du
             notModifiedResponses += 1
             // Nothing changed: this is the loop's idle state, not a failure.
             noteUsableResponse()
+            await onUnchanged()
             // Normally the poll spent the server's hold window suspended and
             // the re-poll is effectively immediate; a suspiciously fast
             // answer is floored instead. Delivered `200`s are deliberately
