@@ -65,7 +65,7 @@ struct OrganizationAccessService {
         }
     }
 
-    /// Enforces a `folder:*` action on `place`, a folder or the organization
+    /// Enforces an action on `place`, a folder or the organization
     /// itself for the top level.
     ///
     /// Decided there and nowhere above, so a role on one folder lets its holder
