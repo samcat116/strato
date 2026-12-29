@@ -402,27 +402,29 @@ struct AccessPolicySetTests {
                     "fingerprint": plan.fingerprint,
                 ]))
         }
-        return try await withThrowingTaskGroup(of: HTTPStatus.self) { [bodies] group in
-            try await fixture.app.db.transaction { db in
-                let sql = try #require(db as? any SQLDatabase)
-                try await sql.raw("SELECT id FROM organizations WHERE id = \(bind: organizationID) FOR UPDATE").run()
-                for body in bodies {
-                    group.addTask { [app = fixture.app, admin = fixture.admin] in
-                        var status = HTTPStatus.internalServerError
-                        try await app.test(.POST, "/api/policies/apply") { req in
-                            req.headers.bearerAuthorization = BearerAuthorization(token: admin)
-                            req.headers.contentType = .json
-                            req.body = ByteBuffer(data: body)
-                        } afterResponse: {
-                            status = $0.status
-                        }
-                        return status
+        let (app, admin) = (fixture.app, fixture.admin)
+        let applies = try await app.db.transaction { [bodies] db in
+            let sql = try #require(db as? any SQLDatabase)
+            try await sql.raw("SELECT id FROM organizations WHERE id = \(bind: organizationID) FOR UPDATE").run()
+            let applies = bodies.map { body in
+                Task {
+                    var status = HTTPStatus.internalServerError
+                    try await app.test(.POST, "/api/policies/apply") { req in
+                        req.headers.bearerAuthorization = BearerAuthorization(token: admin)
+                        req.headers.contentType = .json
+                        req.body = ByteBuffer(data: body)
+                    } afterResponse: {
+                        status = $0.status
                     }
+                    return status
                 }
-                try await waitForLockWaiters(bodies.count, on: fixture.app.db)
             }
-            return try await group.reduce(into: []) { $0.append($1) }.sorted { $0.code < $1.code }
+            try await waitForLockWaiters(bodies.count, on: app.db)
+            return applies
         }
+        var statuses: [HTTPStatus] = []
+        for apply in applies { statuses.append(try await apply.value) }
+        return statuses.sorted { $0.code < $1.code }
     }
 
     @Test("A mistake in one file stops all of them, and names the file")
