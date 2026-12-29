@@ -206,10 +206,6 @@ struct AuthorizationController: RouteCollection {
     /// access via explicit binding is supported by design, and hiding it here
     /// would defeat the point of the endpoint.
     func whoCan(req: Request) async throws -> WhoCanResponse {
-        guard req.auth.has(User.self) else {
-            throw Abort(.unauthorized)
-        }
-
         let payload = try req.content.decode(WhoCanRequest.self)
         try Self.validate(action: payload.action, on: payload.node)
         try await Self.requirePolicyRead(on: payload.node, req: req)

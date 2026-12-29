@@ -94,6 +94,7 @@ struct CurrentSchemaBaselineTests {
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
             try await AddLabelsToStorageResources().revert(on: app.db)
+            try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
             try await AddProjectToVMCommandExecutions().revert(on: app.db)
@@ -208,6 +209,7 @@ struct CurrentSchemaBaselineTests {
             try await AddProjectToVMCommandExecutions().prepare(on: app.db)
             try await AddAgentNetworkDatabaseSite().prepare(on: app.db)
             try await AddLabelsAndAnnotations().prepare(on: app.db)
+            try await AllowMachineGuestSessions().prepare(on: app.db)
             try await AddLabelsToStorageResources().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
@@ -267,9 +269,11 @@ struct CurrentSchemaBaselineTests {
             // The site of a host's OVN database adds one agents column.
             // STR-465 adds labels to vms, and labels and annotations to
             // organizations, organizational_units and projects, each with an index.
+            // #2001 adds the caller's kind, a column and its check, to exec sessions
+            // and fleet runs.
             #expect(upgradedCounts.tables == 94)
-            #expect(upgradedCounts.columns == 1275)
-            #expect(upgradedCounts.constraints == 442)
+            #expect(upgradedCounts.columns == 1277)
+            #expect(upgradedCounts.constraints == 444)
             #expect(upgradedCounts.indexes == 322)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 7)
@@ -319,6 +323,7 @@ struct CurrentSchemaBaselineTests {
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
             try await AddLabelsToStorageResources().revert(on: app.db)
+            try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
             try await AddProjectToVMCommandExecutions().revert(on: app.db)
@@ -407,6 +412,7 @@ struct CurrentSchemaBaselineTests {
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
             try await AddLabelsToStorageResources().revert(on: app.db)
+            try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
             try await AddProjectToVMCommandExecutions().revert(on: app.db)

@@ -59,7 +59,7 @@ struct VNCWebSocketController: RouteCollection {
     /// Every check that can be made before an upgrade is made here, so the
     /// client gets a status code and a reason instead of a dead socket.
     func createSession(req: Request) async throws -> Response {
-        let userId = try req.auth.require(User.self).requireID().uuidString
+        let owner = try req.requireActingPrincipal()
         let vmId = try req.requireUUIDParameter("vmID", reason: "Invalid VM ID")
 
         // A graphics console is a keyboard and a mouse, and `vm:viewConsole`
@@ -103,7 +103,7 @@ struct VNCWebSocketController: RouteCollection {
         let session = req.consoleSessionManager.createPendingVNCSession(
             vmId: vmId.uuidString,
             agentKey: agent.identity.key,
-            userId: userId
+            ownerID: owner.id
         )
 
         let body = VNCSessionResponse(
@@ -122,17 +122,17 @@ struct VNCWebSocketController: RouteCollection {
     /// substitute for the caller's permissions, and a grant can be revoked
     /// between mint and attach.
     private func attach(req: Request) async throws -> Response {
-        let userID = try req.auth.require(User.self).requireID()
+        let owner = try req.requireActingPrincipal()
         let vmID = try req.requireUUIDParameter("vmID", reason: "Invalid VM ID")
         _ = try await req.authorizedVM(vmID, action: "vm:viewConsole")
         let sessionID = try req.parameters.require("sessionID")
         return try req.upgradeToWebSocket(maxFrameSize: .init(integerLiteral: Self.maxFrameSize)) { ws in
-            serve(ws, vmId: vmID, sessionId: sessionID, userId: userID.uuidString, req: req)
+            serve(ws, vmId: vmID, sessionId: sessionID, ownerID: owner.id, req: req)
         }
     }
 
     // Non-async handler - runs on WebSocket's event loop
-    private func serve(_ ws: WebSocket, vmId: UUID, sessionId: String, userId: String, req: Request) {
+    private func serve(_ ws: WebSocket, vmId: UUID, sessionId: String, ownerID: UUID, req: Request) {
         Task {
             let manager = req.consoleSessionManager
 
@@ -143,7 +143,7 @@ struct VNCWebSocketController: RouteCollection {
                 session = try manager.attachVNCSession(
                     sessionId: sessionId,
                     vmId: vmId.uuidString,
-                    userId: userId,
+                    ownerID: ownerID,
                     websocket: ws
                 )
             } catch {

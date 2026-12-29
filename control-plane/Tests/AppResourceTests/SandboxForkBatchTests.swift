@@ -315,6 +315,33 @@ struct SandboxForkBatchTests {
         }
     }
 
+    @Test("A batch that was accepted before sandboxes had labels can still be repeated")
+    func replayOfOlderResponse() async throws {
+        try await withFixture { fixture in
+            let key = UUID().uuidString
+            let first = try await fixture.fork(Body(count: 1), idempotencyKey: key)
+                .content.decode(ForkSandboxSnapshotResponse.self).forks
+            let stored = try #require(
+                try await IdempotencyKey.query(on: fixture.app.db).filter(\.$key == key).first())
+            var body = try #require(
+                try JSONSerialization.jsonObject(with: #require(stored.responseBody)) as? [String: Any])
+            var forks = try #require(body["forks"] as? [[String: Any]])
+            var sandbox = try #require(forks[0]["resource"] as? [String: Any])
+            #expect(sandbox.removeValue(forKey: "labels") != nil)
+            #expect(sandbox.removeValue(forKey: "annotations") != nil)
+            forks[0]["resource"] = sandbox
+            body["forks"] = forks
+            stored.responseBody = try JSONSerialization.data(withJSONObject: body)
+            try await stored.save(on: fixture.app.db)
+
+            let response = try await fixture.fork(Body(count: 1), idempotencyKey: key)
+            #expect(response.status == .accepted)
+            let second = try response.content.decode(ForkSandboxSnapshotResponse.self).forks
+            #expect(second.map(\.resource.id) == first.map(\.resource.id))
+            #expect(second[0].resource.labels == [:])
+        }
+    }
+
     /// Reading the checkpoint is not enough: the forks land in a project.
     @Test("Someone who can only read the source cannot fork it")
     func viewerIsRefused() async throws {

@@ -175,7 +175,7 @@ struct CreatorGrantsCommand: AsyncCommand {
         _ findings: [CreatorGrantAudit.Finding], users: [UUID: User], on db: any Database, console: any Console
     ) async throws {
         let nodes = findings.map(\.node) + findings.compactMap { $0.projectID.map { IAMNode(type: .project, id: $0) } }
-        let names = try await names(of: nodes, on: db)
+        let names = try await IAMNodeNames.names(of: nodes, on: db)
         let rows = findings.map { finding in
             let user = users[finding.userID]
             let project = finding.projectID.map { IAMNode(type: .project, id: $0) }
@@ -190,24 +190,6 @@ struct CreatorGrantsCommand: AsyncCommand {
             ].joined(separator: "\t")
         }
         for row in rows.sorted() { console.print(row) }
-    }
-
-    /// Display names, read straight from each type's table.
-    private func names(of nodes: [IAMNode], on db: any Database) async throws -> [IAMNode: String] {
-        guard let sql = db as? any SQLDatabase else { return [:] }
-        var names: [IAMNode: String] = [:]
-        for (type, members) in Dictionary(grouping: Set(nodes), by: \.type) {
-            guard let table = type.table else { continue }
-            // A floating IP is known by its address, not by a name.
-            let column = type == .floatingIP ? "address" : "name"
-            let rows = try await sql.select().column("id").column(column).from(table)
-                .where("id", .in, members.map(\.id)).all()
-            for row in rows {
-                let id = try row.decode(column: "id", as: UUID.self)
-                names[IAMNode(type: type, id: id)] = try row.decode(column: column, as: String.self)
-            }
-        }
-        return names
     }
 
     /// Delete exactly the listed rows, then leave one audit event per user:

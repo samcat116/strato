@@ -16,6 +16,7 @@ runners. PR and main-branch workflows cancel superseded runs through
 | Main Branch Build | `main-build.yaml` | Pushes to `main` |
 | Release | `release.yaml` | `v*` tags |
 | Probe Agent Artifacts | `agent-artifact-probes.yaml` | Called by `main-build.yaml` and `main-tests.yaml` |
+| Agent Installer Integration | `agent-installer-integration.yaml` | Installer and fixture inputs on PRs; manual |
 | Swift Build Cache | `swift-build-cache.yaml` | Daily; manual |
 | Deploy VitePress Docs | `deploy-docs.yml` | Pushes to `main` touching `docs/**`; manual |
 | Claude Code | `claude.yml` | `@claude` mentions in issues and PRs |

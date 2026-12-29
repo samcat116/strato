@@ -596,8 +596,20 @@ public enum NetworkACLReconciler {
         }
 
         let observed = try await actuator.observeNetworkACLs()
-        let observedBySwitch = Dictionary(uniqueKeysWithValues: observed.map { ($0.switchName, $0) })
+        // OVN has no unique index on switch names.
+        let observedBySwitch = Dictionary(grouping: observed, by: \.switchName)
         for plan in result.plans {
+            let rows = observedBySwitch[plan.switchName] ?? []
+            guard rows.count <= 1 else {
+                let message =
+                    "\(rows.count) logical switches are named \(plan.switchName); "
+                    + "remove the extra ones from the OVN northbound database"
+                logger.error("Cannot converge a network ACL: \(message)")
+                failures.append(
+                    ReconcileStepFailure(
+                        message: message, classification: .transient, affectedNetworkIds: [plan.networkID]))
+                continue
+            }
             if let failure = await observeAttempt(
                 logger,
                 "converge network ACL on \(plan.switchName)",
@@ -605,7 +617,7 @@ public enum NetworkACLReconciler {
                 {
                     try await converge(
                         plan: plan,
-                        observed: observedBySwitch[plan.switchName],
+                        observed: rows.first,
                         actuator: actuator)
                 })
             {

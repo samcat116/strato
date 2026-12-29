@@ -238,22 +238,55 @@ struct SubprocessBudgetTests {
             try FileManager.default.contentsOfDirectory(atPath: root).contains { $0.hasPrefix("nvram.qcow2.partial.") })
     }
 
+    @Test func cloudInitRecoversOnceTheGeneratorIsKnownToBeGone() async throws {
+        let failures: [@Sendable () async throws -> ProcessResult] = [
+            // Not installed: the launch fails before any process exists.
+            {
+                try await SubprocessBudget.run(
+                    URL(fileURLWithPath: "/nonexistent/genisoimage"), [], .cloudInit)
+            },
+            // Killed, and seen to exit.
+            {
+                try await SubprocessBudget.run(
+                    URL(fileURLWithPath: "/bin/sh"), ["-c", "trap '' TERM; exec sleep 120"],
+                    SubprocessBudget(timeout: .milliseconds(100)))
+            },
+        ]
+        for failure in failures {
+            let root = try directory()
+            defer { try? FileManager.default.removeItem(atPath: root) }
+            var provisioner = CloudInitProvisioner(logger: Logger(label: "cloud-init-recovery"))
+            provisioner.runISO = { _, _, budget in
+                #expect(budget == .cloudInit)
+                return try await failure()
+            }
+            await #expect(throws: (any Error).self) {
+                try await provisioner.makeNoCloudISO(at: root + "/seed.iso", vmId: "one")
+            }
+            #expect(!FileManager.default.fileExists(atPath: root + "/.cloud-init-staging"))
+
+            provisioner.runISO = { _, _, _ in
+                try Data("seed".utf8).write(
+                    to: URL(fileURLWithPath: root + "/.cloud-init-staging/cloud-init.iso"))
+                return ProcessResult(terminationStatus: 0, standardOutput: Data(), standardError: Data())
+            }
+            #expect(try await provisioner.makeNoCloudISO(at: root + "/seed.iso", vmId: "one"))
+            #expect(try String(contentsOfFile: root + "/seed.iso", encoding: .utf8) == "seed")
+        }
+    }
+
     @Test func cloudInitAbortRetainsBuildingStageAndRefusesRetry() async throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(atPath: root) }
         var provisioner = CloudInitProvisioner(logger: Logger(label: "cloud-init-budget"))
-        provisioner.runISO = { _, _, budget in
-            #expect(budget == .cloudInit)
-            return try await SubprocessBudget.run(
-                URL(fileURLWithPath: "/bin/sh"), ["-c", "trap '' TERM; exec sleep 120"],
-                SubprocessBudget(timeout: .milliseconds(100)))
-        }
+        // Killed, but never seen to exit: it may still be writing.
+        provisioner.runISO = { _, _, _ in throw ProcessTimedOutError(executable: "genisoimage", timeout: .seconds(1)) }
         await #expect(throws: ProcessTimedOutError.self) {
             try await provisioner.makeNoCloudISO(at: root + "/seed.iso", vmId: "one")
         }
         #expect(FileManager.default.fileExists(atPath: root + "/.cloud-init-staging/.building"))
         #expect(FileManager.default.fileExists(atPath: root + "/.cloud-init-staging/documents/user-data"))
-        await #expect(throws: (any Error).self) {
+        await #expect(throws: SubprocessStagingBlockedError.self) {
             try await provisioner.makeNoCloudISO(at: root + "/seed.iso", vmId: "one")
         }
     }
