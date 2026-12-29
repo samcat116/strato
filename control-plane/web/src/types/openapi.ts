@@ -6164,6 +6164,101 @@ export interface paths {
         patch: operations["updateRole"];
         trace?: never;
     };
+    "/api/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List policies
+         * @description Send exactly one of `organization`, `where` and `who`. `where` lists the policies set at a place and takes `iam:readPolicy` there or at a place above it. The other two list what the caller may read, which is every policy that applies to at least one place where they hold `iam:readPolicy`. Policies that have ended are listed too, with `ended` set. Sorted by name.
+         */
+        get: operations["listAccessPolicies"];
+        put?: never;
+        /**
+         * Add a policy
+         * @description Takes `iam:setPolicy` at every place it applies to, which must all be in one organization. Naming someone from outside that organization also takes `iam:grantExternal`. Only a system administrator can allow `network:announce`, `agent:updateArtifact` or `agent:renewCredentials`. A block that would stop its author from changing it is refused with `409`. The policy counts from the next request on. A condition in `when` counts as soon as each server has compiled it. Until then an allow gives nothing and a block applies to all it names.
+         */
+        post: operations["createAccessPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/policies/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * See what a policy would do
+         * @description Runs every check that saving runs, with the same refusals, and saves nothing. The answer compares who, where and permissions with the policies and guardrails that exist. It doesn't evaluate conditions, and it leaves out custom policies written in Cedar.
+         */
+        post: operations["previewAccessPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/policies/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find who and where a policy names by name
+         * @description Takes a type and a name, such as `user/bob@example.com`, `group/Payments`, `project/billing` or `vm/billing/web-1`, and answers with IDs in the same order. The names of the project and folders can go in front. `vm`, `folder` and `org` are short for the full type names. An ID in place of a name comes back unchanged. The answer is a 400 that lists each name that nothing you can read has, or that several things have.
+         */
+        post: operations["lookUpAccessPolicyNames"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/policies/{policyID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The policy's id. */
+                policyID: components["parameters"]["PolicyID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a policy
+         * @description Takes `iam:readPolicy` at one of its places or above it. Otherwise the policy is not found.
+         */
+        get: operations["getAccessPolicy"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a policy
+         * @description Takes the same permissions as changing it. An organization keeps at least one person who administers it by name without an end date.
+         */
+        delete: operations["deleteAccessPolicy"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a policy
+         * @description Fields left out stay as they are. `where` replaces the places that the caller sees, and keeps the ones that `hiddenPlaces` counts. Takes `iam:setPolicy` at every place the policy applies to, before and after the change, or at a place above. An allow can't become a block. A policy that sign-in or a set of files made can't be changed here. Answers `409` if the policy changed after the revision the caller sends.
+         */
+        patch: operations["updateAccessPolicy"];
+        trace?: never;
+    };
     "/api/iam/policies": {
         parameters: {
             query?: never;
@@ -6213,7 +6308,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description The authored policy's id. */
+                /** @description The policy's id. */
                 policyID: components["parameters"]["PolicyID"];
             };
             cookie?: never;
@@ -12851,6 +12946,207 @@ export interface components {
         IAMPolicyListResponse: {
             policies: components["schemas"]["IAMPolicy"][];
         };
+        /**
+         * @description Any block wins. Without one, a single allow is enough.
+         * @enum {string}
+         */
+        AccessPolicyEffect: "allow" | "block";
+        /**
+         * @description `workload` is one that Strato doesn't run, by the ID of its registration.
+         * @enum {string}
+         */
+        AccessPolicyNameType: "user" | "group" | "service_account" | "virtual_machine" | "sandbox" | "workload";
+        /** @description Someone a policy names. A VM or sandbox goes by its own ID. */
+        AccessPolicyName: {
+            type: components["schemas"]["AccessPolicyNameType"];
+            /** Format: uuid */
+            id: string;
+        };
+        AccessPolicyNamedPrincipal: {
+            type: components["schemas"]["AccessPolicyNameType"];
+            /** Format: uuid */
+            id: string;
+            /** @description Left out when it no longer exists. */
+            name?: string;
+            /** @description The name of its project, for what is in one. */
+            project?: string;
+        };
+        AccessPolicyNamedPlace: {
+            type: components["schemas"]["IAMNodeType"];
+            /** Format: uuid */
+            id: string;
+            /** @description Left out when it no longer exists. */
+            name?: string;
+            /** @description The name of its project, for what is in one. */
+            project?: string;
+        };
+        /** @description What is allowed or blocked, for whom, where and until when. */
+        AccessPolicy: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            organizationId: string;
+            name: string;
+            description?: string;
+            effect: components["schemas"]["AccessPolicyEffect"];
+            /** @description Empty when a custom role decides them. */
+            permissions: string[];
+            /**
+             * Format: uuid
+             * @description The custom role that decides the permissions, on a policy made from a role that somebody held.
+             */
+            customRoleId?: string;
+            customRoleName?: string;
+            everyone: boolean;
+            who: components["schemas"]["AccessPolicyNamedPrincipal"][];
+            except: components["schemas"]["AccessPolicyNamedPrincipal"][];
+            where: components["schemas"]["AccessPolicyNamedPlace"][];
+            /** @description How many places are left out of `where` because the caller can't read policies there. */
+            hiddenPlaces: number;
+            /** Format: date-time */
+            until?: string;
+            /** @description Whether `until` has passed, so that it no longer applies. */
+            ended: boolean;
+            when?: string;
+            /**
+             * @description What made it. The ones from `sign_in` and `files` can only be changed there.
+             * @enum {string}
+             */
+            origin: "manual" | "sign_in" | "invitation" | "files";
+            /** @description The sign-in provider's ID, or the name of the set of files. */
+            originRef?: string;
+            /** @description Whether you may change or remove it. Never for a policy that sign-in or a set of files made, because it changes there. */
+            canChange: boolean;
+            /** @description Goes up with every change. */
+            revision: number;
+            /** Format: uuid */
+            createdBy?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        AccessPolicyListPage: {
+            items: components["schemas"]["AccessPolicy"][];
+            total: number;
+            limit: number;
+            offset: number;
+        };
+        AccessPolicyLookupRequest: {
+            /** Format: uuid */
+            organizationId: string;
+            who?: string[];
+            where?: string[];
+        };
+        AccessPolicyLookupResponse: {
+            who: components["schemas"]["AccessPolicyLookupMatch"][];
+            where: components["schemas"]["AccessPolicyLookupMatch"][];
+        };
+        AccessPolicyLookupMatch: {
+            /** @description The type as `who` and `where` of a policy take it. */
+            type: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The name of its project, for what is in one. */
+            project?: string;
+        };
+        AccessPolicyCreateRequest: {
+            /** @description Unique in the organization. */
+            name: string;
+            description?: string;
+            effect: components["schemas"]["AccessPolicyEffect"];
+            /** @description Permissions such as `vm:restart`, or a set of them: `viewer`, `operator`, `editor` and `admin`. A type in front of a set limits it to that type, such as `vm:editor`; `admin` can't be limited. Sets gain permissions as Strato does. A block can also list `vm:*` for a whole type and `*` for everything. */
+            permissions: string[];
+            /** @description Only for a block. Instead of `who`. */
+            everyone?: boolean;
+            who?: components["schemas"]["AccessPolicyName"][];
+            /** @description Only for a block. Who it skips. */
+            except?: components["schemas"]["AccessPolicyName"][];
+            /** @description Organizations, folders, projects or single resources. The policy also applies to everything in them. An allow can have at most 1000 pairs of who and where. */
+            where: components["schemas"]["IAMNode"][];
+            /**
+             * Format: date-time
+             * @description When it stops applying. Without one it has no end.
+             */
+            until?: string;
+            /** @description A Cedar expression that must also hold, such as `resource has environment && resource.environment == "production"`. */
+            when?: string;
+        };
+        AccessPolicyPreviewRequest: {
+            /**
+             * Format: uuid
+             * @description The policy that this one would replace.
+             */
+            replaces?: string;
+            /** @description Unique in the organization. */
+            name: string;
+            description?: string;
+            effect: components["schemas"]["AccessPolicyEffect"];
+            /** @description Permissions such as `vm:restart`, or a set of them: `viewer`, `operator`, `editor` and `admin`. A type in front of a set limits it to that type, such as `vm:editor`; `admin` can't be limited. Sets gain permissions as Strato does. A block can also list `vm:*` for a whole type and `*` for everything. */
+            permissions: string[];
+            /** @description Only for a block. Instead of `who`. */
+            everyone?: boolean;
+            who?: components["schemas"]["AccessPolicyName"][];
+            /** @description Only for a block. Who it skips. */
+            except?: components["schemas"]["AccessPolicyName"][];
+            /** @description Organizations, folders, projects or single resources. The policy also applies to everything in them. An allow can have at most 1000 pairs of who and where. */
+            where: components["schemas"]["IAMNode"][];
+            /**
+             * Format: date-time
+             * @description When it stops applying. Without one it has no end.
+             */
+            until?: string;
+            /** @description A Cedar expression that must also hold, such as `resource has environment && resource.environment == "production"`. */
+            when?: string;
+        };
+        /** @description Fields left out stay as they are. `null` removes a description, an end or a condition. A list replaces the whole list. */
+        AccessPolicyUpdateRequest: {
+            /** @description The revision the caller saw. */
+            revision: number;
+            /** @description Unique in the organization. */
+            name?: string;
+            description?: string | null;
+            /** @description Permissions such as `vm:restart`, or a set of them: `viewer`, `operator`, `editor` and `admin`. A type in front of a set limits it to that type, such as `vm:editor`; `admin` can't be limited. Sets gain permissions as Strato does. A block can also list `vm:*` for a whole type and `*` for everything. */
+            permissions?: string[];
+            /** @description Only for a block. Instead of `who`. */
+            everyone?: boolean;
+            who?: components["schemas"]["AccessPolicyName"][];
+            /** @description Only for a block. Who it skips. */
+            except?: components["schemas"]["AccessPolicyName"][];
+            /** @description Organizations, folders, projects or single resources. The policy also applies to everything in them. An allow can have at most 1000 pairs of who and where. */
+            where?: components["schemas"]["IAMNode"][];
+            /**
+             * Format: date-time
+             * @description When it stops applying. Without one it has no end.
+             */
+            until?: string | null;
+            /** @description A Cedar expression that must also hold, such as `resource has environment && resource.environment == "production"`. */
+            when?: string | null;
+        };
+        AccessPolicyPreview: {
+            /** @description Every permission it covers today. */
+            actions: string[];
+            /** @description The people it names, also through groups. Left out when it is for everyone. */
+            people?: number;
+            /** @description The service accounts, VMs, sandboxes and other workloads it names. Left out when it is for everyone. */
+            machines?: number;
+            /** @description For an allow, the blocks that take from it. For a block, the allows it takes from. */
+            affected: components["schemas"]["AccessPolicyPreviewAffected"][];
+            /** @description How many more there are where the caller can't read policies. */
+            hiddenAffected: number;
+        };
+        AccessPolicyPreviewAffected: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "policy" | "guardrail";
+            /** @description The permissions that both name. */
+            actions: string[];
+            /** @description It has a condition, or is a guardrail that may be for other people, so it may not count. */
+            conditional: boolean;
+        };
         IAMPolicyCreateRequest: {
             name: string;
             description?: string;
@@ -14217,7 +14513,7 @@ export interface components {
         RoleOwnerTypeQuery: components["schemas"]["IAMRoleOwnerType"];
         /** @description The id of the organization or project defining the roles. */
         RoleOwnerIdQuery: string;
-        /** @description The authored policy's id. */
+        /** @description The policy's id. */
         PolicyID: string;
         /** @description Which kind of owner defines the policies being listed. Authored policies are owned by an organization or project only. */
         PolicyOwnerTypeQuery: components["schemas"]["IAMRoleOwnerType"];
@@ -25400,6 +25696,209 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    listAccessPolicies: {
+        parameters: {
+            query?: {
+                /** @description The organization whose policies to list. */
+                organization?: string;
+                /** @description A place, as `type/ID`, such as `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`. */
+                where?: string;
+                /** @description With `where`, also list the policies set above the place. */
+                inherited?: boolean;
+                /** @description Someone, as `type/ID`, such as `group/ID` or `virtual_machine/ID`. Lists the policies that name them or a group they are in, and the blocks for everyone, without those that leave them out. */
+                who?: string;
+                /** @description Only the policy with exactly this name. */
+                name?: string;
+                /** @description Maximum number of items to return per page (1–500). */
+                limit?: components["parameters"]["ListLimitQuery"];
+                /** @description Number of items to skip before the page starts. */
+                offset?: components["parameters"]["ListOffsetQuery"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of policies. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicyListPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createAccessPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessPolicyCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The policy. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicy"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    previewAccessPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessPolicyPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description What the policy would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicyPreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    lookUpAccessPolicyNames: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessPolicyLookupRequest"];
+            };
+        };
+        responses: {
+            /** @description What the names stand for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicyLookupResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getAccessPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The policy's id. */
+                policyID: components["parameters"]["PolicyID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The policy. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicy"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteAccessPolicy: {
+        parameters: {
+            query?: {
+                /** @description Refuse with `409` if the policy changed after this revision. */
+                revision?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The policy's id. */
+                policyID: components["parameters"]["PolicyID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateAccessPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The policy's id. */
+                policyID: components["parameters"]["PolicyID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessPolicyUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description The changed policy. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicy"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     listPolicies: {
         parameters: {
             query: {
@@ -25488,7 +25987,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The authored policy's id. */
+                /** @description The policy's id. */
                 policyID: components["parameters"]["PolicyID"];
             };
             cookie?: never;
@@ -25515,7 +26014,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The authored policy's id. */
+                /** @description The policy's id. */
                 policyID: components["parameters"]["PolicyID"];
             };
             cookie?: never;
@@ -25534,7 +26033,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The authored policy's id. */
+                /** @description The policy's id. */
                 policyID: components["parameters"]["PolicyID"];
             };
             cookie?: never;

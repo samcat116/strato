@@ -25,8 +25,9 @@ enum FolderTreeService {
 
     /// Serializes folder creates and moves within one organization. Taken
     /// first in the transaction, before any folder row is read, so every check
-    /// after it sees the moves that committed while this one waited.
-    private static func lockFolderTree(organizationID: UUID, on db: Database) async throws {
+    /// after it sees the moves that committed while this one waited. A write whose
+    /// permission comes from the folders above takes it too.
+    static func lockFolderTree(organizationID: UUID, on db: Database) async throws {
         try await AdvisoryLock.acquireTransactionLock(.object(.folderTree, id: organizationID), on: db)
     }
 

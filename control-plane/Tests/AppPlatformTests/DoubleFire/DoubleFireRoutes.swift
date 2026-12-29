@@ -127,6 +127,8 @@ extension DoubleFireRequest {
     static let excused: [String: String] = [
         "POST /api/authorization/check": "a read that takes a body",
         "POST /api/authorization/who-can": "a read that takes a body",
+        "POST /api/policies/preview": "a read that takes a body",
+        "POST /api/policies/lookup": "a read that takes a body",
         "POST /api/iam/policies/validate": "a read that takes a body",
         "POST /api/iam/roles/validate": "a read that takes a body",
         "POST /agent/sandboxes/:sandboxID/idle-admission": "a read that takes a body",
@@ -694,5 +696,19 @@ extension DoubleFireRequest {
         .init("DELETE /api/organizations/{org}/label-locks/{labelLock}"),
         .init("PATCH /api/iam/guardrails/{guardrail}", #"{"description":"changed"}"#),
         .init("DELETE /api/iam/guardrails/{guardrail}"),
+        .init(
+            "POST /api/policies",
+            """
+            {"name":"fresh","effect":"allow","permissions":["vm:editor"],"who":[{"type":"group","id":"{spareGroup}"}],
+             "where":[{"type":"project","id":"{project}"}]}
+            """),
+        .init(
+            "POST /api/policies",
+            """
+            {"name":"fresh","effect":"block","permissions":["vm:delete"],"everyone":true,
+             "where":[{"type":"project","id":"{project}"}]}
+            """, note: "a block"),
+        .init("PATCH /api/policies/{accessPolicy}", #"{"revision":1,"permissions":["vm:read"]}"#),
+        .init("DELETE /api/policies/{accessPolicy}"),
     ]
 }

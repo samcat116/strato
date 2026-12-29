@@ -41,6 +41,20 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
         .init("POST /api/security-groups", #"{"name":"\#(name)","projectId":"{project}"}"#)
     }
 
+    private static func policy(who: String = "group/{spareGroup}", where place: String = "project/{project}")
+        -> DoubleFireRequest
+    {
+        let name = { (text: String) in
+            let parts = text.split(separator: "/")
+            return #"[{"type":"\#(parts[0])","id":"\#(parts[1])"}]"#
+        }
+        return .init(
+            "POST /api/policies",
+            """
+            {"name":"fresh","effect":"allow","permissions":["viewer"],"who":\(name(who)),"where":\(name(place))}
+            """)
+    }
+
     /// Deleting something while another request starts to use it.
     private static let deletions: [DoubleFirePair] = [
         .init(
@@ -210,6 +224,11 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
         .init(
             .init("DELETE /api/organizations/{org}/groups/{group}"),
             .init("POST /api/projects/{project}/groups", #"{"groupID":"{group}",\#(viewer)}"#)),
+        .init(.init("DELETE /api/organizations/{org}/groups/{group}"), policy(who: "group/{group}")),
+        .init(.init("DELETE /api/users/{leaver}"), policy(who: "user/{leaver}")),
+        .init(
+            .init("DELETE /api/organizations/{org}/ous/{emptyFolder}"),
+            policy(where: "organizational_unit/{emptyFolder}")),
         .init(
             .init("DELETE /api/users/{leaver}"),
             .init("POST /api/projects/{project}/members", #"{"userID":"{leaver}",\#(viewer)}"#)),
@@ -279,6 +298,9 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
         .init(
             .init("PUT /api/service-accounts/{serviceAccount}/project-role", #"{"role":"viewer"}"#),
             .init("PUT /api/service-accounts/{serviceAccount}/project-role", #"{"role":"editor"}"#)),
+        .init(
+            .init("PATCH /api/policies/{accessPolicy}", #"{"revision":1,"permissions":["vm:read"]}"#),
+            .init("DELETE /api/policies/{accessPolicy}")),
     ]
 
     static let all = deletions + contests
