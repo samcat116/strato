@@ -219,7 +219,9 @@ Limits:
 A policy (`policies`) says what is allowed or blocked, for whom, where, and
 until when. It replaces roles, bindings and guardrails step by step. So far it
 is how every binding is stored: giving someone a role makes a policy with that
-one role, person and place. The API for policies that say more follows.
+one role, person and place. `/api/policies` (`AccessPolicyController`) adds and
+changes policies that say more. The [authored policies](#authored-policies) under
+`/api/iam/policies` are a different thing.
 
 - **Permissions** (`PolicyPermission`) are actions, or the sets `viewer`,
   `operator`, `editor` and `admin`, or the part of a set for one service
@@ -250,9 +252,56 @@ leaves those alone.
 bindings. A policy that is one whole role is that role to them. Any other row
 carries `RoleBinding.noRoleID` and a `condition`, and they skip it: they allow
 less, never more. `PolicyLinker` gives a policy to each binding that such a
-server wrote, at startup and in the maintenance loop. A block has to be a
-guardrail too for them to honor it (`iam_guardrails.policy_id`). Newer servers
-ignore those rows.
+server wrote, at startup and in the maintenance loop. For a block,
+`PolicyBlockMirror` writes a guardrail for each of its places, with the block's
+Cedar text and `iam_guardrails.policy_id`. Newer servers skip those rows, also in
+the guardrail endpoints. Guardrails have no end date, so an older server goes on
+blocking after the policy has ended.
+
+**Reading** a policy takes `iam:readPolicy` at one of its places, or above it. The
+other places are only counted (`hiddenPlaces`). A policy that the caller can't
+read is not found.
+
+**Saving** goes through `AccessPolicyWriter`, which refuses a policy unless:
+
+1. The author holds `iam:setPolicy` at every place it gets. Changing or deleting
+   one takes that at every place it has, or at a place above.
+2. Everyone it names is in the organization, or the author holds
+   `iam:grantExternal` at the places. Taking an outsider's access away doesn't
+   need it. An ID that nobody has gets the same refusal as an outsider.
+3. A system administrator adds it, if it allows one of the
+   `systemAdminOnlyActions`.
+4. The organization keeps an administrator (below).
+5. A block leaves its author a way to change it: the author isn't one of those it
+   blocks, or holds `iam:setPolicy` above it, or is a system administrator. A
+   condition doesn't count as a way out.
+6. Its `revision` is still the one the author saw.
+
+All places of a policy are in one organization. An allow can't become a block.
+Policies from sign-in or files are changed only there.
+
+`POST /api/policies/lookup` turns names such as `vm/billing/web-1` into IDs, for
+the command line and for files. It finds only what the caller may read, and
+answers for anything else as if it didn't exist. A name that fits several things
+is refused with the ID of each.
+
+`POST /api/policies/preview` runs the same checks and saves nothing. It reports
+which blocks take from an allow, or which allows a block takes from
+(`AccessPolicyReport`). It compares names, places and permissions. It doesn't
+evaluate conditions, and leaves out authored policies.
+
+A write that touches a condition or a block goes through
+`PolicySetVersionService`, since servers compile those. Until a server has
+compiled a new or changed condition, an allow gives nothing there, and a block
+applies to all it names.
+
+A save holds the policy's row and then the rows with its names. If a deletion is
+taking a name out at that moment, the save is refused and not kept waiting, since
+the deletion takes those rows in the other order.
+
+A server from before policies revokes a single row of `role_bindings`. A policy
+with several people and places can then lack one pair. It can only be deleted,
+because saving its names would give the revoked access back.
 
 **The last administrator** of an organization can't be removed or demoted.
 `OrganizationAdmins` decides who counts: people named directly in a policy or
@@ -512,8 +561,8 @@ Running a command inside a VM's guest is two actions: `vm:exec` (interactive
 session) and `vm:runCommand` (non-interactive, output captured). **No seeded
 role carries either.** Both are root-on-VM, and a seeded role bound at an org
 would confer a shell on every VM beneath it, including projects created later.
-An org admin holds `iam:setPolicy` and can author a role that grants them; the
-binding row is then a listable answer to "who has a shell on this fleet".
+An org admin holds `iam:setPolicy` and can allow them in a policy or author a role
+that grants them; the binding row is then a listable answer to "who has a shell on this fleet".
 
 The split is about **attribution, not privilege**. A one-shot `sh -c` is a
 shell. A non-interactive run carries its exact argv and captured output in a

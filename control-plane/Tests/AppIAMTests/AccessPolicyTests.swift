@@ -342,7 +342,7 @@ struct AccessPolicyTests {
                 condition: "!(context has mfa)")
             try await tree.rebuild()
             let built = try await IAMDecisionEngine.compiledSet(tree.app)
-            #expect(built.conditionalPolicyIDs.count == 4 + services.count + 1)
+            #expect(built.conditionalPolicies.count == 4 + services.count + 1)
         }
     }
 
@@ -374,6 +374,39 @@ struct AccessPolicyTests {
             #expect(try await AccessPolicy.find(shared.requireID(), on: db) == nil)
             #expect(try await AccessPolicy.find(block.requireID(), on: db) == nil)
             #expect(try await tree.policyCount() == base)
+        }
+    }
+
+    @Test("Two transactions that each remove one of the last two names leave no empty policy")
+    func lastNamesAtOnce() async throws {
+        try await withTree { tree in
+            let db = tree.app.db
+            let bob = try await TestDataBuilder(db: db).createUser(username: "bob", email: "bob@example.com")
+            let bobID = IAMPrincipal.user(try bob.requireID())
+            let allow = try await tree.add(.allow, ["vm:read"], who: [tree.personID, bobID], places: [tree.vmNode])
+            let block = try await tree.add(.block, ["vm:delete"], who: [tree.personID, bobID], places: [tree.vmNode])
+
+            for policy in [try allow.requireID(), try block.requireID()] {
+                let (removed, signal) = AsyncStream<Void>.makeStream()
+                @Sendable func remove(_ principal: IAMPrincipal, on db: any Database) async throws {
+                    try await RoleBinding.query(on: db)
+                        .filter(\.$policyID == policy).filter(\.$principalID == principal.id).delete()
+                    try await AccessPolicyEntry.query(on: db)
+                        .filter(\.$policyID == policy).filter(\.$entityID == principal.id).delete()
+                }
+                async let first: Void = db.transaction { db in
+                    try await remove(tree.personID, on: db)
+                    signal.finish()
+                    // Long enough for the second to get past its check, if nothing holds it.
+                    try await Task.sleep(for: .milliseconds(500))
+                }
+                async let second: Void = {
+                    for await _ in removed {}
+                    try await db.transaction { db in try await remove(bobID, on: db) }
+                }()
+                _ = try await (first, second)
+                #expect(try await AccessPolicy.find(policy, on: db) == nil)
+            }
         }
     }
 

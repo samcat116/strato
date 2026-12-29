@@ -25,4 +25,38 @@ enum IAMNodeNames {
         }
         return names
     }
+
+    /// The name of the project each resource is in, for the ones that are in one.
+    static func projects(of nodes: [IAMNode], on db: any Database) async throws -> [IAMNode: String] {
+        guard let sql = db as? any SQLDatabase else { return [:] }
+        var projects: [IAMNode: String] = [:]
+        for (type, members) in Dictionary(grouping: Set(nodes), by: \.type) {
+            guard type.isInProject, let table = type.table else { continue }
+            let rows = try await sql.raw(
+                """
+                SELECT r.id, projects.name FROM \(ident: table) r JOIN projects ON projects.id = r.project_id
+                WHERE r.id = ANY(\(bind: members.map(\.id)))
+                """
+            ).all()
+            for row in rows {
+                let id = try row.decode(column: "id", as: UUID.self)
+                projects[IAMNode(type: type, id: id)] = try row.decode(column: "name", as: String.self)
+            }
+        }
+        return projects
+    }
+}
+
+extension IAMNodeType {
+    /// Whether its rows name the project they are in. A DNS record is in one
+    /// through its zone.
+    var isInProject: Bool {
+        switch self {
+        case .virtualMachine, .sandbox, .image, .network, .floatingIP, .loadBalancer, .securityGroup, .dnsZone,
+            .volume, .volumeSnapshot, .sandboxSnapshot, .vmSnapshot, .serviceAccount:
+            true
+        case .organization, .organizationalUnit, .project, .dnsRecord, .site, .agent, .user, .platform:
+            false
+        }
+    }
 }
