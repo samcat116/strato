@@ -3,9 +3,11 @@
 Strato can use a Ceph Object Gateway (RGW) that you already run as the S3 service of a site. You
 register it once, and one of the site's agents looks after it from then on.
 
+Projects then reserve space on it, which counts against their quota.
+
 ::: warning
-Registering a gateway is the first part of object storage. Strato checks that it can manage the
-gateway, but doesn't offer buckets on it yet.
+Object storage is being built. Strato makes an account on the gateway for each project that
+reserves space, but doesn't offer buckets or access keys yet.
 :::
 
 ## Requirements
@@ -23,7 +25,7 @@ Create a user for Strato, and keep the `access_key` and `secret_key` that it pri
 
 ```bash
 radosgw-admin user create --uid=strato-admin --display-name=Strato \
-  --caps="accounts=*;buckets=*;users=*"
+  --caps="accounts=*;buckets=read;info=read;users=*"
 ```
 
 This user can manage every account and bucket of the gateway, so give the key to nobody else.
@@ -73,10 +75,44 @@ The same request changes the settings later. Without `secretKey`, the stored one
 - `unknown`: no agent has looked at these settings yet, or not for 15 minutes.
   `managingAgentIssue` says whether that is because no agent can.
 
-If the managing agent goes offline, another one of the site takes over after five minutes.
+If the managing agent goes offline, another one of the site takes over after five minutes. That is also
+so if you force it offline or remove it, because it may still be working on the gateway.
+
+## Reserve space for a project
+
+This needs the action `objectstorage:reserve` on the project, which the editor role has.
+
+```bash
+curl -X PUT "$STRATO/api/projects/$PROJECT/object-storage/$SITE" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"reservedGB": 100}'
+```
+
+The project gets an account on the gateway that can hold that much. `status` in the answer, and in
+`GET` on the same path, is `ready` once the gateway has it. If it is `error`, `lastError` says why,
+and the agent tries again every minute. The same request with another size changes the reservation.
+A size below what the project already stores is accepted, but the gateway then refuses new objects.
+
+All reserved space counts against the project's quotas, used or not. A quota limits it with
+`maxObjectStorageGB`; without that there is no limit. After you make a reservation smaller, the old size
+counts until the gateway holds the project to the new one. An environment's quota can't limit it, because
+the space belongs to the whole project.
+
+`DELETE` on the path gives the space up. The entry disappears, and its quota is free again, once the
+gateway has deleted the account. A project can't be deleted, or moved to another organization, while
+it has object storage. Within the organization it takes its space along, if the site serves the new place
+and the quotas there allow it.
 
 ## Remove it
 
-`DELETE /api/sites/{id}/object-storage` makes Strato forget the gateway and its key. The gateway
-and everything in it stay as they are. Delete the user there if nothing else uses it. A site can't
-be deleted while it has a gateway.
+`DELETE /api/sites/{id}/object-storage` makes Strato forget the gateway and its key. It is refused
+while projects have space there. If the gateway is gone for good, add `?abandonAccounts=true`: Strato
+then forgets their accounts too and frees their quota, but deletes nothing on the gateway.
+
+The gateway and everything in it stay as they are. Delete the user there if nothing else uses it. A
+site can't be deleted while it has a gateway.
+
+## Move it
+
+You can change `endpoint` and `adminEndpoint` at any time, but they must lead to the same Ceph
+cluster while projects have space on it. The agent compares the cluster's ID before it touches an
+account, and reports an error if it finds another one.

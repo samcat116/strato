@@ -2610,6 +2610,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/public/identity/.well-known/openid-configuration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where to find the keys of workloads' identity tokens
+         * @description The OpenID Connect discovery document of the issuer that VMs' identity tokens (JWT-SVIDs) name in `iss`. `404` when `SPIFFE_JWT_ISSUER` isn't set.
+         */
+        get: operations["getIdentityTokenIssuer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/identity/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The public keys of workloads' identity tokens
+         * @description The keys that SPIRE signs VMs' identity tokens with, as a JSON Web Key Set. Keys that are about to be used, or no longer are, are in it too.
+         */
+        get: operations["getIdentityTokenKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users/{userID}": {
         parameters: {
             query?: never;
@@ -4102,6 +4142,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{projectID}/object-storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a project's object storage
+         * @description Returns the space that the project has on the S3 gateways of its sites. Requires `objectstorage:read` on the project.
+         */
+        get: operations["listProjectObjectStorage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{projectID}/object-storage/{siteId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a project's object storage on a site
+         * @description Requires `objectstorage:read` on the project.
+         */
+        get: operations["getProjectObjectStorage"];
+        /**
+         * Reserve object storage for a project on a site
+         * @description Reserves space on the site's S3 gateway, or changes how much the project has. All of it counts against the quotas that govern the project, whether it is used or not. The gateway refuses writes beyond it. `status` is `ready` once the gateway has the change. Requires `objectstorage:reserve` on the project.
+         */
+        put: operations["reserveProjectObjectStorage"];
+        post?: never;
+        /**
+         * Give up a project's object storage on a site
+         * @description Asks for the project's account to be deleted from the gateway. The entry disappears, and its quota is free again, once the gateway has done it. Requires `objectstorage:reserve` on the project.
+         */
+        delete: operations["deleteProjectObjectStorage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{projectID}/stats": {
         parameters: {
             query?: never;
@@ -5176,7 +5272,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a site's S3 gateway from Strato
-         * @description Deletes the registration and the stored key. The gateway itself and everything in it stay as they are. Requires `manage` on the site.
+         * @description Deletes the registration and the stored key. The gateway itself and everything in it stay as they are. Refused while projects have space on it. Requires `manage` on the site.
          */
         delete: operations["deleteSiteObjectStorage"];
         options?: never;
@@ -10219,6 +10315,11 @@ export interface components {
                 maxVolumes?: number | null;
                 /** @description Project-wide network count limit. It is not applied when this quota has an environment. */
                 maxNetworks: number;
+                /**
+                 * Format: double
+                 * @description Project-wide limit on the space that is reserved on S3 gateways. Null means no limit.
+                 */
+                maxObjectStorageGB?: number | null;
             };
             usage: {
                 reservedVCPUs: number;
@@ -10230,6 +10331,8 @@ export interface components {
                 sandboxCount: number;
                 volumeCount: number;
                 networkCount: number;
+                /** Format: double */
+                reservedObjectStorageGB?: number;
             };
             utilization: {
                 /** Format: double */
@@ -10795,6 +10898,11 @@ export interface components {
             maxNetworks: number;
             /** @description Project-wide load balancer limit. */
             maxLoadBalancers?: number;
+            /**
+             * Format: double
+             * @description Project-wide limit on the space that is reserved on S3 gateways. Null means no limit.
+             */
+            maxObjectStorageGB?: number | null;
         };
         /** @description Reservations the control plane holds against the quota. */
         ResourceQuotaUsage: {
@@ -10809,6 +10917,11 @@ export interface components {
             /** @description Project-wide logical networks in scope. Always zero for an environment-scoped quota. */
             networkCount: number;
             loadBalancerCount?: number;
+            /**
+             * Format: double
+             * @description Space reserved on S3 gateways. Always zero for an environment-scoped quota.
+             */
+            reservedObjectStorageGB?: number;
         };
         /** @description Reserved amounts as a percentage of each limit. */
         ResourceQuotaUtilization: {
@@ -10850,6 +10963,11 @@ export interface components {
             isEnabled?: boolean;
             /** @description Defaults to maxVMs. Omit for an environment quota. */
             maxLoadBalancers?: number;
+            /**
+             * Format: double
+             * @description Limit on the space that is reserved on S3 gateways. Omit for no limit, and for an environment quota.
+             */
+            maxObjectStorageGB?: number;
         };
         /** @description Every field is optional. A limit below the current reservation or count is rejected. */
         UpdateResourceQuotaRequest: {
@@ -10868,6 +10986,11 @@ export interface components {
             isEnabled?: boolean;
             /** @description Project-wide limit. Omit for an environment quota. */
             maxLoadBalancers?: number;
+            /**
+             * Format: double
+             * @description Limit on the space that is reserved on S3 gateways. Omit to leave it as it is; send `0` to remove it. Omit for an environment quota.
+             */
+            maxObjectStorageGB?: number;
         };
         /** @description A quota's limits alongside both its bookkeeping reservations and usage recomputed from the VMs currently in scope. */
         QuotaUsage: {
@@ -10898,6 +11021,8 @@ export interface components {
             volumes: number;
             networks: number;
             loadBalancers?: number;
+            /** Format: double */
+            objectStorageGB?: number;
         };
         NodeDependencyFailureReason: {
             /** @enum {string} */
@@ -11532,10 +11657,39 @@ export interface components {
             adminEndpoint?: string;
             /** @description PEM certificates that agents trust for both URLs, besides the host's own. */
             caCertificates?: string;
-            /** @description Access key of a gateway user with the capabilities `accounts=*`, `buckets=*` and `users=*`. */
+            /** @description Access key of a gateway user with the capabilities `accounts=*`, `buckets=read`, `info=read` and `users=*`. */
             accessKey: string;
             /** @description Its secret key, which is encrypted at rest and never returned. Required to register a gateway and to change `accessKey`; without it, the stored one stays. */
             secretKey?: string;
+        };
+        ReserveObjectStorageRequest: {
+            /** @description How much the project may store, in GiB. */
+            reservedGB: number;
+        };
+        /** @description A project's space on the S3 gateway of a site. */
+        ObjectStorageAccount: {
+            /** Format: uuid */
+            projectId: string;
+            /** Format: uuid */
+            siteId: string;
+            /** @description The URL that S3 clients use. */
+            endpoint: string;
+            /** @description How much the project may store, in GiB. */
+            reservedGB: number;
+            /**
+             * @description `ready` when the gateway has the account as shown here. After an `error`, the site's agent tries again every minute.
+             * @enum {string}
+             */
+            status: "pending" | "ready" | "error" | "deleting";
+            lastError?: string | null;
+            /** @description The account's number on the gateway. */
+            accountId: string;
+            /** @description The organization's namespace on the gateway, which bucket names are unique in. */
+            tenant: string;
+            /** Format: date-time */
+            createdAt?: string | null;
+            /** Format: date-time */
+            updatedAt?: string | null;
         };
         /** @description The S3 gateway of a site. The administrator's secret key is deliberately absent. */
         ObjectStorageGateway: {
@@ -19179,6 +19333,67 @@ export interface operations {
             };
         };
     };
+    getIdentityTokenIssuer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The discovery document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uri */
+                        issuer: string;
+                        /** Format: uri */
+                        jwks_uri: string;
+                        subject_types_supported: string[];
+                        response_types_supported: string[];
+                        id_token_signing_alg_values_supported: string[];
+                    };
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getIdentityTokenKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        keys: {
+                            [key: string]: unknown;
+                        }[];
+                    };
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description SPIRE can't be reached, and no keys are known from before. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getUser: {
         parameters: {
             query?: never;
@@ -21583,6 +21798,125 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    listProjectObjectStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One entry per site. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectStorageAccount"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getProjectObjectStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's space. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectStorageAccount"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    reserveProjectObjectStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReserveObjectStorageRequest"];
+            };
+        };
+        responses: {
+            /** @description The project's space. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectStorageAccount"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    deleteProjectObjectStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Being deleted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectStorageAccount"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getProjectStats: {
         parameters: {
             query?: never;
@@ -23620,7 +23954,10 @@ export interface operations {
     };
     deleteSiteObjectStorage: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Also forgets the projects' space, which stays on the gateway with all its data. For a gateway that won't come back. */
+                abandonAccounts?: boolean;
+            };
             header?: never;
             path: {
                 /** @description The site's id. */
@@ -23635,6 +23972,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     createSiteManagedCephCluster: {

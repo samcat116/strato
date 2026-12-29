@@ -235,6 +235,7 @@ enum IAMRoleRegistry {
             "vm:read",
             "sandbox:read",
             "volume:read",
+            "objectstorage:read",
             "image:read", "image:download",
             "network:read",
             "floatingip:read", "floatingip:list",
@@ -272,6 +273,8 @@ enum IAMRoleRegistry {
             "volume:create", "volume:update", "volume:delete",
             "volume:attach", "volume:detach",
             "volume:snapshot", "volume:clone", "volume:restore", "volume:export",
+            // The space of a project on S3 gateways, which its quotas limit.
+            "objectstorage:reserve",
             "image:create", "image:update", "image:delete",
             "network:create", "network:update", "network:delete",
             "floatingip:create", "floatingip:update", "floatingip:release",

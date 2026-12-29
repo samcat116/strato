@@ -34,10 +34,12 @@ extension Agent {
 
     private func routeInboundMessage(_ frame: ControlPlaneInboundFrame) async {
         let envelope = frame.envelope
+        let heardAt = ContinuousClock.now
         await messageQueue.enqueue(keys: envelope.serializationKeys) { [weak self] in
             guard let self else { return }
             await self.handleMessage(
                 envelope,
+                heardAt: heardAt,
                 sourceGeneration: frame.generation,
                 wireByteCount: frame.byteCount)
         }
@@ -46,9 +48,10 @@ extension Agent {
     /// Route a decoded inbound frame onto its per-resource serial lane. Frames for the same
     /// resource run in arrival order; frames for unrelated resources run concurrently.
     func routeInboundMessage(_ envelope: MessageEnvelope, inventorySessionID: String? = nil) async {
+        let heardAt = ContinuousClock.now
         await messageQueue.enqueue(keys: envelope.serializationKeys) { [weak self] in
             guard let self else { return }
-            await self.handleMessage(envelope, inventorySessionID: inventorySessionID)
+            await self.handleMessage(envelope, heardAt: heardAt, inventorySessionID: inventorySessionID)
         }
     }
 
@@ -80,8 +83,10 @@ extension Agent {
         return message
     }
 
+    /// `heardAt` is when the message arrived. It may have waited for others since.
     func handleMessage(
         _ envelope: MessageEnvelope,
+        heardAt: ContinuousClock.Instant,
         sourceGeneration: ControlPlaneWebSocketState.Generation? = nil,
         wireByteCount: Int? = nil,
         inventorySessionID: String? = nil
@@ -203,7 +208,7 @@ extension Agent {
                 await reconcileGuestCertificates(message)
                 await cephCluster?.apply(message.optionalCephCluster)
                 await cephObserver?.apply(message.optionalCephObserver)
-                await objectStorage?.apply(message.optionalObjectStorage)
+                await objectStorage?.apply(message.optionalObjectStorage, heardAt: heardAt)
                 // Declarative agent self-update (issue #434), after the
                 // reconciler so freshly enqueued work items are visible to the
                 // precondition gate — the update only runs on a sync that

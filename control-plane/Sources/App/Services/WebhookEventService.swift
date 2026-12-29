@@ -104,6 +104,7 @@ struct QuotaUsageSnapshot: Sendable {
     let volumes: Int
     let networks: Int
     let loadBalancers: Int
+    let objectStorage: Int64
 
     init(of quota: ResourceQuota) {
         self.vcpus = quota.reservedVCPUs
@@ -114,6 +115,7 @@ struct QuotaUsageSnapshot: Sendable {
         self.volumes = quota.volumeCount
         self.networks = quota.networkCount
         self.loadBalancers = quota.loadBalancerCount
+        self.objectStorage = quota.reservedObjectStorage
     }
 }
 
@@ -457,6 +459,10 @@ enum WebhookEvents {
             (
                 "load_balancers", Int64(baseline.loadBalancers), Int64(quota.loadBalancerCount),
                 Int64(quota.maxLoadBalancers)
+            ),
+            (
+                "object_storage", baseline.objectStorage, quota.reservedObjectStorage,
+                quota.maxObjectStorage ?? 0
             ),
         ]
 
