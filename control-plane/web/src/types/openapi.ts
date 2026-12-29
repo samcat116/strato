@@ -13138,6 +13138,16 @@ export interface components {
             canChange: boolean;
             /** @description Whether you may stop managing it from files. */
             canDetach: boolean;
+            /**
+             * Format: date
+             * @description The last day, in UTC, on which it allowed or blocked something. Left out if it never did since `usageSince`. Checks that only decide what a page shows don't count.
+             */
+            lastUsed?: string;
+            /**
+             * Format: date-time
+             * @description From when on its uses are recorded.
+             */
+            usageSince?: string;
             /** @description Goes up with every change. */
             revision: number;
             /** Format: uuid */

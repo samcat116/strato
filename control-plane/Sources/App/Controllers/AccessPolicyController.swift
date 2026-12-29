@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 import Vapor
 
 /// The policy API (#2002): what is allowed or blocked, for whom, where and until
@@ -227,6 +228,10 @@ struct AccessPolicyController: RouteCollection {
         let canChange: Bool
         /// Whether the caller may stop managing it from files.
         let canDetach: Bool
+        /// The last day on which it allowed or blocked something, in UTC.
+        let lastUsed: String?
+        /// From when on that is recorded.
+        let usageSince: Date?
         let revision: Int
         let createdBy: UUID?
         let createdAt: Date?
@@ -489,8 +494,12 @@ struct AccessPolicyController: RouteCollection {
     ) async throws -> [Policy] {
         let db = req.db
         let shown = policies.compactMap { policy in policy.id.flatMap { names[$0] } }
-        let changeable = try await req.ruleAdministration(
-            of: shown.reduce(into: Set<IAMNode>()) { $0.formUnion($1.places) }, write: true)
+        let changeable = try await PolicyUsage.asking {
+            try await req.ruleAdministration(
+                of: shown.reduce(into: Set<IAMNode>()) { $0.formUnion($1.places) }, write: true)
+        }
+        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let lastUsed = try await PolicyUsage.lastDays(of: policies.compactMap(\.id), on: sql)
         let principals = shown.reduce(into: Set<IAMPrincipal>()) { $0.formUnion($1.who.union($1.except)) }
         let principalNames = try await IAMPrincipalNames.names(of: Array(principals), on: db)
         let guests = try await guests(among: principals, on: db)
@@ -519,10 +528,11 @@ struct AccessPolicyController: RouteCollection {
             }
         }
         return try policies.map { policy in
-            let own = names[try policy.requireID()] ?? .init()
+            let id = try policy.requireID()
+            let own = names[id] ?? .init()
             let visible = own.places.intersection(readable)
             return Policy(
-                id: try policy.requireID(), organizationId: policy.organizationID, name: policy.name,
+                id: id, organizationId: policy.organizationID, name: policy.name,
                 description: policy.description, effect: policy.effect, permissions: policy.permissions,
                 customRoleId: policy.customRoleID,
                 customRoleName: roles.first { $0.id == policy.customRoleID }?.name,
@@ -538,7 +548,7 @@ struct AccessPolicyController: RouteCollection {
                 origin: policy.origin, originRef: policy.originRef,
                 canChange: policy.origin.isEditable && own.places.isSubset(of: changeable),
                 canDetach: policy.origin == .files && own.places.isSubset(of: changeable),
-                revision: policy.revision,
+                lastUsed: lastUsed[id], usageSince: policy.usageSince, revision: policy.revision,
                 createdBy: policy.createdBy, createdAt: policy.createdAt, updatedAt: policy.updatedAt)
         }
     }

@@ -373,5 +373,7 @@ extension Application {
         migrations.add(AddObjectStorageUsage())
         migrations.add(AddPrivateObjectStorage())
         migrations.add(AddManagedObjectStorageGateways())
+        // #2039: when each policy was last used.
+        migrations.add(CreatePolicyUsage())
     }
 }

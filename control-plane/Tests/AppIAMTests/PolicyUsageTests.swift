@@ -1,0 +1,208 @@
+import AppTestSupport
+import Fluent
+import Foundation
+import SQLKit
+import Testing
+import Vapor
+import VaporTesting
+
+@testable import App
+
+/// When a policy was last used (#2039).
+@Suite("Policy usage", .serialized, .postgresFixture)
+struct PolicyUsageTests {
+    private struct Row: Decodable, Equatable {
+        let name: String
+        let action: String
+        let day: String
+    }
+
+    private struct Fixture {
+        let app: Application
+        let builder: TestDataBuilder
+        let organization: Organization
+        let vm: VM
+        let member: User
+        let token: String
+        let admin: String
+
+        func policy(
+            _ name: String, _ effect: AccessPolicyEffect, _ permissions: [String], when condition: String? = nil
+        ) async throws -> UUID {
+            let body: [String: Any?] = [
+                "name": name, "effect": effect.rawValue, "permissions": permissions, "when": condition,
+                "who": [["type": "user", "id": try member.requireID().uuidString]],
+                "where": [["type": "virtual_machine", "id": try vm.requireID().uuidString]],
+            ]
+            let response = try await send(.POST, "/api/policies", body.compactMapValues { $0 }, as: admin)
+            try #require(response.status == .created, "\(response.body.string)")
+            return try response.content.decode(AccessPolicyController.Policy.self).id
+        }
+
+        @discardableResult
+        func send(
+            _ method: HTTPMethod, _ path: String, _ body: [String: Any]? = nil, as token: String
+        ) async throws -> TestingHTTPResponse {
+            var response: TestingHTTPResponse?
+            let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+            try await app.test(method, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                if let data {
+                    req.headers.contentType = .json
+                    req.body = ByteBuffer(data: data)
+                }
+            } afterResponse: {
+                response = $0
+            }
+            return try #require(response)
+        }
+
+        /// What is recorded about the policies that name the member.
+        func recorded() async throws -> [Row] {
+            await app.policyUsage.flush()
+            let sql = try #require(app.db as? any SQLDatabase)
+            return try await sql.raw(
+                """
+                SELECT p.name, u.action, u.last_day::text AS day
+                FROM policy_usage u JOIN policies p ON p.id = u.policy_id
+                WHERE p.name LIKE 'test-%' ORDER BY p.name, u.action
+                """
+            ).all(decoding: Row.self)
+        }
+    }
+
+    private static let today = String(Date().formatted(.iso8601).prefix(10))
+
+    private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
+        try await withTestApp { app in
+            app.recordsPolicyUsage = true
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Acme")
+            let project = try await builder.createProject(name: "Shop", description: "", organization: organization)
+            let member = try await builder.createUser(username: "mia", email: "mia@example.com")
+            try await builder.addUserToOrganization(user: member, organization: organization, role: "member")
+            let admin = try await builder.createUser(username: "olga", email: "olga@example.com")
+            try await builder.addUserToOrganization(user: admin, organization: organization, role: "admin")
+            try await test(
+                Fixture(
+                    app: app, builder: builder, organization: organization,
+                    vm: builder.createVM(name: "web", project: project), member: member,
+                    token: member.generateAPIKey(on: app.db), admin: admin.generateAPIKey(on: app.db)))
+        }
+    }
+
+    @Test("Each policy that allowed or blocked a request was used that day")
+    func uses() async throws {
+        try await withFixture { fixture in
+            let path = "/api/vms/\(try fixture.vm.requireID())"
+            let first = try await fixture.policy("test-first", .allow, ["vm:viewer"])
+            _ = try await fixture.policy("test-second", .allow, ["vm:read", "vm:delete"])
+            _ = try await fixture.policy("test-condition", .allow, ["vm:read"], when: "true")
+            let block = try await fixture.policy("test-block", .block, ["vm:delete"])
+            #expect(try await fixture.recorded().isEmpty)
+
+            #expect(try await fixture.send(.GET, path, as: fixture.token).status == .ok)
+            let reads = ["test-condition", "test-first", "test-second"].map {
+                Row(name: $0, action: "vm:read", day: Self.today)
+            }
+            #expect(try await fixture.recorded().filter { $0.action == "vm:read" } == reads)
+
+            // The block decided this one, not the policy that allows it.
+            #expect(try await fixture.send(.DELETE, path, as: fixture.token).status == .forbidden)
+            let deletes = try await fixture.recorded().filter { $0.action == "vm:delete" }
+            #expect(deletes == [Row(name: "test-block", action: "vm:delete", day: Self.today)])
+
+            for id in [first, block] {
+                let shown = try await fixture.send(.GET, "/api/policies/\(id)", as: fixture.admin)
+                let policy = try shown.content.decode(AccessPolicyController.Policy.self)
+                #expect(policy.lastUsed == Self.today && policy.usageSince != nil)
+            }
+
+            // It goes with the policy.
+            _ = try await fixture.send(.DELETE, "/api/policies/\(block)", as: fixture.admin)
+            #expect(try await !fixture.recorded().contains { $0.name == "test-block" })
+        }
+    }
+
+    @Test("Asking what one may do uses nothing")
+    func questions() async throws {
+        try await withFixture { fixture in
+            let id = try await fixture.policy("test-first", .allow, ["vm:operator"])
+            let response = try await fixture.send(
+                .POST, "/api/authorization/check",
+                [
+                    "checks": [
+                        [
+                            "key": "restart", "action": "vm:restart",
+                            "node": ["type": "virtual_machine", "id": try fixture.vm.requireID().uuidString],
+                        ]
+                    ]
+                ], as: fixture.token)
+            #expect(response.body.string.contains("\"restart\":true"))
+            #expect(try await fixture.recorded().isEmpty)
+            let shown = try await fixture.send(.GET, "/api/policies/\(id)", as: fixture.admin)
+            #expect(try shown.content.decode(AccessPolicyController.Policy.self).lastUsed == nil)
+        }
+    }
+
+    @Test("Seeing which labels are locked doesn't use the permission to unlock them")
+    func locks() async throws {
+        try await withFixture { fixture in
+            let organization = try fixture.organization.requireID().uuidString
+            let path = "/api/organizations/\(organization)/label-locks"
+            let lock = try await fixture.send(.POST, path, ["key": "team"], as: fixture.admin)
+            try #require(lock.status == .created, "\(lock.body.string)")
+            let made = try await fixture.send(
+                .POST, "/api/policies",
+                [
+                    "name": "test-labels", "effect": "allow", "permissions": ["label:manage"],
+                    "who": [["type": "user", "id": try fixture.member.requireID().uuidString]],
+                    "where": [["type": "organization", "id": organization]],
+                ], as: fixture.admin)
+            try #require(made.status == .created, "\(made.body.string)")
+
+            let shown = try await fixture.send(.GET, path, as: fixture.token)
+            #expect(shown.body.string.contains("\"canManage\":true"), "\(shown.body.string)")
+            #expect(try await fixture.recorded().isEmpty)
+
+            _ = try await fixture.send(.POST, path, ["key": "class"], as: fixture.token)
+            #expect(try await fixture.recorded().map(\.action) == ["label:manage"])
+        }
+    }
+
+    @Test("A day is written once, a later day replaces it, and a failed write is tried again")
+    func days() async throws {
+        try await withFixture { fixture in
+            let id = try await fixture.policy("test-first", .allow, ["vm:operator"])
+            let usage = fixture.app.policyUsage
+            let decision = CedarCheckDecision(
+                // The second one is a custom Cedar policy, or gone.
+                allowed: true,
+                determiningPolicyIDs: [PolicyDescriptor.policyID(id), PolicyDescriptor.policyID(UUID())],
+                evaluationErrors: [])
+            func day(_ day: String) throws -> Date { try Date("\(day)T23:59:00Z", strategy: .iso8601) }
+
+            usage.note(decision, action: "vm:stop", at: try day("2026-01-01"))
+            #expect(try await fixture.recorded() == [Row(name: "test-first", action: "vm:stop", day: "2026-01-01")])
+
+            let sql = try #require(fixture.app.db as? any SQLDatabase)
+            try await sql.raw("DELETE FROM policy_usage").run()
+            usage.note(decision, action: "vm:stop", at: try day("2026-01-01"))
+            #expect(try await fixture.recorded().isEmpty, "Known already")
+
+            usage.note(decision, action: "vm:stop", at: try day("2026-01-02"))
+            #expect(try await fixture.recorded().map(\.day) == ["2026-01-02"])
+            // Another server that is behind doesn't turn it back.
+            usage.note(decision, action: "vm:stop", at: try day("2026-01-01"))
+            #expect(try await fixture.recorded().map(\.day) == ["2026-01-02"])
+
+            try await sql.raw("ALTER TABLE policy_usage RENAME TO policy_usage_gone").run()
+            usage.note(decision, action: "vm:stop", at: try day("2026-01-03"))
+            await usage.flush()
+            try await sql.raw("ALTER TABLE policy_usage_gone RENAME TO policy_usage").run()
+            #expect(try await fixture.recorded().map(\.day) == ["2026-01-02"])
+            usage.note(decision, action: "vm:stop", at: try day("2026-01-03"))
+            #expect(try await fixture.recorded().map(\.day) == ["2026-01-03"])
+        }
+    }
+}

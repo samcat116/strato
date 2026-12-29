@@ -229,7 +229,7 @@ enum IAMAuthorizer {
             if let memoized = cache?.decision(for: key) {
                 span.attributes["iam.cache_hit"] = true
                 span.attributes["iam.decision"] = memoized.allowed ? "allow" : "deny"
-                markAuditState(memoized, state: state)
+                mark(memoized, action: action, state: state, app: app)
                 return memoized
             }
             let decisions = try await evaluate(
@@ -298,7 +298,7 @@ enum IAMAuthorizer {
                 let key = IAMRequestCache.DecisionKey(
                     principal: principal, action: action, node: node, restriction: state.restriction)
                 if let memoized = cache?.decision(for: key) {
-                    markAuditState(memoized, state: state)
+                    mark(memoized, action: action, state: state, app: app)
                     decisions[node] = memoized
                 } else {
                     pending.append(node)
@@ -334,8 +334,11 @@ enum IAMAuthorizer {
     /// The audit flags a decision sets, applied on every consultation — a
     /// memoized answer is still an answer this request acted on, and the
     /// default-deny middleware's "did the handler check anything?" assertion
-    /// must see it.
-    private static func markAuditState(_ decision: CedarCheckDecision, state: IAMRequestAuthState) {
+    /// must see it. The policies behind it count as used for the same reason.
+    private static func mark(
+        _ decision: CedarCheckDecision, action: String, state: IAMRequestAuthState, app: Application
+    ) {
+        app.policyUsage.note(decision, action: action)
         state.decisionEvaluated.withLockedValue { $0 = true }
         if decision.allowed, decision.determiningPolicyIDs.contains("platform-system-admin") {
             state.adminPolicyUsed.withLockedValue { $0 = true }
@@ -412,7 +415,7 @@ enum IAMAuthorizer {
                 }
             }
 
-            markAuditState(outcome.verdict, state: state)
+            mark(outcome.verdict, action: action, state: state, app: app)
             cache?.store(
                 decision: outcome.verdict,
                 for: IAMRequestCache.DecisionKey(

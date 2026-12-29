@@ -115,16 +115,18 @@ struct AuthorizationController: RouteCollection {
 
         var decisions: [String: [IAMNode: CedarCheckDecision]] = [:]
         for (action, nodes) in nodesByAction {
-            decisions[action] = try await IAMAuthorizer.authorize(
-                principal: actingPrincipal,
-                action: action,
-                nodes: nodes,
-                context: context,
-                state: req.iamAuthState,
-                cache: req.iamCache,
-                app: req.application,
-                db: req.db
-            )
+            decisions[action] = try await PolicyUsage.asking {
+                try await IAMAuthorizer.authorize(
+                    principal: actingPrincipal,
+                    action: action,
+                    nodes: nodes,
+                    context: context,
+                    state: req.iamAuthState,
+                    cache: req.iamCache,
+                    app: req.application,
+                    db: req.db
+                )
+            }
         }
         var explanations: [String: AccessExplanation] = [:]
         for item in asked {

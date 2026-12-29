@@ -99,6 +99,10 @@ final class AccessPolicy: Model, @unchecked Sendable {
     @OptionalField(key: "created_by")
     var createdBy: UUID?
 
+    /// From when on its uses are recorded (`PolicyUsage`). The database sets it.
+    @OptionalField(key: "usage_since")
+    var usageSince: Date?
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 

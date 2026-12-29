@@ -23926,6 +23926,17 @@ components:
         canDetach:
           type: boolean
           description: Whether you may stop managing it from files.
+        lastUsed:
+          type: string
+          format: date
+          description: >-
+            The last day, in UTC, on which it allowed or blocked something. Left out
+            if it never did since `usageSince`. Checks that only decide what a page
+            shows don't count.
+        usageSince:
+          type: string
+          format: date-time
+          description: From when on its uses are recorded.
         revision:
           type: integer
           description: Goes up with every change.
