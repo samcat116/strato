@@ -40,12 +40,16 @@ const identityDaemonHints: Record<string, string> = {
   "Not installed":
     "Programs in this VM have no SPIFFE socket. Create a new VM with the identity daemon to get one.",
   "Not connected":
-    "The VM's host has no connection from the daemon. First-boot setup may still be running, or it may have failed. Check the output of cloud-init in the VM.",
+    "Normal while the VM boots for the first time. After that, the daemon's install probably failed. The reason is in /var/log/cloud-init-output.log in the VM.",
   Incompatible:
     "The daemon and this host's agent have no protocol version in common. Update the older one.",
   Connected:
     "Programs get this VM's certificate from /run/spire/sockets/agent.sock. If they get none, the daemon is not the cause.",
 };
+
+/** Where cloud-init keeps the installer. Running it again is safe. */
+const installAgainCommand =
+  "sudo sh /var/lib/cloud/instance/scripts/strato-guest-identity-install.sh";
 
 function IdentityDaemonStatus({ vm }: { vm: VM }) {
   const [now, setNow] = useState(() => Date.now());
@@ -67,6 +71,22 @@ function IdentityDaemonStatus({ vm }: { vm: VM }) {
         <p className="text-xs text-muted-foreground">
           {identityDaemonHints[status]}
         </p>
+      )}
+      {status === "Not connected" && (
+        <>
+          <p className="text-xs text-muted-foreground">
+            To install it again, stop and start the VM here, then run this in
+            the VM:
+          </p>
+          <div className="flex items-start gap-2">
+            <code className="break-all text-xs">{installAgainCommand}</code>
+            <CopyButton
+              value={installAgainCommand}
+              label="Copy install command"
+              className="h-6 w-6 shrink-0"
+            />
+          </div>
+        </>
       )}
     </div>
   );

@@ -765,12 +765,23 @@ The create dialog and `strato vm create --guest-agent` disclose that this instal
 an exec-capable **root** systemd daemon. The setting changes vsock PCI topology;
 existing VMs require recreation, including changing it while stopped.
 
-First boot downloads `guest-agent-manifest.json` from the pinned `v0.1.3`
+The VM doesn't need internet access. `GuestDaemonPackageStore` fetches the pinned
+release's package from GitHub to `/var/lib/strato/guest-daemons/<release>/` when the
+first VM needs it, and `CloudInitProvisioner` adds it to the root of the seed ISO.
+The checksums are compiled into the agent (`GuestAgentBootstrap.package`,
+`GuestIdentityBootstrap.package`), so they change together with the release pin, and
+an operator can place the file by hand on a host without internet. The installer
+mounts the seed disk (label `cidata`), checks the same SHA-256 and installs from it.
+A download holds up the VM for at most 30 seconds. After a failure, the host waits
+five minutes before it tries again, and VMs get a seed without the package.
+
+Without a package on the seed disk, first boot downloads
+`guest-agent-manifest.json` from the pinned `v0.1.3`
 release, requires its `guest_config_convergence` capability, selects `x86_64` or
 `aarch64` from the guest, and verifies the native tarball's SHA-256 before
 publishing either file. The installer places the packaged binary and unit, then
 enables/starts `strato-guest-agent.service`. The installer
-requires cloud-init, Python 3, systemd and HTTPS egress to GitHub. Download,
+requires cloud-init, Python 3 and systemd. Download,
 manifest, architecture, checksum and startup errors fail the cloud-init script;
 an image without cloud-init cannot execute it at all. Opt-in does not prove
 installation succeeded. A seed-generation error prevents an opted-in VM from

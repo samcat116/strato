@@ -52,6 +52,9 @@ public struct CloudInitProvisioner: Sendable {
     ///   - networkAttachments: The VM's resolved NICs; ones carrying a static
     ///     IP allocation are configured in the guest via a NoCloud
     ///     `network-config` (v2). User-mode NICs are left on DHCP.
+    ///   - packages: Files to put beside the documents, under their own names:
+    ///     the daemon packages that the installers in the user data look for.
+    ///     Not used on macOS, whose VMs have no Strato daemons.
     /// - Returns: true after publishing the ISO. Refused staging or failed generation throws.
     public func makeNoCloudISO(
         at isoPath: String, vmId: String, hostname: String? = nil, sshAuthorizedKeys: [String] = [],
@@ -60,7 +63,8 @@ public struct CloudInitProvisioner: Sendable {
         guestIdentityRelease: String? = nil,
         metadataSource: MetadataSource = .iso,
         noCloudSeedToken: UUID? = nil,
-        networkAttachments: [ResolvedNetworkAttachment] = []
+        networkAttachments: [ResolvedNetworkAttachment] = [],
+        packages: [String] = []
     ) async throws -> Bool {
         let fileManager = FileManager.default
         let vmDirectory = (isoPath as NSString).deletingLastPathComponent
@@ -139,13 +143,9 @@ public struct CloudInitProvisioner: Sendable {
             executableURL = URL(
                 fileURLWithPath:
                     fileManager.fileExists(atPath: genisoimagePath) ? genisoimagePath : mkisofsPath)
-            arguments = [
-                "-output", stagedISO,
-                "-volid", "cidata",
-                "-joliet",
-                "-rock",
-                documentsDirectory,
-            ]
+            // The packages land beside the documents, in the ISO's root.
+            let sources = [documentsDirectory] + packages
+            arguments = ["-output", stagedISO, "-volid", "cidata", "-joliet", "-rock"] + sources
             #endif
 
             try staging.generatorWillStart()

@@ -70,11 +70,19 @@ project belongs to no organization can't have certificates.
   can't reach a sandbox any more after it was stopped and started. Snapshots
   don't carry over between those versions and 1.16.2.
 
+- For VMs, HTTPS access to `github.com`, once per release of the daemon. The host
+  keeps the package and puts it on the setup disk of each VM that asks for the
+  daemon. If the host has no internet access, put the package there yourself, as
+  `/var/lib/strato/guest-daemons/v0.1.3/strato-guest-identity-x86_64.tar.gz` (or
+  `-aarch64`), from the [release](https://github.com/samcat116/strato/releases/tag/v0.1.3).
+  The agent uses it only if its checksum is right. Without a package from the
+  host, the VM tries to download it itself at first boot.
+
 **In the guest:**
 
 | Guest | Needs |
 | --- | --- |
-| VM | QEMU, Linux on x86_64 or ARM64, cloud-init, systemd, Python 3, and HTTPS access to `github.com` at first boot |
+| VM | QEMU, Linux on x86_64 or ARM64, cloud-init, systemd and Python 3. The VM needs no internet access |
 | Sandbox | The guest image of release v0.1.3 or newer, on the host when the sandbox is created |
 
 Leave the installer's `--enable-guest-identity` flag off. It enables SPIRE's
@@ -298,8 +306,22 @@ journalctl -u strato-guest-identity
 | `… Busy` | Too many open connections. A guest can have 31 clients at once |
 
 If there is no such unit, the installation failed at first boot. The reason is in
-`/var/log/cloud-init-output.log`. Usually the VM couldn't reach `github.com`, or
-its image has no Python 3 or systemd. If another program already owned the
+`/var/log/cloud-init-output.log`. Usually the image has no Python 3 or systemd, or
+the host couldn't provide the package (its agent logs `This host doesn't have the
+package of a VM daemon`) and the VM couldn't reach `github.com` either.
+
+The installation runs only once. To repeat it, stop and start the VM in Strato,
+which puts the package on its setup disk, then run this in the VM:
+
+```bash
+sudo sh /var/lib/cloud/instance/scripts/strato-guest-identity-install.sh
+```
+
+This also repairs a VM from before the host provided the package, once its host's
+agent is updated. If instance metadata is off for that VM, its setup disk is never
+rewritten, so create the VM again or give it access to `github.com`.
+
+If another program already owned the
 socket, such as a SPIRE agent in the image, the installer leaves its own units
 disabled.
 
