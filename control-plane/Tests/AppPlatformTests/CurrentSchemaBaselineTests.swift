@@ -298,8 +298,8 @@ struct CurrentSchemaBaselineTests {
             // keys, two unique indexes).
             // #1676 adds one table (14 columns, primary key, three foreign keys, two
             // uniques) and replaces a check. Its accounts add two tables (four columns,
-            // a key, a foreign key, two uniques; twelve columns, a key, two foreign
-            // keys, two uniques, a check, another index), a column to the first and
+            // a key, a foreign key, two uniques; 13 columns, a key, two foreign
+            // keys, two uniques, a check, another index), two columns to the first and
             // two resource_quotas columns. Buckets add a table (23 columns, a key,
             // three foreign keys, a unique, two more indexes, the two deferred triggers
             // for the history of its labels). Access keys add two
@@ -307,7 +307,7 @@ struct CurrentSchemaBaselineTests {
             // indexes; three columns, a key, two foreign keys, a unique, another
             // index) and replace the check on secrets again.
             #expect(upgradedCounts.tables == 104)
-            #expect(upgradedCounts.columns == 1408)
+            #expect(upgradedCounts.columns == 1410)
             #expect(upgradedCounts.constraints == 531)
             #expect(upgradedCounts.indexes == 374)
             #expect(upgradedCounts.enums == baselineCounts.enums)

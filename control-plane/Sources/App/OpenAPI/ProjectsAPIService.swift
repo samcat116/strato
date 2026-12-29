@@ -767,7 +767,6 @@ struct ProjectsAPIService: APIProtocol {
         }
         try await QuotaEnforcementService.lockProjectNetworkMutations(
             for: project, on: db)
-        try await ObjectStorageAccounts.requireNone(in: projectID, to: "transfer", on: db)
         try await ProjectTransferIAM.requireSafeMove(project, to: destination.rootOrganizationID, on: db)
         try await authorization.labels.confirm(on: db)
         try await labels?.apply(to: project, on: db)
@@ -783,12 +782,15 @@ struct ProjectsAPIService: APIProtocol {
         project.$organization.id = destination.organizationID
         project.$organizationalUnit.id = destination.ouID
         try project.validate()
+        let objectStorageBytes = try await ObjectStorageAccounts.requireMovable(
+            project, to: destination.rootOrganizationID, on: db)
 
         let destinationQuotas = try await QuotaEnforcementService.applicableProjectWideQuotas(
             for: project, on: db)
         let affectedQuotas = try await QuotaEnforcementService.validateNetworkTransfer(
             networkCount: networkCount,
             loadBalancerCount: loadBalancerCount,
+            objectStorageBytes: objectStorageBytes,
             sourceQuotas: sourceQuotas,
             destinationQuotas: destinationQuotas,
             on: db)

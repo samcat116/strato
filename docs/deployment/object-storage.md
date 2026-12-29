@@ -76,7 +76,8 @@ With the CLI: `strato object-storage gateway set` and `gateway get`.
 - `unknown`: no agent has looked at these settings yet, or not for 15 minutes.
   `managingAgentIssue` says whether that is because no agent can.
 
-If the managing agent goes offline, another one of the site takes over after five minutes.
+If the managing agent goes offline, another one of the site takes over after five minutes. That is also
+so if you force it offline or remove it, because it may still be working on the gateway.
 
 ## Reserve space for a project
 
@@ -93,12 +94,14 @@ and the agent tries again every minute. The same request with another size chang
 A size below what the project already stores is accepted, but the gateway then refuses new objects.
 
 All reserved space counts against the project's quotas, used or not. A quota limits it with
-`maxObjectStorageGB`; without that there is no limit. An environment's quota can't limit it, because
+`maxObjectStorageGB`; without that there is no limit. After you make a reservation smaller, the old size
+counts until the gateway holds the project to the new one. An environment's quota can't limit it, because
 the space belongs to the whole project.
 
 `DELETE` on the path gives the space up. The entry disappears, and its quota is free again, once the
 gateway has deleted the account. It is refused while there are buckets. A project can't be deleted, or
-moved to another organization, while it has object storage.
+moved to another organization, while it has object storage. Within the organization
+it takes its space along, if the site serves the new place and the quotas there allow it.
 
 With the CLI: `strato object-storage reserve`, `get`, `list` and `release`.
 
