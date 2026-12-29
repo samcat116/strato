@@ -144,7 +144,8 @@ enum IAMDecisionEngine {
     /// batch of one, so both forms decide identically by construction.
     ///
     /// The batch shares one action, which is what lets it share one slice per
-    /// (principal, node): grants are role-shaped, so a slice serves any action.
+    /// (principal, node): it holds every role and policy that names the caller, so
+    /// it serves any action. Which policies cover this one is decided here.
     ///
     /// - Parameter restriction: the enforcing caller's credential restriction
     ///   (STR-115), or nil for the reporting callers. `WhoCanService` passes
@@ -208,6 +209,8 @@ enum IAMDecisionEngine {
         // the node that excludes it.
         let credentialRestricted = restriction.map { !$0.permits(action: action, chain: slice.chain) } ?? false
 
+        let policies = CedarPolicyMatches(slice: slice, action: action, compiled: built.conditionalPolicyIDs)
+
         let verdict: CedarCheckDecision
         do {
             verdict = try built.artifact.authorize(
@@ -215,11 +218,13 @@ enum IAMDecisionEngine {
                 action: action,
                 resource: slice.resource,
                 context: slice.baseContextValue(
-                    roleIDs: built.roleIDs, credentialRestricted: credentialRestricted),
+                    roleIDs: built.roleIDs, credentialRestricted: credentialRestricted, policies: policies),
                 entitiesJSON: slice.entitiesJSON())
         } catch {
             throw EvaluationFailure(underlying: error)
         }
-        return Decision(verdict: verdict, slice: slice, structuralDenial: nil)
+        return Decision(
+            verdict: policies.naming(verdict, policiesByRole: slice.policiesByRole), slice: slice,
+            structuralDenial: nil)
     }
 }
