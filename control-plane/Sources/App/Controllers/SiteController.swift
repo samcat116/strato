@@ -212,7 +212,7 @@ struct SiteController: RouteCollection {
             organizationScope: scope)
         do {
             try await site.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
-        } catch {
+        } catch let error as any DatabaseError where error.isConstraintFailure {
             // Surface the unique-name violation as a client error, matching
             // the registration-token conflict behavior.
             throw Abort(.conflict, reason: "A site named '\(create.name)' already exists")

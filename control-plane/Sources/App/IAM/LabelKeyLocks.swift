@@ -266,7 +266,8 @@ extension Request {
     /// of them, for the same reason as `requireLabelLocksAllowMove`. A lock that
     /// holds at the source too is no obstacle: the label is in its reach already.
     ///
-    /// - Returns: every lock of `keys` at the destination, all of them checked.
+    /// - Returns: every lock of `keys` at the destination. Each was checked, or
+    ///   holds at the source too.
     func requireLabelLocksAllowCopy(
         of keys: Set<String>, from: IAMNode, to: IAMNode
     ) async throws -> Set<UUID> {
