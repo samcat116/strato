@@ -49,11 +49,9 @@ extension SandboxController {
         // storage and occupies the snapshot's agent for the duration, so it
         // is a mutation, not a view. Gating it on `read` let any project
         // viewer trigger unbounded writes (issue #428 review).
-        let canExport = try await req.can(
-            "sandbox:export", on: IAMNode(type: .sandboxSnapshot, id: snapshotID))
-        guard canExport else {
-            throw Abort(.forbidden, reason: "You don't have permission to export this snapshot")
-        }
+        try await req.authorize(
+            "sandbox:export", on: IAMNode(type: .sandboxSnapshot, id: snapshotID),
+            "You don't have permission to export this snapshot")
 
         guard snapshot.isReady else {
             throw Abort(

@@ -48,10 +48,8 @@ struct AgentController: RouteCollection {
     /// `agent:manage` on the given org/OU scope (system admins pass through
     /// the evaluator's tier-1 policy).
     private func requireManageAgents(_ req: Request, scope: OrganizationScope) async throws {
-        let allowed = try await req.can("agent:manage", on: scope.checkNode)
-        guard allowed else {
-            throw Abort(.forbidden, reason: "You don't have permission to manage agents for this organization")
-        }
+        try await req.authorize(
+            "agent:manage", on: scope.checkNode, "You don't have permission to manage agents for this organization")
     }
 
     /// Whether SPIRE mTLS authentication is enabled but the registration API
@@ -406,10 +404,8 @@ struct AgentController: RouteCollection {
                 .badRequest,
                 reason: "Site \(siteId)'s organization scope does not contain the enrollment's")
         }
-        let siteAllowed = try await req.can("site:manage", on: IAMNode(type: .site, id: siteId))
-        guard siteAllowed else {
-            throw Abort(.forbidden, reason: "You don't have 'manage' permission on site \(siteId)")
-        }
+        try await req.authorize(
+            "site:manage", on: IAMNode(type: .site, id: siteId), "You don't have 'manage' permission on site \(siteId)")
 
         // Prepare the node's durable workload grant in SPIRE first. The
         // one-time node-attestation token is deliberately minted later, when a
@@ -1433,13 +1429,11 @@ struct AgentController: RouteCollection {
             // tier-1 `platform-system-admin` policy as the only thing that
             // grants it today; a custom role can grant it deliberately, and a
             // guardrail can take it away.
-            guard try await req.can("agent:updateArtifact", on: IAMNode(type: .agent, id: agentId)) else {
-                throw Abort(
-                    .forbidden,
-                    reason:
-                        "Explicit artifact overrides install an arbitrary binary on the host and require system admin. Omit artifactUrl to update along the release path."
-                )
-            }
+            try await req.authorize(
+                "agent:updateArtifact", on: IAMNode(type: .agent, id: agentId),
+                "Explicit artifact overrides install an arbitrary binary on the host and require system admin. Omit artifactUrl to update along the release path.",
+                hint: "Omit artifactUrl to update along the release path."
+            )
             guard let explicitDigest = request.sha256.flatMap({ AgentUpdateArtifacts.parseChecksum($0) })
             else {
                 throw Abort(.badRequest, reason: "artifactUrl requires a hex SHA-256 digest in sha256")

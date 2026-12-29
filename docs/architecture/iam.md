@@ -1028,6 +1028,9 @@ fast path.
   `IAMDecisionEngine` without recording. A disabled or nonexistent principal
   answers `false`. A *group*, which never makes a request, answers from its
   bindings minus the matcher guardrails that can name one.
+- With `explain`, each answer comes with the cause and the policies that allow
+  or block it, as in a refusal. **Check Access** on a resource's Access tab
+  shows it.
 
 **`who-can`** enumerates from `role_bindings` and the resource tree — an
 ancestor walk (`IAMResourceTree`) and a group expansion. `IAMDecisionEngine`
@@ -1125,8 +1128,22 @@ Every registered route falls into exactly one class:
   caller, admins included.
 - Shared helpers: `Request.authorizedResource` looks up and authorizes one
   resource; `Request.authorizedSite` wraps it for site and Ceph site routes.
-  A denial is a `403` with the reason
-  `Insufficient permissions for this operation`.
+- **A denial is a `403` that names the permission** (#2038). Handlers refuse
+  through `Request.authorize(_:on:_:hint:)`, or `Request.refusal(of:on:_:)`
+  where something else asked. The body's `refusal` has the permission, a cause
+  and the policies behind it, and `reason` says the same in a sentence:
+
+  | Cause | When |
+  | --- | --- |
+  | `no_policy` | No policy allows it. |
+  | `blocked` | A policy or guardrail blocks it. Named only to a caller who may read the policies there. |
+  | `credential` | The API key or CLI session doesn't cover it. |
+  | `system_administrator` | Only a system administrator may do it. |
+
+  A caller who may not read the resource gets the handler's general text and no
+  `refusal`, so a denial never confirms what exists. The same goes for
+  `platform-agent-foreign-workloads`. The questions behind the explanation are
+  not logged: decision rows are for what the caller tried.
 
 **What remains outside the evaluator:**
 
@@ -1310,7 +1327,7 @@ Only `platform-system-admin` permits anything on this node:
     `IAMRoleRegistry.agentForeignWorkloadGuardedActions` — the same constant
     the policy's action list is built from. The forbid guards its read with
     `has`.
-  - The denial is a generic `403`. The decision log names
+  - The denial is a general `403` without a `refusal`. The decision log names
     `platform-agent-foreign-workloads` as the determining policy.
 - **`agent:updateArtifact`** — overriding an agent update's artifact URL. That
   binary is installed and run as the agent on the hypervisor host, a strictly

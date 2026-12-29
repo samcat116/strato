@@ -281,8 +281,6 @@ struct GroupController: RouteCollection {
     private static func requireGroupAction(
         _ action: String, organizationID: UUID, on req: Request
     ) async throws {
-        guard try await req.can(action, on: IAMNode(type: .organization, id: organizationID)) else {
-            throw Abort(.forbidden, reason: "Group access required")
-        }
+        try await req.authorize(action, on: IAMNode(type: .organization, id: organizationID), "Group access required")
     }
 }

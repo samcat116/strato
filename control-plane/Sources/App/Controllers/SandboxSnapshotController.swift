@@ -202,11 +202,9 @@ extension SandboxController {
         let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
         let snapshotID = try snapshot.requireID()
 
-        let canDelete = try await req.can(
-            "sandbox:snapshot", on: IAMNode(type: .sandboxSnapshot, id: snapshotID))
-        guard canDelete else {
-            throw Abort(.forbidden, reason: "You don't have permission to delete this snapshot")
-        }
+        try await req.authorize(
+            "sandbox:snapshot", on: IAMNode(type: .sandboxSnapshot, id: snapshotID),
+            "You don't have permission to delete this snapshot")
 
         // The lineage guard is a data-dependency rule, not a lifecycle one:
         // deleting a checkpoint that live forks were built from would break
@@ -248,11 +246,9 @@ extension SandboxController {
         let snapshotID = try snapshot.requireID()
         let sandboxID = try sandbox.requireID()
 
-        let canRestore = try await req.can(
-            "sandbox:restore", on: IAMNode(type: .sandboxSnapshot, id: snapshotID))
-        guard canRestore else {
-            throw Abort(.forbidden, reason: "You don't have permission to restore this snapshot")
-        }
+        try await req.authorize(
+            "sandbox:restore", on: IAMNode(type: .sandboxSnapshot, id: snapshotID),
+            "You don't have permission to restore this snapshot")
 
         guard snapshot.canRestore else {
             throw Abort(

@@ -17,24 +17,31 @@ import Vapor
 extension Request {
     func requireRuleAdministration(at node: IAMNode, write: Bool, _ deniedReason: String) async throws {
         guard try await !ruleAdministration(of: [node], write: write).isEmpty else {
-            throw Abort(.forbidden, reason: deniedReason)
+            throw try await refusal(of: write ? "iam:setPolicy" : "iam:readPolicy", on: node, deniedReason)
         }
     }
 
     /// The nodes among these where the caller may read or change existing rules,
     /// asked together.
-    func ruleAdministration(of nodes: some Collection<IAMNode>, write: Bool) async throws -> Set<IAMNode> {
+    ///
+    /// - Parameter asking: how to ask. The default writes each answer to the
+    ///   decision log.
+    func ruleAdministration(
+        of nodes: some Collection<IAMNode>, write: Bool,
+        asking: ((String, [IAMNode]) async throws -> Set<IAMNode>)? = nil
+    ) async throws -> Set<IAMNode> {
+        let ask = asking ?? { try await self.canFilter($0, on: $1) }
         let action = write ? "iam:setPolicy" : "iam:readPolicy"
-        var allowed = try await canFilter(action, on: Array(Set(nodes)))
+        var allowed = try await ask(action, Array(Set(nodes)))
         let rest = Set(nodes).subtracting(allowed)
         guard !rest.isEmpty else { return allowed }
 
         let chains = try await IAMResourceTree.resolve(Array(rest), cache: iamCache, on: db)
         let above = Set(chains.values.flatMap { $0.chain.dropFirst() })
-        let administered = try await canFilter(action, on: Array(above))
+        let administered = try await ask(action, Array(above))
         allowed.formUnion(
             rest.filter { chains[$0]?.chain.dropFirst().contains(where: administered.contains) == true })
-        if allowed.count < Set(nodes).count, try await can("platform:manageRules", on: .platform) {
+        if allowed.count < Set(nodes).count, try await !ask("platform:manageRules", [.platform]).isEmpty {
             return Set(nodes)
         }
         return allowed

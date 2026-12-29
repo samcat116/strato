@@ -339,13 +339,11 @@ struct PolicyController: RouteCollection {
         // entity, or a named *external* principal — grants access outside the
         // org. Require `iam:grantExternal` on the owner, so a role that withholds
         // it or a guardrail that ceilings it can't be sidestepped via a policy.
-        guard try await req.can("iam:grantExternal", on: ownerNode) else {
-            throw Abort(
-                .forbidden,
-                reason:
-                    "This policy grants access to principals outside its organization; authoring it requires the iam:grantExternal permission on the owner"
-            )
-        }
+        try await req.authorize(
+            "iam:grantExternal", on: ownerNode,
+            "This policy grants access to principals outside its organization; authoring it requires the iam:grantExternal permission on the owner",
+            hint: "The policy gives access to someone from outside the organization."
+        )
         return AuthoredCrossOrgGrant(principalType: namedPrincipal?.type, principalID: namedPrincipal?.id)
     }
 

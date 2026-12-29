@@ -44,11 +44,7 @@ struct ImageController: RouteCollection {
         let projectID = try await req.requireProject().requireID()
 
         // Check user permission on project (view_project permission allows listing images)
-        let hasPermission = try await req.can("project:read", on: IAMNode(type: .project, id: projectID))
-
-        guard hasPermission else {
-            throw Abort(.forbidden, reason: "Access denied to project")
-        }
+        try await req.authorize("project:read", on: IAMNode(type: .project, id: projectID), "Access denied to project")
 
         // Get all images for the project
         let images = try await Image.query(on: req.db)
@@ -79,11 +75,7 @@ struct ImageController: RouteCollection {
         }
 
         // Check permission
-        let hasPermission = try await req.can("image:read", on: IAMNode(type: .image, id: imageID))
-
-        guard hasPermission else {
-            throw Abort(.forbidden, reason: "Access denied to image")
-        }
+        try await req.authorize("image:read", on: IAMNode(type: .image, id: imageID), "Access denied to image")
 
         return ImageResponse(from: image)
     }
@@ -94,11 +86,8 @@ struct ImageController: RouteCollection {
         // Verify project exists and user has create permission
         let projectID = try await req.requireProject().requireID()
 
-        let hasPermission = try await req.can("image:create", on: IAMNode(type: .project, id: projectID))
-
-        guard hasPermission else {
-            throw Abort(.forbidden, reason: "Access denied to create images in project")
-        }
+        try await req.authorize(
+            "image:create", on: IAMNode(type: .project, id: projectID), "Access denied to create images in project")
 
         // Check content type to determine if this is a file upload or JSON request
         let contentType = req.headers.contentType
@@ -467,10 +456,7 @@ struct ImageController: RouteCollection {
             throw Abort(.notFound, reason: "Image not found in project")
         }
 
-        let hasPermission = try await req.can("image:update", on: IAMNode(type: .image, id: imageID))
-        guard hasPermission else {
-            throw Abort(.forbidden, reason: "Access denied to update image")
-        }
+        try await req.authorize("image:update", on: IAMNode(type: .image, id: imageID), "Access denied to update image")
 
         // The object key embeds the artifact kind, which is resolved before any
         // bytes are written. `?kind=` wins so the caller can be order-independent;
@@ -602,10 +588,7 @@ struct ImageController: RouteCollection {
             throw Abort(.notFound, reason: "Image not found in project")
         }
 
-        let hasPermission = try await req.can("image:update", on: IAMNode(type: .image, id: imageID))
-        guard hasPermission else {
-            throw Abort(.forbidden, reason: "Access denied to update image")
-        }
+        try await req.authorize("image:update", on: IAMNode(type: .image, id: imageID), "Access denied to update image")
 
         let fetchRequest = try req.content.decode(ArtifactFetchRequest.self)
         guard let kind = ArtifactKind(rawValue: fetchRequest.kind) else {
@@ -705,10 +688,7 @@ struct ImageController: RouteCollection {
             throw Abort(.notFound, reason: "Image not found in project")
         }
 
-        let hasPermission = try await req.can("image:update", on: IAMNode(type: .image, id: imageID))
-        guard hasPermission else {
-            throw Abort(.forbidden, reason: "Access denied to update image")
-        }
+        try await req.authorize("image:update", on: IAMNode(type: .image, id: imageID), "Access denied to update image")
 
         guard let artifact = try await image.$artifacts.query(on: req.db).filter(\.$kind == kind).first() else {
             throw Abort(.notFound, reason: "Image has no \(kind.protocolValue) artifact")
@@ -796,11 +776,7 @@ struct ImageController: RouteCollection {
         }
 
         // Check permission
-        let hasPermission = try await req.can("image:update", on: IAMNode(type: .image, id: imageID))
-
-        guard hasPermission else {
-            throw Abort(.forbidden, reason: "Access denied to update image")
-        }
+        try await req.authorize("image:update", on: IAMNode(type: .image, id: imageID), "Access denied to update image")
 
         let updateRequest = try req.content.decodeValidated(UpdateImageRequest.self)
 
@@ -850,11 +826,7 @@ struct ImageController: RouteCollection {
         }
 
         // Check permission
-        let hasPermission = try await req.can("image:delete", on: IAMNode(type: .image, id: imageID))
-
-        guard hasPermission else {
-            throw Abort(.forbidden, reason: "Access denied to delete image")
-        }
+        try await req.authorize("image:delete", on: IAMNode(type: .image, id: imageID), "Access denied to delete image")
 
         let artifactIDs = try await ImageArtifact.query(on: req.db)
             .filter(\.$image.$id == imageID)
@@ -943,11 +915,8 @@ struct ImageController: RouteCollection {
             throw Abort(.notFound, reason: "Image not found")
         }
 
-        let hasPermission = try await req.can("image:download", on: IAMNode(type: .image, id: imageID))
-
-        guard hasPermission else {
-            throw Abort(.forbidden, reason: "Access denied to download image")
-        }
+        try await req.authorize(
+            "image:download", on: IAMNode(type: .image, id: imageID), "Access denied to download image")
 
         return try await serveImageFile(req: req, imageID: imageID, projectID: projectID, artifactKind: artifactKind)
     }
@@ -1063,11 +1032,7 @@ struct ImageController: RouteCollection {
         }
 
         // Check permission
-        let hasPermission = try await req.can("image:read", on: IAMNode(type: .image, id: imageID))
-
-        guard hasPermission else {
-            throw Abort(.forbidden, reason: "Access denied to image")
-        }
+        try await req.authorize("image:read", on: IAMNode(type: .image, id: imageID), "Access denied to image")
 
         try await image.$artifacts.load(on: req.db)
         return ImageStatusResponse(from: image)

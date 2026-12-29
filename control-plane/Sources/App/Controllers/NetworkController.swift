@@ -39,11 +39,8 @@ struct NetworkController: RouteCollection {
         if let projectIdString = req.query[String.self, at: "project_id"],
             let projectId = UUID(uuidString: projectIdString)
         {
-            let hasAccess = try await req.can("project:read", on: IAMNode(type: .project, id: projectId))
-
-            guard hasAccess else {
-                throw Abort(.forbidden, reason: "You don't have access to this project")
-            }
+            try await req.authorize(
+                "project:read", on: IAMNode(type: .project, id: projectId), "You don't have access to this project")
 
             projectScope = [projectId]
         } else {
@@ -418,10 +415,9 @@ struct NetworkController: RouteCollection {
                     .conflict,
                     reason: "DNS zone '\(zone.name)' is not attached to this network; attach it first")
             }
-            let allowed = try await req.can("dns:update", on: IAMNode(type: .dnsZone, id: zoneID))
-            guard allowed else {
-                throw Abort(.forbidden, reason: "You don't have permission to modify this DNS zone")
-            }
+            try await req.authorize(
+                "dns:update", on: IAMNode(type: .dnsZone, id: zoneID),
+                "You don't have permission to modify this DNS zone")
             try await DNSZoneService.assertPrimaryZoneAssignable(
                 zone: zone, networkID: networkID, on: req.db)
             network.$primaryDNSZone.id = zoneID
@@ -692,10 +688,9 @@ struct NetworkController: RouteCollection {
     func setAnnouncement(req: Request) async throws -> NetworkResponse {
         let existing = try await fetchNetworkWithAction(req: req, action: "network:announce")
         let networkID = try existing.requireID()
-        guard try await req.can("network:announce", on: IAMNode(type: .site, id: existing.$site.id)) else {
-            throw Abort(
-                .forbidden, reason: "You don't have permission to announce networks at this network's site")
-        }
+        try await req.authorize(
+            "network:announce", on: IAMNode(type: .site, id: existing.$site.id),
+            "You don't have permission to announce networks at this network's site")
         let kind = try req.content.decode(SetNetworkAnnouncementRequest.self).type
         let (network, changed) = try await DatabaseTransactionRetry.run(on: req.db) { db in
             try await NetworkAnnouncementService.set(kind, networkID: networkID, on: db)

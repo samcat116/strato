@@ -18,9 +18,8 @@ import Fluent
 struct OrganizationAccessService {
     /// Throws `.forbidden` unless the current user can view the organization.
     static func requireMember(organizationID: UUID, on req: Request) async throws {
-        guard try await req.can("org:read", on: IAMNode(type: .organization, id: organizationID)) else {
-            throw Abort(.forbidden, reason: "Not a member of this organization")
-        }
+        try await req.authorize(
+            "org:read", on: IAMNode(type: .organization, id: organizationID), "Not a member of this organization")
     }
 
     /// `requireMember`, for a *narrowing parameter* rather than a gate (STR-203).
@@ -60,9 +59,8 @@ struct OrganizationAccessService {
     /// action for the same reason: "admin access required" sends a caller whose
     /// role or credential lacks one action looking for the wrong grant.
     static func requireOrganizationAction(_ action: String, organizationID: UUID, on req: Request) async throws {
-        guard try await req.can(action, on: IAMNode(type: .organization, id: organizationID)) else {
-            throw Abort(.forbidden, reason: "Requires '\(action)' on this organization")
-        }
+        try await req.authorize(
+            action, on: IAMNode(type: .organization, id: organizationID), "Requires '\(action)' on this organization")
     }
 
     /// Enforces a `folder:*` action on `place`, a folder or the organization
@@ -72,10 +70,8 @@ struct OrganizationAccessService {
     /// change that folder and what is in it. Organization admins hold the
     /// action by inheritance, and a guardrail on any folder above still counts.
     static func requireFolderAction(_ action: String, on place: IAMNode, req: Request) async throws {
-        guard try await req.can(action, on: place) else {
-            let noun = place.type == .organization ? "organization" : "folder"
-            throw Abort(.forbidden, reason: "Requires '\(action)' on this \(noun)")
-        }
+        let noun = place.type == .organization ? "organization" : "folder"
+        try await req.authorize(action, on: place, "Requires '\(action)' on this \(noun)")
     }
 
     /// Throws `.forbidden` unless the current user can view the project (via a direct
@@ -101,9 +97,8 @@ struct OrganizationAccessService {
     /// Enforces a canonical IAM action against a project node.
     static func requireProjectAction(_ action: String, project: Project, on req: Request) async throws {
         let projectID = try project.requireID()
-        guard try await req.can(action, on: IAMNode(type: .project, id: projectID)) else {
-            throw Abort(.forbidden, reason: "Requires '\(action)' on this project")
-        }
+        try await req.authorize(
+            action, on: IAMNode(type: .project, id: projectID), "Requires '\(action)' on this project")
     }
 
     /// The `organization_id` narrowing filter for a list endpoint, resolved from the

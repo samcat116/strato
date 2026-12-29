@@ -383,9 +383,8 @@ struct OrganizationalUnitController: RouteCollection {
     /// description, or how much is in it.
     private static func requireReadable(_ folder: OrganizationalUnit, on req: Request) async throws {
         let folderID = try folder.requireID()
-        guard try await req.can("folder:read", on: IAMNode(type: .organizationalUnit, id: folderID)) else {
-            throw Abort(.forbidden, reason: "Folder access required")
-        }
+        try await req.authorize(
+            "folder:read", on: IAMNode(type: .organizationalUnit, id: folderID), "Folder access required")
     }
 
     private static func responses(

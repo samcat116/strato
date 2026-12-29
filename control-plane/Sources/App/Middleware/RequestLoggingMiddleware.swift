@@ -130,7 +130,8 @@ extension ErrorMiddleware {
                 let encoder = try ContentConfiguration.global.requireEncoder(for: .json)
                 var buffer = request.byteBufferAllocator.buffer(capacity: 0)
                 try encoder.encode(
-                    RequestErrorResponse(error: true, reason: reason),
+                    RequestErrorResponse(
+                        error: true, reason: reason, refusal: (error as? PermissionRefusal)?.explanation),
                     to: &buffer,
                     headers: &headers
                 )
@@ -151,4 +152,6 @@ extension ErrorMiddleware {
 private struct RequestErrorResponse: Codable {
     let error: Bool
     let reason: String
+    /// Which permission was missing and why, for a refused check.
+    let refusal: AccessExplanation?
 }

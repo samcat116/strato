@@ -171,13 +171,19 @@ struct ErrorMappingMiddleware: ClientMiddleware {
     /// Decodes Vapor's `{reason}` / generic `{error}` error bodies.
     static func message(from body: Data) -> String {
         struct VaporError: Decodable {
+            struct Refusal: Decodable {
+                let permission: String
+            }
             let reason: String?
+            let refusal: Refusal?
         }
         struct GenericError: Decodable {
             let error: String?
         }
         if let vapor = try? JSONDecoder().decode(VaporError.self, from: body), let reason = vapor.reason {
-            return reason
+            // Most reasons name the permission themselves.
+            guard let permission = vapor.refusal?.permission, !reason.contains(permission) else { return reason }
+            return "\(reason) (needs \(permission))"
         }
         // Vapor's `{error: true, reason: ...}` uses a Bool `error`; only treat
         // a String `error` as a message (the OAuth error shape).

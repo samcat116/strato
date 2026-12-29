@@ -125,11 +125,10 @@ enum SandboxCreationWorkflow {
         // Creating a sandbox running takes the permission to start one: a role,
         // credential or guardrail that refuses starts must refuse this too.
         if forkSource == nil, createRequest.start == true {
-            guard try await req.can("sandbox:start", on: IAMNode(type: .project, id: projectId)) else {
-                throw Abort(
-                    .forbidden,
-                    reason: "You don't have permission to start sandboxes in this project. Create it without 'start'.")
-            }
+            try await req.authorize(
+                "sandbox:start", on: IAMNode(type: .project, id: projectId),
+                "You don't have permission to start sandboxes in this project. Create it without 'start'.",
+                hint: "You can create it without 'start'.")
         }
         let resourceClass = try await WorkloadResourceClassService.resolve(
             createRequest.resourceClass, project: project, req: req)

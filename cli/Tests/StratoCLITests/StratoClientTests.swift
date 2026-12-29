@@ -273,11 +273,23 @@ struct StratoClientTests {
         }
     }
 
-    @Test("Server errors surface the {reason} body as a CLIError")
-    func testErrorBody() async throws {
+    @Test(
+        "Server errors surface the {reason} body as a CLIError, with the missing permission",
+        arguments: [
+            (#"{"error": true, "reason": "Missing scope"}"#, "Missing scope"),
+            (
+                #"{"error": true, "reason": "This takes vm:restart, and no policy gives you that.", "refusal": {"permission": "vm:restart", "cause": "no_policy", "policies": []}}"#,
+                "This takes vm:restart, and no policy gives you that."
+            ),
+            (
+                #"{"error": true, "reason": "System administrator access required", "refusal": {"permission": "platform:readAuditEvents", "cause": "system_administrator", "policies": []}}"#,
+                "System administrator access required (needs platform:readAuditEvents)"
+            ),
+        ])
+    func testErrorBody(body: String, expected: String) async throws {
         try await withTemporaryDirectoryAsync { directory in
             let transport = MockTransport(responses: [
-                .init(statusCode: 403, json: #"{"error": true, "reason": "Missing scope"}"#)
+                .init(statusCode: 403, json: body)
             ])
             let client = try makeClient(transport: transport, directory: directory)
 
@@ -290,7 +302,7 @@ struct StratoClientTests {
                 return
             }
             #expect(status == 403)
-            #expect(message == "Missing scope")
+            #expect(message == expected)
         }
     }
 

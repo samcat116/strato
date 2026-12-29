@@ -52,10 +52,8 @@ extension Request {
     }
 
     private func requireLabelAction(on node: IAMNode) async throws {
-        guard try await can(IAMRoleRegistry.labelAction, on: node) else {
-            throw Abort(
-                .forbidden,
-                reason: "Changing labels requires '\(IAMRoleRegistry.labelAction)'. Nothing was saved.")
-        }
+        try await authorize(
+            IAMRoleRegistry.labelAction, on: node,
+            "Changing labels requires '\(IAMRoleRegistry.labelAction)'. Nothing was saved.", hint: "Nothing was saved.")
     }
 }

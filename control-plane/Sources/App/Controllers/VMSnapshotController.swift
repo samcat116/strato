@@ -167,11 +167,9 @@ extension VMController {
         let snapshot = try await fetchSnapshot(req: req, vm: vm)
         let snapshotID = try snapshot.requireID()
 
-        let canDelete = try await req.can(
-            "vm:snapshot", on: IAMNode(type: .vmSnapshot, id: snapshotID))
-        guard canDelete else {
-            throw Abort(.forbidden, reason: "You don't have permission to delete this checkpoint")
-        }
+        try await req.authorize(
+            "vm:snapshot", on: IAMNode(type: .vmSnapshot, id: snapshotID),
+            "You don't have permission to delete this checkpoint")
 
         let accepted = try await SnapshotArtifactMutation.delete(
             snapshot, actor: actor,
@@ -203,11 +201,9 @@ extension VMController {
         let snapshotID = try snapshot.requireID()
         let vmID = try vm.requireID()
 
-        let canRestore = try await req.can(
-            "vm:restore", on: IAMNode(type: .vmSnapshot, id: snapshotID))
-        guard canRestore else {
-            throw Abort(.forbidden, reason: "You don't have permission to restore this checkpoint")
-        }
+        try await req.authorize(
+            "vm:restore", on: IAMNode(type: .vmSnapshot, id: snapshotID),
+            "You don't have permission to restore this checkpoint")
         guard snapshot.canRestore else {
             throw Abort(
                 .conflict,

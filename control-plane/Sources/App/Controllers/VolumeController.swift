@@ -52,11 +52,8 @@ struct VolumeController: RouteCollection {
             let projectId = UUID(uuidString: projectIdString)
         {
             // Verify user has access to the project
-            let hasAccess = try await req.can("project:read", on: IAMNode(type: .project, id: projectId))
-
-            guard hasAccess else {
-                throw Abort(.forbidden, reason: "You don't have access to this project")
-            }
+            try await req.authorize(
+                "project:read", on: IAMNode(type: .project, id: projectId), "You don't have access to this project")
 
             query = query.filter(\.$project.$id == projectId)
         } else {
@@ -149,12 +146,8 @@ struct VolumeController: RouteCollection {
             // volume source: provisioning hands the agent a signed download URL
             // for it, so accepting an unauthorized image ID would let a user
             // materialize another project's image into their own volume.
-            let hasImagePermission = try await req.can(
-                "image:read", on: IAMNode(type: .image, id: sourceImageId))
-
-            guard hasImagePermission else {
-                throw Abort(.forbidden, reason: "Access denied to image")
-            }
+            try await req.authorize(
+                "image:read", on: IAMNode(type: .image, id: sourceImageId), "Access denied to image")
 
             guard image.status == .ready else {
                 throw Abort(.badRequest, reason: "Source image is not ready (status: '\(image.status.rawValue)')")
@@ -1508,9 +1501,8 @@ struct VolumeController: RouteCollection {
         guard let projectID = req.query[UUID.self, at: "project_id"] else {
             throw Abort(.badRequest, reason: "'project_id' is required")
         }
-        guard try await req.can("project:read", on: IAMNode(type: .project, id: projectID)) else {
-            throw Abort(.forbidden, reason: "You don't have access to this project")
-        }
+        try await req.authorize(
+            "project:read", on: IAMNode(type: .project, id: projectID), "You don't have access to this project")
 
         let snapshots = try await VolumeSnapshot.query(on: req.db)
             .filter(\.$project.$id == projectID)
@@ -1562,11 +1554,9 @@ struct VolumeController: RouteCollection {
         let snapshot = try await fetchSnapshot(req: req, of: volume)
         let snapshotId = try snapshot.requireID()
 
-        let hasPermission = try await req.can(
-            "volume:snapshot", on: IAMNode(type: .volumeSnapshot, id: snapshotId))
-        guard hasPermission else {
-            throw Abort(.forbidden, reason: "You don't have permission to delete this snapshot")
-        }
+        try await req.authorize(
+            "volume:snapshot", on: IAMNode(type: .volumeSnapshot, id: snapshotId),
+            "You don't have permission to delete this snapshot")
 
         let accepted = try await SnapshotArtifactMutation.delete(
             snapshot, actor: actor,
@@ -1765,9 +1755,9 @@ struct VolumeController: RouteCollection {
         else {
             throw Abort(.notFound, reason: "Source snapshot not found in this project")
         }
-        guard try await req.can("volume:clone", on: IAMNode(type: .volume, id: snapshot.$volume.id)) else {
-            throw Abort(.forbidden, reason: "You don't have permission to clone the snapshot's volume")
-        }
+        try await req.authorize(
+            "volume:clone", on: IAMNode(type: .volume, id: snapshot.$volume.id),
+            "You don't have permission to clone the snapshot's volume")
         guard snapshot.exportedAt != nil else { throw Self.snapshotNotExported }
         return snapshot
     }

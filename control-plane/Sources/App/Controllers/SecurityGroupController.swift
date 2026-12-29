@@ -54,11 +54,9 @@ struct SecurityGroupController: RouteCollection {
         // and a tier-2 guardrail can narrow it.
         var visibility: ProjectVisibility?
         if let requestedProjectId {
-            let hasAccess = try await req.can(
-                "project:read", on: IAMNode(type: .project, id: requestedProjectId))
-            guard hasAccess else {
-                throw Abort(.forbidden, reason: "You don't have access to this project")
-            }
+            try await req.authorize(
+                "project:read", on: IAMNode(type: .project, id: requestedProjectId),
+                "You don't have access to this project")
             query = query.filter(\.$project.$id == requestedProjectId)
         } else {
             // Narrow to the projects the caller could reach, then let the

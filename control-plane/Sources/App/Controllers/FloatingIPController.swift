@@ -34,11 +34,9 @@ struct FloatingIPController: RouteCollection {
     /// the same trust level as site management: a pool decides which external
     /// addresses a site answers for.
     private func requireManageAgents(_ req: Request, scope: OrganizationScope) async throws {
-        let allowed = try await req.can("agent:manage", on: scope.checkNode)
-        guard allowed else {
-            throw Abort(
-                .forbidden, reason: "You don't have permission to manage floating IP pools for this organization")
-        }
+        try await req.authorize(
+            "agent:manage", on: scope.checkNode,
+            "You don't have permission to manage floating IP pools for this organization")
     }
 
     /// `manage` on the site being pinned (resolved through the site's parent
@@ -46,10 +44,9 @@ struct FloatingIPController: RouteCollection {
     /// authorizing only the pool's own org/OU would let one tenant's admin
     /// claim (and block) another tenant's site.
     private func requireSiteManage(_ req: Request, site: Site) async throws {
-        let allowed = try await req.can("site:manage", on: IAMNode(type: .site, id: try site.requireID()))
-        guard allowed else {
-            throw Abort(.forbidden, reason: "You don't have 'manage' permission on this site")
-        }
+        try await req.authorize(
+            "site:manage", on: IAMNode(type: .site, id: try site.requireID()),
+            "You don't have 'manage' permission on this site")
     }
 
     /// The IAM action standing for pool `view`/`manage`: a pool's access *is*
@@ -78,11 +75,9 @@ struct FloatingIPController: RouteCollection {
             return
         }
         let check = Self.poolScopeCheck(scope, manage: manage)
-        guard try await req.can(check.action, on: check.node) else {
-            throw Abort(
-                .forbidden,
-                reason: "You don't have '\(manage ? "manage" : "view")' permission on this floating IP pool")
-        }
+        try await req.authorize(
+            check.action, on: check.node,
+            "You don't have '\(manage ? "manage" : "view")' permission on this floating IP pool")
     }
 
     private func findPool(_ req: Request) async throws -> FloatingIPPool {
@@ -355,11 +350,9 @@ struct FloatingIPController: RouteCollection {
         // that is logged and that a guardrail can narrow.
         var visibility: ProjectVisibility?
         if let requestedProjectId {
-            let hasAccess = try await req.can(
-                "project:read", on: IAMNode(type: .project, id: requestedProjectId))
-            guard hasAccess else {
-                throw Abort(.forbidden, reason: "You don't have access to this project")
-            }
+            try await req.authorize(
+                "project:read", on: IAMNode(type: .project, id: requestedProjectId),
+                "You don't have access to this project")
             query = query.filter(\.$project.$id == requestedProjectId)
         } else {
             // Narrow to the projects the caller could reach, then let the

@@ -340,7 +340,7 @@ struct AgentWebSocketController: RouteCollection {
                         code: errorCode, logger: req.logger)
                     // Let the frame handler close forbidden connections after
                     // the registration error has been queued.
-                    if (error as? Abort)?.status == .forbidden { throw error }
+                    if (error as? any AbortError)?.status == .forbidden { throw error }
                 }
 
             case .agentHeartbeat:

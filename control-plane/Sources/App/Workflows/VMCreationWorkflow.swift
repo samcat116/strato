@@ -142,11 +142,7 @@ enum VMCreationWorkflow {
         }
 
         // Check user permission on image
-        let hasImagePermission = try await req.can("image:read", on: IAMNode(type: .image, id: imageId))
-
-        guard hasImagePermission else {
-            throw Abort(.forbidden, reason: "Access denied to image")
-        }
+        try await req.authorize("image:read", on: IAMNode(type: .image, id: imageId), "Access denied to image")
 
         let image: Image = foundImage
 

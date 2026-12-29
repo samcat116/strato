@@ -224,9 +224,7 @@ struct GuardrailController: RouteCollection {
     func create(req: Request) async throws -> Response {
         let payload = try req.content.decodeValidated(CreateGuardrailRequest.self)
         let node = try IAMNode(resourceType: payload.nodeType, resourceId: payload.nodeId)
-        guard try await req.can("iam:setPolicy", on: node) else {
-            throw Abort(.forbidden, reason: Self.deniedReason)
-        }
+        try await req.authorize("iam:setPolicy", on: node, Self.deniedReason)
 
         // Two input modes, mirroring roles (#605): the structured matchers (the
         // builder assembles the forbid) or a hand-written `cedarText`. Both at

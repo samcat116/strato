@@ -68,11 +68,9 @@ struct DNSController: RouteCollection {
         // and a tier-2 guardrail can narrow it.
         var visibility: ProjectVisibility?
         if let requestedProjectID {
-            let hasAccess = try await req.can(
-                "project:read", on: IAMNode(type: .project, id: requestedProjectID))
-            guard hasAccess else {
-                throw Abort(.forbidden, reason: "You don't have access to this project")
-            }
+            try await req.authorize(
+                "project:read", on: IAMNode(type: .project, id: requestedProjectID),
+                "You don't have access to this project")
             query = query.filter(\.$project.$id == requestedProjectID)
         } else {
             let resolved = try await ProjectVisibility.resolve(on: req)
@@ -596,10 +594,8 @@ struct DNSController: RouteCollection {
         guard let zone = try await DNSZone.find(zoneID, on: req.db) else {
             throw Abort(.notFound, reason: "DNS zone not found")
         }
-        let allowed = try await req.can(action, on: IAMNode(type: .dnsZone, id: zoneID))
-        guard allowed else {
-            throw Abort(.forbidden, reason: "You don't have '\(action)' access on this DNS zone")
-        }
+        try await req.authorize(
+            action, on: IAMNode(type: .dnsZone, id: zoneID), "You don't have '\(action)' access on this DNS zone")
         return zone
     }
 
@@ -620,10 +616,8 @@ struct DNSController: RouteCollection {
         else {
             throw Abort(.notFound, reason: "Record not found in this DNS zone")
         }
-        let allowed = try await req.can(action, on: IAMNode(type: .dnsRecord, id: recordID))
-        guard allowed else {
-            throw Abort(.forbidden, reason: "You don't have '\(action)' access on this DNS record")
-        }
+        try await req.authorize(
+            action, on: IAMNode(type: .dnsRecord, id: recordID), "You don't have '\(action)' access on this DNS record")
         return (zone, record)
     }
 
@@ -636,10 +630,9 @@ struct DNSController: RouteCollection {
         guard let network = try await LogicalNetwork.find(networkID, on: req.db) else {
             throw Abort(.badRequest, reason: "Network \(networkID) does not exist")
         }
-        let allowed = try await req.can("network:update", on: IAMNode(type: .network, id: networkID))
-        guard allowed else {
-            throw Abort(.forbidden, reason: "You don't have permission to modify this network")
-        }
+        try await req.authorize(
+            "network:update", on: IAMNode(type: .network, id: networkID),
+            "You don't have permission to modify this network")
         // After the network check, never before: a containment refusal handed
         // to a caller who can't touch the network would tell them it exists in
         // another project (issue #777).

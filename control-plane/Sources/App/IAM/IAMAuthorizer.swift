@@ -442,8 +442,13 @@ extension Request {
     ///   `.internalServerError` when the evaluator cannot answer (fail
     ///   closed).
     func can(_ action: String, on node: IAMNode) async throws -> Bool {
+        try await decision(action, on: node).allowed
+    }
+
+    /// `can` with what decided it.
+    func decision(_ action: String, on node: IAMNode) async throws -> CedarCheckDecision {
         let principal = try requireActingPrincipal()
-        let decision = try await IAMAuthorizer.authorize(
+        return try await IAMAuthorizer.authorize(
             principal: principal,
             action: action,
             node: node,
@@ -453,7 +458,6 @@ extension Request {
             app: application,
             db: db
         )
-        return decision.allowed
     }
 
     /// Scope a list: the subset of `nodes` the current user may `action`,
@@ -484,10 +488,20 @@ extension Request {
         return Set(decisions.filter { $0.value.allowed }.keys)
     }
 
-    /// Enforce `action` on `node`, throwing `.forbidden` when denied.
-    func authorize(_ action: String, on node: IAMNode) async throws {
+    /// Enforce `action` on `node`, throwing a `PermissionRefusal` when denied.
+    ///
+    /// Every handler refuses through this, so that the caller learns which
+    /// permission to ask for.
+    ///
+    /// - Parameters:
+    ///   - general: what a caller reads who may not see `node`.
+    ///   - hint: a sentence for after the explanation, with a way out.
+    func authorize(
+        _ action: String, on node: IAMNode, _ general: String = "Insufficient permissions for this operation",
+        hint: String? = nil
+    ) async throws {
         guard try await can(action, on: node) else {
-            throw Abort(.forbidden, reason: "Insufficient permissions for this operation")
+            throw try await refusal(of: action, on: node, general, hint: hint)
         }
     }
 
@@ -538,11 +552,11 @@ extension Request {
             // Only its credential can stop a system admin here, so say that
             // instead of telling an admin they are not one.
             if auth.get(User.self)?.isSystemAdmin == true, !iamAuthState.restriction.isUnrestricted {
-                throw Abort(
-                    .forbidden,
-                    reason: "This credential is restricted and does not cover '\(action)' on the platform")
+                throw try await refusal(of: action, on: .platform, deniedReason)
             }
-            throw Abort(.forbidden, reason: deniedReason)
+            throw PermissionRefusal(
+                reason: deniedReason,
+                explanation: AccessExplanation(permission: action, cause: .systemAdministrator))
         }
         guard let user = auth.get(User.self) else {
             throw Abort(.forbidden, reason: deniedReason)
