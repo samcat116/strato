@@ -135,7 +135,7 @@ final class PolicyUsage: Sendable {
         try await sql.raw(
             """
             INSERT INTO policy_usage (policy_id, action, last_day)
-            SELECT p.id, u.action, DATE '1970-01-01' + u.day
+            SELECT p.id, u.action, DATE '1970-01-01' + u.day::int
             FROM unnest(\(bind: rows.map(\.id)), \(bind: rows.map(\.action)), \(bind: rows.map(\.day)))
                 AS u (policy_id, action, day)
             JOIN policies p ON p.id = u.policy_id
