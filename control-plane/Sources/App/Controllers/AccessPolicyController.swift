@@ -278,7 +278,7 @@ struct AccessPolicyController: RouteCollection {
         if let place {
             let (type, id) = try Self.reference(place, "where")
             // Only policies are set for the installation, so no other endpoint takes it.
-            let installation = type == IAMNodeType.platform.rawValue && id == IAMNode.platform.id.uuidString
+            let installation = type == IAMNodeType.platform.rawValue && UUID(uuidString: id) == IAMNode.platform.id
             let node = installation ? .platform : try IAMNode(resourceType: type, resourceId: id)
             try await req.requireRuleAdministration(
                 at: node, write: false, "Reading policies takes the iam:readPolicy permission here")
