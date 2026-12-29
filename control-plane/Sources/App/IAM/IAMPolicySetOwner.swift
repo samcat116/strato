@@ -148,9 +148,17 @@ struct IAMPolicySetOwner {
     /// what, not data inside the subtree.
     func requirePolicyAdmin(write: Bool, req: Request) async throws {
         guard try await req.can(write ? "iam:setPolicy" : "iam:readPolicy", on: node) else {
-            throw Abort(
-                .forbidden,
-                reason: "Managing \(kind.plural) requires admin on the \(kind.noun)'s owner or a container above it")
+            throw Abort(.forbidden, reason: deniedReason)
         }
+    }
+
+    /// The gate for policies that already exist, which their owner's own rules
+    /// cannot close to the admins above it.
+    func requireRuleAdministration(write: Bool, req: Request) async throws {
+        try await req.requireRuleAdministration(at: node, write: write, deniedReason)
+    }
+
+    private var deniedReason: String {
+        "Managing \(kind.plural) requires admin on the \(kind.noun)'s owner or a container above it"
     }
 }

@@ -31,8 +31,14 @@ struct WhoCanEntry: Content, Hashable, Sendable {
     let principal: WhoCanPrincipalRef
     let source: WhoCanSource
     /// The canonical role id that carries the action; nil for non-binding
-    /// sources.
+    /// sources and for a policy that no single role describes.
     let role: UUID?
+    /// The policy behind a binding (#2002). Nil for the other sources.
+    let policyID: UUID?
+    let policyName: String?
+    /// The policy has a condition, so it gives the action only to a request that
+    /// meets it.
+    let conditional: Bool
     /// The tree node the binding is attached to — the resource itself when the
     /// grant is direct, an ancestor when it is inherited.
     let grantedOn: IAMNode?
@@ -47,23 +53,23 @@ struct WhoCanEntry: Content, Hashable, Sendable {
     /// grants are still sitting here?" are both things this endpoint is asked,
     /// and dropping the row would make an un-revoked grant on a departed
     /// employee invisible to exactly the audit meant to catch it.
-    let principalDisabled: Bool
+    private(set) var principalDisabled: Bool
     /// The principal lives outside the resource's organization: a user with
     /// no membership there, or a group owned by another org. Cross-org access
     /// is exactly what most needs to be visible (issue #485), so it is marked
     /// here the same way it is in the members lists — reported, never
     /// filtered.
-    let principalExternalToOrg: Bool
+    private(set) var principalExternalToOrg: Bool
     /// The grant is real but a ceiling (a guardrail or authored forbid) denies
     /// it: this principal cannot actually perform the action here, and the
     /// enforcer would agree (`can()` returns false for them). Marked rather than
     /// filtered, like `principalDisabled` — a grant that a ceiling neutralises
     /// is exactly what an admin auditing "who can reach this?" needs to see,
     /// alongside "whose grant is now dead weight?" (#610).
-    let ceilinged: Bool
+    private(set) var ceilinged: Bool
     /// The ceiling policy ids that deny this grant (`guardrail-<id>` /
     /// `policy-<id>`), when `ceilinged`. Nil otherwise.
-    let ceilingPolicyIDs: [String]?
+    private(set) var ceilingPolicyIDs: [String]?
 
     init(
         principal: WhoCanPrincipalRef,
@@ -72,10 +78,9 @@ struct WhoCanEntry: Content, Hashable, Sendable {
         grantedOn: IAMNode?,
         via: WhoCanPrincipalRef?,
         expiresAt: Date?,
-        principalDisabled: Bool = false,
-        principalExternalToOrg: Bool = false,
-        ceilinged: Bool = false,
-        ceilingPolicyIDs: [String]? = nil
+        policyID: UUID? = nil,
+        policyName: String? = nil,
+        conditional: Bool = false
     ) {
         self.principal = principal
         self.source = source
@@ -83,34 +88,32 @@ struct WhoCanEntry: Content, Hashable, Sendable {
         self.grantedOn = grantedOn
         self.via = via
         self.expiresAt = expiresAt
-        self.principalDisabled = principalDisabled
-        self.principalExternalToOrg = principalExternalToOrg
-        self.ceilinged = ceilinged
-        self.ceilingPolicyIDs = ceilingPolicyIDs
+        self.policyID = policyID
+        self.policyName = policyName
+        self.conditional = conditional
+        self.principalDisabled = false
+        self.principalExternalToOrg = false
+        self.ceilinged = false
+        self.ceilingPolicyIDs = nil
     }
 
     fileprivate func markingPrincipalDisabled() -> WhoCanEntry {
-        WhoCanEntry(
-            principal: principal, source: source, role: role, grantedOn: grantedOn,
-            via: via, expiresAt: expiresAt, principalDisabled: true,
-            principalExternalToOrg: principalExternalToOrg,
-            ceilinged: ceilinged, ceilingPolicyIDs: ceilingPolicyIDs)
+        var entry = self
+        entry.principalDisabled = true
+        return entry
     }
 
     fileprivate func markingPrincipalExternal() -> WhoCanEntry {
-        WhoCanEntry(
-            principal: principal, source: source, role: role, grantedOn: grantedOn,
-            via: via, expiresAt: expiresAt, principalDisabled: principalDisabled,
-            principalExternalToOrg: true,
-            ceilinged: ceilinged, ceilingPolicyIDs: ceilingPolicyIDs)
+        var entry = self
+        entry.principalExternalToOrg = true
+        return entry
     }
 
     fileprivate func markingCeilinged(_ policyIDs: [String]) -> WhoCanEntry {
-        WhoCanEntry(
-            principal: principal, source: source, role: role, grantedOn: grantedOn,
-            via: via, expiresAt: expiresAt, principalDisabled: principalDisabled,
-            principalExternalToOrg: principalExternalToOrg,
-            ceilinged: true, ceilingPolicyIDs: policyIDs)
+        var entry = self
+        entry.ceilinged = true
+        entry.ceilingPolicyIDs = policyIDs
+        return entry
     }
 }
 
@@ -124,7 +127,8 @@ struct WhoCanCeiling: Content, Hashable, Sendable {
     let kind: Kind
     let id: UUID
     let name: String
-    /// The container the ceiling hangs on (guardrails) or the owner (policies).
+    /// The container the ceiling hangs on (guardrails), the owner (authored
+    /// policies) or the place it is set for (policies that block).
     let node: IAMNode
 }
 
@@ -308,9 +312,45 @@ enum WhoCanService {
                 WhoCanCeiling(kind: .policy, id: match.policyID, name: match.name, node: match.owner))
         }
 
+        for (policy, place) in try await blocks(covering: action, along: chain, on: db) {
+            ceilings.append(
+                WhoCanCeiling(kind: .policy, id: try policy.requireID(), name: policy.name, node: place))
+        }
+
         return ceilings.sorted {
             ($0.kind.rawValue, $0.name) < ($1.kind.rawValue, $1.name)
         }
+    }
+
+    /// The policies in force that block the action somewhere on the chain, with
+    /// each place (#2002).
+    private static func blocks(
+        covering action: String, along chain: [IAMNode], on db: any Database
+    ) async throws -> [(policy: AccessPolicy, place: IAMNode)] {
+        guard !chain.isEmpty else { return [] }
+        return try await AccessPolicyEntry.query(on: db)
+            .filter(\.$kind == .where)
+            .group(.or) { anyNode in
+                for node in chain {
+                    anyNode.group(.and) { thisNode in
+                        thisNode.filter(\.$entityType == node.type.rawValue)
+                        thisNode.filter(\.$entityID == node.id)
+                    }
+                }
+            }
+            .join(AccessPolicy.self, on: \AccessPolicyEntry.$policyID == \AccessPolicy.$id)
+            .group(.or) { active in
+                active.filter(AccessPolicy.self, \.$endsAt == nil)
+                active.filter(AccessPolicy.self, \.$endsAt > Date())
+            }
+            .all()
+            .compactMap { entry in
+                let policy = try entry.joined(AccessPolicy.self)
+                guard policy.permissions.map(PolicyPermission.init).covers(action),
+                    let type = IAMNodeType(rawValue: entry.entityType)
+                else { return nil }
+                return (policy, IAMNode(type: type, id: entry.entityID))
+            }
     }
 
     /// The authored policies in force on the queried node that may bear on the
@@ -489,17 +529,31 @@ enum WhoCanService {
             .compactMap(\.id)
     }
 
-    /// Bindings along the chain whose role carries the action, plus the users
-    /// each group binding expands to.
-    private static func bindingEntries(
-        action: String, chain: [IAMNode], on db: any Database
-    ) async throws -> [WhoCanEntry] {
-        guard !chain.isEmpty else { return [] }
-        let grantingRoles = try await grantingRoleBindingValues(action: action, chain: chain, on: db)
-        guard !grantingRoles.isEmpty else { return [] }
+    /// A binding that gives an action, and the policy it belongs to if any.
+    private struct GrantingBinding {
+        let binding: RoleBinding
+        let policy: AccessPolicy?
+        let node: IAMNode
+        let principalType: IAMPrincipalType
 
-        let bindings = try await RoleBinding.query(on: db)
-            .filter(\.$roleID ~~ grantingRoles)
+        func entry(for principal: WhoCanPrincipalRef, via group: WhoCanPrincipalRef? = nil) -> WhoCanEntry {
+            WhoCanEntry(
+                principal: principal, source: .binding,
+                role: binding.roleID == RoleBinding.noRoleID ? nil : binding.roleID,
+                grantedOn: node, via: group, expiresAt: binding.expiresAt,
+                policyID: policy?.id, policyName: policy?.name, conditional: policy?.condition != nil)
+        }
+    }
+
+    /// The active bindings along the chain that give the action, through their
+    /// policy or through a role.
+    private static func grantingBindings(
+        action: String, chain: [IAMNode], group: UUID? = nil, on db: any Database
+    ) async throws -> [GrantingBinding] {
+        guard !chain.isEmpty else { return [] }
+        let grantingRoles = Set(try await grantingRoleBindingValues(action: action, chain: chain, on: db))
+
+        let query = RoleBinding.query(on: db)
             .group(.or) { anyNode in
                 for node in chain {
                     anyNode.group(.and) { thisNode in
@@ -509,52 +563,56 @@ enum WhoCanService {
                 }
             }
             .active()
-            .all()
+            .join(AccessPolicy.self, on: \RoleBinding.$policyID == \AccessPolicy.$id, method: .left)
+        if let group {
+            query.filter(\.$principalType == IAMPrincipalType.group.rawValue).filter(\.$principalID == group)
+        }
+        return try await query.all().compactMap { binding in
+            guard let nodeType = IAMNodeType(rawValue: binding.nodeType),
+                let principalType = IAMPrincipalType(rawValue: binding.principalType)
+            else { return nil }
+            let policy = binding.policyID == nil ? nil : try binding.joined(AccessPolicy.self)
+            let grants =
+                if let policy, policy.customRoleID == nil {
+                    policy.permissions.map(PolicyPermission.init).covers(action)
+                } else {
+                    grantingRoles.contains(binding.roleID)
+                }
+            guard grants else { return nil }
+            return GrantingBinding(
+                binding: binding, policy: policy, node: IAMNode(type: nodeType, id: binding.nodeID),
+                principalType: principalType)
+        }
+    }
+
+    /// The holders of the bindings that give the action, plus the users each
+    /// group binding expands to.
+    private static func bindingEntries(
+        action: String, chain: [IAMNode], on db: any Database
+    ) async throws -> [WhoCanEntry] {
+        let bindings = try await grantingBindings(action: action, chain: chain, on: db)
         guard !bindings.isEmpty else { return [] }
 
-        var entries: [WhoCanEntry] = []
-        for binding in bindings {
-            guard
-                let principalType = IAMPrincipalType(rawValue: binding.principalType),
-                let nodeType = IAMNodeType(rawValue: binding.nodeType)
-            else { continue }
-            entries.append(
-                WhoCanEntry(
-                    principal: WhoCanPrincipalRef(type: principalType, id: binding.principalID),
-                    source: .binding,
-                    role: binding.roleID,
-                    grantedOn: IAMNode(type: nodeType, id: binding.nodeID),
-                    via: nil,
-                    expiresAt: binding.expiresAt
-                )
-            )
+        var entries = bindings.map {
+            $0.entry(for: WhoCanPrincipalRef(type: $0.principalType, id: $0.binding.principalID))
         }
 
         // Expand group bindings to their members. Groups are flat (`user_groups`
         // has no group-in-group edge), so one pass fully resolves them; nested
         // groups would need this to iterate to a fixed point.
-        let groupBindings = bindings.filter { $0.principalType == IAMPrincipalType.group.rawValue }
+        let groupBindings = bindings.filter { $0.principalType == .group }
         guard !groupBindings.isEmpty else { return entries }
 
         let memberships = try await UserGroup.query(on: db)
-            .filter(\.$group.$id ~~ Array(Set(groupBindings.map(\.principalID))))
+            .filter(\.$group.$id ~~ Set(groupBindings.map(\.binding.principalID)))
             .all()
         let membersByGroup = Dictionary(grouping: memberships, by: { $0.$group.id })
 
-        for binding in groupBindings {
-            guard let nodeType = IAMNodeType(rawValue: binding.nodeType) else { continue }
-            let group = WhoCanPrincipalRef(type: .group, id: binding.principalID)
-            for membership in membersByGroup[binding.principalID] ?? [] {
+        for granting in groupBindings {
+            let group = WhoCanPrincipalRef(type: .group, id: granting.binding.principalID)
+            for membership in membersByGroup[group.id] ?? [] {
                 entries.append(
-                    WhoCanEntry(
-                        principal: WhoCanPrincipalRef(type: .user, id: membership.$user.id),
-                        source: .binding,
-                        role: binding.roleID,
-                        grantedOn: IAMNode(type: nodeType, id: binding.nodeID),
-                        via: group,
-                        expiresAt: binding.expiresAt
-                    )
-                )
+                    granting.entry(for: WhoCanPrincipalRef(type: .user, id: membership.$user.id), via: group))
             }
         }
         return entries
@@ -614,7 +672,10 @@ enum WhoCanService {
             if lhs.role != rhs.role {
                 return (lhs.role?.uuidString ?? "") < (rhs.role?.uuidString ?? "")
             }
-            return (lhs.via?.id.uuidString ?? "") < (rhs.via?.id.uuidString ?? "")
+            if lhs.via != rhs.via {
+                return (lhs.via?.id.uuidString ?? "") < (rhs.via?.id.uuidString ?? "")
+            }
+            return (lhs.policyName ?? "") < (rhs.policyName ?? "")
         }
     }
 
@@ -719,26 +780,24 @@ enum WhoCanService {
     private static func groupIsGranted(
         groupID: UUID, action: String, node: IAMNode, on db: any Database
     ) async throws -> Bool {
+        // A condition asks about a request, and a group makes none. So a policy
+        // with one gives a group nothing, and blocks it.
         let chain = try await IAMResourceTree.ancestors(of: node, on: db)
-        guard !chain.isEmpty else { return false }
-        let grantingRoles = try await grantingRoleBindingValues(action: action, chain: chain, on: db)
-        guard !grantingRoles.isEmpty else { return false }
+        let grants = try await grantingBindings(action: action, chain: chain, group: groupID, on: db)
+        guard grants.contains(where: { $0.policy?.condition == nil }) else { return false }
 
-        let matches = try await RoleBinding.query(on: db)
-            .filter(\.$roleID ~~ grantingRoles)
-            .filter(\.$principalType == IAMPrincipalType.group.rawValue)
-            .filter(\.$principalID == groupID)
-            .group(.or) { anyNode in
-                for node in chain {
-                    anyNode.group(.and) { thisNode in
-                        thisNode.filter(\.$nodeType == node.type.rawValue)
-                        thisNode.filter(\.$nodeID == node.id)
-                    }
-                }
-            }
-            .active()
-            .count()
-        return matches > 0
+        let group = IAMPrincipal(type: .group, id: groupID)
+        for (policy, _) in try await blocks(covering: action, along: chain, on: db) {
+            let names = try await AccessPolicyEntry.query(on: db)
+                .filter(\.$policyID == policy.requireID())
+                .filter(\.$kind != .where)
+                .filter(\.$entityType == group.type.rawValue)
+                .filter(\.$entityID == groupID)
+                .all()
+            if names.contains(where: { $0.kind == .except }) { continue }
+            if policy.everyone || !names.isEmpty { return false }
+        }
+        return true
     }
 }
 

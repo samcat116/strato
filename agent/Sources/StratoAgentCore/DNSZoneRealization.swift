@@ -423,12 +423,12 @@ extension DNSZoneReconciler {
         let plans = try plan(zones: zones)
         let observed = try await actuator.observeDNSZones()
         let networkIDsByZone = Dictionary(
-            uniqueKeysWithValues: try zones.map {
+            try zones.map {
                 (
                     try UUID(protocolString: $0.zoneID),
                     Set(try $0.networkIds.values.map { try UUID(protocolString: $0) })
                 )
-            })
+            }, uniquingKeysWith: { $0.union($1) })
         var failures: [ReconcileStepFailure] = []
 
         for write in writes(desired: plans, observed: observed) {

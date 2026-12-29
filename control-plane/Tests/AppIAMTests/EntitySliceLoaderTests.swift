@@ -184,7 +184,7 @@ final class EntitySliceLoaderTests {
             try await builder.addUserToOrganization(user: user, organization: tree.org)
             let group = try await builder.createGroup(name: "cache-team", description: "d", organization: tree.org)
             try await UserGroup(userID: user.id!, groupID: group.id!).save(on: app.db)
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .group, principalID: group.id!, role: .viewer,
                 nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
 
@@ -219,7 +219,7 @@ final class EntitySliceLoaderTests {
             try await builder.addUserToOrganization(user: user, organization: tree.org)
             let group = try await builder.createGroup(name: "reuse-team", description: "d", organization: tree.org)
             try await UserGroup(userID: user.id!, groupID: group.id!).save(on: app.db)
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .group, principalID: group.id!, role: .viewer,
                 nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
 
@@ -311,10 +311,10 @@ final class EntitySliceLoaderTests {
             let tree = try await buildTree(builder, prefix: "Grants")
             let user = try await builder.createUser(username: "grant-user", email: "grant@example.com")
 
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .user, principalID: user.id!, role: .viewer,
                 nodeType: .virtualMachine, nodeID: tree.vm.id!, createdBy: nil, on: app.db)
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .user, principalID: user.id!, role: .editor,
                 nodeType: .organizationalUnit, nodeID: tree.ou.id!, createdBy: nil, on: app.db)
 
@@ -334,7 +334,7 @@ final class EntitySliceLoaderTests {
             let other = try await buildTree(builder, prefix: "LeakOther")
             let user = try await builder.createUser(username: "leak-user", email: "leak@example.com")
 
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .user, principalID: user.id!, role: .admin,
                 nodeType: .organization, nodeID: other.org.id!, createdBy: nil, on: app.db)
 
@@ -352,7 +352,7 @@ final class EntitySliceLoaderTests {
             let group = try await builder.createGroup(name: "ops", description: "d", organization: tree.org)
             try await UserGroup(userID: user.id!, groupID: group.id!).save(on: app.db)
 
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .group, principalID: group.id!, role: .operator,
                 nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
 
@@ -372,7 +372,7 @@ final class EntitySliceLoaderTests {
             let user = try await builder.createUser(username: "nonmember", email: "nonmember@example.com")
             let group = try await builder.createGroup(name: "others", description: "d", organization: tree.org)
 
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .group, principalID: group.id!, role: .admin,
                 nodeType: .organization, nodeID: tree.org.id!, createdBy: nil, on: app.db)
 
@@ -388,7 +388,7 @@ final class EntitySliceLoaderTests {
             let tree = try await buildTree(builder, prefix: "Expiry")
             let user = try await builder.createUser(username: "exp-user", email: "exp@example.com")
 
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .user, principalID: user.id!, role: .admin,
                 nodeType: .project, nodeID: tree.project.id!, createdBy: nil,
                 expiresAt: Date(timeIntervalSinceNow: -60), on: app.db)
@@ -417,7 +417,7 @@ final class EntitySliceLoaderTests {
             let outsider = try await builder.createUser(username: "outsider", email: "outsider@example.com")
             try await builder.addUserToOrganization(user: outsider, organization: otherOrg)
 
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .user, principalID: outsider.id!, role: .editor,
                 nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
 
@@ -445,7 +445,7 @@ final class EntitySliceLoaderTests {
             for name in ["g1", "g2", "g3"] {
                 let group = try await builder.createGroup(name: name, description: "d", organization: tree.org)
                 try await UserGroup(userID: user.id!, groupID: group.id!).save(on: app.db)
-                try await RoleBindingService.grant(
+                try await insertUnlinkedRoleBinding(
                     principalType: .group, principalID: group.id!, role: .viewer,
                     nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
             }
@@ -485,7 +485,7 @@ final class EntitySliceLoaderTests {
             let builder = TestDataBuilder(db: app.db)
             let tree = try await buildTree(builder, prefix: "Ctx")
             let user = try await builder.createUser(username: "ctx-user", email: "ctx@example.com")
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .user, principalID: user.id!, role: .admin,
                 nodeType: .organization, nodeID: tree.org.id!, createdBy: nil, on: app.db)
 
@@ -519,10 +519,10 @@ final class EntitySliceLoaderTests {
             // A binding for a role the compiled set does not know — a role
             // created after this replica's last rebuild, or deleted since.
             let unknownRoleID = UUID()
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .user, principalID: user.id!, roleID: unknownRoleID,
                 nodeType: .organization, nodeID: tree.org.id!, createdBy: nil, on: app.db)
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .user, principalID: user.id!, role: .viewer,
                 nodeType: .organization, nodeID: tree.org.id!, createdBy: nil, on: app.db)
 
@@ -603,13 +603,13 @@ final class EntitySliceLoaderTests {
                 username: "cross-root", email: "cr@example.com", isSystemAdmin: true)
             let nobody = try await builder.createUser(username: "cross-nobody", email: "cn@example.com")
 
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .group, principalID: group.id!, role: .operator,
                 nodeType: .organizationalUnit, nodeID: tree.ou.id!, createdBy: nil, on: app.db)
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .user, principalID: outsider.id!, role: .viewer,
                 nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .user, principalID: member.id!, role: .editor,
                 nodeType: .virtualMachine, nodeID: tree.vm.id!, createdBy: nil, on: app.db)
 

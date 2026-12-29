@@ -109,6 +109,8 @@ something on purpose, `repeating` there says why. To run a few cases:
 DOUBLE_FIRE_ONLY='floating-ips' swift test --package-path control-plane --filter DoubleFire
 ```
 
+Set `DOUBLE_FIRE_REPORT=1` as well to print the replies and changed tables of each case.
+
 ## Unsupported routes
 
 Every other mutation route is unsupported, with no exemptions. That includes

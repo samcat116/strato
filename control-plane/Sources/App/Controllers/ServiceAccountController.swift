@@ -235,7 +235,8 @@ struct ServiceAccountController: RouteCollection {
         try await req.db.transaction { db in
             try await ProjectTransferIAM.lockAuthorizedProject(
                 IAMNode(type: .project, id: projectID), cache: req.iamCache, on: db)
-            try await RoleBindingService.keep((.serviceAccount, accountID), on: db)
+            // Two of these at once would leave the account with two roles.
+            guard try await ServiceAccount.lockRow(accountID, on: db) else { throw Abort(.notFound) }
             // Replace, not accumulate: one project role per account, the same
             // shape the member endpoints keep for users.
             try await RoleBindingService.revoke(

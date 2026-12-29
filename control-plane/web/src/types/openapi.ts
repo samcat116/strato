@@ -1854,7 +1854,7 @@ export interface paths {
         get?: never;
         /**
          * Choose whether a network's private subnets are announced
-         * @description Turns the announcement of the network's private subnets on or off, so that outside clients reach its VMs at their private addresses without a static route. Security groups still apply. Idempotent. Requires `network:announce`, which no built-in role carries, because every project at the site shares the outside's one routing table.
+         * @description Turns the announcement of the network's private subnets on or off, so that outside clients reach its VMs at their private addresses without a static route. Security groups still apply. Idempotent. Requires `network:announce` on the network and on its site. No built-in role carries it, because every project at the site shares the outside's one routing table.
          *
          *     Turning it on is refused with `409` unless the network's site is of type `bgp` and has a range of uplink addresses, the network has external access, and its subnets are private ranges that overlap neither another announced network at the site nor the site's own ranges. While it is on, the network's subnets and external access can't change. A change is recorded as a `network.announcement_enabled` or `network.announcement_disabled` audit event.
          */
@@ -5626,7 +5626,7 @@ export interface paths {
         };
         /**
          * List guardrails on a node
-         * @description By default the guardrails attached directly to the node. With `effective=true`, every enabled guardrail in force there — the node's own plus everything inherited from above — together with the ancestor chain the set was assembled from. Guardrails intersect: the effective set is the whole list, not the nearest entry. Admin-gated on the node.
+         * @description By default the guardrails attached directly to the node. With `effective=true`, every enabled guardrail in force there — the node's own plus everything inherited from above — together with the ancestor chain the set was assembled from. Guardrails intersect: the effective set is the whole list, not the nearest entry. Admin-gated on the node, or on one above it.
          */
         get: operations["listGuardrails"];
         put?: never;
@@ -5653,7 +5653,7 @@ export interface paths {
         };
         /**
          * Get a guardrail
-         * @description Admin-gated on the node the guardrail attaches to.
+         * @description Admin-gated on the node the guardrail attaches to, or on one above it.
          */
         get: operations["getGuardrail"];
         put?: never;
@@ -5823,7 +5823,7 @@ export interface paths {
         };
         /**
          * Get an authored policy
-         * @description Admin-gated on the policy's owner (`iam:readPolicy`).
+         * @description Admin-gated on the policy's owner, or on a node above it (`iam:readPolicy`).
          */
         get: operations["getPolicy"];
         put?: never;
@@ -11576,9 +11576,17 @@ export interface components {
             source: components["schemas"]["IAMWhoCanSource"];
             /**
              * Format: uuid
-             * @description The canonical role id that carries the action; absent for non-binding sources.
+             * @description The canonical role id that carries the action; absent for non-binding sources and for a policy that no single role describes.
              */
             role?: string;
+            /**
+             * Format: uuid
+             * @description The policy behind the binding; absent for the other sources.
+             */
+            policyID?: string;
+            policyName?: string;
+            /** @description The policy has a condition, so it gives the action only to a request that meets it. */
+            conditional?: boolean;
             /** @description The node the binding is attached to — the resource itself when the grant is direct, an ancestor when it is inherited. */
             grantedOn?: components["schemas"]["IAMNode"];
             /** @description The group the user inherited the binding through; absent when the binding names the user directly. */
@@ -11594,14 +11602,14 @@ export interface components {
             /** @description The ceiling policy ids that deny this grant (`guardrail-<id>` / `policy-<id>`), when `ceilinged`. May be empty even when `ceilinged` is true if the denial is structural — a fail-closed on an inconsistent/truncated ancestor chain — rather than a named ceiling. */
             ceilingPolicyIDs?: string[];
         };
-        /** @description A ceiling in force on the queried resource — a guardrail inherited down the tree, or an authored forbid policy scoped to it (#610). Which grants it neutralises is on the entries (`ceilinged`); this is the summary of what constrains the resource. */
+        /** @description A ceiling in force on the queried resource — a guardrail inherited down the tree, a policy that blocks, or an authored forbid policy scoped to it (#610). Which grants it neutralises is on the entries (`ceilinged`); this is the summary of what constrains the resource. */
         IAMWhoCanCeiling: {
             /** @enum {string} */
             kind: "guardrail" | "policy";
             /** Format: uuid */
             id: string;
             name: string;
-            /** @description The container a guardrail hangs on, or the owner of a policy. */
+            /** @description The container a guardrail hangs on, the place a policy blocks, or the owner of an authored policy. */
             node: components["schemas"]["IAMNode"];
         };
         IAMWhoCanResponse: {

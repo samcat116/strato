@@ -310,13 +310,31 @@ struct NetworkAnnouncementTests {
         }
     }
 
-    @Test("A project's own administrator can't announce, and a custom role can allow it")
+    @Test("A project's administrators can't let themselves announce, and whoever runs the site can let them")
     func permission() async throws {
         try await withFixture { fixture in
             let network = try await fixture.network("web", "10.20.0.0/24")
             #expect(try await fixture.announce(network, token: fixture.ownerToken).status == .forbidden)
             #expect(try await fixture.desired().isEmpty)
             #expect(try await fixture.announce(UUID()).status == .notFound)
+
+            // A policy of the project's own reaches its networks, not the site.
+            let project = try fixture.project.requireID().uuidString.lowercased()
+            let person = try fixture.owner.requireID().uuidString.lowercased()
+            let policy = try await fixture.send(
+                .POST, "iam/policies",
+                body: PolicyController.CreatePolicyRequest(
+                    name: "self-service", description: nil, ownerType: .project,
+                    ownerId: fixture.project.requireID(),
+                    cedarText: """
+                        permit (principal == User::"\(person)", action == Action::"network:announce",
+                            resource in Project::"\(project)");
+                        """,
+                    enabled: true, id: nil))
+            try #require(policy.status == .created, "\(policy.body.string)")
+            let refused = try await fixture.announce(network, token: fixture.ownerToken)
+            #expect(refused.status == .forbidden)
+            #expect(refused.body.string.contains("site"))
 
             let role = try await fixture.send(
                 .POST, "iam/roles",
@@ -329,6 +347,11 @@ struct NetworkAnnouncementTests {
                 principalType: .user, principalID: fixture.owner.requireID(),
                 roleID: role.content.decode(RoleController.RoleDTO.self).id, nodeType: .project,
                 nodeID: fixture.project.requireID(), createdBy: nil, on: fixture.app.db)
+            #expect(try await fixture.announce(network, token: fixture.ownerToken).status == .forbidden)
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: fixture.owner.requireID(),
+                roleID: role.content.decode(RoleController.RoleDTO.self).id, nodeType: .site,
+                nodeID: fixture.site.requireID(), createdBy: nil, on: fixture.app.db)
             #expect(try await fixture.announce(network, token: fixture.ownerToken).status == .ok)
         }
     }

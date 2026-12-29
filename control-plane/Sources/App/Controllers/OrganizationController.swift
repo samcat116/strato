@@ -1,6 +1,7 @@
 import Foundation
 import Vapor
 import Fluent
+import SQLKit
 
 struct OrganizationController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
@@ -319,11 +320,9 @@ struct OrganizationController: RouteCollection {
             throw Abort(.badRequest, reason: "Cannot delete the default organization")
         }
 
-        // The projects that cascade away with the organization: the workload
-        // check below names them, and the roles and policies they own go with
-        // them. Their *bindings* are swept inside the transaction instead, by
-        // `ResourceBindingCleanup`, which re-reads this set there rather than
-        // trusting a snapshot taken outside it.
+        // The projects that would cascade away with the organization, for the
+        // checks below, which name them. The delete itself reads them again
+        // under a lock, because one can move to another organization until then.
         let orgProjectIDs = try await Project.query(on: req.db)
             .filter(\.$organization.$id == organizationID)
             .all(\.$id)
@@ -364,6 +363,7 @@ struct OrganizationController: RouteCollection {
         let (removed, retiredSigner) = try await PolicySetVersionService.withPolicySetChange(on: req.db) {
             db -> (Int, GuestSigner?) in
             let retiredSigner: GuestSigner?
+            let projectIDs = try await Self.lockProjects(ofOrganization: organizationID, on: db)
             // Bindings first: the sweep reads the rows the delete cascades
             // away — the org node, its folders, its projects, and everything
             // each project carries (STR-137) — so it cannot run after them.
@@ -372,7 +372,7 @@ struct OrganizationController: RouteCollection {
             // project's default group names itself, and that reference refuses
             // the cascade.
             let securityGroupIDs = try await SecurityGroup.query(on: db)
-                .filter(\.$project.$id ~~ cascadedProjectIDs).all(\.$id)
+                .filter(\.$project.$id ~~ projectIDs).all(\.$id)
             try await SecurityGroupRule.query(on: db)
                 .filter(\.$securityGroup.$id ~~ securityGroupIDs).delete()
             // Projects cascade away with the organization, and VM rows used to
@@ -395,7 +395,7 @@ struct OrganizationController: RouteCollection {
                 by: .organization, ownerID: organizationID, on: db)
             var removedPolicies = try await PolicyStore.deleteOwned(
                 by: .organization, ownerID: organizationID, on: db)
-            for projectID in cascadedProjectIDs {
+            for projectID in projectIDs {
                 removedRoles += try await RoleStore.deleteOwned(by: .project, ownerID: projectID, on: db)
                 removedPolicies += try await PolicyStore.deleteOwned(by: .project, ownerID: projectID, on: db)
             }
@@ -418,6 +418,20 @@ struct OrganizationController: RouteCollection {
         }
 
         return .noContent
+    }
+
+    /// The projects in an organization and its folders, locked so that none can
+    /// move away before the transaction ends. One that was moving is left out.
+    private static func lockProjects(ofOrganization id: UUID, on db: any Database) async throws -> [UUID] {
+        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        return try await sql.raw(
+            """
+            SELECT id FROM projects
+            WHERE organization_id = \(bind: id) OR organizational_unit_id IN (
+                SELECT id FROM organizational_units WHERE organization_id = \(bind: id))
+            ORDER BY id FOR UPDATE
+            """
+        ).all().map { try $0.decode(column: "id", as: UUID.self) }
     }
 
     // MARK: - Organization Switching
@@ -567,9 +581,7 @@ struct OrganizationController: RouteCollection {
             else {
                 throw Abort(.notFound, reason: "User is not a member of this organization")
             }
-            if try await Self.hasAdminBinding(userID: userID, organizationID: organizationID, on: db),
-                try await Self.adminBindingCount(organizationID: organizationID, on: db) <= 1
-            {
+            if try await OrganizationAdmins.isLast(userID, of: organizationID, on: db) {
                 throw Abort(.badRequest, reason: "Cannot remove the last admin from organization")
             }
             try await membership.delete(on: db)
@@ -641,9 +653,8 @@ struct OrganizationController: RouteCollection {
             // Prevent changing role if this would remove the last admin. The
             // organization-row lock makes the count and write one invariant
             // across concurrent demotions and removals.
-            if try await Self.hasAdminBinding(userID: userID, organizationID: organizationID, on: db),
-                resolved?.id != IAMRole.admin.seededID,
-                try await Self.adminBindingCount(organizationID: organizationID, on: db) <= 1
+            if resolved?.id != IAMRole.admin.seededID,
+                try await OrganizationAdmins.isLast(userID, of: organizationID, on: db)
             {
                 throw Abort(.badRequest, reason: "Cannot change role of the last admin")
             }
@@ -655,30 +666,5 @@ struct OrganizationController: RouteCollection {
         }
 
         return try await report(for: proposed, req: req).encodeResponse(status: .ok, for: req)
-    }
-
-    private static func hasAdminBinding(
-        userID: UUID, organizationID: UUID, on db: any Database
-    ) async throws -> Bool {
-        try await RoleBinding.query(on: db)
-            .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-            .filter(\.$principalID == userID)
-            .filter(\.$roleID == IAMRole.admin.seededID)
-            .filter(\.$nodeType == IAMNodeType.organization.rawValue)
-            .filter(\.$nodeID == organizationID)
-            .active()
-            .first() != nil
-    }
-
-    private static func adminBindingCount(
-        organizationID: UUID, on db: any Database
-    ) async throws -> Int {
-        try await RoleBinding.query(on: db)
-            .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-            .filter(\.$roleID == IAMRole.admin.seededID)
-            .filter(\.$nodeType == IAMNodeType.organization.rawValue)
-            .filter(\.$nodeID == organizationID)
-            .active()
-            .count()
     }
 }

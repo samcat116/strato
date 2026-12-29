@@ -153,6 +153,14 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
             .init("POST /api/organizations/{thirdOrg}/projects", #"{"name":"Late","description":""}"#),
             before: "DELETE FROM sites WHERE organization_id = '{thirdOrg}'"),
         .init(
+            .init("DELETE /api/organizations/{thirdOrg}"),
+            .init("POST /api/projects/{emptyProject}/transfer", #"{"organizationId":"{org}"}"#),
+            before: """
+                DELETE FROM sites WHERE organization_id = '{thirdOrg}';
+                DELETE FROM role_bindings WHERE node_id = '{emptyProject}';
+                UPDATE projects SET organization_id = '{thirdOrg}' WHERE id = '{emptyProject}'
+                """),
+        .init(
             .init("DELETE /api/organizations/{org}/groups/{group}"),
             .init("POST /api/organizations/{org}/groups/{group}/members", #"{"userIds":["{member}"]}"#)),
         .init(
@@ -215,6 +223,9 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
         .init(
             .init("PATCH /api/projects/{project}/members/{grouped}", #"{"role":"{editorRole}"}"#),
             .init("DELETE /api/projects/{project}/members/{grouped}")),
+        .init(
+            .init("PUT /api/service-accounts/{serviceAccount}/project-role", #"{"role":"viewer"}"#),
+            .init("PUT /api/service-accounts/{serviceAccount}/project-role", #"{"role":"editor"}"#)),
     ]
 
     static let all = deletions + contests
@@ -243,7 +254,7 @@ extension DoubleFireTests {
             + (refused == [true, false] ? [backward.rowsAfterFirst] : [])
         let differences = allowed.map { DoubleFireDiff.between($0, together.rows, world: world) }
         let matches = differences.contains { $0.isEmpty }
-        print(
+        DoubleFire.report(
             "DF|pair \(pair.testDescription)|seq \(forward.responses.map(\.status)) \(backward.responses.map(\.status))"
                 + "|sim \(together.responses.map(\.status))|met \(together.met)"
                 + "|race \(matches ? [] : differences.map { $0.keys.sorted() })")

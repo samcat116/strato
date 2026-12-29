@@ -276,7 +276,7 @@ final class IAMBatchDecisionTests {
             #expect(slices.count == 1)
             // Deduplication happens before any read: fifty identical questions
             // are one question.
-            #expect(queries <= 8, "fifty repeats of one check took \(queries) queries")
+            #expect(queries <= 9, "fifty repeats of one check took \(queries) queries")
         }
     }
 

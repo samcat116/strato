@@ -143,6 +143,10 @@ struct DoubleFireJob: Sendable, CustomTestStringConvertible {
             """
         ) { loop, _ in await VMFleetRunDispatcher.sweep(app: loop.app) },
         sweep(
+            "job: give old role bindings a policy",
+            "UPDATE role_bindings SET policy_id = NULL WHERE node_id = '{project}'"
+        ) { loop, _ in _ = try? await PolicyLinker.linkBindings(on: loop.app.db, logger: loop.app.logger) },
+        sweep(
             "job: remove image files",
             """
             INSERT INTO image_object_deletions (id, object_key, is_prefix, attempts, next_attempt_at, created_at,
@@ -294,7 +298,7 @@ extension DoubleFireTests {
         let repeats = DoubleFireDiff.between(sequential.rowsAfterFirst, sequential.rows, world: world)
         let repeated =
             Set(repeats.keys).union(sequential.sent.count == sequential.sentByFirst ? [] : ["requests"])
-        print(
+        DoubleFire.report(
             "DF|\(job.name)|seq \(sequential.statuses)|sim \(simultaneous.statuses)|met \(simultaneous.met)"
                 + "|skew \(simultaneous.skew)|repeat \(repeats.keys.sorted())|race \(differences.keys.sorted())"
                 + "|work \(work.keys.sorted())|sent \(sequential.sent) \(simultaneous.sent)")

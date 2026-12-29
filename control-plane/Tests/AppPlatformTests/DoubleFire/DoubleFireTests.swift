@@ -32,7 +32,7 @@ struct DoubleFireTests {
         let simultaneous = try await DoubleFire.run(.simultaneous, world: world, before: before, call)
         let differences = DoubleFireDiff.between(sequential.rows, simultaneous.rows, world: world)
         let repeats = DoubleFireDiff.between(sequential.rowsAfterFirst, sequential.rows, world: world)
-        print(
+        DoubleFire.report(
             "DF|\(request.testDescription)|seq \(sequential.statuses)|sim \(simultaneous.statuses)"
                 + "|met \(simultaneous.met)|skew \(simultaneous.skew)|repeat \(repeats.keys.sorted())"
                 + "|race \(differences.keys.sorted())")
@@ -46,7 +46,7 @@ struct DoubleFireTests {
             let together = try await DoubleFire.run(.simultaneous, world: world, before: before, keyed)
             for (shape, outcome) in [("in a row", twice), ("at once", together)] {
                 let extra = DoubleFireDiff.between(sequential.rowsAfterFirst, outcome.rows, world: world)
-                print("DF-KEY|\(request.line)|\(shape)|\(outcome.statuses)|\(extra.keys.sorted())")
+                DoubleFire.report("DF-KEY|\(request.line)|\(shape)|\(outcome.statuses)|\(extra.keys.sorted())")
                 #expect(outcome.statuses.allSatisfy { (200..<300).contains($0) || $0 == 409 }, "with a key, \(shape)")
                 for (table, difference) in extra {
                     Issue.record("with a key, \(shape), \(table): \(difference)")

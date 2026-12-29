@@ -19,6 +19,11 @@ import VaporTesting
 /// shows both of them waiting, the transaction commits and they go on together.
 /// A handler that checks first and writes later therefore always loses here.
 enum DoubleFire {
+    /// What each case did, for a person to read. Off unless asked for.
+    static func report(_ line: @autoclosure () -> String) {
+        if Environment.get("DOUBLE_FIRE_REPORT") != nil { print(line()) }
+    }
+
     /// How the pair is fired.
     enum Shape: String, Sendable {
         case sequential

@@ -248,6 +248,9 @@ struct VMController: RouteCollection {
                     deviceName: "net\(orderIndex)",
                     orderIndex: orderIndex)
                 interface.attachGeneration = targetGeneration
+                // Before the insert, whose foreign key locks the network's row:
+                // a network update takes these two locks in this order.
+                try await IPAMService.lockNetworkAllocations([networkID], on: db)
                 try await interface.save(on: db)
 
                 let groupIDs: [UUID]
@@ -271,16 +274,18 @@ struct VMController: RouteCollection {
                     family: .ipv4,
                     address: allocation.ipAddress,
                     prefixLength: allocation.prefixLength,
-                    gateway: network.gateway
+                    gateway: allocation.gateway
                 ).save(on: db)
-                if let allocation6 = try await IPAMService.allocateIPv6(for: network, on: db) {
+                if let allocation6 = try await IPAMService.allocateIPv6(
+                    for: network, mtu: request.mtu, on: db)
+                {
                     try await VMInterfaceAddress(
                         interfaceID: interfaceID,
                         logicalNetworkID: networkID,
                         family: .ipv6,
                         address: allocation6.ipAddress,
                         prefixLength: allocation6.prefixLength,
-                        gateway: network.gateway6
+                        gateway: allocation6.gateway
                     ).save(on: db)
                 }
             }

@@ -146,6 +146,17 @@ actor AgentMaintenanceLoop {
         await ImageImportLease.recoverAbandoned(app: app)
         try checkTickPreconditions()
 
+        // Servers from before policies write bindings without one (#2002). Those
+        // work as they are, so there is no hurry.
+        if tick % 20 == 0 {
+            do {
+                try await PolicyLinker.linkBindings(on: app.db, logger: app.logger)
+            } catch {
+                app.logger.error("Could not look for role bindings without a policy: \(error)")
+            }
+        }
+        try checkTickPreconditions()
+
         // Prune expired idempotency keys every 120 ticks. Its predicate uses
         // PostgreSQL `now()` directly, so it needs no bound tick instant.
         if tick % 120 == 0 {
