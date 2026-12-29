@@ -153,7 +153,8 @@ struct AccessPolicyWriter {
             try requireReach(of: draft)
             try await requireCondition(of: draft)
             let organizationID = current.policy.organizationID
-            let checked = Checked(draft: draft, organizationID: organizationID, external: [], newMembers: [])
+            let checked = Checked(
+                draft: draft, organizationID: organizationID, external: [], newMembers: [], labelLocks: [:])
             try await requireAdministrator(after: [.update(current, checked)], in: organizationID)
             return true
         } catch is any AbortError {
