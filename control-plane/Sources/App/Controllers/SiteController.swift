@@ -196,7 +196,7 @@ struct SiteController: RouteCollection {
             locationLabel: create.locationLabel, regionCode: create.regionCode)
 
         let labels = try await req.authorizedInitialLabels(
-            create.labels, in: scope.checkNode, creatingWith: "agent:manage")
+            create.labels, in: scope.checkNode, creatingWith: "agent:createSite")
         let site = Site(
             name: create.name,
             description: create.description,

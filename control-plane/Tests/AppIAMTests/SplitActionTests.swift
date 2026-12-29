@@ -240,7 +240,7 @@ struct SplitActionTests {
     ) async throws {
         var status: HTTPStatus?
         let body: [String: Any] = [
-            "name": "\(effect) \(UUID())", "effect": effect, "permissions": permissions,
+            "name": "\(effect)-\(UUID().uuidString.lowercased())", "effect": effect, "permissions": permissions,
             "who": [["type": "user", "id": try user.requireID().uuidString]],
             "where": [["type": "organization", "id": fixture.organizationID.uuidString]],
         ]
