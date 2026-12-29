@@ -98,6 +98,9 @@ extension SandboxController {
                     throw error
                 }
             }, count: download.sizeBytes ?? -1)
+        // The answer to HEAD has no body, so nothing would run the closure above,
+        // and the stream would stay open and keep the sandbox awake.
+        if req.method == .HEAD { await stream.close() }
         return response
     }
 
