@@ -139,9 +139,9 @@ extension VMController {
         guard let projectID = req.query[UUID.self, at: "project_id"] else {
             throw Abort(.badRequest, reason: "'project_id' is required")
         }
-        guard try await req.can("project:read", on: IAMNode(type: .project, id: projectID)),
-            let project = try await Project.find(projectID, on: req.db)
-        else {
+        try await req.authorize(
+            "project:read", on: IAMNode(type: .project, id: projectID), "You don't have access to this project")
+        guard let project = try await Project.find(projectID, on: req.db) else {
             throw Abort(.forbidden, reason: "You don't have access to this project")
         }
         return VMCPUTypesResponse(

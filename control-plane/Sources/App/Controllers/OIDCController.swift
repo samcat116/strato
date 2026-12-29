@@ -617,9 +617,8 @@ struct OIDCController: RouteCollection {
     // `oidc:*` action family.
 
     private func verifyOrganizationAccess(req: Request, organizationID: UUID) async throws {
-        guard try await req.can("org:read", on: IAMNode(type: .organization, id: organizationID)) else {
-            throw Abort(.forbidden, reason: "Access denied to organization")
-        }
+        try await req.authorize(
+            "org:read", on: IAMNode(type: .organization, id: organizationID), "Access denied to organization")
     }
 
     private func verifyOrganizationAdminAccess(req: Request, organizationID: UUID) async throws {

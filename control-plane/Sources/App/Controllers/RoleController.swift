@@ -467,8 +467,7 @@ struct RoleController: RouteCollection {
     /// The node's own canonical read action — `project:read` for a project,
     /// `vm:read` for a VM, and so on.
     private func requireNodeRead(_ node: IAMNode, req: Request) async throws {
-        guard try await req.can(node.type.readAction, on: node) else {
-            throw Abort(.forbidden, reason: "Listing the roles bindable here requires read access to it")
-        }
+        try await req.authorize(
+            node.type.readAction, on: node, "Listing the roles bindable here requires read access to it")
     }
 }
