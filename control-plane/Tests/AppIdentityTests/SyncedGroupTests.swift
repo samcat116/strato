@@ -200,7 +200,8 @@ struct SyncedGroupTests {
     @Test("Any other group can be changed by hand, and says who was")
     func byHand() async throws {
         try await withFixture { fixture in
-            #expect(try await fixture.add("alice").status == .ok)
+            let added = try await fixture.add("alice")
+            #expect(added.status == .ok)
             // Being named again changes nothing.
             #expect(try await fixture.add("alice").status == .ok)
             #expect(try await fixture.members() == ["alice": .manual])
