@@ -20,7 +20,7 @@ VM = dict(id=ID, name="worker", description="", image="disk", status="Running", 
           memory=2 << 30, maxMemory=4 << 30, memoryFormatted="2 GiB", disk=10 << 30, diskFormatted="10 GiB",
           networkInterfaces=[], conditions=CONDITIONS)
 SANDBOX = dict(id=ID, name="job", image="example", environment="test", cpus=1, memory=2048,
-               env={}, status="Running", conditions=CONDITIONS)
+               env={}, envValuesHidden=False, status="Running", conditions=CONDITIONS)
 EVENT = dict(timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), message="done", labels={"stream": "stdout"})
 
 
