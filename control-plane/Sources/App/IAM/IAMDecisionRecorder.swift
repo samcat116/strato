@@ -681,6 +681,7 @@ struct IAMDecisionLogLifecycleHandler: LifecycleHandler {
     }
 
     func shutdownAsync(_ application: Application) async {
+        await application.policyUsage.flush()
         guard let recorder = application.iamDecisionRecorderIfCreated else { return }
         // Write out whatever is still queued before Fluent's pools close. The
         // drain task is tracked by the background-task registry, but that

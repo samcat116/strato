@@ -359,5 +359,7 @@ extension Application {
         migrations.add(CreatePolicies())
         migrations.add(AddLabelsToStorageResources())
         migrations.add(LockPoliciesLosingNames())
+        // #2039: when each policy was last used.
+        migrations.add(CreatePolicyUsage())
     }
 }

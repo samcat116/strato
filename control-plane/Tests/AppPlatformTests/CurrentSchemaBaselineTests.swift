@@ -214,6 +214,7 @@ struct CurrentSchemaBaselineTests {
             try await CreatePolicies().prepare(on: app.db)
             try await AddLabelsToStorageResources().prepare(on: app.db)
             try await LockPoliciesLosingNames().prepare(on: app.db)
+            try await CreatePolicyUsage().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -277,10 +278,12 @@ struct CurrentSchemaBaselineTests {
             // #2002 adds the policies and their entries, and the policy of a role
             // binding and of a guardrail. Deleting the last binding or entry of a
             // policy deletes it, which takes two triggers and their functions.
-            #expect(upgradedCounts.tables == 96)
-            #expect(upgradedCounts.columns == 1300)
-            #expect(upgradedCounts.constraints == 456)
-            #expect(upgradedCounts.indexes == 329)
+            // #2039 adds one table (three columns, primary key, foreign key) and
+            // one policies column.
+            #expect(upgradedCounts.tables == 97)
+            #expect(upgradedCounts.columns == 1304)
+            #expect(upgradedCounts.constraints == 458)
+            #expect(upgradedCounts.indexes == 330)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 9)
             #expect(upgradedCounts.functions == baselineCounts.functions + 7)

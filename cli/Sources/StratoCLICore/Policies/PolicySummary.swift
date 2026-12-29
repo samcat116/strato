@@ -78,6 +78,9 @@ public enum PolicySummary {
         table.addRow(["where", places(policy)])
         table.addRow(["until", until(policy, date: date)])
         if let condition = policy.when { table.addRow(["when", condition]) }
+        if let since = policy.usageSince {
+            table.addRow(["last used", policy.lastUsed ?? "not since \(date(since))"])
+        }
         table.addRow(["managed by", policy.originRef ?? policy.origin.rawValue])
         table.addRow(["revision", "\(policy.revision)"])
         return table

@@ -21,7 +21,9 @@ struct PolicyDescriptor: Equatable, Sendable {
 
     /// Cedar-side names use lowercased UUIDs, matching `CedarEntityUID`'s
     /// convention and the `role-`/`guardrail-` id shapes.
-    static func policyID(_ id: UUID) -> String { "policy-\(id.uuidString.lowercased())" }
+    static func policyID(_ id: UUID) -> String { "\(policyIDPrefix)\(id.uuidString.lowercased())" }
+
+    static let policyIDPrefix = "policy-"
 
     init(id: UUID, name: String, cedarText: String) {
         self.id = id
