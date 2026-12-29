@@ -1,5 +1,6 @@
 "use client";
 
+import { PoliciesAction } from "@/components/policies";
 import { RowAction } from "@/components/ui/row-action";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { confirmAction } from "@/providers/confirmation-provider";
@@ -73,6 +74,7 @@ export function GroupsTable({
             </TableCell>
             <TableCell className="text-right">
               <div className="flex items-center justify-end gap-1">
+                <PoliciesAction type="group" id={group.id} name={group.name} />
                 <RowAction
                   icon={Users}
                   label={`Manage members of ${group.name}`}

@@ -12,6 +12,7 @@ import {
   useLabelSelection,
 } from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
+import { AccessAction } from "@/components/policies";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
 import {
@@ -165,6 +166,7 @@ export function FloatingIPTable({
             </TableCell>
             <TableCell className="text-right">
               <MetadataRowAction target={metadataTargets.floatingIP(address)} />
+              <AccessAction type="floating_ip" id={address.id} name={address.address} />
               {!attached && permissions[`attach:${address.id}`] && (
                 <RowAction
                   icon={Link2}

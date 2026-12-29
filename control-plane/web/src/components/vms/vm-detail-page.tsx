@@ -20,6 +20,7 @@ import {
   Monitor,
   History,
   Pencil,
+  KeyRound,
 } from "lucide-react";
 import { MetadataCard, metadataTargets } from "@/components/metadata";
 import { Card, CardContent } from "@/components/ui/card";
@@ -49,6 +50,7 @@ import { VMGuestConfigurationCard } from "@/components/vms/vm-guest-configuratio
 import { VMExecSessionsCard } from "@/components/vms/vm-exec-sessions-card";
 import { VMGuestAgentCard } from "@/components/vms/vm-guest-agent-card";
 import { cpuTypeLabel, HOST_CPU_TYPE } from "@/components/vms/vm-cpu-type-select";
+import { MachineAccess, PlaceAccess } from "@/components/policies";
 import { EditVMDialog } from "@/components/vms/edit-vm-dialog";
 import { RetryPlacementButton } from "@/components/vms/retry-placement-button";
 import { OperationHistoryCard } from "@/components/workloads/operation-history-card";
@@ -269,6 +271,10 @@ export function VMDetailPage({ id }: { id: string }) {
             >
               <ScrollText aria-hidden="true" className="hidden size-4 sm:block" />
               Logs
+            </TabsTrigger>
+            <TabsTrigger value="access" className="data-[state=active]:bg-muted">
+              <KeyRound aria-hidden="true" className="hidden size-4 sm:block" />
+              Access
             </TabsTrigger>
             <TabsTrigger
               value="activity"
@@ -550,6 +556,11 @@ export function VMDetailPage({ id }: { id: string }) {
 
         <TabsContent value="logs" className="mt-4">
           <LogViewer vmId={id} />
+        </TabsContent>
+
+        <TabsContent value="access" className="mt-4 space-y-6">
+          <PlaceAccess type="virtual_machine" id={id} />
+          <MachineAccess type="virtual_machine" id={id} />
         </TabsContent>
 
         <TabsContent value="activity" className="mt-4">
