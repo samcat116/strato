@@ -7,7 +7,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import { authorizationApi, type CheckPrincipal } from "@/lib/api/authorization";
+import { authorizationApi } from "@/lib/api/authorization";
 import { errorMessage } from "@/lib/errors";
 import { useActionCatalog, useUsers, useGroups } from "@/lib/hooks";
 import { useServiceAccounts } from "@/lib/hooks/use-project-integrations";
@@ -15,6 +15,11 @@ import { useWorkloadRegistrations } from "@/lib/hooks/use-workload-registrations
 import { useAuth, useOrganization, useProjectContext } from "@/providers";
 import type { ActionCheckItem } from "@/types/api";
 import { NodePicker } from "./node-picker";
+
+type PickedPrincipal = {
+  type: "user" | "group" | "service_account" | "workload";
+  id: string;
+};
 
 function emptyCheck(key: string): ActionCheckItem {
   return { key, action: "", node: { type: "project", id: "" } };
@@ -50,7 +55,7 @@ function CheckForm({ orgId, projectId }: { orgId: string; projectId: string }) {
   const { data: groups = [] } = useGroups(orgId);
   const { data: accounts = [] } = useServiceAccounts(projectId);
   const { data: workloads = [] } = useWorkloadRegistrations(!!user?.isSystemAdmin);
-  const [principal, setPrincipal] = useState<CheckPrincipal>({ type: "user", id: "" });
+  const [principal, setPrincipal] = useState<PickedPrincipal>({ type: "user", id: "" });
   const [checks, setChecks] = useState([emptyCheck("0")]);
   const next = useRef(1);
   const lookup = useMutation({
@@ -86,7 +91,7 @@ function CheckForm({ orgId, projectId }: { orgId: string; projectId: string }) {
               value={principal.type}
               onChange={(e) => {
                 lookup.reset();
-                setPrincipal({ type: e.target.value as CheckPrincipal["type"], id: "" });
+                setPrincipal({ type: e.target.value as PickedPrincipal["type"], id: "" });
               }}
             >
               <option value="user">User</option>

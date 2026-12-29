@@ -93,9 +93,10 @@ extension VMController {
             ? false : try req.content.decode(CancelVMMigrationRequest.self).targetIsGone ?? false
         if targetIsGone {
             // Vouching for a host is its operator's call, not the VM owner's.
-            guard try await req.can("agent:manage", on: IAMNode(type: .agent, id: migration.targetAgentID)) else {
-                throw Abort(.forbidden, reason: "Only someone who manages the target host can say that it is gone.")
-            }
+            try await req.authorize(
+                "agent:manage", on: IAMNode(type: .agent, id: migration.targetAgentID),
+                "Only someone who manages the target host can say that it is gone.",
+                hint: "Only someone who manages the target host can say that it is gone.")
         }
         let cancelled = try await VMMigrationService(app: req.application).cancel(
             migration.requireID(), targetIsGone: targetIsGone, on: req.db)

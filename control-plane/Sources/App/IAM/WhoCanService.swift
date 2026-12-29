@@ -737,18 +737,22 @@ enum WhoCanService {
             return answers
         }
 
-        guard try await principalMayAct(principal, on: db) else {
-            return Dictionary(uniqueKeysWithValues: distinct.map { ($0, false) })
-        }
+        let decisions = try await decisions(
+            for: principal, action: action, nodes: distinct, app: app, cache: cache, on: db)
+        return Dictionary(uniqueKeysWithValues: distinct.map { ($0, decisions?[$0]?.verdict.allowed ?? false) })
+    }
 
-        let built = try await IAMDecisionEngine.compiledSet(app)
+    /// What the evaluator says about each node, or nil when nothing the principal
+    /// holds counts, because it can't act at all.
+    static func decisions(
+        for principal: IAMPrincipal, action: String, nodes: Set<IAMNode>,
+        app: Application, cache: IAMRequestCache? = nil, on db: any Database
+    ) async throws -> [IAMNode: IAMDecisionEngine.Decision]? {
+        guard try await principalMayAct(principal, on: db) else { return nil }
         let decisions = try await IAMDecisionEngine.decide(
-            distinct.map { IAMCheckTarget(principal: principal, node: $0) },
-            action: action, built: built, cache: cache, on: db)
-        return Dictionary(
-            uniqueKeysWithValues: distinct.map {
-                ($0, decisions[IAMCheckTarget(principal: principal, node: $0)]?.verdict.allowed ?? false)
-            })
+            nodes.map { IAMCheckTarget(principal: principal, node: $0) }, action: action,
+            built: IAMDecisionEngine.compiledSet(app), cache: cache, on: db)
+        return Dictionary(uniqueKeysWithValues: decisions.map { ($0.key.node, $0.value) })
     }
 
     /// Whether the principal can reach the evaluator at all: its row exists,

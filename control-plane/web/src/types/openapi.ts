@@ -7222,6 +7222,8 @@ export interface components {
             error: boolean;
             /** @description A human-readable explanation. */
             reason: string;
+            /** @description Which permission a `403` was about, and why the caller doesn't have it. Left out when the caller may not see the resource, and when something else than a permission is in the way. */
+            refusal?: components["schemas"]["AccessExplanation"];
         };
         /** @description A health/readiness/liveness report. */
         HealthStatus: {
@@ -12168,14 +12170,46 @@ export interface components {
         };
         IAMActionCheckRequest: {
             checks: components["schemas"]["IAMActionCheckItem"][];
-            /** @description When present, the checks are evaluated for this principal instead of the caller. Requires admin on each named node or a container above it. */
-            principal?: components["schemas"]["IAMPrincipalRef"];
+            /** @description When present, the checks are evaluated for this principal instead of the caller. A VM or sandbox goes by its own ID. Requires admin on each named node or a container above it. */
+            principal?: components["schemas"]["AccessPolicyName"];
+            /**
+             * @description Also say why, in `explanations`.
+             * @default false
+             */
+            explain: boolean;
         };
         IAMActionCheckResponse: {
             /** @description One boolean per submitted check, keyed by its `key`. */
             results: {
                 [key: string]: boolean;
             };
+            /** @description Why, for each check that can be explained to the caller. Only with `explain`. A refusal at a resource the caller may not see has none, and neither has a group, which never makes a request itself. */
+            explanations?: {
+                [key: string]: components["schemas"]["AccessExplanation"];
+            };
+        };
+        /** @description Why a check came out the way it did. */
+        AccessExplanation: {
+            /** @description The permission that the check was about, e.g. `vm:restart`. */
+            permission: string;
+            cause: components["schemas"]["AccessExplanationCause"];
+            /** @description The policies that allow it, or the ones that block it. Empty when the caller may not read the policies there. */
+            policies: components["schemas"]["AccessExplanationPolicy"][];
+        };
+        /**
+         * @description `policy`: a policy allows it. `membership`: everyone in the organization may. `system_administrator`: allowed for a system administrator, or refused to anyone else. `no_policy`: no policy allows it. `blocked`: a policy or guardrail blocks it. `credential`: the API key or CLI session doesn't cover it. `inactive`: the account is disabled or doesn't exist.
+         * @enum {string}
+         */
+        AccessExplanationCause: "policy" | "membership" | "system_administrator" | "no_policy" | "blocked" | "credential" | "inactive";
+        AccessExplanationPolicy: {
+            /**
+             * @description `custom_policy` is Cedar text from the custom policies page.
+             * @enum {string}
+             */
+            kind: "policy" | "guardrail" | "custom_policy";
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         IAMWhoCanRequest: {
             /** @description An IAM action name, e.g. `vm:start`. */

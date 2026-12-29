@@ -89,13 +89,11 @@ enum CrossOrgBindingGate {
             try await isCrossOrg(
                 principalType: principalType, principalID: principalID, node: node, on: req.db)
         else { return false }
-        guard try await req.can("iam:grantExternal", on: node) else {
-            throw Abort(
-                .forbidden,
-                reason:
-                    "The principal is outside this resource's organization; granting it a role requires the iam:grantExternal permission on the resource"
-            )
-        }
+        try await req.authorize(
+            "iam:grantExternal", on: node,
+            "The principal is outside this resource's organization; granting it a role requires the iam:grantExternal permission on the resource",
+            hint: "Whom you named is from outside the organization."
+        )
         return true
     }
 

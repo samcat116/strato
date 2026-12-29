@@ -99,6 +99,12 @@ To see who can reach something, open its **Access** tab or section, or choose
 the key in its row. To see what somebody can reach, choose the key in their row
 on **Members** or **Groups**. The [command line](./cli.md) has the same policies.
 
+When Strato refuses something, it says which permission it takes and why you
+don't have it. If a policy blocks it, only those who may read the policies
+there see which one. To find out for somebody else, choose **Check Access** on
+the resource's **Access** tab, then pick the person or machine and the
+permission. The answer names the policies that allow or block it.
+
 Policies written in Cedar are on **Custom Policies**.
 
 ## Check usage and access
