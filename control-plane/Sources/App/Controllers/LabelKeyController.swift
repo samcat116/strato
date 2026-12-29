@@ -81,9 +81,11 @@ struct LabelKeyController: RouteCollection {
         }
         let carried = try await OwnLabels.carried(
             by: req.requireActingPrincipal(), for: container, cache: req.iamCache, on: req.db)
-        func isBlocked(_ labels: [String: String]) async throws -> Bool {
+        func isBlocked(
+            _ labels: [String: String], for action: String = IAMRoleRegistry.labelAction
+        ) async throws -> Bool {
             try await PolicyUsage.asking {
-                try await req.decision(IAMRoleRegistry.labelAction, on: container, newLabels: labels).isBlocked
+                try await req.decision(action, on: container, newLabels: labels).isBlocked
             }
         }
         // What a block refuses isn't offered, since it would make the form fail.
@@ -98,6 +100,15 @@ struct LabelKeyController: RouteCollection {
         // also refuse labels only together, and then the user has to choose too.
         var prefilled = offered.filter { matched.contains($0.key) && $0.value.count == 1 }.compactMapValues(\.first)
         if prefilled.count > 1, try await isBlocked(prefilled) { prefilled = [:] }
+        // Nor may a label that nobody asked for be what stops the user from creating.
+        // The caller doesn't say what it creates, so all that can be count.
+        let creating = IAMRoleRegistry.allActions.filter {
+            $0.hasSuffix(":create")
+                && CedarSchemaBuilder.resourceTypes(for: $0).contains(container.type.cedarEntityType)
+        }
+        for action in creating.sorted() where !prefilled.isEmpty {
+            if try await isBlocked(prefilled, for: action), try await !isBlocked([:], for: action) { prefilled = [:] }
+        }
         let items = offered.sorted { $0.key < $1.key }.map {
             OwnLabelListResponse.Item(
                 key: $0, values: $1.sorted(), usedInPolicies: matched.contains($0), prefill: prefilled[$0] != nil)
