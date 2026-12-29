@@ -60,7 +60,8 @@ struct ObjectStorageSpace {
     /// Reports everything in `desired` as done, except for what `change` says.
     func report(
         _ desired: DesiredObjectStorage, _ change: (inout ObservedObjectBucket) -> Void = { _ in },
-        key changeKey: (inout ObservedObjectKey) -> Void = { _ in }
+        key changeKey: (inout ObservedObjectKey) -> Void = { _ in },
+        role changeRole: (inout ObservedObjectRole) -> Void = { _ in }
     )
         async throws
     {
@@ -82,6 +83,11 @@ struct ObjectStorageSpace {
                         var key = ObservedObjectKey(keyId: $0.keyID, generation: $0.generation)
                         changeKey(&key)
                         return key
+                    },
+                    roles: account.roles.values.map {
+                        var role = ObservedObjectRole(roleId: $0.roleID, generation: $0.generation)
+                        changeRole(&role)
+                        return role
                     })
             })
         await fixture.app.agentService.applyObservedStateReport(

@@ -115,6 +115,18 @@ def check(binary, server, directory):
     assert "STKEY" in table and "backup" in table, table
     print("PASS: access keys, whose secret is printed once")
 
+    vm = str(uuid.UUID(int=5))
+    access = dict(vmId=vm, buckets=[dict(id=BUCKET, name="assets", access="read")], status="pending")
+    path = f"/api/vms/{vm}/buckets"
+    for args, call in [
+            ([vm], ("GET", path, {}, None)),
+            (["grant", vm, BUCKET], ("PUT", f"{path}/{BUCKET}", {}, dict(access="read"))),
+            (["grant", vm, BUCKET, "--write"], ("PUT", f"{path}/{BUCKET}", {}, dict(access="readWrite"))),
+            (["revoke", vm, BUCKET], ("DELETE", f"{path}/{BUCKET}", {}, None))]:
+        out, calls = run(["vm", "buckets", *args], (200, access))
+        assert calls == [call] and out["buckets"][0]["name"] == "assets"
+    print("PASS: buckets for VMs")
+
     space = dict(projectId=PROJECT, siteId=SITE, endpoint=ENDPOINT, reservedGB=5, status="pending", accountId="RGW1",
                  tenant="t")
     _, calls = run(["object-storage", "reserve", *AT_SITE, "--size", "5"], (200, space))

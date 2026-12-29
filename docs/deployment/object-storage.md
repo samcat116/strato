@@ -183,6 +183,63 @@ log records who created and revoked each key.
 
 With the CLI: `strato bucket key create`, `list`, `get`, `rotate` and `revoke`.
 
+## Let a VM use a bucket without a key
+
+A VM can use buckets of its project with its own identity. Nobody has to put an access key on it, and
+AWS SDKs in the VM find temporary credentials by themselves.
+
+```bash
+curl -X PUT "$STRATO/api/vms/$VM/buckets/$BUCKET" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"access": "read"}'
+```
+
+This needs `vm:update` on the VM and what an access key for the bucket would take. Everyone who can
+enter the VM can then use the bucket. `access` is `read` or `readWrite`.
+
+The answer, and `GET /api/vms/{id}/buckets`, show how far it is:
+
+- `status` is `ready` once the gateway knows of it. If it is `error`, `lastError` says why.
+- `issue` says why the VM can't get credentials all the same, for example because its instance
+  metadata is off.
+
+In the VM, set the endpoint and use any AWS SDK or the AWS CLI, version 2.13 or later:
+
+```bash
+export AWS_ENDPOINT_URL_S3=https://s3.example.com AWS_REGION=us-east-1
+aws s3 ls s3://assets
+```
+
+With some SDKs you have to turn on path-style addresses as well. If a private CA signed the gateway's
+certificate, the VM has to trust it.
+
+`DELETE` on the path of the bucket takes the access away, also from credentials that the VM already
+has. That takes a few seconds, or longer while the gateway or its agent can't be reached: `status` is
+`deleting` or `pending` until then. Deleting the VM or the bucket does the same.
+
+Only QEMU VMs with [instance metadata](../guide/instance-metadata.md) can do this, and all buckets of a
+VM have to be at the same site. Sandboxes can't.
+
+In the web UI, the VM's page has a list of its buckets. With the CLI: `strato vm buckets show`, `grant` and
+`revoke`.
+
+### Prepare the gateway for it
+
+The gateway has to give out temporary credentials. That takes a key of 16 characters, which it
+encrypts them with:
+
+```bash
+ceph config set client.rgw rgw_sts_key "$(openssl rand -hex 8)"
+ceph config set client.rgw rgw_s3_auth_use_sts true
+ceph orch restart rgw.<service>
+```
+
+It also has to reach `https://<Strato>/api/public/identity`, trust the certificate there, and Strato
+must sign its tokens with RSA keys. See
+[Let other services take a VM's token](./guest-identity.md#let-other-services-take-a-vm-s-token). You
+don't need to change `GUEST_IDENTITY_AUDIENCES`.
+
+Without this, the VM's access gets the `status` `error`. The rest of object storage doesn't need it.
+
 ## Remove it
 
 `DELETE /api/sites/{id}/object-storage` makes Strato forget the gateway and its key. It is refused

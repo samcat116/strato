@@ -5,6 +5,7 @@ import {
   bucketsApi,
   objectStorageApi,
   objectStorageGatewaysApi,
+  vmBucketsApi,
   type ObjectStorageSpace,
 } from "@/lib/api/object-storage";
 
@@ -51,6 +52,19 @@ export function useObjectStorageKeys(spaces: ObjectStorageSpace[]) {
       error: results.find(({ error }) => error)?.error ?? null,
       refetch: () => results.forEach(({ refetch }) => void refetch()),
     }),
+  });
+}
+
+/** The buckets that a VM can use without an access key. */
+export function useVMBucketAccess(vmId: string | undefined | null) {
+  return useQuery({
+    queryKey: ["vms", vmId, "buckets"],
+    queryFn: ({ signal }) => vmBucketsApi.get(vmId!, signal),
+    enabled: !!vmId,
+    refetchInterval: ({ state }) => {
+      const status = state.data?.status;
+      return pollInterval(status ? [{ status }] : []);
+    },
   });
 }
 

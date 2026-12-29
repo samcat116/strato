@@ -6,7 +6,7 @@ import StratoShared
 /// Each one is a user of its own in the project's account, `key-` and the key's
 /// ID, with one policy. A user of an account may do nothing without a policy.
 extension ObjectGatewayClient {
-    private static let policyName = "strato"
+    static let policyName = "strato"
 
     private static func userName(_ key: DesiredObjectKey) -> String { "key-\(key.keyID.lowercased())" }
 
@@ -49,36 +49,45 @@ extension ObjectGatewayClient {
         try await setPolicy(Self.policy(for: key, tenant: account.tenant), of: name, as: manager)
     }
 
-    /// What the key may do. It names the tenant, as the gateway takes a name
-    /// without one for a bucket outside all tenants.
+    /// What the key may do.
     static func policy(for key: DesiredObjectKey, tenant: String) -> String? {
-        guard !key.buckets.values.isEmpty else { return nil }
-        let buckets = key.buckets.values.sorted().map { "arn:aws:s3::\(tenant):\($0)" }
+        let buckets = key.buckets.values.sorted()
+        return policy(
+            reads: key.writes ? [] : buckets, writes: key.writes ? buckets : [], tenant: tenant,
+            condition: key.hasExpiresAt
+                ? #","Condition":{"DateLessThan":{"aws:CurrentTime":"\#(iso(key.expiresAt.seconds))"}}"# : "")
+    }
+
+    /// Lets somebody read the objects of some buckets, and change those of
+    /// others. Nil if there are none. It names the tenant, as the gateway takes a
+    /// name without one for a bucket outside all tenants.
+    static func policy(reads: [String], writes: [String], tenant: String, condition: String = "") -> String? {
+        let list = { (texts: [String]) in "[" + texts.map { "\"\($0)\"" }.joined(separator: ",") + "]" }
         // Never to create or delete a bucket, or to change what a bucket is: only
         // Strato does that. Nor to get past object lock.
-        var ofBuckets = ["s3:GetBucketLocation", "s3:GetBucketVersioning", "s3:ListBucket", "s3:ListBucketVersions"]
-        var ofObjects = [
+        let readsBuckets = ["s3:GetBucketLocation", "s3:GetBucketVersioning", "s3:ListBucket", "s3:ListBucketVersions"]
+        let readsObjects = [
             "s3:GetObject", "s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectTagging",
             "s3:GetObjectVersion", "s3:GetObjectVersionTagging",
         ]
-        if key.writes {
-            ofBuckets.append("s3:ListBucketMultipartUploads")
-            ofObjects += [
-                "s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectTagging", "s3:DeleteObjectVersion",
-                "s3:DeleteObjectVersionTagging", "s3:ListMultipartUploadParts", "s3:PutObject",
-                "s3:PutObjectLegalHold", "s3:PutObjectRetention", "s3:PutObjectTagging",
-                "s3:PutObjectVersionTagging",
-            ]
+        let writesObjects = [
+            "s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectTagging", "s3:DeleteObjectVersion",
+            "s3:DeleteObjectVersionTagging", "s3:ListMultipartUploadParts", "s3:PutObject",
+            "s3:PutObjectLegalHold", "s3:PutObjectRetention", "s3:PutObjectTagging",
+            "s3:PutObjectVersionTagging",
+        ]
+        let groups = [
+            (reads, readsBuckets, readsObjects),
+            (writes, readsBuckets + ["s3:ListBucketMultipartUploads"], readsObjects + writesObjects),
+        ]
+        let statements = groups.filter { !$0.0.isEmpty }.flatMap { names, ofBuckets, ofObjects in
+            let buckets = names.map { "arn:aws:s3::\(tenant):\($0)" }
+            return [(ofBuckets, buckets), (ofObjects, buckets.map { $0 + "/*" })].map { actions, resources in
+                #"{"Effect":"Allow","Action":\#(list(actions)),"Resource":\#(list(resources))\#(condition)}"#
+            }
         }
-        let condition =
-            key.hasExpiresAt
-            ? #","Condition":{"DateLessThan":{"aws:CurrentTime":"\#(iso(key.expiresAt.seconds))"}}"# : ""
-        let list = { (texts: [String]) in "[" + texts.map { "\"\($0)\"" }.joined(separator: ",") + "]" }
-        let statement = { (actions: [String], resources: [String]) in
-            #"{"Effect":"Allow","Action":\#(list(actions)),"Resource":\#(list(resources))\#(condition)}"#
-        }
-        return #"{"Version":"2012-10-17","Statement":["# + statement(ofBuckets, buckets) + ","
-            + statement(ofObjects, buckets.map { $0 + "/*" }) + "]}"
+        guard !statements.isEmpty else { return nil }
+        return #"{"Version":"2012-10-17","Statement":["# + statements.joined(separator: ",") + "]}"
     }
 
     private static func iso(_ seconds: Int64) -> String {
@@ -96,23 +105,10 @@ extension ObjectGatewayClient {
             guard response.status == 200 else { throw refusal(response, to: "close a key's buckets") }
             return
         }
-        // In XML, the policy's quotes are escaped.
-        let text = String(decoding: current.body, as: UTF8.self).replacing("&quot;", with: "\"")
-        if hasPolicy, text.contains("<PolicyDocument>\(policy)</PolicyDocument>") { return }
+        if hasPolicy, Self.has(current, policy, in: "PolicyDocument") { return }
         let response = try await iam(
             "PutUserPolicy", ["UserName": user, "PolicyName": Self.policyName, "PolicyDocument": policy],
             as: manager)
         guard response.status == 200 else { throw refusal(response, to: "set a key's policy") }
-    }
-
-    private func iam(
-        _ action: String, _ parameters: [String: String], as manager: S3Credentials
-    ) async throws -> ObjectGatewayHTTPResponse {
-        if !action.hasPrefix("Get"), await !mayChange() { throw ObjectGatewayError.superseded }
-        let form = parameters.merging(["Action": action, "Version": "2010-05-08"]) { $1 }
-        return try await signed(
-            "POST", at: adminEndpoint, path: "/", query: [:],
-            headers: ["content-type": "application/x-www-form-urlencoded"],
-            body: Data(AWSRequestSignature.queryString(form).utf8), credentials: manager, service: "iam")
     }
 }

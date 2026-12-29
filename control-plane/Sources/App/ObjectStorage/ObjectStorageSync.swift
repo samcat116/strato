@@ -9,7 +9,7 @@ enum ObjectStorageSync {
     /// The gateway that `agent` manages. Nil for every other agent of its site,
     /// because the message carries the administrator's key.
     static func desired(
-        for agent: Agent, secrets: SecretsEncryptionService, on db: any Database
+        for agent: Agent, secrets: SecretsEncryptionService, issuer: String?, on db: any Database
     ) async throws -> DesiredObjectStorage? {
         let agentID = try agent.requireID()
         guard
@@ -29,6 +29,12 @@ enum ObjectStorageSync {
             grouping: try await ObjectStorageKey.query(on: db)
                 .filter(\.$account.$id ~~ accounts.compactMap(\.id)).with(\.$buckets).with(\.$secret)
                 .sort(\.$id).all(), by: \.$account.id)
+        let roles = Dictionary(
+            grouping: try await ObjectStorageRole.query(on: db)
+                .filter(\.$account.$id ~~ accounts.compactMap(\.id)).with(\.$grants, { $0.with(\.$bucket) })
+                .sort(\.$id).all(), by: \.$account.id)
+        let identities = try await GuestIdentity.registrations(
+            forVMs: roles.values.flatMap { $0.map(\.$vm.id) }, on: db)
         return DesiredObjectStorage(
             gatewayId: gatewayID, generation: gateway.generation, endpoint: gateway.endpoint,
             adminEndpoint: gateway.adminEndpoint,
@@ -42,8 +48,11 @@ enum ObjectStorageSync {
                     generation: $0.generation, maxBytes: $0.reservedBytes,
                     isDeleted: $0.deletionRequestedAt != nil,
                     buckets: try buckets[$0.requireID(), default: []].map { try $0.desired },
-                    keys: try keys[$0.requireID(), default: []].map { try $0.desired(secrets) })
-            })
+                    keys: try keys[$0.requireID(), default: []].map { try $0.desired(secrets) },
+                    roles: try roles[$0.requireID(), default: []].map {
+                        try $0.desired(spiffeID: identities[$0.$vm.id]?.spiffeID)
+                    })
+            }, identityIssuer: issuer)
     }
 
     static func record(
@@ -82,6 +91,7 @@ enum ObjectStorageSync {
             guard let report = reports[account.accountID] else { continue }
             try await ObjectStorageBuckets.record(report.buckets.values, of: account.requireID(), in: db)
             try await ObjectStorageKeys.record(report.keys.values, of: account.requireID(), in: db)
+            try await ObjectStorageRoles.record(report.roles.values, of: account.requireID(), in: db)
             // One about an earlier wish says nothing about this one.
             guard report.generation == account.generation else { continue }
             let problem = report.optionalLastError

@@ -8,7 +8,8 @@ extension Strato_Agent_V1_DesiredObjectStorage {
     public init(
         gatewayId: UUID, generation: Int64, endpoint: String, adminEndpoint: String, caCertificates: String? = nil,
         accessKey: String,
-        secretKey: String, clusterId: String? = nil, accounts: [DesiredObjectAccount] = []
+        secretKey: String, clusterId: String? = nil, accounts: [DesiredObjectAccount] = [],
+        identityIssuer: String? = nil
     ) {
         self.init()
         self.gatewayID = gatewayId.uuidString
@@ -20,6 +21,7 @@ extension Strato_Agent_V1_DesiredObjectStorage {
         self.secretKey = secretKey
         self.optionalClusterID = clusterId
         self.accounts.values = accounts
+        self.optionalIdentityIssuer = identityIssuer
     }
 
 }
@@ -50,7 +52,7 @@ extension Strato_Agent_V1_DesiredObjectAccount {
 
     public init(
         accountId: String, tenant: String, name: String, generation: Int64, maxBytes: Int64, isDeleted: Bool,
-        buckets: [DesiredObjectBucket] = [], keys: [DesiredObjectKey] = []
+        buckets: [DesiredObjectBucket] = [], keys: [DesiredObjectKey] = [], roles: [DesiredObjectRole] = []
     ) {
         self.init()
         self.accountID = accountId
@@ -61,6 +63,7 @@ extension Strato_Agent_V1_DesiredObjectAccount {
         self.isDeleted = isDeleted
         self.buckets.values = buckets
         self.keys.values = keys
+        self.roles.values = roles
     }
 
 }
@@ -71,7 +74,7 @@ extension Strato_Agent_V1_ObservedObjectAccount {
 
     public init(
         accountId: String, generation: Int64, lastError: String? = nil, buckets: [ObservedObjectBucket] = [],
-        keys: [ObservedObjectKey] = []
+        keys: [ObservedObjectKey] = [], roles: [ObservedObjectRole] = []
     ) {
         self.init()
         self.accountID = accountId
@@ -79,6 +82,7 @@ extension Strato_Agent_V1_ObservedObjectAccount {
         self.optionalLastError = lastError
         self.buckets.values = buckets
         self.keys.values = keys
+        self.roles.values = roles
     }
 
 }
@@ -154,6 +158,41 @@ extension Strato_Agent_V1_ObservedObjectKey {
     public init(keyId: String, generation: Int64, lastError: String? = nil) {
         self.init()
         self.keyID = keyId
+        self.generation = generation
+        self.optionalLastError = lastError
+    }
+
+}
+
+/// What one VM may do with a project's buckets, without an access key.
+public typealias DesiredObjectRole = Strato_Agent_V1_DesiredObjectRole
+extension Strato_Agent_V1_DesiredObjectRole {
+
+    public init(roleId: UUID, generation: Int64, spiffeId: String?, reads: [String], writes: [String]) {
+        self.init()
+        self.roleID = roleId.uuidString
+        self.generation = generation
+        self.optionalSpiffeID = spiffeId
+        self.reads.values = reads
+        self.writes.values = writes
+    }
+
+    /// The role's name in the account.
+    public static func name(roleId: String) -> String { "vm-\(roleId.lowercased())" }
+
+    public static func arn(roleId: UUID, accountId: String) -> String {
+        "arn:aws:iam::\(accountId):role/\(name(roleId: roleId.uuidString))"
+    }
+
+}
+
+/// How the gateway has it.
+public typealias ObservedObjectRole = Strato_Agent_V1_ObservedObjectRole
+extension Strato_Agent_V1_ObservedObjectRole {
+
+    public init(roleId: String, generation: Int64, lastError: String? = nil) {
+        self.init()
+        self.roleID = roleId
         self.generation = generation
         self.optionalLastError = lastError
     }

@@ -181,6 +181,15 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
             .init("DELETE /api/projects/{project}/object-storage/{externalSite}/keys/{storageKey}"),
             .init("POST /api/projects/{project}/object-storage/{externalSite}/keys/{storageKey}/rotate", "{}")),
         .init(
+            .init("DELETE /api/buckets/{bucket}"),
+            .init("PUT /api/vms/{runningVM}/buckets/{bucket}", #"{"access":"read"}"#)),
+        .init(
+            .init("DELETE /api/vms/{stoppedVM}"),
+            .init("PUT /api/vms/{stoppedVM}/buckets/{bucket}", #"{"access":"readWrite"}"#)),
+        .init(
+            .init("DELETE /api/vms/{stoppedVM}/buckets/{bucket}"),
+            .init("PUT /api/vms/{stoppedVM}/buckets/{bucket}", #"{"access":"readWrite"}"#)),
+        .init(
             .init("DELETE /api/organizations/{org}/ous/{emptyFolder}"),
             .init("POST /api/organizations/{org}/ous/{emptyFolder}/projects", #"{"name":"Late","description":""}"#)),
         .init(

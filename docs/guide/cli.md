@@ -127,7 +127,7 @@ Use the following commands to find the relevant scope and inspect existing setti
 | Task | Examples |
 | --- | --- |
 | Network access | `strato network acl "$NETWORK"`, `strato floating-ip pools`, `strato load-balancer list --project "$PROJECT"` |
-| Object storage | `strato object-storage list --project "$PROJECT"`, `strato bucket list --project "$PROJECT"`, `strato bucket key list --site "$SITE" --project "$PROJECT"` |
+| Object storage | `strato object-storage list --project "$PROJECT"`, `strato bucket list --project "$PROJECT"`, `strato bucket key list --site "$SITE" --project "$PROJECT"`, `strato vm buckets grant "$VM" "$BUCKET"` |
 | Tenant resources | `strato org projects "$ORG"`, `strato folder list "$ORG"`, `strato group list "$ORG"`, `strato project members "$PROJECT"` |
 | Quotas | `strato quota project-list "$PROJECT"`, `strato quota usage "$QUOTA"` |
 | Roles and policy | `strato role list --owner-type project --owner "$PROJECT"`, `strato policy validate --file policy.json`, `strato iam actions` |

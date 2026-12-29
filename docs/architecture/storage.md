@@ -658,7 +658,7 @@ A site can have one S3 gateway: a Ceph Object Gateway that an operator
 it, which own their buckets.
 
 One agent of the site manages the gateway, over HTTP alone, so it needs no Ceph software.
-`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v4`. The number
+`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v5`. The number
 goes up whenever agents are asked for more, because one that doesn't know of it would say nothing.
 Only this agent's desired state carries the administrator's key. It looks at the gateway every minute, and
 its report becomes the gateway's `health`, which is `unknown` once the last look is 15 minutes old.
@@ -732,6 +732,30 @@ may hand one out, and the gateway enforces what it can do.
 - **Expiry** is enforced by the gateway's own clock. A sweep then revokes the key.
 - **History.** Creation, revocation and expiry are audit events (`object_storage.key_*`), never with
   the secret.
+
+### VMs without keys
+
+A VM's access to buckets (`object_storage_roles`, with a row for each bucket in
+`object_storage_role_buckets`) is a role in the account, `vm-<id>`. Its trust policy takes only
+[identity tokens](./guest-identity.md#jwt-svids) of this VM that are meant for the audience
+`strato-object-storage`. Its inline policy is made like that of a key.
+
+- **Setting up.** The agent that manages the gateway makes the role, and makes the account trust
+  Strato's issuer. The control plane tells the VM's host of the role only once the gateway has had it.
+- **Credentials.** The host gets a token for the VM from the control plane, and trades it for
+  credentials with `AssumeRoleWithWebIdentity`. They are good for an hour, and the host renews them half an
+  hour before they end. The metadata service hands them out at
+  `/latest/meta-data/iam/security-credentials/`, behind its session token. The host keeps them only in
+  memory.
+- **The audience** is never given to the guest itself, and the control plane signs tokens for it only
+  while the VM has a bucket. So `GUEST_IDENTITY_AUDIENCES` doesn't have to name it.
+- **Taking away.** The role's policy decides at each request, so a change also applies to credentials
+  that are already out. When the last bucket is taken away, the row stays without buckets until the
+  gateway has deleted the role. A deleted VM's row goes at once, and the agent deletes every `vm-` role
+  that it isn't told of.
+- **Reused names** work as with keys: no new bucket before all roles are as wanted.
+- **History.** `object_storage.vm_access_granted` and `object_storage.vm_access_revoked` in the audit
+  log.
 
 ## Subprocess budgets
 

@@ -1,0 +1,211 @@
+import Fluent
+import Foundation
+import StratoShared
+import Testing
+import Vapor
+import VaporTesting
+
+import AppTestSupport
+@testable import App
+
+@Suite("Buckets for VMs without access keys", .serialized, .postgresFixture)
+struct ObjectStorageRoleTests {
+    private static let issuer = "https://strato.example.com/api/public/identity"
+
+    private func withVM(_ test: (ObjectStorageSpace, VM) async throws -> Void) async throws {
+        try await withObjectStorageSpace { space in
+            let app = space.fixture.app
+            app.identityTokenIssuer = try IdentityTokenIssuer(
+                issuer: Self.issuer, source: StaticJWTAuthoritySource(), logger: app.logger)
+            try await test(space, try await vm("web", in: space.fixture.project, of: space))
+        }
+    }
+
+    private func vm(_ name: String, in project: Project, of space: ObjectStorageSpace) async throws -> VM {
+        let vm = try await space.fixture.builder.createVM(name: name, project: project)
+        vm.hypervisorId = space.agent.uuidString
+        try await vm.save(on: space.fixture.app.db)
+        try await attachBootVolume(to: vm, on: space.agent.uuidString, using: space.fixture.app.db)
+        _ = try await GuestIdentity.register(
+            vmID: try vm.requireID(), organizationID: nil, createdBy: nil, on: space.fixture.app.db)
+        return vm
+    }
+
+    private func path(_ vm: VM, _ bucket: UUID? = nil) throws -> String {
+        "/api/vms/\(try vm.requireID())/buckets" + (bucket.map { "/\($0)" } ?? "")
+    }
+
+    private func grant(
+        _ access: String = "read", to bucket: UUID, for vm: VM, _ space: ObjectStorageSpace, token: String? = nil
+    ) async throws -> TestingHTTPResponse {
+        try await space.send(.PUT, try path(vm, bucket), #"{"access":"\#(access)"}"#, token: token)
+    }
+
+    private func decoded(_ response: TestingHTTPResponse) throws -> VMBucketAccessResponse {
+        #expect(response.status == .ok, "\(response.body.string)")
+        return try response.content.decode(VMBucketAccessResponse.self)
+    }
+
+    private func current(_ vm: VM, _ space: ObjectStorageSpace) async throws -> VMBucketAccessResponse {
+        try decoded(try await space.send(.GET, try path(vm)))
+    }
+
+    private func wanted(_ space: ObjectStorageSpace) async throws -> [DesiredObjectRole] {
+        try await space.desired().accounts.values.flatMap(\.roles.values)
+    }
+
+    /// What the VM's host hands out credentials for.
+    private func published(_ vm: VM, _ space: ObjectStorageSpace) async throws -> InstanceBucketAccess? {
+        let message = try await DesiredStateAssembler(app: space.fixture.app).assemble(agentId: space.agent.uuidString)
+        let metadata = try #require(message.vms.values.first { $0.vmID == vm.id?.uuidString }?.metadata)
+        return metadata.hasBucketAccess ? metadata.bucketAccess : nil
+    }
+
+    @Test("A VM gets a role for its buckets, and its host hands out credentials once the gateway has it")
+    func lifecycle() async throws {
+        try await withVM { space, vm in
+            let buckets = [try await space.made("one-bucket"), try await space.made("two-bucket")]
+            #expect(try await current(vm, space).status == nil)
+            var access = try decoded(try await grant(to: buckets[0].id, for: vm, space))
+            #expect((access.status, access.buckets.map(\.name)) == (.pending, ["one-bucket"]))
+            access = try decoded(try await grant("readWrite", to: buckets[1].id, for: vm, space))
+            #expect(access.endpoint == "https://s3.example.com")
+
+            let desired = try await space.desired()
+            #expect(desired.identityIssuer == Self.issuer)
+            let role = try #require(try await wanted(space).first)
+            #expect((role.reads.values, role.writes.values) == (["one-bucket"], ["two-bucket"]))
+            let identity = try await GuestIdentity.spiffeID(forVM: vm.requireID(), on: space.fixture.app.db)
+            #expect(role.spiffeID == identity)
+            #expect(role.generation == 2)
+            // The same again is no change.
+            _ = try await grant(to: buckets[0].id, for: vm, space)
+            #expect(try await wanted(space).first?.generation == 2)
+
+            #expect(try await published(vm, space) == nil)
+            try await space.report(desired, role: { $0.lastError = "No STS" })
+            access = try await current(vm, space)
+            #expect((access.status, access.lastError) == (.error, "No STS"))
+            #expect(try await published(vm, space) == nil)
+            try await space.report(desired)
+            #expect(try await current(vm, space).status == .ready)
+            let handedOut = try #require(try await published(vm, space))
+            #expect((handedOut.endpoint, handedOut.roleArn) == ("https://s3.example.com", access.roleArn))
+            #expect(handedOut.roleArn.hasSuffix("role/vm-\(role.roleID.lowercased())"))
+
+            // Taking one away leaves the other.
+            access = try decoded(try await space.send(.DELETE, try path(vm, buckets[1].id)))
+            #expect((access.status, access.buckets.map(\.name)) == (.pending, ["one-bucket"]))
+            #expect(try await published(vm, space) != nil)
+            // News from before that doesn't mean that it is done.
+            try await space.report(desired)
+            #expect(try await current(vm, space).status == .pending)
+
+            // Taking the last one away shows until the gateway has done it.
+            access = try decoded(try await space.send(.DELETE, try path(vm, buckets[0].id)))
+            #expect((access.status, access.buckets.count) == (.deleting, 0))
+            #expect(try await published(vm, space) == nil)
+            #expect(try await wanted(space).map { $0.reads.values + $0.writes.values } == [[]])
+            try await space.report(try await space.desired())
+            #expect(try await current(vm, space).status == nil)
+            #expect(try await wanted(space).isEmpty)
+
+            let events = try await AuditEvent.query(on: space.fixture.app.db)
+                .filter(\.$eventType ~~ ["object_storage.vm_access_granted", "object_storage.vm_access_revoked"])
+                .sort(\.$createdAt).all()
+            #expect(events.map { $0.eventType.hasSuffix("granted") } == [true, true, false, false])
+            #expect(events[1].metadata?["bucket"] == "two-bucket" && events[1].metadata?["access"] == "readWrite")
+        }
+    }
+
+    @Test("A deleted bucket or VM takes the access with it")
+    func ends() async throws {
+        try await withVM { space, vm in
+            let buckets = [try await space.made("one-bucket"), try await space.made("two-bucket")]
+            for bucket in buckets { _ = try decoded(try await grant(to: bucket.id, for: vm, space)) }
+            try await space.report(try await space.desired())
+            _ = try await space.send(.DELETE, "/api/buckets/\(buckets[0].id)")
+            #expect(try await grant("readWrite", to: buckets[0].id, for: vm, space).status == .conflict)
+            try await space.report(try await space.desired())
+            // The name may be somebody else's next, so the agent has to hear of it.
+            let role = try #require(try await wanted(space).first)
+            #expect((role.generation, role.reads.values) == (3, ["two-bucket"]))
+            #expect(try await current(vm, space).status == .pending)
+
+            // Without its identity, the VM is nobody that the gateway could let in.
+            try await WorkloadRegistration.query(on: space.fixture.app.db).filter(\.$vm.$id == vm.requireID()).delete()
+            #expect(try await wanted(space).first?.hasSpiffeID == false)
+            #expect(try await published(vm, space) == nil)
+            #expect(try await current(vm, space).issue == "The VM's identity was revoked")
+
+            vm.desiredStatus = .absent
+            try await vm.save(on: space.fixture.app.db)
+            #expect(try await grant("readWrite", to: buckets[1].id, for: vm, space).status == .conflict)
+            try await Volume.query(on: space.fixture.app.db).filter(\.$vm.$id == vm.requireID()).delete()
+            try await vm.delete(on: space.fixture.app.db)
+            #expect(try await wanted(space).isEmpty)
+        }
+    }
+
+    @Test("Access takes the VM and the bucket's objects, and stays in the project")
+    func permissions() async throws {
+        try await withVM { space, vm in
+            let fixture = space.fixture
+            let bucket = try await space.made()
+            #expect(try await grant(to: bucket.id, for: vm, space, token: fixture.memberToken).status == .forbidden)
+            #expect(try await grant(to: UUID(), for: vm, space).status == .notFound)
+            #expect(try await grant("all", to: bucket.id, for: vm, space).status == .badRequest)
+
+            // May change the VM, but not read the bucket.
+            let person = try await fixture.builder.createUser(username: "vm-person", email: "vm@example.com")
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: person.requireID(), role: .editor, nodeType: .virtualMachine,
+                nodeID: vm.requireID(), createdBy: nil, on: fixture.app.db)
+            let token = try await person.generateAPIKey(on: fixture.app.db)
+            #expect(try await grant(to: bucket.id, for: vm, space, token: token).status == .notFound)
+            _ = try decoded(try await grant(to: bucket.id, for: vm, space))
+            let shown = try decoded(try await space.send(.GET, try path(vm), token: token))
+            #expect(shown.buckets.map(\.id) == [bucket.id] && shown.buckets[0].name == nil)
+
+            let organization = try #require(
+                try await Organization.find(fixture.project.$organization.id, on: fixture.app.db))
+            let other = try await fixture.builder.createProject(name: "B", description: "", organization: organization)
+            let stranger = try await self.vm("stranger", in: other, of: space)
+            #expect(try await grant(to: bucket.id, for: stranger, space).status == .notFound)
+
+            let small = try await self.vm("small", in: fixture.project, of: space)
+            small.hypervisorType = .firecracker
+            try await small.save(on: fixture.app.db)
+            #expect(try await grant(to: bucket.id, for: small, space).status == .conflict)
+
+            fixture.app.identityTokenIssuer = nil
+            #expect(try await grant("readWrite", to: bucket.id, for: vm, space).status == .conflict)
+            #expect(try await current(vm, space).issue?.contains("SPIFFE_JWT_ISSUER") == true)
+        }
+    }
+
+    @Test("Shows why a VM can't get credentials")
+    func issues() async throws {
+        try await withVM { space, vm in
+            let database = space.fixture.app.db
+            _ = try decoded(try await grant(to: try await space.made().id, for: vm, space))
+            #expect(try await current(vm, space).issue == "None of the VM's networks has instance metadata")
+            let network = try await space.fixture.builder.createNetwork(
+                name: "net", project: space.fixture.project, site: space.fixture.site)
+            network.metadataEnabled = true
+            try await network.save(on: database)
+            try await VMNetworkInterface(
+                vmID: vm.requireID(), logicalNetworkID: network.requireID(),
+                macAddress: MACAllocator.generateCandidate().description
+            ).save(on: database)
+            #expect(try await current(vm, space).issue == nil)
+            try await VM.query(on: database).filter(\.$id == vm.requireID()).set(\.$metadataEnabled, to: false).update()
+            #expect(try await current(vm, space).issue == "The VM's instance metadata is off")
+            try await VM.query(on: database).filter(\.$id == vm.requireID()).set(\.$metadataEnabled, to: true).update()
+            let old = try await space.fixture.addAgent("old", capabilities: [])
+            try await VM.query(on: database).filter(\.$id == vm.requireID())
+                .set(\.$hypervisorId, to: old.uuidString).update()
+            #expect(try await current(vm, space).issue?.contains("too old") == true)
+        }
+    }
+}

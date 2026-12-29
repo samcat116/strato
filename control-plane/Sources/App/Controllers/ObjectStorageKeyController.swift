@@ -33,7 +33,7 @@ struct ObjectStorageKeyController: RouteCollection {
     func create(req: Request) async throws -> Response {
         let (projectID, gateway) = try await place(req, action: "objectstorage:createKey")
         let input = try req.content.decodeValidated(CreateObjectStorageKeyRequest.self)
-        try await requireAccess(input.access, to: input.bucketIds, req)
+        try await Self.requireAccess(input.access, to: input.bucketIds, req)
         let (gatewayID, secrets) = (try gateway.requireID(), req.secretsEncryption)
         let made = try await naming(input.name) {
             try await DatabaseTransactionRetry.run(on: req.db) { db in
@@ -47,7 +47,7 @@ struct ObjectStorageKeyController: RouteCollection {
         let (projectID, gateway) = try await place(req, action: "objectstorage:createKey")
         let old = try await key(req, of: projectID, on: gateway)
         let input = try req.content.decodeValidated(RotateObjectStorageKeyRequest.self)
-        try await requireAccess(old.access, to: old.buckets.map { try $0.requireID() }, req)
+        try await Self.requireAccess(old.access, to: old.buckets.map { try $0.requireID() }, req)
         let (id, gatewayID, secrets) = (try old.requireID(), try gateway.requireID(), req.secretsEncryption)
         let made = try await DatabaseTransactionRetry.run(on: req.db) { db in
             try await ObjectStorageKeys.rotate(
@@ -97,7 +97,7 @@ struct ObjectStorageKeyController: RouteCollection {
     }
 
     /// A key does what its maker may do, and no more.
-    private func requireAccess(_ access: ObjectStorageKeyAccess, to bucketIDs: [UUID], _ req: Request) async throws {
+    static func requireAccess(_ access: ObjectStorageKeyAccess, to bucketIDs: [UUID], _ req: Request) async throws {
         for id in bucketIDs {
             let node = IAMNode(type: .bucket, id: id)
             guard try await req.can("bucket:read", on: node) else {
@@ -105,7 +105,7 @@ struct ObjectStorageKeyController: RouteCollection {
             }
             for action in access.actions {
                 guard try await req.can(action, on: node) else {
-                    throw Abort(.forbidden, reason: "A key with this access to the bucket takes '\(action)' on it")
+                    throw Abort(.forbidden, reason: "This access to the bucket takes '\(action)' on it")
                 }
             }
         }

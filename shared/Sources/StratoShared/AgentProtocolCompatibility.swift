@@ -118,7 +118,7 @@ public enum AgentProtocolCompatibility {
     /// the projects' accounts, buckets and access keys there, and reports how they are
     /// (#1676, #1678, #1680). An agent without this capability would leave a part of
     /// what is asked of it undone without a word, so it is never chosen.
-    public static let objectStorage = "storage/object-storage-v4"
+    public static let objectStorage = "storage/object-storage-v5"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.
