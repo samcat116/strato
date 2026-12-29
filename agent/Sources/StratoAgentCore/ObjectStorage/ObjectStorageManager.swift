@@ -15,16 +15,21 @@ public actor ObjectStorageManager {
     /// five minutes, so by then this one must have stopped.
     static let lease: Duration = .seconds(240)
 
+    /// How often accounts are checked that nobody wants changed.
+    static let accountInterval: Duration = .seconds(600)
+
     typealias TransportFactory = @Sendable (DesiredObjectStorage) throws -> any ObjectGatewayTransport
 
     private let makeTransport: TransportFactory
-    private let now: @Sendable () -> ContinuousClock.Instant
+    let now: @Sendable () -> ContinuousClock.Instant
     private let onChange: @Sendable () async -> Void
     private let logger: Logger
 
     private var desired: DesiredObjectStorage?
     private var syncedAt: ContinuousClock.Instant?
     private var lastLook: ContinuousClock.Instant?
+    /// The accounts that the gateway has as wanted, and since when.
+    private var realized: [String: (account: DesiredObjectAccount, at: ContinuousClock.Instant)] = [:]
     private var work: Task<Void, Never>?
     private var followUp: Task<Void, Never>?
     private var result: (observed: ObservedObjectStorage, at: ContinuousClock.Instant)?
@@ -52,15 +57,20 @@ public actor ObjectStorageManager {
         self.onChange = onChange
     }
 
-    /// Called on every sync. A gateway that doesn't answer takes a while to give
-    /// up on, so the work goes on in the background.
-    public func apply(_ desired: DesiredObjectStorage?) {
-        syncedAt = now()
+    /// Called on every sync, with the time it arrived. Other parts of it may have
+    /// taken long since, and nothing starts on orders that are too old by now. A
+    /// gateway that doesn't answer takes a while to give up on, so the work goes on
+    /// in the background.
+    public func apply(_ desired: DesiredObjectStorage?, heardAt time: ContinuousClock.Instant) {
+        syncedAt = max(syncedAt ?? time, time)
         if self.desired != desired {
+            if self.desired.map(Self.settings) != desired.map(Self.settings) {
+                // They were about other settings.
+                result = nil
+                realized = [:]
+            }
             self.desired = desired
             lastLook = nil
-            // It was about other settings.
-            result = nil
         }
         startIfDue()
     }
@@ -89,6 +99,19 @@ public actor ObjectStorageManager {
         else { return }
         lastLook = now()
         work = Task { await self.run(desired) }
+    }
+
+    private static func settings(_ desired: DesiredObjectStorage) -> DesiredObjectStorage {
+        var settings = desired
+        settings.clearAccounts()
+        settings.clearClusterID()
+        return settings
+    }
+
+    /// Whether the agent may still change anything for `settings`.
+    private func isCurrent(_ settings: DesiredObjectStorage) -> Bool {
+        guard let syncedAt else { return false }
+        return desired == settings && now() < syncedAt + Self.lease
     }
 
     private func run(_ settings: DesiredObjectStorage) async {
@@ -124,15 +147,53 @@ public actor ObjectStorageManager {
             let client = ObjectGatewayClient(
                 endpoint: settings.endpoint, adminEndpoint: settings.adminEndpoint,
                 administrator: S3Credentials(accessKey: settings.accessKey, secretKey: settings.secretKey),
-                transport: transport)
-            let outcome: Result<String?, any Error>
-            do { outcome = .success(try await client.check()) } catch { outcome = .failure(error) }
+                transport: transport,
+                mayChange: { [weak self] in await self?.isCurrent(settings) ?? false })
+            let outcome: Result<ObservedObjectStorage, any Error>
+            do { outcome = .success(try await manage(settings, client)) } catch { outcome = .failure(error) }
             await transport.close()
-            return ObservedObjectStorage(
-                gatewayId: settings.gatewayID, generation: settings.generation, release: try outcome.get())
+            return try outcome.get()
         } catch {
             return ObservedObjectStorage(
                 gatewayId: settings.gatewayID, generation: settings.generation, lastError: "\(error)")
         }
+    }
+
+    private func manage(
+        _ settings: DesiredObjectStorage, _ client: ObjectGatewayClient
+    ) async throws -> ObservedObjectStorage {
+        let release = try await client.check()
+        let cluster = try await client.clusterID()
+        // Accounts wait until the control plane knows which cluster they are on. The
+        // address may lead to another one by the time that it hears of them.
+        guard let expected = settings.optionalClusterID else {
+            return ObservedObjectStorage(
+                gatewayId: settings.gatewayID, generation: settings.generation, release: release, clusterId: cluster)
+        }
+        guard expected == cluster else { throw ObjectGatewayError.otherCluster(cluster) }
+        var accounts: [ObservedObjectAccount] = []
+        accounts: for account in settings.accounts.values {
+            // Other orders go first, and without orders another agent may be at it.
+            guard isCurrent(settings) else { break accounts }
+            var problem: String?
+            let last = realized[account.accountID]
+            if last?.account != account || last.map({ now() >= $0.at + Self.accountInterval }) ?? true {
+                realized[account.accountID] = nil
+                do {
+                    try await client.realize(account)
+                    if desired == settings { realized[account.accountID] = (account, now()) }
+                } catch ObjectGatewayError.superseded {
+                    break accounts
+                } catch {
+                    problem = "\(error)"
+                }
+            }
+            accounts.append(
+                ObservedObjectAccount(
+                    accountId: account.accountID, generation: account.generation, lastError: problem))
+        }
+        return ObservedObjectStorage(
+            gatewayId: settings.gatewayID, generation: settings.generation, release: release, clusterId: cluster,
+            accounts: accounts)
     }
 }

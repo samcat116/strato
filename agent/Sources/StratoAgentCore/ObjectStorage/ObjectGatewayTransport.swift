@@ -60,7 +60,7 @@ struct HTTPObjectGatewayTransport: ObjectGatewayTransport {
         for (name, value) in request.headers where name != "host" { message.headers.add(name: name, value: value) }
         if !request.body.isEmpty { message.body = .bytes(ByteBuffer(data: request.body)) }
         do {
-            let response = try await client.execute(message, timeout: .seconds(60))
+            let response = try await client.execute(message, timeout: .seconds(30))
             let body = try await response.body.collect(upTo: Self.maxResponseBytes)
             return ObjectGatewayHTTPResponse(
                 status: Int(response.status.code), server: response.headers.first(name: "server"),

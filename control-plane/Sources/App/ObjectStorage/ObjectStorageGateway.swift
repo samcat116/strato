@@ -47,9 +47,18 @@ final class ObjectStorageGateway: Model, @unchecked Sendable {
     @OptionalParent(key: "managing_agent_id")
     var managingAgent: Agent?
 
+    /// Until when the last managing agent may still be at it, if that one was
+    /// removed from Strato.
+    @OptionalField(key: "managed_until")
+    var managedUntil: Date?
+
     /// The Ceph release that the gateway says it is.
     @OptionalField(key: "release")
     var release: String?
+
+    /// The Ceph cluster with the projects' accounts, once an agent saw it.
+    @OptionalField(key: "cluster_id")
+    var clusterID: String?
 
     /// Why the gateway couldn't be used at the last look.
     @OptionalField(key: "last_error")
@@ -70,6 +79,12 @@ final class ObjectStorageGateway: Model, @unchecked Sendable {
         self.$site.id = siteID
         self.$secretKey.id = secretKeyRef
         self.generation = 0
+    }
+
+    /// Whether no project has space on it.
+    func isUnused(on db: any Database) async throws -> Bool {
+        guard let id else { return true }
+        return try await ObjectStorageAccount.query(on: db).filter(\.$gateway.$id == id).count() == 0
     }
 
     func health(at now: Date) -> ObjectStorageGatewayHealth {

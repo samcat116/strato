@@ -245,6 +245,15 @@ namespace when gateway.namespace is unset.
 {{- end }}
 
 {{/*
+What workloads' tokens name as their issuer. SPIRE writes it into them, and the
+control plane serves the public keys there, so both get the same.
+*/}}
+{{- define "strato-control-plane.jwtIssuer" -}}
+{{- $base := .Values.strato.baseUrl | default (include "strato-control-plane.webauthnOrigin" .) }}
+{{- .Values.spire.jwtIssuer | default (printf "%s/api/public/identity" (trimSuffix "/" $base)) }}
+{{- end }}
+
+{{/*
 The wildcard host name of sandbox previews that the Gateway routes, without the
 port. Empty when previews are off or have no HTTPS.
 */}}
