@@ -48,7 +48,7 @@ export function PolicyTable({
     >
       {policies.map((policy) => (
         <TableRow key={policy.id}>
-          <TableCell className="align-top">
+          <TableCell className="min-w-44 align-top whitespace-normal">
             <Link
               href={`/access/policies/${policy.id}`}
               className="font-medium text-foreground hover:underline"
@@ -58,13 +58,13 @@ export function PolicyTable({
             <Small>{policy.description}</Small>
             <Small>{sourceLabel(policy)}</Small>
           </TableCell>
-          <TableCell className="align-top whitespace-normal">
+          <TableCell className="min-w-52 align-top whitespace-normal">
             <div className="flex items-start gap-2">
               <EffectBadge effect={policy.effect} />
               <Permissions policy={policy} />
             </div>
           </TableCell>
-          <TableCell className="align-top">
+          <TableCell className="align-top whitespace-normal">
             {policy.everyone ? "Everyone" : <NameList names={policy.who} />}
             {policy.except.length > 0 && (
               <div className="mt-1">
@@ -73,7 +73,7 @@ export function PolicyTable({
               </div>
             )}
           </TableCell>
-          <TableCell className="align-top">
+          <TableCell className="align-top whitespace-normal">
             <NameList names={policy.where} />
             {policy.hiddenPlaces > 0 && (
               <Small>and {policy.hiddenPlaces} you can&apos;t see</Small>

@@ -60,17 +60,17 @@ export function NameList({ names, max = 3 }: { names: Named[]; max?: number }) {
     <ul className="space-y-0.5">
       {shown.map((item) => (
         <li key={itemKey(item)}>
-          <div className="flex items-baseline gap-1.5">
+          <div className="flex flex-wrap items-baseline gap-x-1.5">
             <span className="min-w-0 truncate" title={pathOf(item)}>
               {item.name ?? item.id}
             </span>
-            <span className="shrink-0 text-xs text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {typeLabel(item.type)}
               {item.project && ` in ${item.project}`}
             </span>
           </div>
           {isNarrowed(item) && (
-            <p className="text-xs break-all text-muted-foreground">
+            <p className="text-xs wrap-anywhere text-muted-foreground">
               Only {narrowingTexts(item).join(", ")}
             </p>
           )}
