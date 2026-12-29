@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   mutate: vi.fn((work: () => unknown) => work()),
   networks: { data: [] as unknown[] | undefined, error: null as Error | null, refetch: vi.fn() },
   user: { isSystemAdmin: true },
-  ownLabels: vi.fn(),
+  ownLabels: vi.fn(() => ({ isLoading: false, isError: false })),
 }));
 vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: {} }) }));
 vi.mock("@/lib/hooks/use-label-keys", () => ({

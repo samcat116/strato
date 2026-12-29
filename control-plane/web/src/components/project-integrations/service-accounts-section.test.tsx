@@ -14,7 +14,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: {} }) }));
 vi.mock("@/lib/hooks/use-label-keys", () => ({
   useLabelKeys: () => [],
-  useOwnLabels: () => undefined,
+  useOwnLabels: () => ({ isLoading: false, isError: false }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: toastError } }));
 vi.mock("@/lib/hooks", () => ({ usePermissions: () => ({ permissions }) }));

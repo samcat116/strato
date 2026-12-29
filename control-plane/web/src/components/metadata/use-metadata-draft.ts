@@ -54,6 +54,8 @@ export function useMetadataDraft(initial: Metadata = {}) {
   const [resets, setResets] = useState(0);
   // Labels that the user took out, so that they aren't filled in again.
   const [refused, setRefused] = useState<string[]>([]);
+  // Whether the labels to fill in are still on their way.
+  const [awaitsLabels, setAwaitsLabels] = useState(false);
 
   /**
    * Starts a new resource with these labels, in place of the ones filled in
@@ -73,16 +75,21 @@ export function useMetadataDraft(initial: Metadata = {}) {
 
   /**
    * What to send: only the maps the user changed. Throws when a key is
-   * missing or doubled, so call it where a failed request is reported.
+   * missing or doubled, or the labels to fill in haven't arrived, so call it
+   * where a failed request is reported.
    */
-  const changes = (): Metadata =>
-    changedFields(
+  const changes = (): Metadata => {
+    if (awaitsLabels) {
+      throw new Error("The labels of your groups are still loading. Try again in a moment.");
+    }
+    return changedFields(
       opened,
       mapsOf({
         labels: entriesToMap(entries.labels, "label"),
         annotations: entriesToMap(entries.annotations, "annotation"),
       })
     );
+  };
 
   return {
     entries,
@@ -93,6 +100,7 @@ export function useMetadataDraft(initial: Metadata = {}) {
       if (gone.length > 0) setRefused((keys) => [...keys, ...gone.map(({ key }) => key)]);
     },
     fillLabels,
+    setAwaitsLabels,
     /** How often it started over. */
     resets,
     changes,
