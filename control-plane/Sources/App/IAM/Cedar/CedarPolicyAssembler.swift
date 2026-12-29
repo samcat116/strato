@@ -147,6 +147,8 @@ enum CedarPolicyAssembler {
                     when { context has credentialRestricted && context.credentialRestricted };
                     """))
 
+        policies += CedarPolicyMatches.fixedPolicies
+
         // One permit per role-definition row, compiled from the row's Cedar
         // text verbatim (the text's action side is an explicit action list;
         // its principal side is the flattened per-request grants the loader

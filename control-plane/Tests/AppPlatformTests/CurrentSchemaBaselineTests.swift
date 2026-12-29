@@ -96,6 +96,7 @@ struct CurrentSchemaBaselineTests {
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
+            try await CreatePolicies().revert(on: app.db)
             try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
@@ -212,6 +213,7 @@ struct CurrentSchemaBaselineTests {
             try await AddAgentNetworkDatabaseSite().prepare(on: app.db)
             try await AddLabelsAndAnnotations().prepare(on: app.db)
             try await AllowMachineGuestSessions().prepare(on: app.db)
+            try await CreatePolicies().prepare(on: app.db)
             try await AddLabelsToStorageResources().prepare(on: app.db)
             try await AddLabelsToNetworkResources().prepare(on: app.db)
             try await RecordLabelChanges().prepare(on: app.db)
@@ -275,17 +277,20 @@ struct CurrentSchemaBaselineTests {
             // organizations, organizational_units and projects, each with an index.
             // #2001 adds the caller's kind, a column and its check, to exec sessions
             // and fleet runs.
+            // #2002 adds the policies and their entries, and the policy of a role
+            // binding and of a guardrail. Deleting the last binding or entry of a
+            // policy deletes it, which takes two triggers and their functions.
             // The history of labels adds one table (12 columns, a key, a check, two
             // indexes), its append-only trigger, two triggers on each of the 19
             // tables with labels (deferred, so each is a constraint too), and three
             // functions.
-            #expect(upgradedCounts.tables == 95)
-            #expect(upgradedCounts.columns == 1306)
-            #expect(upgradedCounts.constraints == 484)
-            #expect(upgradedCounts.indexes == 343)
+            #expect(upgradedCounts.tables == 97)
+            #expect(upgradedCounts.columns == 1329)
+            #expect(upgradedCounts.constraints == 496)
+            #expect(upgradedCounts.indexes == 350)
             #expect(upgradedCounts.enums == baselineCounts.enums)
-            #expect(upgradedCounts.triggers == baselineCounts.triggers + 46)
-            #expect(upgradedCounts.functions == baselineCounts.functions + 8)
+            #expect(upgradedCounts.triggers == baselineCounts.triggers + 48)
+            #expect(upgradedCounts.functions == baselineCounts.functions + 10)
             let logs = try await MigrationLog.query(on: app.db).sort(\.$batch).all()
             #expect(logs.first?.name == CurrentSchemaBaseline().name)
             #expect(logs.count > 1, "the equivalence check must exercise the forward chain")
@@ -333,6 +338,7 @@ struct CurrentSchemaBaselineTests {
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
+            try await CreatePolicies().revert(on: app.db)
             try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)
@@ -424,6 +430,7 @@ struct CurrentSchemaBaselineTests {
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
+            try await CreatePolicies().revert(on: app.db)
             try await AllowMachineGuestSessions().revert(on: app.db)
             try await AddLabelsAndAnnotations().revert(on: app.db)
             try await AddAgentNetworkDatabaseSite().revert(on: app.db)

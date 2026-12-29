@@ -323,8 +323,8 @@ struct SandboxForkBatchTests {
                 .content.decode(ForkSandboxSnapshotResponse.self).forks
             let stored = try #require(
                 try await IdempotencyKey.query(on: fixture.app.db).filter(\.$key == key).first())
-            var body = try #require(
-                try JSONSerialization.jsonObject(with: #require(stored.responseBody)) as? [String: Any])
+            let saved = try #require(stored.responseBody)
+            var body = try #require(try JSONSerialization.jsonObject(with: saved) as? [String: Any])
             var forks = try #require(body["forks"] as? [[String: Any]])
             var sandbox = try #require(forks[0]["resource"] as? [String: Any])
             #expect(sandbox.removeValue(forKey: "labels") != nil)
