@@ -29,6 +29,7 @@ vi.mock("@/lib/hooks", () => ({
   useVMs: () => ({ data: [] }),
   useSandboxes: () => ({ data: [] }),
 }));
+vi.mock("@/components/policies", () => ({ PlaceAccess: () => null }));
 vi.mock("@/components/agents/agent-update-action", () => ({ AgentUpdateAction: () => null }));
 vi.mock("@/components/agents/agent-auto-update", () => ({ AgentAutoUpdate: () => null }));
 vi.mock("@/components/agents/agent-workload-safety", () => ({ AgentWorkloadSafety: () => null }));

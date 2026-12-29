@@ -18,14 +18,6 @@ export function useAddOrganizationMember(orgId: string) {
   );
 }
 
-export function useUpdateOrganizationMemberRole(orgId: string) {
-  return useInvalidatingMutation(
-    ({ userId, role }: { userId: string; role: string | null }) =>
-      organizationsApi.updateMemberRole(orgId, userId, role),
-    () => [["organization-members", orgId], ["permissions"]]
-  );
-}
-
 /** For the viewer's own membership: afterwards they can't reload the members. */
 export function useLeaveOrganization(orgId: string) {
   return useInvalidatingMutation(
@@ -37,13 +29,12 @@ export function useLeaveOrganization(orgId: string) {
 export function useRemoveOrganizationMember(orgId: string) {
   return useInvalidatingMutation(
     (userId: string) => organizationsApi.removeMember(orgId, userId),
-    // Leaving also drops the user's groups and their roles below the organization.
+    // Leaving also drops the user's groups and their place in policies.
     () => [
       ["organization-members", orgId],
       ["organization-groups"],
       ["group-members"],
-      ["project-members"],
-      ["folder-members"],
+      ["access-policies"],
       ["permissions"],
     ]
   );

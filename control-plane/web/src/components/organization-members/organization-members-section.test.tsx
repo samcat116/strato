@@ -8,6 +8,8 @@ import { OrganizationInvitations } from "./organization-invitations";
 import { OrganizationMembersSection } from "./organization-members-section";
 
 const organization = vi.hoisted(() => ({ refresh: vi.fn(), switchOrg: vi.fn() }));
+const router = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("@/providers", () => ({
   useAuth: () => ({ user: { id: "me" } }),
   useOrganization: () => organization,
@@ -103,30 +105,10 @@ describe("OrganizationMembersSection", () => {
     }
   });
 
-  it("changes a role, and can take it away without removing the member", async () => {
-    const update = vi.spyOn(organizationsApi, "updateMemberRole").mockResolvedValue({ ceilings: [] });
-    renderSection();
-    const select = await screen.findByRole("combobox", { name: "Role of Ana" });
-    await within(select).findByRole("option", { name: "viewer" });
-    expect(select).toHaveDisplayValue("auditor");
-
-    fireEvent.change(select, { target: { value: "" } });
-
-    await waitFor(() => expect(update).toHaveBeenCalledWith("org", "ana", null));
-    expect(confirm).not.toHaveBeenCalled();
-  });
-
-  it("asks before changing the viewer's own role", async () => {
-    confirm.mockResolvedValue(false);
-    const update = vi.spyOn(organizationsApi, "updateMemberRole");
-    renderSection();
-    const select = await screen.findByRole("combobox", { name: "Role of Me" });
-    await within(select).findByRole("option", { name: "viewer" });
-
-    fireEvent.change(select, { target: { value: "viewer" } });
-
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
-    expect(update).not.toHaveBeenCalled();
+  it("leads from a person to the policies that reach them", async () => {
+    renderSection(false);
+    fireEvent.click(await screen.findByRole("button", { name: "Policies for Ana" }));
+    expect(router.push).toHaveBeenCalledWith("/access/policies?who=user/ana");
   });
 
   it("moves the viewer to an organization they are still in when they leave", async () => {

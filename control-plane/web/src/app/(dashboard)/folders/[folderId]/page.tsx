@@ -3,10 +3,10 @@
 import { useParams } from "next/navigation";
 
 import {
-  FolderAccessSection,
   FolderContentsCard,
   flattenFolders,
 } from "@/components/folders";
+import { PlaceAccess } from "@/components/policies";
 import {
   DetailPageHeader,
   DetailPageLoading,
@@ -58,10 +58,7 @@ export default function FolderDetailPage() {
       {row && currentOrg && (
         <>
           <FolderContentsCard folder={row.folder} />
-          <FolderAccessSection
-            organizationId={currentOrg.id}
-            folderId={row.folder.id}
-          />
+          <PlaceAccess type="organizational_unit" id={row.folder.id} />
         </>
       )}
     </DetailPageShell>

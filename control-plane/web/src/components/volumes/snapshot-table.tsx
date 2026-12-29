@@ -1,5 +1,6 @@
 "use client";
 
+import { AccessAction } from "@/components/policies";
 import { RowAction } from "@/components/ui/row-action";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { formatDateTime } from "@/lib/format-time";
@@ -201,6 +202,7 @@ export function SnapshotTable({
               )}
             </TableCell>
             <TableCell className="text-right">
+              <AccessAction type="volume_snapshot" id={snapshot.id} name={snapshot.name} />
               {permissions[`restore:${snapshot.volumeId}`] && (
                 <RowAction
                   icon={RotateCcw}

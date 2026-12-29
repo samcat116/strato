@@ -5,16 +5,14 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { DetailPageHeader, DetailPageShell } from "@/components/ui/detail-page-shell";
-import { ProjectMembersSection } from "@/components/project-members";
+import { PlaceAccess } from "@/components/policies";
 import { ProjectUsageCard } from "@/components/projects/project-usage-card";
 import { RolesSection, PoliciesSection } from "@/components/iam";
 import { useProject, usePermissions } from "@/lib/hooks";
-import { useOrganization } from "@/providers";
 
 export default function ProjectDetailPage() {
   const params = useParams();
   const projectId = params.projectId as string;
-  const { currentOrg } = useOrganization();
 
   const {
     data: project,
@@ -22,7 +20,6 @@ export default function ProjectDetailPage() {
     error: projectError,
     refetch: refetchProject,
   } = useProject(projectId);
-  const organizationId = project?.organizationId ?? currentOrg?.id ?? "";
 
   const {
     permissions,
@@ -70,10 +67,7 @@ export default function ProjectDetailPage() {
       ) : project ? (
         <>
           <ProjectUsageCard projectId={projectId} />
-          <ProjectMembersSection
-            projectId={projectId}
-            organizationId={organizationId}
-          />
+          <PlaceAccess type="project" id={projectId} />
           <RolesSection
             ownerType="project"
             ownerId={projectId}

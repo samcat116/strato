@@ -6,6 +6,7 @@ import { Link2, Trash2, Unlink } from "lucide-react";
 import { toast } from "sonner";
 
 import { ResourceTable } from "@/components/ui/resource-table";
+import { AccessAction } from "@/components/policies";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
 import {
@@ -150,6 +151,7 @@ export function FloatingIPTable({
               {pools.find((pool) => pool.id === address.poolId)?.name ?? "—"}
             </TableCell>
             <TableCell className="text-right">
+              <AccessAction type="floating_ip" id={address.id} name={address.address} />
               {!attached && permissions[`attach:${address.id}`] && (
                 <RowAction
                   icon={Link2}

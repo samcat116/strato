@@ -68,14 +68,6 @@ export const organizationsApi = {
     return api.post(`/api/organizations/${orgId}/members`, { userEmail, role });
   },
 
-  updateMemberRole(
-    orgId: string,
-    userId: string,
-    role: string | null
-  ): Promise<GrantWriteResponse> {
-    return api.patch(`/api/organizations/${orgId}/members/${userId}`, { role });
-  },
-
   removeMember(orgId: string, userId: string): Promise<void> {
     return api.delete(`/api/organizations/${orgId}/members/${userId}`);
   },

@@ -62,31 +62,9 @@ export type OrganizationMember = WithRequired<OpenAPISchemas["OrganizationMember
 export type GrantCeiling = OpenAPISchemas["IAMGrantCeiling"];
 export type GrantWriteResponse = OpenAPISchemas["IAMGrantWriteResponse"];
 
-
-/** Canonical `iam_roles` UUID used by project grant endpoints. */
-export type ProjectRole = OpenAPISchemas["ProjectMemberRoleInput"];
-export type ProjectMember = WithRequired<OpenAPISchemas["ProjectMember"], "userId">;
-export type ProjectGroupGrant = WithRequired<OpenAPISchemas["ProjectGroupGrant"], "groupId">;
-export type FolderMember = WithRequired<OpenAPISchemas["FolderMember"], "userId">;
-export type FolderGroupGrant = WithRequired<OpenAPISchemas["FolderGroupGrant"], "groupId">;
-export type FolderMembers = Omit<OpenAPISchemas["FolderMembers"], "users" | "groups"> & {
-  users: FolderMember[];
-  groups: FolderGroupGrant[];
-};
-/** A user's role on a project or folder, as the access tables show it. */
-export type RoleGrantUser = FolderMember;
-/** A group's role on a project or folder, as the access tables show it. */
-export type RoleGrantGroup = FolderGroupGrant;
 export type Folder = WithRequired<OpenAPISchemas["FolderDetail"], "id">;
 export type CreateFolderRequest = OpenAPISchemas["CreateFolderRequest"];
 export type UpdateFolderRequest = OpenAPISchemas["UpdateFolderRequest"];
-export type ProjectWorkloadGrant = OpenAPISchemas["ProjectWorkloadGrant"];
-export type VMProjectGrantResponse = OpenAPISchemas["VMProjectGrantResponse"];
-export type ProjectVMPrincipal = OpenAPISchemas["ProjectVMPrincipal"];
-export type ProjectMembers = Omit<OpenAPISchemas["ProjectMembers"], "users" | "groups"> & {
-  users: ProjectMember[];
-  groups: ProjectGroupGrant[];
-};
 
 export type ActionCheckItem = OpenAPISchemas["IAMActionCheckItem"];
 export type ActionCheckResponse = OpenAPISchemas["IAMActionCheckResponse"];
@@ -395,3 +373,14 @@ export type CLISession = WithRequired<OpenAPISchemas["CLISessionSummary"], "id">
 
 export type WorkloadResourceClassPolicy = OpenAPISchemas["WorkloadResourceClassPolicy"];
 export type WorkloadResourceClassSnapshot = OpenAPISchemas["WorkloadResourceClassSnapshot"];
+
+/** What is allowed or blocked, for whom, where and until when. */
+export type AccessPolicy = OpenAPISchemas["AccessPolicy"];
+export type AccessPolicyEffect = OpenAPISchemas["AccessPolicyEffect"];
+export type AccessPolicyName = OpenAPISchemas["AccessPolicyName"];
+export type AccessPolicyNameType = OpenAPISchemas["AccessPolicyNameType"];
+export type AccessPolicyCreateRequest = OpenAPISchemas["AccessPolicyCreateRequest"];
+export type AccessPolicyUpdateRequest = OpenAPISchemas["AccessPolicyUpdateRequest"];
+export type AccessPolicyPreview = OpenAPISchemas["AccessPolicyPreview"];
+export type AccessPolicyPreviewRequest = OpenAPISchemas["AccessPolicyPreviewRequest"];
+export type AccessPolicyLookupResponse = OpenAPISchemas["AccessPolicyLookupResponse"];

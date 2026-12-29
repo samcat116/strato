@@ -1,5 +1,6 @@
 "use client";
 
+import { AccessAction } from "@/components/policies";
 import { RowAction } from "@/components/ui/row-action";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { errorMessage } from "@/lib/errors";
@@ -94,6 +95,7 @@ export function SecurityGroupTable({
               {group.attachmentCount}
             </TableCell>
             <TableCell className="text-right">
+              <AccessAction type="security_group" id={group.id} name={group.name} />
               {permissions[`update:${group.id}`] && (
                 <RowAction
                   icon={ListChecks}

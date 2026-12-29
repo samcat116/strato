@@ -1,5 +1,6 @@
 "use client";
 
+import { PlaceAccess } from "@/components/policies";
 import {
   DetailPageHeader,
   DetailPageLoading,
@@ -204,6 +205,7 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
           </DetailRows>
         </PageSection>
       </div>
+      <PlaceAccess type="agent" id={agent.id} />
     </DetailPageShell>
   );
 }

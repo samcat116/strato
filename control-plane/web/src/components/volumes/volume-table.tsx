@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import Link from "next/link";
 import { ResourceTable } from "@/components/ui/resource-table";
+import { AccessAction } from "@/components/policies";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { VolumeStatusBadge } from "./volume-status-badge";
 import { VolumeSize } from "./volume-size";
@@ -121,7 +122,10 @@ export function VolumeTable({
               )}
             </TableCell>
             <TableCell className="text-right">
-              <VolumeActions volume={volume} onActionComplete={onRefresh} allowedActions={Object.fromEntries(actionChecks.map(([key]) => [key, permissions[`${volume.id}:${key}`]]))} />
+              <div className="flex items-center justify-end gap-1">
+                <AccessAction type="volume" id={volume.id} name={volume.name} />
+                <VolumeActions volume={volume} onActionComplete={onRefresh} allowedActions={Object.fromEntries(actionChecks.map(([key]) => [key, permissions[`${volume.id}:${key}`]]))} />
+              </div>
             </TableCell>
           </TableRow>
         );

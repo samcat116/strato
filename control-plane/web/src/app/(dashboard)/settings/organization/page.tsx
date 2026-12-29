@@ -19,6 +19,7 @@ import { organizationsApi } from "@/lib/api/organizations";
 import { usePermissions } from "@/lib/hooks";
 import { OrgIntegrationAccess } from "@/components/layout/org-integration-access";
 import { DeleteOrganizationCard } from "@/components/organizations/delete-organization-card";
+import { PlaceAccess } from "@/components/policies";
 import { SCIMTokensSection } from "@/components/scim-tokens";
 import { OIDCProvidersSection } from "@/components/oidc-providers";
 import { SSFStreamsSection } from "@/components/ssf-streams";
@@ -127,6 +128,9 @@ function OrganizationSettingsContent() {
           <TabsTrigger value="general" className="data-[state=active]:bg-muted">
             General
           </TabsTrigger>
+          <TabsTrigger value="access" className="data-[state=active]:bg-muted">
+            Access
+          </TabsTrigger>
           <TabsTrigger value="oidc" className="data-[state=active]:bg-muted">
             OIDC
           </TabsTrigger>
@@ -219,6 +223,10 @@ function OrganizationSettingsContent() {
         </TabsContent>
 
         {/* OIDC Tab */}
+        <TabsContent value="access">
+          <PlaceAccess type="organization" id={id} />
+        </TabsContent>
+
         <TabsContent value="oidc">
           <OIDCProvidersSection orgId={id} canManage={canManageMembers} />
         </TabsContent>

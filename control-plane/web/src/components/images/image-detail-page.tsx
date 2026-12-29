@@ -16,6 +16,7 @@ import {
   Settings,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PlaceAccess } from "@/components/policies";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   DetailGrid,
@@ -368,6 +369,7 @@ export function ImageDetailPage({
           </CardContent>
         </Card>
       )}
+      <PlaceAccess type="image" id={id} />
     </DetailPageShell>
   );
 }

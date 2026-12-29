@@ -1,5 +1,6 @@
 "use client";
 
+import { AccessAction } from "@/components/policies";
 import { RowAction } from "@/components/ui/row-action";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { errorMessage } from "@/lib/errors";
@@ -221,6 +222,7 @@ export function NetworkTable({
               {network.attachedInterfaceCount}
             </TableCell>
             <TableCell className="text-right">
+              <AccessAction type="network" id={network.id} name={network.name} />
               {permissions[`read:${network.id}`] && (
                 <RowAction
                   icon={Shield}

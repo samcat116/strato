@@ -82,7 +82,7 @@ export function useSetServiceAccountRole(accountId: string) {
       role
         ? serviceAccountsApi.setProjectRole(accountId, role)
         : serviceAccountsApi.clearProjectRole(accountId),
-    () => [["service-accounts"], ["workload-identities"]]
+    () => [["service-accounts"], ["workload-identities"], ["access-policies"]]
   );
 }
 
