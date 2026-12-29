@@ -223,8 +223,11 @@ extension SandboxCreationWorkflow {
     /// caller is shown to still have access to them. A fork that has been
     /// deleted since keeps the entry the first answer stored.
     static func replayForkBatch(body: Data, req: Request) async throws -> Response {
+        // Redact every cached fork before decoding, including legacy payloads.
+        // Only current, authorized rows can recover their values below.
+        let redacted = try SandboxCachedMutationResponse.redactingEnvironment(in: body, batch: true)
         let stored = try ContentConfiguration.global.requireDecoder(for: .json).decode(
-            ForkSandboxSnapshotResponse.self, from: ByteBuffer(data: body), headers: [:])
+            ForkSandboxSnapshotResponse.self, from: ByteBuffer(data: redacted), headers: [:])
         let remaining = try await Sandbox.query(on: req.db)
             .filter(\.$id ~~ stored.forks.compactMap(\.resource.id)).all()
         let current = Dictionary(uniqueKeysWithValues: try remaining.map { (try $0.requireID(), $0) })

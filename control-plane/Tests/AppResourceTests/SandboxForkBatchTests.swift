@@ -305,6 +305,21 @@ struct SandboxForkBatchTests {
             try await forks[0].save(on: fixture.app.db)
             try await forks[1].delete(on: fixture.app.db)
 
+            // Legacy idempotency payloads do not have envValuesHidden.
+            let claim = try #require(
+                try await IdempotencyKey.query(on: fixture.app.db).filter(\.$key == key).first())
+            let cached = try #require(claim.responseBody)
+            var envelope = try #require(JSONSerialization.jsonObject(with: cached) as? [String: Any])
+            var legacyForks = try #require(envelope["forks"] as? [[String: Any]])
+            for index in legacyForks.indices {
+                var resource = try #require(legacyForks[index]["resource"] as? [String: Any])
+                resource.removeValue(forKey: "envValuesHidden")
+                legacyForks[index]["resource"] = resource
+            }
+            envelope["forks"] = legacyForks
+            claim.responseBody = try JSONSerialization.data(withJSONObject: envelope)
+            try await claim.save(on: fixture.app.db)
+
             let response = try await fixture.fork(Body(count: 2), idempotencyKey: key)
             #expect(response.status == .accepted)
             let second = try response.content.decode(ForkSandboxSnapshotResponse.self).forks
@@ -312,6 +327,11 @@ struct SandboxForkBatchTests {
             #expect(second.map(\.mutationId) == first.map(\.mutationId))
             #expect(second.map(\.targetGeneration) == first.map(\.targetGeneration))
             #expect(second.map(\.resource.name) == ["renamed", first[1].resource.name])
+            #expect(!first[1].resource.env.isEmpty)
+            #expect(second[0].resource.env == first[0].resource.env)
+            #expect(!second[0].resource.envValuesHidden)
+            #expect(second[1].resource.env == first[1].resource.env.mapValues { _ in "" })
+            #expect(second[1].resource.envValuesHidden)
         }
     }
 

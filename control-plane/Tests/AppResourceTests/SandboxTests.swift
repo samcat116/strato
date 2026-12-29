@@ -1974,6 +1974,54 @@ final class SandboxTests {
         }
     }
 
+    @Test("A replayed sandbox delete never discloses the deleted sandbox environment")
+    func cachedDeletedEnvironment() async throws {
+        try await withSandboxTestApp { app, user, _, sandbox, token in
+            sandbox.env = ["SECRET": "fixture-secret"]
+            try await sandbox.save(on: app.db)
+            let id = try sandbox.requireID()
+            let key = UUID().uuidString
+            func delete(as caller: String) async throws -> TestingHTTPResponse {
+                try await app.sendRequest(.DELETE, "/api/sandboxes/\(id)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: caller)
+                    req.headers.replaceOrAdd(name: "Idempotency-Key", value: key)
+                }
+            }
+            let response = try await delete(as: token)
+            #expect(response.status == .accepted)
+            let first = try response.content.decode(AcceptedSandbox.self)
+            #expect(first.resource.env == sandbox.env)
+            try await self.pollSandboxRemoved(id, on: app.db)
+
+            // Simulate a cached response written before the redaction flag.
+            let claim = try #require(try await IdempotencyKey.query(on: app.db).filter(\.$key == key).first())
+            let cached = try #require(claim.responseBody)
+            var envelope = try #require(JSONSerialization.jsonObject(with: cached) as? [String: Any])
+            var resource = try #require(envelope["resource"] as? [String: Any])
+            resource.removeValue(forKey: "envValuesHidden")
+            envelope["resource"] = resource
+            claim.responseBody = try JSONSerialization.data(withJSONObject: envelope)
+            try await claim.save(on: app.db)
+
+            // A different credential of the same principal is still scoped
+            // to this idempotency key, but cannot execute in the sandbox.
+            let restricted = try await user.generateAPIKey(
+                on: app.db,
+                restriction: CredentialRestriction(storedActions: ["sandbox:read"], nodeType: nil, nodeID: nil))
+            for caller in [restricted, token] {
+                let replay = try await delete(as: caller)
+                #expect(replay.status == .accepted)
+                let second = try replay.content.decode(AcceptedSandbox.self)
+                #expect(second.mutationId == first.mutationId)
+                #expect(second.targetGeneration == first.targetGeneration)
+                #expect(second.resource.id == first.resource.id)
+                #expect(second.resource.env == ["SECRET": ""])
+                #expect(second.resource.envValuesHidden)
+                #expect(!replay.body.string.contains("fixture-secret"))
+            }
+        }
+    }
+
     @Test("Deleting a sandbox cascades its NIC and address rows")
     func deleteCascadesNIC() async throws {
         try await withSandboxTestApp { app, _, project, _, token in
