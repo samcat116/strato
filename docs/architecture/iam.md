@@ -419,7 +419,9 @@ ceiling covers them.
 
 Sandboxes have a single `sandbox:exec` (in `operator`): a sandbox is ephemeral
 compute that exists to be executed in. `sandbox:exec` also covers connecting to
-a port inside the sandbox.
+a port inside the sandbox, and seeing the values of its environment variables,
+which often hold secrets. With `sandbox:read` alone a response has the names,
+empty values, and `envValuesHidden: true`.
 
 **Interactive routes are GETs.** The console, the display and the exec attach
 are WebSocket upgrades, so their method says nothing about what they allow. Each

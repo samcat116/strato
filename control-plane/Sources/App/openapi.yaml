@@ -4884,6 +4884,32 @@ paths:
                   $ref: "#/components/schemas/OrganizationInvitation"
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/organizations/{organizationID}/invitations/account:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationID"
+    get:
+      operationId: getInvitableAccount
+      summary: Find the account an invitation would reach (admins only)
+      description: >-
+        People enter their own email address and Strato doesn't check who owns
+        it. Before inviting, check that the username is the person you mean.
+      tags: [Organizations]
+      parameters:
+        - name: email
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The account with this email address.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitableAccount"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/organizations/{organizationID}/invitations/{invitationID}/accept:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -5020,7 +5046,8 @@ paths:
         Requires `org:update` on the organization, and `iam:setPolicy` when a
         role is given. The invitation expires after seven days.
         Membership and the proposed role take effect only when the invitee accepts.
-        Existing members and pending invitations return 409.
+        Existing members, pending invitations, and an address that belongs to
+        another account than `accountID` or `username` return 409.
         The response previews the guardrail ceilings on the proposed role.
       tags: [Organizations]
       requestBody:
@@ -13271,6 +13298,7 @@ components:
         - cpus
         - memory
         - env
+        - envValuesHidden
         - status
         - conditions
       properties:
@@ -13325,8 +13353,12 @@ components:
             type: string
         env:
           type: object
+          description: Values are empty for callers without `sandbox:exec` on the sandbox.
           additionalProperties:
             type: string
+        envValuesHidden:
+          type: boolean
+          description: Whether values were left out of `env`.
         workingDir:
           type: string
         ttlSeconds:
@@ -13937,6 +13969,7 @@ components:
           $ref: "#/components/schemas/ImageStatus"
         sourceURL:
           type: string
+          description: Without user info, query and fragment, which may grant access to the file.
         downloadProgress:
           type: integer
         errorMessage:
@@ -13992,6 +14025,7 @@ components:
           $ref: "#/components/schemas/ArtifactStatus"
         sourceURL:
           type: string
+          description: Without user info, query and fragment, which may grant access to the file.
         downloadProgress:
           type: integer
         errorMessage:
@@ -16057,7 +16091,9 @@ components:
           $ref: "#/components/schemas/CredentialRestriction"
         expiresInDays:
           type: integer
-          description: Optional lifetime in days (1–365). Omit for a non-expiring key.
+          description: >-
+            Optional lifetime in days (1–365). Omit for a non-expiring key. A
+            key created with an expiring API key never outlives that key.
           minimum: 1
           maximum: 365
 
@@ -16326,9 +16362,22 @@ components:
         annotations:
           $ref: "#/components/schemas/ResourceAnnotations"
 
+    InvitableAccount:
+      type: object
+      required: [accountID, username, displayName]
+      properties:
+        accountID:
+          type: string
+          format: uuid
+          description: Immutable identity to send when confirming the account.
+        username:
+          type: string
+        displayName:
+          type: string
+
     OrganizationInvitation:
       type: object
-      required: [id, organizationID, organizationName, userEmail, expiresAt]
+      required: [id, organizationID, organizationName, username, userEmail, expiresAt]
       properties:
         id:
           type: string
@@ -16338,6 +16387,9 @@ components:
           format: uuid
         organizationName:
           type: string
+        username:
+          type: string
+          description: The invited account. Its email address isn't verified.
         userEmail:
           type: string
         roleDisplayName:
@@ -16379,6 +16431,15 @@ components:
         userEmail:
           type: string
           description: Email address of an existing user to invite.
+        accountID:
+          type: string
+          format: uuid
+          description: Immutable account identity from the lookup. Require this match to avoid recycled usernames and addresses.
+        username:
+          type: string
+          description: >-
+            The username you expect the address to belong to. Strato doesn't
+            check who owns an address, so confirm the returned accountID as well.
         role:
           $ref: "#/components/schemas/OrganizationMemberRole"
 

@@ -13,6 +13,24 @@ extension OrganizationController {
         }
     }
 
+    static func account(withEmail email: String, on db: any Database) async throws -> User {
+        guard let user = try await User.query(on: db).filter(\.$email == email).first() else {
+            throw Abort(.notFound, reason: "User not found")
+        }
+        return user
+    }
+
+    /// Whom an invitation to an email address would reach. People enter their
+    /// own address and Strato doesn't check it, so the inviter has to recognize
+    /// the account (#1951).
+    func invitableAccount(req: Request) async throws -> InvitableAccountResponse {
+        let orgID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
+        try await OrganizationAccessService.requireAdmin(organizationID: orgID, on: req)
+        let user = try await Self.account(withEmail: req.query.get(at: "email"), on: req.db)
+        return InvitableAccountResponse(
+            accountID: try user.requireID(), username: user.username, displayName: user.displayName)
+    }
+
     /// Asks for a person: machines aren't invited to organizations, a role is
     /// all they need.
     func myInvitations(req: Request) async throws -> [OrganizationInvitationResponse] {
@@ -46,7 +64,7 @@ extension OrganizationController {
         return try pending.map {
             OrganizationInvitationResponse(
                 id: try $0.requireID(), organizationID: $0.$organization.id,
-                organizationName: $0.organization.name, userEmail: $0.user.email,
+                organizationName: $0.organization.name, username: $0.user.username, userEmail: $0.user.email,
                 roleDisplayName: $0.roleID.map(names.displayName(forRoleID:)), expiresAt: $0.expiresAt)
         }
     }

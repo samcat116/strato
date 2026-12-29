@@ -3230,6 +3230,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{organizationID}/invitations/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Find the account an invitation would reach (admins only)
+         * @description People enter their own email address and Strato doesn't check who owns it. Before inviting, check that the username is the person you mean.
+         */
+        get: operations["getInvitableAccount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{organizationID}/invitations/{invitationID}/accept": {
         parameters: {
             query?: never;
@@ -3349,7 +3372,7 @@ export interface paths {
         put?: never;
         /**
          * Invite an existing account to an organization
-         * @description Requires `org:update` on the organization, and `iam:setPolicy` when a role is given. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members and pending invitations return 409. The response previews the guardrail ceilings on the proposed role.
+         * @description Requires `org:update` on the organization, and `iam:setPolicy` when a role is given. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members, pending invitations, and an address that belongs to another account than `accountID` or `username` return 409. The response previews the guardrail ceilings on the proposed role.
          */
         post: operations["addOrganizationMember"];
         delete?: never;
@@ -7612,9 +7635,12 @@ export interface components {
             disk?: number;
             entrypoint?: string[];
             cmd?: string[];
+            /** @description Values are empty for callers without `sandbox:exec` on the sandbox. */
             env: {
                 [key: string]: string;
             };
+            /** @description Whether values were left out of `env`. */
+            envValuesHidden: boolean;
             workingDir?: string;
             /** @description Idle budget in seconds since the last admitted activity. */
             ttlSeconds?: number;
@@ -7971,6 +7997,7 @@ export interface components {
             architecture: components["schemas"]["CPUArchitecture"];
             checksum?: string;
             status: components["schemas"]["ImageStatus"];
+            /** @description Without user info, query and fragment, which may grant access to the file. */
             sourceURL?: string;
             downloadProgress?: number;
             errorMessage?: string;
@@ -8000,6 +8027,7 @@ export interface components {
             size: number;
             checksum: string;
             status: components["schemas"]["ArtifactStatus"];
+            /** @description Without user info, query and fragment, which may grant access to the file. */
             sourceURL?: string;
             downloadProgress?: number;
             errorMessage?: string;
@@ -9074,7 +9102,7 @@ export interface components {
         CreateAPIKeyRequest: {
             name: string;
             restriction?: components["schemas"]["CredentialRestriction"];
-            /** @description Optional lifetime in days (1–365). Omit for a non-expiring key. */
+            /** @description Optional lifetime in days (1–365). Omit for a non-expiring key. A key created with an expiring API key never outlives that key. */
             expiresInDays?: number;
         };
         /** @description The created key. `key` is the full secret and is returned only here. */
@@ -9210,12 +9238,23 @@ export interface components {
             labels?: components["schemas"]["ResourceLabels"];
             annotations?: components["schemas"]["ResourceAnnotations"];
         };
+        InvitableAccount: {
+            /**
+             * Format: uuid
+             * @description Immutable identity to send when confirming the account.
+             */
+            accountID: string;
+            username: string;
+            displayName: string;
+        };
         OrganizationInvitation: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             organizationID: string;
             organizationName: string;
+            /** @description The invited account. Its email address isn't verified. */
+            username: string;
             userEmail: string;
             roleDisplayName?: string;
             /** Format: date-time */
@@ -9240,6 +9279,13 @@ export interface components {
         AddOrganizationMemberRequest: {
             /** @description Email address of an existing user to invite. */
             userEmail: string;
+            /**
+             * Format: uuid
+             * @description Immutable account identity from the lookup. Require this match to avoid recycled usernames and addresses.
+             */
+            accountID?: string;
+            /** @description The username you expect the address to belong to. Strato doesn't check who owns an address, so confirm the returned accountID as well. */
+            username?: string;
             role: components["schemas"]["OrganizationMemberRole"];
         };
         /**
@@ -18674,6 +18720,35 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getInvitableAccount: {
+        parameters: {
+            query: {
+                email: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: components["parameters"]["OrganizationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account with this email address. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitableAccount"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     acceptOrganizationInvitation: {

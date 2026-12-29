@@ -57,6 +57,7 @@ export type VM = WithRequired<OpenAPISchemas["VMDetail"], "id" | "createdAt" | "
 
 export type Organization = WithRequired<OpenAPISchemas["OrganizationDetail"], "id" | "createdAt">;
 export type OrganizationInvitation = OpenAPISchemas["OrganizationInvitation"];
+export type InvitableAccount = OpenAPISchemas["InvitableAccount"];
 export type OrganizationMember = WithRequired<OpenAPISchemas["OrganizationMember"], "id">;
 
 export type GrantCeiling = OpenAPISchemas["IAMGrantCeiling"];

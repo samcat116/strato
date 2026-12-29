@@ -7,7 +7,9 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { warnAboutGrantCeilings } from "@/lib/grant-ceilings";
-import { useAddOrganizationMember } from "@/lib/hooks";
+import { ApiError } from "@/lib/api/client";
+import { errorMessage } from "@/lib/errors";
+import { useAddOrganizationMember, useInvitableAccount } from "@/lib/hooks";
 import type { IAMBindableRole } from "@/types/api";
 
 /** Invite an existing user to the organization, with or without a role on it. */
@@ -26,6 +28,7 @@ export function AddOrganizationMemberDialog({
   const [roleId, setRoleId] = useState("");
   const role = roles.find((candidate) => candidate.id === roleId);
   const userEmail = email.trim();
+  const { data: account, error: accountError } = useInvitableAccount(orgId, userEmail);
 
   return (
     <FormDialog
@@ -35,17 +38,20 @@ export function AddOrganizationMemberDialog({
       info="The user can accept in Profile within seven days. Access starts when they accept."
       submitLabel="Invite Member"
       pendingLabel="Inviting…"
-      disabled={!userEmail}
+      disabled={!account}
       onSubmit={async () => {
+        if (!account) return;
         const result = await add.mutateAsync({
           userEmail,
+          username: account.username,
+          accountID: account.accountID,
           role: roleId || null,
         });
         if (role) {
-          warnAboutGrantCeilings(result, `${userEmail}'s proposed ${role.name} role`);
+          warnAboutGrantCeilings(result, `${account.username}'s proposed ${role.name} role`);
         }
       }}
-      successMessage={`Invited ${userEmail}`}
+      successMessage={`Invited ${account?.username} (${userEmail})`}
       errorFallback="Failed to invite member"
     >
       <Field
@@ -63,6 +69,26 @@ export function AddOrganizationMemberDialog({
           autoFocus
         />
       </Field>
+      <div role="status" className="text-sm break-words">
+        {account && (
+          <>
+            <p>
+              Invites <span className="font-medium">{account.username}</span>
+              {account.displayName !== account.username && ` (${account.displayName})`}
+            </p>
+            <p className="text-muted-foreground">
+              Check that this is who you mean. Strato doesn&apos;t verify email addresses.
+            </p>
+          </>
+        )}
+        {accountError && (
+          <p className="text-destructive">
+            {accountError instanceof ApiError && accountError.status === 404
+              ? "No account uses this address."
+              : errorMessage(accountError, "Could not look up this address")}
+          </p>
+        )}
+      </div>
       <Field
         id="org-member-role"
         label="Role"

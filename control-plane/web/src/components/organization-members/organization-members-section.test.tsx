@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiError } from "@/lib/api/client";
 import { iamApi } from "@/lib/api/iam";
 import { organizationsApi } from "@/lib/api/organizations";
 import { confirmAction } from "@/providers/confirmation-provider";
@@ -36,6 +37,7 @@ const invite = {
   id: "invite",
   organizationID: "org",
   organizationName: "Example Team",
+  username: "alice",
   userEmail: "alice@example.com",
   roleDisplayName: "viewer",
   expiresAt: "2030-05-20T00:00:00Z",
@@ -65,6 +67,11 @@ describe("OrganizationMembersSection", () => {
   it("invites a user without adding them to the member list and lets the admin withdraw", async () => {
     const send = vi.spyOn(organizationsApi, "addMember").mockResolvedValue({ ceilings: [] });
     const cancel = vi.spyOn(organizationsApi, "cancelInvitation").mockResolvedValue(undefined);
+    vi.spyOn(organizationsApi, "invitableAccount").mockResolvedValue({
+      accountID: "alice-id",
+      username: "alice",
+      displayName: "Alice Adams",
+    });
     vi.mocked(organizationsApi.listInvitations).mockResolvedValueOnce([]).mockResolvedValueOnce([invite]);
     renderSection();
     fireEvent.click(await screen.findByRole("button", { name: "Invite Member" }));
@@ -72,13 +79,33 @@ describe("OrganizationMembersSection", () => {
     fireEvent.change(dialog.getByLabelText("Email"), { target: { value: invite.userEmail } });
     await dialog.findByRole("option", { name: "viewer" });
     fireEvent.change(dialog.getByLabelText("Role"), { target: { value: "viewer" } });
-    fireEvent.click(dialog.getByRole("button", { name: "Invite Member" }));
-    expect(await screen.findByText(invite.userEmail)).toBeInTheDocument();
-    expect(send).toHaveBeenCalledWith("org", invite.userEmail, "viewer");
+    const submit = dialog.getByRole("button", { name: "Invite Member" });
+    expect(submit).toBeDisabled();
+    expect(await dialog.findByText("(Alice Adams)", { exact: false })).toHaveTextContent(
+      "Invites alice (Alice Adams)"
+    );
+    fireEvent.click(submit);
+    expect(await screen.findByText("alice (alice@example.com)")).toBeInTheDocument();
+    expect(send).toHaveBeenCalledWith(
+      "org",
+      { userEmail: invite.userEmail, username: "alice", accountID: "alice-id" },
+      "viewer"
+    );
     expect(organizationsApi.listMembers).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Withdraw" }));
     await waitFor(() => expect(cancel).toHaveBeenCalledWith(invite));
-    await waitFor(() => expect(screen.queryByText(invite.userEmail)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("alice (alice@example.com)")).not.toBeInTheDocument());
+  });
+
+  it("doesn't invite when no account has the address", async () => {
+    vi.spyOn(organizationsApi, "invitableAccount").mockRejectedValue(new ApiError(404, "Not found"));
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Invite Member" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("Email"), { target: { value: "bob@example.com" } });
+
+    expect(await dialog.findByText("No account uses this address.")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Invite Member" })).toBeDisabled();
   });
 
   it.each(["Accept", "Decline"])("waits for the invitee to choose %s", async (action) => {

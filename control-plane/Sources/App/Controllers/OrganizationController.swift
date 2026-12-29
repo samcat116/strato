@@ -18,6 +18,7 @@ struct OrganizationController: RouteCollection {
             org.get("members", use: getMembers)
             org.post("members", use: addMember)
             org.get("invitations", use: sentInvitations)
+            org.get("invitations", "account", use: invitableAccount)
             org.post("invitations", ":invitationID", "accept", use: acceptInvitation)
             org.delete("invitations", ":invitationID", use: cancelInvitation)
             org.delete("members", ":userID", use: removeMember)
@@ -472,6 +473,11 @@ struct OrganizationController: RouteCollection {
 
         struct AddMemberRequest: Content {
             let userEmail: String
+            /// The account the inviter means. The address alone may lead to
+            /// someone else's, because nobody checks who owns it.
+            let username: String?
+            /// Immutable identity returned by the account lookup.
+            let accountID: UUID?
             let role: UUID?
         }
 
@@ -480,15 +486,14 @@ struct OrganizationController: RouteCollection {
             try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
         }
 
-        guard
-            let targetUser = try await User.query(on: req.db)
-                .filter(\.$email == addRequest.userEmail)
-                .first()
+        let targetUser = try await Self.account(withEmail: addRequest.userEmail, on: req.db)
+        let targetID = try targetUser.requireID()
+        guard addRequest.username == nil || addRequest.username == targetUser.username,
+            addRequest.accountID == nil || addRequest.accountID == targetID
         else {
-            throw Abort(.notFound, reason: "User not found")
+            throw Abort(.conflict, reason: "This email address belongs to a different account")
         }
 
-        let targetID = try targetUser.requireID()
         let actorID = try currentUser.requireID()
         let node = IAMNode(type: .organization, id: organizationID)
         let resolved: MemberRoleResolver.Resolved?
