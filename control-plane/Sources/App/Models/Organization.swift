@@ -103,6 +103,8 @@ final class UserOrganization: Model, @unchecked Sendable {
         _ userIDs: [UUID], of organizationID: UUID, on transaction: any Database
     ) async throws -> Set<UUID> {
         guard let sql = transaction as? any SQLDatabase else { throw Abort(.internalServerError) }
+        // Deleting an account holds the person first, and then their memberships.
+        try await sql.raw("SELECT id FROM users WHERE id = ANY(\(bind: userIDs)) ORDER BY id FOR KEY SHARE").run()
         return Set(
             try await sql.raw(
                 """
