@@ -20,6 +20,8 @@ public struct SubprocessBudget: Sendable, Equatable {
     public static let varstore = Self(timeout: .seconds(StageBudget.varstoreMaterializationSeconds))
     public static let cloudInit = Self(timeout: .seconds(120))
     public static let updateProbe = Self(timeout: .seconds(30), maxOutputBytes: 64 << 10)
+    /// Reads several versions, each with a limit of its own.
+    public static let hostCheck = Self(timeout: .seconds(60), maxOutputBytes: 256 << 10)
 
     /// Five minutes setup plus one second per MiB (a conservative 1 MiB/s),
     /// capped at one day. Unknown-size remote copies get a one-hour runway.

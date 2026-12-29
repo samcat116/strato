@@ -12,6 +12,18 @@ struct AgentUpdateBridgeTests {
         let update = try #require(try response.skewUpdate(agentWireVersion: version))
         #expect(update._jsonTargetVersion == "bridge-target")
         #expect(update._jsonArtifactKind == .binary)
+        #expect(!update.hasAssignedAtMs)
+    }
+
+    @Test("The time of the assignment crosses workload skew")
+    func assignmentTime() throws {
+        let update = DesiredAgentUpdate(
+            targetVersion: "new", artifactURL: "https://example.test/agent",
+            sha256: "abc", artifactKind: .binary, assignedAtMs: 1_766_000_000_123)
+        let response = try JSONDecoder().decode(
+            AgentUpdateBridgeResponse.self,
+            from: JSONEncoder().encode(AgentUpdateBridgeResponse(workloadWireVersion: 70, update: update)))
+        #expect(try response.skewUpdate(agentWireVersion: 69)?.assignedAtMs == 1_766_000_000_123)
     }
 
     @Test("Matching versions keep updates on ordinary desired state")

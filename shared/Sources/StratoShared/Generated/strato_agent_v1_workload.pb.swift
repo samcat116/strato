@@ -5438,6 +5438,21 @@ public nonisolated struct Strato_Agent_V1_DesiredAgentUpdate: Sendable {
   /// Clears the value of `tarballMember`. Subsequent reads from it will return its default value.
   public mutating func clearTarballMember() {self._tarballMember = nil}
 
+  /// When this update was assigned, in milliseconds since 1970 on the control
+  /// plane's clock. It only grows: an agent that failed at an artifact tries the
+  /// same one again when this is later than at its last attempt, because
+  /// somebody asked for it again. Absent from older control planes; the agent
+  /// then doesn't try that artifact again until it restarts.
+  /// Optional:
+  public var assignedAtMs: Int64 {
+    get {_assignedAtMs ?? 0}
+    set {_assignedAtMs = newValue}
+  }
+  /// Returns true if `assignedAtMs` has been explicitly set.
+  public var hasAssignedAtMs: Bool {self._assignedAtMs != nil}
+  /// Clears the value of `assignedAtMs`. Subsequent reads from it will return its default value.
+  public mutating func clearAssignedAtMs() {self._assignedAtMs = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -5447,6 +5462,7 @@ public nonisolated struct Strato_Agent_V1_DesiredAgentUpdate: Sendable {
   fileprivate var _sha256: String? = nil
   fileprivate var _artifactKind: Strato_Agent_V1_AgentUpdateArtifactKind? = nil
   fileprivate var _tarballMember: String? = nil
+  fileprivate var _assignedAtMs: Int64? = nil
 }
 
 /// A permanent instruction to remove one retired Ceph runtime credential from
@@ -16588,6 +16604,18 @@ public nonisolated struct Strato_Agent_V1_ObservedAgentUpdateStatus: Sendable {
   /// Clears the value of `reason`. Subsequent reads from it will return its default value.
   public mutating func clearReason() {self._reason = nil}
 
+  /// `DesiredAgentUpdate.assigned_at_ms` of the attempt this is about, so what
+  /// went wrong before a retry isn't taken for the result of the retry.
+  /// Optional:
+  public var assignedAtMs: Int64 {
+    get {_assignedAtMs ?? 0}
+    set {_assignedAtMs = newValue}
+  }
+  /// Returns true if `assignedAtMs` has been explicitly set.
+  public var hasAssignedAtMs: Bool {self._assignedAtMs != nil}
+  /// Clears the value of `assignedAtMs`. Subsequent reads from it will return its default value.
+  public mutating func clearAssignedAtMs() {self._assignedAtMs = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -16595,6 +16623,7 @@ public nonisolated struct Strato_Agent_V1_ObservedAgentUpdateStatus: Sendable {
   fileprivate var _targetVersion: String? = nil
   fileprivate var _disposition: String? = nil
   fileprivate var _reason: String? = nil
+  fileprivate var _assignedAtMs: Int64? = nil
 }
 
 public nonisolated struct Strato_Agent_V1_ObservedLoadBalancerBackend: Sendable {
@@ -25330,7 +25359,7 @@ nonisolated extension Strato_Agent_V1_ConsoleSpec: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Strato_Agent_V1_DesiredAgentUpdate: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredAgentUpdate"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}target_version\0\u{3}artifact_url\0\u{1}sha256\0\u{3}artifact_kind\0\u{3}tarball_member\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}target_version\0\u{3}artifact_url\0\u{1}sha256\0\u{3}artifact_kind\0\u{3}tarball_member\0\u{3}assigned_at_ms\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -25343,6 +25372,7 @@ nonisolated extension Strato_Agent_V1_DesiredAgentUpdate: SwiftProtobuf.Message,
       case 3: try { try decoder.decodeSingularStringField(value: &self._sha256) }()
       case 4: try { try decoder.decodeSingularEnumField(value: &self._artifactKind) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self._tarballMember) }()
+      case 6: try { try decoder.decodeSingularInt64Field(value: &self._assignedAtMs) }()
       default: break
       }
     }
@@ -25368,6 +25398,9 @@ nonisolated extension Strato_Agent_V1_DesiredAgentUpdate: SwiftProtobuf.Message,
     try { if let v = self._tarballMember {
       try visitor.visitSingularStringField(value: v, fieldNumber: 5)
     } }()
+    try { if let v = self._assignedAtMs {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 6)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -25377,6 +25410,7 @@ nonisolated extension Strato_Agent_V1_DesiredAgentUpdate: SwiftProtobuf.Message,
     if lhs._sha256 != rhs._sha256 {return false}
     if lhs._artifactKind != rhs._artifactKind {return false}
     if lhs._tarballMember != rhs._tarballMember {return false}
+    if lhs._assignedAtMs != rhs._assignedAtMs {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -34385,7 +34419,7 @@ nonisolated extension Strato_Agent_V1_NodeDependencyObservation: SwiftProtobuf.M
 
 nonisolated extension Strato_Agent_V1_ObservedAgentUpdateStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedAgentUpdateStatus"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}target_version\0\u{1}disposition\0\u{1}reason\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}target_version\0\u{1}disposition\0\u{1}reason\0\u{3}assigned_at_ms\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -34396,6 +34430,7 @@ nonisolated extension Strato_Agent_V1_ObservedAgentUpdateStatus: SwiftProtobuf.M
       case 1: try { try decoder.decodeSingularStringField(value: &self._targetVersion) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self._disposition) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self._reason) }()
+      case 4: try { try decoder.decodeSingularInt64Field(value: &self._assignedAtMs) }()
       default: break
       }
     }
@@ -34415,6 +34450,9 @@ nonisolated extension Strato_Agent_V1_ObservedAgentUpdateStatus: SwiftProtobuf.M
     try { if let v = self._reason {
       try visitor.visitSingularStringField(value: v, fieldNumber: 3)
     } }()
+    try { if let v = self._assignedAtMs {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 4)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -34422,6 +34460,7 @@ nonisolated extension Strato_Agent_V1_ObservedAgentUpdateStatus: SwiftProtobuf.M
     if lhs._targetVersion != rhs._targetVersion {return false}
     if lhs._disposition != rhs._disposition {return false}
     if lhs._reason != rhs._reason {return false}
+    if lhs._assignedAtMs != rhs._assignedAtMs {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

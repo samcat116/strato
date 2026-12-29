@@ -118,17 +118,10 @@ extension Agent {
                     OVNOVSNodeDependencyModule(
                         systemd: systemd,
                         ovsVersion: {
-                            await DependencyVersionProbe.version(
-                                candidates: [
-                                    "/usr/sbin/ovs-vswitchd", "/usr/bin/ovs-vswitchd", "/usr/local/sbin/ovs-vswitchd",
-                                ])
+                            await DependencyVersionProbe.version(candidates: DependencyVersionProbe.ovsCandidates)
                         },
                         ovnVersion: {
-                            await DependencyVersionProbe.version(
-                                candidates: [
-                                    "/usr/sbin/ovn-controller", "/usr/bin/ovn-controller",
-                                    "/usr/local/sbin/ovn-controller",
-                                ])
+                            await DependencyVersionProbe.version(candidates: DependencyVersionProbe.ovnCandidates)
                         },
                         ovsRunningVersion: { await DependencyDaemonVersionProbe.appctlVersion(.ovs) },
                         ovnRunningVersion: { await DependencyDaemonVersionProbe.appctlVersion(.ovn) },
@@ -170,7 +163,7 @@ extension Agent {
         return FRRDependencyModule(
             systemd: systemd,
             version: {
-                await DependencyVersionProbe.version(candidates: ["/usr/lib/frr/zebra", "/usr/libexec/frr/zebra"])
+                await DependencyVersionProbe.version(candidates: DependencyVersionProbe.frrCandidates)
             },
             runningVersion: { await host.runningVersion() },
             expectation: { [weak self] in

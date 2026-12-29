@@ -1294,4 +1294,59 @@ final class AgentAutoUpdateTests {
             #expect(row.updateDesiredVersion == Self.target)
         }
     }
+
+    @Test("a failure from before a retry isn't taken for the result of the retry")
+    func staleFailureAfterRetry() async throws {
+        try await withAutoUpdateApp { app, _, org, token in
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa-agent", autoUpdate: false)
+            agent.assignUpdate(version: Self.target, source: .rollout, at: .testing(Date(timeIntervalSinceNow: -120)))
+            try await agent.save(on: app.db)
+            func assignment() async throws -> Int64 {
+                let row = try await self.reload(agent, on: app)
+                let update = await app.desiredStateAssembler.desiredAgentUpdateForSync(agent: row)
+                return try #require(update?.optionalAssignedAtMs)
+            }
+            func reportFailure(_ reason: String, of assignedAt: Int64?) async throws -> String? {
+                let failed = ObservedAgentUpdateStatus(
+                    targetVersion: Self.target, disposition: ObservedAgentUpdateStatus.dispositionFailed,
+                    reason: reason, assignedAtMs: assignedAt)
+                await app.agentService.applyObservedStateReport(
+                    try self.report(from: agent, status: failed), fromAgentKey: agent.identity.key)
+                return try await self.reload(agent, on: app).updateFailureReason
+            }
+
+            let first = try await assignment()
+            #expect(try await reportFailure("Open vSwitch is too old", of: first) == "Open vSwitch is too old")
+
+            // Turning auto-update on again is one of the ways to retry.
+            try await app.test(.PATCH, "/api/agents/\(agent.id!)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode(["autoUpdate": true])
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+            }
+            let second = try await assignment()
+            #expect(second > first)
+            #expect(try await reportFailure("Open vSwitch is too old", of: first) == nil)
+            #expect(try await reportFailure("still too old", of: second) == "still too old")
+
+            // An agent from before the field says nothing about the attempt.
+            #expect(try await reportFailure("checksum mismatch", of: nil) == "checksum mismatch")
+        }
+    }
+
+    @Test("a parked assignment isn't a new one for the agent")
+    func parkedAssignmentKeepsItsTime() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa-agent")
+            #expect(agent.updateAssignedAtMs == nil)
+            let now = Date()
+            agent.assignUpdate(version: Self.target, source: .rollout, at: .testing(now))
+            #expect(agent.updateAssignedAtMs == Int64(now.timeIntervalSince1970 * 1000))
+            agent.updateAttemptedAt = nil
+            #expect(agent.updateAssignedAtMs == Int64(now.timeIntervalSince1970 * 1000))
+            agent.clearUpdateAssignment()
+            #expect(agent.updateAssignedAtMs == nil)
+        }
+    }
 }

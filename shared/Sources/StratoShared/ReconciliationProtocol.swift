@@ -492,7 +492,8 @@ extension Strato_Agent_V1_DesiredAgentUpdate {
         artifactURL: String,
         sha256: String,
         artifactKind: AgentUpdateArtifactKind,
-        tarballMember: String? = nil
+        tarballMember: String? = nil,
+        assignedAtMs: Int64? = nil
     ) {
         self.init()
         self._jsonTargetVersion = targetVersion
@@ -500,6 +501,7 @@ extension Strato_Agent_V1_DesiredAgentUpdate {
         self._jsonSha256 = sha256
         self._jsonArtifactKind = artifactKind
         self._jsonTarballMember = tarballMember
+        self._jsonAssignedAtMs = assignedAtMs
     }
 
     /// `artifactURL` with query and userinfo stripped, safe for logs.
@@ -1166,15 +1168,16 @@ extension Strato_Agent_V1_ObservedAgentUpdateStatus {
     public static let dispositionBlocked = "blocked"
     /// The update was attempted and did not take (download, checksum, probe,
     /// or swap failure — or the installed artifact did not change the
-    /// version). The agent will not retry this artifact within the current
-    /// process lifetime, so the rollout should halt rather than wait.
+    /// version). The agent will not retry this artifact until somebody assigns
+    /// the update again, so the rollout should halt rather than wait.
     public static let dispositionFailed = "failed"
 
-    public init(targetVersion: String, disposition: String, reason: String) {
+    public init(targetVersion: String, disposition: String, reason: String, assignedAtMs: Int64? = nil) {
         self.init()
         self._jsonTargetVersion = targetVersion
         self._jsonDisposition = disposition
         self._jsonReason = reason
+        self._jsonAssignedAtMs = assignedAtMs
     }
 
 }

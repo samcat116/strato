@@ -2,6 +2,7 @@ import Foundation
 
 /// Frozen update-only v1 contract. It has no workload DTOs or envelope routing.
 /// Keep this shape across workload wire changes; a new exchange needs a new path.
+/// Only optional fields may be added, because older agents don't read them.
 public struct AgentUpdateBridgeResponse: Codable, Sendable {
     public static let path = "/agent/update/v1"
     public static let wireVersionHeader = "Strato-Workload-Wire-Version"
@@ -15,6 +16,8 @@ public struct AgentUpdateBridgeResponse: Codable, Sendable {
         public let sha256: String
         public let artifactKind: String
         public let tarballMember: String?
+        /// See `DesiredAgentUpdate.assigned_at_ms`.
+        public let assignedAtMs: Int64?
 
         public init(_ update: DesiredAgentUpdate) {
             targetVersion = update.targetVersion
@@ -22,6 +25,7 @@ public struct AgentUpdateBridgeResponse: Codable, Sendable {
             sha256 = update.sha256
             artifactKind = update.artifactKind.protocolValue
             tarballMember = update.hasTarballMember ? update.tarballMember : nil
+            assignedAtMs = update.hasAssignedAtMs ? update.assignedAtMs : nil
         }
 
         public func desiredUpdate() throws -> DesiredAgentUpdate {
@@ -30,7 +34,7 @@ public struct AgentUpdateBridgeResponse: Codable, Sendable {
             }
             return DesiredAgentUpdate(
                 targetVersion: targetVersion, artifactURL: artifactURL, sha256: sha256,
-                artifactKind: kind, tarballMember: tarballMember)
+                artifactKind: kind, tarballMember: tarballMember, assignedAtMs: assignedAtMs)
         }
     }
 

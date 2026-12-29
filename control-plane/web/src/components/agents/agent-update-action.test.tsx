@@ -38,6 +38,19 @@ it("checks eligible agents in a batch and only offers updates on permitted hosts
   );
   expect(screen.getAllByRole("button", { name: "Update" })).toHaveLength(1);
 });
+it("says on the list why an update didn't take", () => {
+  state.permissions.mockReturnValue({ permissions: {} });
+  const host = {
+    ...agent,
+    status: "online",
+    dependencyObservations: [],
+    resources: { totalCPU: 2, availableCPU: 1, totalMemory: 4096, availableMemory: 2048 },
+  } as unknown as Agent;
+  const reason = "Open vSwitch 3.5.1 is too old: Strato needs 3.7";
+  render(<AgentTable agents={[host, { ...host, id: "a2", updateFailureReason: reason }]} />);
+  expect(screen.getAllByText(/Update failed/)).toHaveLength(1);
+  expect(screen.getByText(`Update failed: ${reason}`)).toBeTruthy();
+});
 it("requires both permissions for a custom update", () => {
   state.permissions.mockReturnValue({ permissions: { manage: false, artifact: true } });
   const { rerender } = render(<AgentUpdateAction agent={agent} />);
