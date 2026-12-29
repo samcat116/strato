@@ -64,7 +64,7 @@ struct CephObjectGatewayTests {
         #expect(
             ceph.changes.dropLast() == [
                 "osd pool create default.rgw.buckets.data --bulk --size 3",
-                "osd pool application enable default.rgw.buckets.data rgw", "config assimilate-conf -i /mnt/input",
+                "osd pool application enable default.rgw.buckets.data rgw", "config assimilate-conf",
                 "radosgw-admin user", "rgw.strato on \(nodes)", "ingress.strato on \(nodes)",
             ])
         #expect(ceph.changes.last?.hasPrefix("config-key set strato/object-gateway ") == true)
@@ -118,7 +118,7 @@ struct CephObjectGatewayTests {
         ceph.changes = []
         _ = try await apply(Self.gateway(hostname: "objects.example.com", certificate: "NEW"), to: reconciler)
         #expect(ceph.changes.contains("orch restart rgw.strato"))
-        #expect(ceph.inputs["configuration"]?.contains("objects.example.com") == true)
+        #expect(ceph.gatewayOptions["rgw_dns_name"] == "objects.example.com" && ceph.gatewayOptions.count == 5)
 
         // Somebody moved or removed it by hand.
         ceph.changes = []

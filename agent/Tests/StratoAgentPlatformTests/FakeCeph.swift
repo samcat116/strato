@@ -87,6 +87,8 @@ final class FakeCeph {
     var gatewayServices: [String: [String]] = [:]
     /// What each of them was last told, by the name of the setting.
     var gatewaySettings: [String: [String: Any]] = [:]
+    /// What the gateways read when they start.
+    var gatewayOptions: [String: String] = [:]
     /// Whether its daemons take a while to start.
     var gatewayStartsLater = false
     var applications: [String: [String]] = [:]
@@ -268,6 +270,19 @@ final class FakeCeph {
             inputs["administrator"] = input
             return changes.append("radosgw-admin user")
         }
+        if command.first == "sh" {
+            // Removes options, and then takes those that the cluster doesn't have, as Ceph does.
+            let script = command[2]
+            let removed = script.firstMatch(of: /for option in (.*); do\n.*config rm client\.rgw\.strato \$option/)!.1
+            for name in removed.split(separator: " ") { gatewayOptions[String(name)] = nil }
+            precondition(script.hasSuffix("config assimilate-conf -i /mnt/input"))
+            for line in input!.split(separator: "\n").dropFirst() {
+                let parts = line.components(separatedBy: " = ")
+                gatewayOptions[parts[0]] = gatewayOptions[parts[0]] ?? parts[1]
+            }
+            inputs["configuration"] = input
+            return changes.append("config assimilate-conf")
+        }
         if words.starts(with: ["orch", "host", "drain", "stop"]) {
             hosts = hosts.map { ($0.name, $0.address, $0.name == words[4] ? ["_admin"] : $0.labels) }
             for index in osds.indices where osds[index].host == words[4] { osds[index].isQueued = false }
@@ -347,8 +362,6 @@ final class FakeCeph {
             applications[words[4], default: []].append(words[5])
         } else if words.starts(with: ["osd", "erasure-code-profile", "set"]) {
             // Nothing else shows it.
-        } else if words.starts(with: ["config", "assimilate-conf"]) {
-            inputs["configuration"] = input
         } else if words.starts(with: ["orch", "restart"]) {
             guard gatewayServices[words[2]] != nil else {
                 throw CephClusterError.commandFailed("No daemons exist under service name")
