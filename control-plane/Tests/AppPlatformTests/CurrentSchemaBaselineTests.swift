@@ -93,6 +93,7 @@ struct CurrentSchemaBaselineTests {
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
+            try await CreatePolicyUsage().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
             try await CreatePolicies().revert(on: app.db)
             try await AllowMachineGuestSessions().revert(on: app.db)
@@ -331,6 +332,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await CreatePolicyUsage().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
             try await CreatePolicies().revert(on: app.db)
             try await AllowMachineGuestSessions().revert(on: app.db)
@@ -421,6 +423,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await CreatePolicyUsage().revert(on: app.db)
             try await AddLabelsToStorageResources().revert(on: app.db)
             try await CreatePolicies().revert(on: app.db)
             try await AllowMachineGuestSessions().revert(on: app.db)
