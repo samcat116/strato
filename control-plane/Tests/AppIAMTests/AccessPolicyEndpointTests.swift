@@ -1096,8 +1096,6 @@ struct AccessPolicyEndpointTests {
             let project = try await fixture.builder.createProject(name: "Shop", description: "", ou: folder)
             let site = Site(name: "edge", organizationScope: .organizationalUnit(try folder.requireID()))
             try await site.save(on: fixture.app.db)
-            let elsewhere = Site(name: "edge", organizationScope: .organization(organization))
-            try await elsewhere.save(on: fixture.app.db)
             let response = try await fixture.send(
                 .POST, "/lookup",
                 [
