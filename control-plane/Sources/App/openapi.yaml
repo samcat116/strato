@@ -17865,6 +17865,9 @@ components:
             Who added them: somebody by hand, SCIM, or a sign-in. Absent when that wasn't written
             down, as for members from before this field and not named by the provider since.
           enum: [manual, scim, sign_in]
+        managed:
+          type: boolean
+          description: Whether an identity provider decides about this member, who then can't be removed by hand.
         joinedAt:
           type: string
           format: date-time

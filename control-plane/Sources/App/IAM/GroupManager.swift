@@ -15,17 +15,24 @@ struct GroupManager: Content, Equatable {
     /// Whether it still can. Without a SCIM token that works, or with the provider
     /// turned off, nothing keeps the members up to date but the people here.
     let active: Bool
-    /// Every provider that maps a claim to the group, on or off.
-    private(set) var providerIDs: Set<UUID> = []
+    /// The names of the providers that map a claim to the group and are on. Also set
+    /// when the group is synced over SCIM, because both can fill one.
+    private(set) var signInProviders: [UUID: String] = [:]
 
     private enum CodingKeys: String, CodingKey { case type, provider, active }
 
     var sentence: String {
         switch type {
         case .scim: "This group is synced over SCIM."
-        case .signIn: "This group is filled when people sign in with '\(provider ?? "a provider")'."
+        case .signIn: Self.filled(by: provider)
         }
     }
+
+    private static func filled(by provider: String?) -> String {
+        "This group is filled when people sign in with '\(provider ?? "a provider")'."
+    }
+
+    private var isSynced: Bool { type == .scim && active }
 
     /// The groups among these that have one.
     static func of(_ groupIDs: Set<UUID>, on db: any Database) async throws -> [UUID: GroupManager] {
@@ -40,7 +47,7 @@ struct GroupManager: Content, Equatable {
             for id in provider.managedGroupIDs.intersection(groupIDs) {
                 var manager =
                     managers[id] ?? GroupManager(type: .signIn, provider: provider.name, active: provider.enabled)
-                manager.providerIDs.insert(try provider.requireID())
+                if provider.enabled { manager.signInProviders[try provider.requireID()] = provider.name }
                 managers[id] = manager
             }
         }
@@ -50,8 +57,12 @@ struct GroupManager: Content, Equatable {
             try await SCIMToken.query(on: db).filter(\.$organization.$id ~~ organizations).all()
                 .filter(\.isValid).map(\.$organization.id))
         for group in synced {
-            managers[try group.requireID()] = GroupManager(
-                type: .scim, provider: nil, active: syncing.contains(group.$organization.id))
+            let id = try group.requireID()
+            let isSyncing = syncing.contains(group.$organization.id)
+            // Once the sync has ended, a provider that is on is what fills it.
+            if !isSyncing, managers[id]?.active == true { continue }
+            managers[id] = GroupManager(
+                type: .scim, provider: nil, active: isSyncing, signInProviders: managers[id]?.signInProviders ?? [:])
         }
         return managers
     }
@@ -74,35 +85,48 @@ struct GroupManager: Content, Equatable {
 
     // MARK: - Changes by hand
 
-    /// Refuses people whose membership the provider decides: for SCIM all of them,
-    /// for sign-in those who sign in with it.
-    func requireAddable(_ userIDs: [UUID], on db: any Database) async throws {
-        guard active else { return }
-        switch type {
-        case .scim:
-            throw Abort(.conflict, reason: "\(sentence) Add people to it at your identity provider")
-        case .signIn:
-            let decided = try await User.query(on: db)
-                .filter(\.$id ~~ userIDs).filter(\.$oidcProvider.$id ~~ providerIDs).sort(\.$username).first()
-            guard let decided else { return }
-            throw Abort(
-                .conflict,
-                reason:
-                    "\(sentence) '\(decided.username)' signs in with it, so change their groups at that provider")
+    /// Whether a provider decides about somebody in the group: a sync about whom it
+    /// added, and sign-in about whom it added while they use a provider that still
+    /// fills the group. Those added by hand can go, and so can those of whom Strato
+    /// doesn't know who added them.
+    func decides(about member: UserGroup.Source?, using provider: UUID?) -> Bool {
+        switch member {
+        case .scim: isSynced
+        case .signIn: provider.map { signInProviders[$0] != nil } ?? false
+        case .manual, nil: false
         }
     }
 
-    /// Refuses people that the provider put in. Those added by hand can go, and so
-    /// can those of whom Strato doesn't know who added them.
+    /// Refuses people whose membership a provider would decide: with a sync all of
+    /// them, else those who sign in with one that fills the group.
+    func requireAddable(_ userIDs: [UUID], on db: any Database) async throws {
+        if isSynced {
+            throw Abort(.conflict, reason: "\(sentence) Add people to it at your identity provider")
+        }
+        let decided = try await User.query(on: db)
+            .filter(\.$id ~~ userIDs).filter(\.$oidcProvider.$id ~~ Array(signInProviders.keys))
+            .sort(\.$username).first()
+        guard let decided else { return }
+        throw Abort(
+            .conflict,
+            reason:
+                "\(Self.filled(by: decided.$oidcProvider.id.flatMap { signInProviders[$0] })) '\(decided.username)' signs in with it, so change their groups at that provider"
+        )
+    }
+
+    /// Refuses people whom a provider put in and still decides about.
     func requireRemovable(_ userIDs: [UUID], from groupID: UUID, on db: any Database) async throws {
-        guard active else { return }
         let synced = try await UserGroup.query(on: db)
             .filter(\.$group.$id == groupID).filter(\.$user.$id ~~ userIDs)
             .filter(\.$source ~~ [.scim, .signIn])
-            .join(parent: \.$user).sort(User.self, \.$username).with(\.$user).first()
-        guard let synced else { return }
+            .join(parent: \.$user).sort(User.self, \.$username).with(\.$user).all()
+        guard let member = synced.first(where: { decides(about: $0.source, using: $0.user.$oidcProvider.id) })
+        else { return }
+        let filler =
+            member.source == .scim
+            ? sentence : Self.filled(by: member.user.$oidcProvider.id.flatMap { signInProviders[$0] })
         throw Abort(
             .conflict,
-            reason: "\(sentence) It added '\(synced.user.username)', so remove them at your identity provider")
+            reason: "\(filler) It added '\(member.user.username)', so remove them at your identity provider")
     }
 }
