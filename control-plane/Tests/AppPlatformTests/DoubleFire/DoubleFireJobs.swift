@@ -66,7 +66,9 @@ struct DoubleFireJob: Sendable, CustomTestStringConvertible {
             UPDATE sandbox_snapshots SET generation = generation + 1, convergence_deadline = \(past)
               WHERE id = '{sandboxSnapshot}';
             UPDATE logical_networks SET generation = generation + 1, convergence_deadline = \(past)
-              WHERE id = '{network}'
+              WHERE id = '{network}';
+            -- Theirs would run out by itself in the middle of a slow run.
+            UPDATE security_groups SET convergence_deadline = \(past)
             """
         ) { await $0.sweepStuckConvergence(at: $1) },
         sweep(
