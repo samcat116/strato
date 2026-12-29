@@ -9133,7 +9133,7 @@ export interface components {
                 measuredAt: string;
                 /**
                  * Format: int64
-                 * @description With old versions and unfinished uploads.
+                 * @description With old versions and unfinished uploads, each object rounded up to 4 KiB, as the gateway counts for its limit.
                  */
                 bytes: number;
                 /** Format: int64 */
@@ -11721,7 +11721,7 @@ export interface components {
                 measuredAt: string;
                 /**
                  * Format: int64
-                 * @description With old versions and unfinished uploads.
+                 * @description With old versions and unfinished uploads, each object rounded up to 4 KiB, as the gateway counts for its limit.
                  */
                 bytes: number;
                 /** Format: int64 */
