@@ -328,6 +328,19 @@ struct LabelPolicyTests {
             #expect(try await fixture.canCreate(caller, labels: [:]))
             // Asked before the labels are known, such as for a button.
             #expect(try await fixture.canCreate(caller, labels: nil))
+
+            // Nor do the project's own labels say what a group may create in it.
+            fixture.project.labels = ["team": "search"]
+            try await fixture.project.save(on: fixture.app.db)
+            func groupCanCreate() async throws -> Bool {
+                try await WhoCanService.can(
+                    principalType: .group, principalID: fixture.groups["payments"]!.requireID(),
+                    action: "vm:create", node: fixture.projectNode, app: fixture.app, on: fixture.app.db)
+            }
+            #expect(try await groupCanCreate())
+            #expect(try await fixture.canCreate(caller, labels: nil))
+            try await fixture.add("frozen", "block", ["vm:create"], ["who": [Self.payments]])
+            #expect(try await !groupCanCreate())
         }
     }
 
