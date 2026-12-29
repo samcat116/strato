@@ -25,7 +25,7 @@ public enum PolicyEnd {
             else { throw invalid(text) }
             return end
         }
-        guard let date = try? Date(text, strategy: .iso8601) else { throw invalid(text) }
+        guard let date = InternetDate.parse(text) else { throw invalid(text) }
         return date
     }
 
