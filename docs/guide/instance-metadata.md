@@ -16,6 +16,12 @@ cannot fetch its user data over the network.
 A VM using IMDS must keep **Serve instance metadata to this VM** enabled and
 must attach to at least one network with metadata enabled.
 
+## S3 credentials
+
+If the VM was [given buckets](../deployment/object-storage.md#let-a-vm-use-a-bucket-without-a-key), the
+metadata service has temporary credentials for them where EC2 has those of an instance's role. AWS SDKs
+find them there without any setup.
+
 ## The source is fixed at creation
 
 The source determines the contents of the seed ISO and what cloud-init

@@ -15,7 +15,8 @@ import SQLKit
 /// Nothing in the table references another one, because the record outlives the
 /// resource and whoever changed it.
 struct RecordLabelChanges: AsyncMigration {
-    /// Every table with labels, and what its rows are called.
+    /// The tables that had labels by then, and what their rows are called. Later
+    /// ones call `record(on:as:in:)` where they are made.
     static let tables: [(name: String, type: IAMNodeType)] = [
         ("organizations", .organization), ("organizational_units", .organizationalUnit), ("projects", .project),
         ("vms", .virtualMachine), ("sandboxes", .sandbox), ("images", .image), ("volumes", .volume),
@@ -137,12 +138,17 @@ struct RecordLabelChanges: AsyncMigration {
                 FROM \(ident: table.name) r WHERE r.labels <> '{}'::jsonb
                 """
             ).run()
-            try await Self.record(table.name, as: table.type.rawValue, on: sql)
+            try await Self.record(on: table.name, as: table.type, in: sql)
         }
     }
 
-    /// Writes down each change of the labels in a table from now on.
-    static func record(_ table: String, as type: String, on sql: any SQLDatabase) async throws {
+    /// Records the changes of labels in `table` from now on.
+    static func record(on table: String, as type: IAMNodeType, in sql: any SQLDatabase) async throws {
+        try await record(on: table, named: type.rawValue, in: sql)
+    }
+
+    /// Records the changes under a type that only the history knows.
+    static func record(on table: String, named type: String, in sql: any SQLDatabase) async throws {
         try await sql.raw(
             """
             CREATE CONSTRAINT TRIGGER record_new_labels AFTER INSERT ON \(ident: table)
@@ -161,7 +167,7 @@ struct RecordLabelChanges: AsyncMigration {
         ).run()
     }
 
-    static func stopRecording(_ table: String, on sql: any SQLDatabase) async throws {
+    static func stopRecording(on table: String, in sql: any SQLDatabase) async throws {
         try await sql.raw("DROP TRIGGER record_changed_labels ON \(ident: table)").run()
         try await sql.raw("DROP TRIGGER record_new_labels ON \(ident: table)").run()
     }
@@ -169,11 +175,16 @@ struct RecordLabelChanges: AsyncMigration {
     func revert(on database: any Database) async throws {
         guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
         for table in Self.tables {
-            try await Self.stopRecording(table.name, on: sql)
+            try await Self.stopRecording(on: table.name, in: sql)
         }
         try await sql.raw("DROP FUNCTION record_label_changes()").run()
         try await sql.raw("DROP FUNCTION insert_label_changes(text, jsonb, jsonb)").run()
         try await sql.raw("DROP TABLE label_changes").run()
         try await sql.raw("DROP FUNCTION label_changes_reject_row_change()").run()
     }
+}
+
+/// Every table with labels.
+enum LabeledTables {
+    static let all = RecordLabelChanges.tables + [(ObjectStorageBucket.schema, .bucket)]
 }

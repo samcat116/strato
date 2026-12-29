@@ -98,6 +98,22 @@ struct FloatingIPMetadataTarget: MetadataTarget {
     }
 }
 
+struct BucketMetadataTarget: MetadataTarget {
+    static let description = "a bucket"
+    @Argument(help: "Bucket id.") var id: String
+
+    func read(_ client: any APIProtocol, _ environment: CLIEnvironment) async throws -> ResourceMetadata? {
+        let resource = try await client.getBucket(path: .init(bucketId: id)).ok.body.json
+        return ResourceMetadata(resource.labels, resource.annotations)
+    }
+
+    func write(_ update: MetadataUpdate, _ client: any APIProtocol, _ environment: CLIEnvironment) async throws {
+        _ = try await client.updateBucket(
+            path: .init(bucketId: id), body: .json(.init(labels: update.labels, annotations: update.annotations))
+        ).ok
+    }
+}
+
 struct SecurityGroupMetadataTarget: MetadataTarget {
     static let description = "a security group"
     @Argument(help: "Security group id.") var id: String

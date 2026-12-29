@@ -190,7 +190,7 @@ struct LabeledRows {
 
         let scoped: SQLQueryString =
             "(organization_id = ANY(\(bind: organizations)) OR organizational_unit_id = ANY(\(bind: folders)))"
-        return RecordLabelChanges.tables.map { table in
+        return LabeledTables.all.map { table in
             let condition: SQLQueryString =
                 switch table.type {
                 case .organization: "id = ANY(\(bind: organizations))"

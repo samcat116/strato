@@ -367,6 +367,11 @@ extension Application {
         // #1676: the S3 gateways of sites.
         migrations.add(CreateObjectStorageGateways())
         migrations.add(CreateObjectStorageAccounts())
+        migrations.add(CreateObjectStorageBuckets())
+        migrations.add(CreateObjectStorageKeys())
+        migrations.add(CreateObjectStorageRoles())
+        migrations.add(AddObjectStorageUsage())
+        migrations.add(AddPrivateObjectStorage())
         // #2039: when each policy was last used.
         migrations.add(CreatePolicyUsage())
         // #2009: sign-in takes back only what it gave.

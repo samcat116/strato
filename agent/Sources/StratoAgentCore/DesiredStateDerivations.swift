@@ -66,6 +66,9 @@ public struct DesiredStateDerivations: Sendable {
             resolverNetworks = nil
         } else {
             var byNetwork: [UUID: ResolverNetworkConfig] = [:]
+            let storage = message.optionalPrivateObjectStorage
+            let gateway = storage.flatMap { ObjectGatewayAddress($0.endpoint) }
+            let storageNetworks = Set((storage?.networkIds.values ?? []).compactMap(UUID.init(uuidString:)))
             for spec in specs
             where spec.hasResolverEnabled && spec.resolverEnabled && !spec.resolverAddresses.values.isEmpty {
                 let networkID = try UUID(protocolString: spec.networkID)
@@ -74,7 +77,8 @@ public struct DesiredStateDerivations: Sendable {
                     networkId: networkID,
                     addresses: spec.resolverAddresses.values,
                     upstreams: spec.dnsServers.values,
-                    searchDomain: spec.optionalDomainName)
+                    searchDomain: spec.optionalDomainName,
+                    objectGateway: storageNetworks.contains(networkID) ? gateway : nil)
             }
             resolverNetworks = byNetwork.values.sorted {
                 $0.networkId.uuidString < $1.networkId.uuidString

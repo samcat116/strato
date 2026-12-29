@@ -7,6 +7,8 @@ enum StoredSecretPurpose: String, Codable, CaseIterable, Sendable {
     case cephClusterObserverKeyring = "ceph_cluster_observer_keyring"
     case cephProjectKeyring = "ceph_project_keyring"
     case objectStorageGatewayKey = "object_storage_gateway_key"
+    /// Only until the gateway has the key.
+    case objectStorageAccessKey = "object_storage_access_key"
 }
 
 /// Generic indirection for durable recoverable secrets. Callers must encrypt
