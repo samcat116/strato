@@ -842,8 +842,11 @@ enum WhoCanService {
 
         let blocks = try await blocks(covering: action, along: chain, on: db)
         let names = try await AccessPolicyStore.names(of: blocks.compactMap(\.policy.id), on: db)
+        let asksAboutContents = IAMRoleRegistry.asksAboutContents(action, of: node.type)
         for (policy, place) in blocks {
             let own = names[try policy.requireID()] ?? .init()
+            // This block waits for the labels of what is created or listed.
+            if asksAboutContents, own.narrowing.places[place] != nil { continue }
             guard own.except.isDisjoint(with: identities), policy.everyone || !own.who.isDisjoint(with: identities),
                 own.narrowing.applies(at: place, to: labels, carried: group.carried)
             else { continue }
