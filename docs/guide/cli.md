@@ -146,6 +146,19 @@ strato group machines-add "$ORG" "$GROUP" vm/billing/web-1 sandbox/ci-runner ser
 strato group machine-remove "$ORG" "$GROUP" sandbox/ci-runner
 ```
 
+### Match on labels
+
+`label/KEY=VALUE` names everyone and everything in the groups that carry a label. `label/KEY` takes any value. `--label` narrows the places to what has the label, and `--same-label` to what has the caller's own value for the key:
+
+```bash
+strato policy create teams --allow vm:operator \
+  --who label/team --where project/billing --same-label team
+strato policy create no-changes-in-restricted --block 'vm:*' --who everyone \
+  --except group/platform --where folder/production --label class=restricted --unlabeled allow
+```
+
+A block with a label needs `--unlabeled block` or `--unlabeled allow`, which decides about resources that have no such label. A policy that allows with a label can't allow creating.
+
 ### Keep policies in Git
 
 A folder holds one YAML file for each policy. The web interface shows the same text under "File".
@@ -175,6 +188,22 @@ A plan lists each policy that changes, and who gains or loses which permissions.
 Removing a file removes its policy with the next apply. Policies that weren't made from these files are left alone. The folder's name says which policies belong together, so give two repositories different names with `--set`.
 
 A policy from files can't be changed in the web interface or with `strato policy update`. To change that, run `strato policy detach NAME` and remove its file.
+
+A file says labels like this:
+
+```yaml
+name: teams
+allow:
+  - vm:operator
+who:
+  - label: team
+where:
+  - project: billing
+    same-label: team
+    label: class=internal
+```
+
+`label` and `same-label` also take a list. A place can be there twice with different labels. A block with a label also needs `unlabeled: block` or `unlabeled: allow`.
 
 In a file, a day in `until` counts in full in UTC, so that it means the same on every computer.
 
