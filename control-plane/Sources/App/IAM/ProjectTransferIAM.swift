@@ -31,6 +31,17 @@ enum ProjectTransferIAM {
         if try await RoleBindingService.activeResourceBindings(in: id, on: db).first() != nil {
             throw conflict("active resource role bindings listed at /api/projects/\(id)/resource-bindings")
         }
+        let namedPlaces = AccessPolicyEntry.query(on: db)
+            .join(AccessPolicy.self, on: \AccessPolicyEntry.$policyID == \AccessPolicy.$id)
+            .filter(\.$kind == .where)
+            .group(.or) { active in
+                active.filter(AccessPolicy.self, \.$endsAt == nil)
+                active.filter(AccessPolicy.self, \.$endsAt > Date())
+            }
+            .filter(.sql(embed: "\(places(in: id, typeColumn: "entity_type", idColumn: "entity_id"))"))
+        if let block = try await namedPlaces.first() {
+            throw conflict("the project or its resources from the policy '\(try block.joined(AccessPolicy.self).name)'")
+        }
         // Include disabled rows. A future enable must not revive a source grant.
         if try await IAMPolicy.query(on: db)
             .filter(\.$ownerType == IAMRoleOwnerType.project.rawValue)
@@ -59,6 +70,26 @@ enum ProjectTransferIAM {
         if resolved.values.contains(where: { $0.chain.contains(node) }) {
             throw conflict("source organization policies, roles or guardrails referencing the project or its resources")
         }
+
+        // What is left has ended and gives nothing. It belongs to the old
+        // organization, which must not keep a policy about a place it no longer has.
+        guard let sql = db as? any SQLDatabase else {
+            throw Abort(.internalServerError, reason: "Project IAM writes require a SQL database")
+        }
+        try await sql.raw(
+            "DELETE FROM role_bindings WHERE \(places(in: id, typeColumn: "node_type", idColumn: "node_id"))"
+        ).run()
+        try await sql.raw(
+            "DELETE FROM policy_entries WHERE kind = 'where' AND \(places(in: id, typeColumn: "entity_type", idColumn: "entity_id"))"
+        ).run()
+    }
+
+    /// Whether a row names the project itself or a resource in it.
+    private static func places(in projectID: UUID, typeColumn: String, idColumn: String) -> SQLQueryString {
+        let resources = RoleBindingService.resourceTargets(in: projectID, typeColumn: typeColumn, idColumn: idColumn)
+        return """
+            ((\(ident: typeColumn) = 'project' AND \(ident: idColumn) = \(bind: projectID)) OR \(resources))
+            """
     }
 
     private static func conflict(_ reason: String) -> Abort {
@@ -127,6 +158,13 @@ enum ProjectTransferIAM {
         }
         for guardrail in guardrails {
             try collect(guardrail.cedarText ?? "", id: GuardrailRendering.policyID(guardrail.requireID()))
+        }
+        for policy in try await AccessPolicy.query(on: db)
+            .filter(\.$organizationID == organizationID).filter(\.$condition != nil).all()
+        {
+            guard let condition = policy.condition else { continue }
+            try collect(
+                "permit (principal, action, resource) when {\n\(condition)\n};", id: "the policy '\(policy.name)'")
         }
         return references
     }

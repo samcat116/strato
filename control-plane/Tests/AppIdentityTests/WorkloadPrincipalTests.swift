@@ -206,7 +206,7 @@ final class WorkloadPrincipalTests {
             try await account.save(on: app.db)
             let accountID = try account.requireID()
 
-            try await RoleBindingService.grant(
+            try await insertUnlinkedRoleBinding(
                 principalType: .serviceAccount,
                 principalID: accountID,
                 role: .viewer,

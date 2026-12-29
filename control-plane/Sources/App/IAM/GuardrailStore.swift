@@ -170,9 +170,10 @@ enum GuardrailStore {
     /// than whether they equal the wildcard.
     ///
     /// Conditioned ceilings on `iam:setPolicy` stay legal and are useful
-    /// ("contractors may not set policy here"): someone outside the condition
-    /// can still undo them. It is only the unconditional form that leaves no
-    /// one holding the key.
+    /// ("contractors may not set policy here"). One that exempts only its author
+    /// is refused by nobody here, which is why the admins above the node can
+    /// always remove a guardrail (`Request.requireRuleAdministration`). This
+    /// check spares the node's own admins an obvious mistake.
     private static func validateNotSelfLocking(
         actions: [String],
         principalMatch: GuardrailPrincipalMatch,
@@ -306,6 +307,7 @@ enum GuardrailStore {
         try await Guardrail.query(on: db)
             .filter(\.$nodeType == node.type.rawValue)
             .filter(\.$nodeID == node.id)
+            .filter(\.$policyID == nil)
             .sort(\.$name)
             .all()
     }
@@ -326,6 +328,7 @@ enum GuardrailStore {
         guard !chain.isEmpty else { return [] }
         return try await Guardrail.query(on: db)
             .filter(\.$enabled == true)
+            .filter(\.$policyID == nil)
             .group(.or) { anyNode in
                 for node in chain {
                     anyNode.group(.and) { thisNode in

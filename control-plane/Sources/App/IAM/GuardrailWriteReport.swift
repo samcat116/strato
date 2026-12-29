@@ -253,7 +253,8 @@ enum GuardrailWriteReport {
         // not covered.
         var shadowed: [ShadowedBinding] = []
         for candidate in try await RoleBinding.query(on: db).active().all() {
-            // A row naming a custom role maps to no `IAMRole` and is skipped —
+            // A row naming a custom role, or whose policy is no single role, maps
+            // to no `IAMRole` and is skipped —
             // shadow reporting over custom roles needs this whole check to
             // stop being enum-shaped, which is its own piece of work.
             guard let role = IAMRole(seededID: candidate.roleID),
