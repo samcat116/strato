@@ -60,13 +60,34 @@ struct HTTPObjectGatewayTransport: ObjectGatewayTransport {
         for (name, value) in request.headers where name != "host" { message.headers.add(name: name, value: value) }
         if !request.body.isEmpty { message.body = .bytes(ByteBuffer(data: request.body)) }
         do {
-            let response = try await client.execute(message, timeout: .seconds(30))
-            let body = try await response.body.collect(upTo: Self.maxResponseBytes)
-            return ObjectGatewayHTTPResponse(
-                status: Int(response.status.code), server: response.headers.first(name: "server"),
-                body: Data(buffer: body))
+            do {
+                return try await execute(message)
+            } catch {
+                guard Self.isClosedConnection(error) else { throw error }
+                // The gateway closes connections as it likes, such as after it
+                // refused a request, and one may be in use again by then. Every
+                // request may be sent twice.
+                return try await execute(message)
+            }
         } catch {
             throw ObjectGatewayError.unreachable(Self.reason(error))
+        }
+    }
+
+    private func execute(_ message: HTTPClientRequest) async throws -> ObjectGatewayHTTPResponse {
+        let response = try await client.execute(message, timeout: .seconds(30))
+        let body = try await response.body.collect(upTo: Self.maxResponseBytes)
+        return ObjectGatewayHTTPResponse(
+            status: Int(response.status.code), server: response.headers.first(name: "server"),
+            body: Data(buffer: body))
+    }
+
+    private static func isClosedConnection(_ error: any Error) -> Bool {
+        switch error {
+        case let error as HTTPClientError: error == .remoteConnectionClosed
+        case let error as ChannelError: error == .ioOnClosedChannel || error == .alreadyClosed || error == .eof
+        case let error as IOError: error.errnoCode == ECONNRESET || error.errnoCode == EPIPE
+        default: false
         }
     }
 

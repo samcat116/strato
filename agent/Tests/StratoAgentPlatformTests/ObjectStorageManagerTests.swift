@@ -1,5 +1,7 @@
 import Foundation
 import Logging
+import NIOCore
+import NIOPosix
 import StratoShared
 import Synchronization
 import Testing
@@ -315,6 +317,52 @@ struct ObjectStorageManagerTests {
             headers["authorization"]?.hasSuffix(
                 "Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7") == true)
         #expect(AWSRequestSignature.queryString(["quota": "", "uid": "org$a b"]) == "quota=&uid=org%24a%20b")
+    }
+}
+
+@Suite("Requests to a gateway")
+struct ObjectGatewayTransportTests {
+    /// Answers every request, except that it closes the connection instead of
+    /// answering the numbers in `drops`.
+    private final class Dropping: ChannelInboundHandler, Sendable {
+        typealias InboundIn = ByteBuffer
+        typealias OutboundOut = ByteBuffer
+        let drops: Set<Int>
+        let requests = Mutex(0)
+
+        init(drops: Set<Int>) { self.drops = drops }
+
+        func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+            let number = requests.withLock {
+                $0 += 1
+                return $0
+            }
+            guard !drops.contains(number) else { return context.close(promise: nil) }
+            let answer = ByteBuffer(string: "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok")
+            context.writeAndFlush(wrapOutboundOut(answer), promise: nil)
+        }
+    }
+
+    @Test("A request whose connection was closed is sent once more, not for ever")
+    func closedConnection() async throws {
+        let gateway = Dropping(drops: [2, 4, 5])
+        let listener = try await ServerBootstrap(group: .singletonMultiThreadedEventLoopGroup)
+            .childChannelInitializer { $0.pipeline.addHandler(gateway) }
+            .bind(host: "127.0.0.1", port: 0).get()
+        let port = try #require(listener.localAddress?.port)
+        let transport = try HTTPObjectGatewayTransport(caCertificates: nil)
+        func send() async throws -> Int {
+            try await transport.send(
+                ObjectGatewayHTTPRequest(method: "GET", url: "http://127.0.0.1:\(port)/", headers: [:], body: Data())
+            ).status
+        }
+        #expect(try await send() == 200)
+        #expect(try await send() == 200)
+        #expect(gateway.requests.withLock { $0 } == 3)
+        await #expect(throws: ObjectGatewayError.self) { _ = try await send() }
+        #expect(gateway.requests.withLock { $0 } == 5)
+        await transport.close()
+        try await listener.close().get()
     }
 }
 
