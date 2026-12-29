@@ -72,11 +72,13 @@ ID, not an ordered version.
 | `storage/volume-snapshot-export-v1` | exports volume snapshots to the control plane's object store and creates volumes from such copies | — |
 | `storage/ceph-cluster-v4` | takes part in the Ceph cluster that Strato runs at its site: follows `ceph_cluster`, reports the same field, and may report the `ceph_cluster` dependency with its `ceph_cluster_host` capability | its host can't be one of the cluster's |
 | `storage/ceph-observer-v1` | looks at a cluster that an operator connected, as `ceph_observer` asks | is never sent the field |
+| `storage/ceph-object-gateway-v1` | as a cluster's storage controller, runs the S3 gateway in `ceph_cluster`'s `object_gateway` | ignores the field; the control plane sets up no gateway while the storage controller is such an agent, and doesn't make one the storage controller of a cluster that has or had a gateway |
 | `storage/object-storage-v5` | manages its site's S3 gateway, as `object_storage` asks, and reports the same field | is never chosen to manage one |
 
 The control plane sends `ceph_cluster`, `ceph_observer` and `object_storage` only
 to agents that have the capability. `ceph_observer` and `object_storage` carry
-credentials, so only one agent of the site gets each. Registration precedes the agreement, so the registration
+credentials, so only one agent of the site gets each. In `ceph_cluster`, only the
+storage controller's copy has the projects' keys and those of the S3 gateway. Registration precedes the agreement, so the registration
 message never carries capability-gated dependency values; heartbeats do.
 
 ### Presence, enums, and identifiers

@@ -502,7 +502,10 @@ struct CephStorageController: RouteCollection {
                         .conflict,
                         reason: "Ceph cluster has \(accessCount) project access configuration(s); delete them first")
                 }
-                if current.managed { try await ManagedCephCluster.requireNoAccessRemoval(in: current, on: db) }
+                if current.managed {
+                    try await ManagedCephCluster.requireNoAccessRemoval(in: current, on: db)
+                    try await ManagedObjectStorageGateway.release(from: current, on: db)
+                }
                 let secretID = current.$keyringSecret.id
                 if current.managed {
                     // The disks' daemons are nothing Strato knows of anymore.

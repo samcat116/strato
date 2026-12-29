@@ -239,6 +239,13 @@ struct CephClusterContents: Codable, Equatable {
         let availableBytes: Int64
     }
 
+    struct ObjectGateway: Codable, Equatable {
+        let isRunning: Bool
+        /// The hosts whose gateway runs.
+        let hostnames: [String]
+        let lastError: String?
+    }
+
     var osds: [OSD]
     var pool: Pool?
     /// The names of the project identities that work.
@@ -247,6 +254,7 @@ struct CephClusterContents: Codable, Equatable {
     var remainingDaemons: [String: Int]?
     var version: String?
     var upgrade: Upgrade?
+    var objectGateway: ObjectGateway?
 }
 
 extension CephClusterHealth {

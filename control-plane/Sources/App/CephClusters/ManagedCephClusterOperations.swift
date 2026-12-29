@@ -47,7 +47,7 @@ extension ManagedCephCluster {
         if osd.isUp {
             try requireAllCopies(cluster)
             guard contents.hasRoom(without: plan.leavingOSDs(in: contents).union([id]), for: plan) else {
-                guard plan.replicaCount > 1 else {
+                guard plan.hostCount > 1 else {
                     throw Abort(
                         .conflict,
                         reason: "The other disks have no room for what is on OSD \(id), and the cluster keeps no other "
@@ -149,8 +149,8 @@ extension ManagedCephCluster {
                 throw Abort(
                     .conflict,
                     reason: "The other hosts have no room for a copy of everything on '\(agent.name)'. Every copy goes "
-                        + "to another host, so at least \(plan.replicaCount) "
-                        + "\(plan.replicaCount == 1 ? "other needs a disk" : "others need disks"), and Strato "
+                        + "to another host, so at least \(plan.hostCount) "
+                        + "\(plan.hostCount == 1 ? "other needs a disk" : "others need disks"), and Strato "
                         + "keeps them below \(Self.ceilingPercent)% full")
             }
         }
@@ -337,9 +337,17 @@ extension CephClusterContents {
         let hosts = Dictionary(grouping: staying) { $0.hostname ?? "" }.values.map { osds in
             Double(osds.reduce(0) { $0 + $1.capacityBytes }) * CephCapacityAdmission.admissionCeilingRatio
         }
-        guard !plan.hasPool || hosts.count >= copies else { return false }
+        guard !plan.hasPool || hosts.count >= max(copies, plan.hostCount) else { return false }
+        let used = Double(osds.reduce(0) { $0 + $1.usedBytes })
         // A host can't hold more than one copy of anything, however large it is.
-        let copy = Double(osds.reduce(0) { $0 + $1.usedBytes }) / Double(plan.replicaCount)
-        return hosts.reduce(0) { $0 + min($1, copy) } >= copy * Double(copies) * 0.999
+        func fits(_ total: Double, over parts: Int) -> Bool {
+            let part = total / Double(parts)
+            return hosts.reduce(0) { $0 + min($1, part) } >= total * 0.999
+        }
+        guard fits(used / Double(plan.replicaCount) * Double(copies), over: copies) else { return false }
+        // The same goes for the parts of split objects. How much of the data those
+        // are isn't known. If there is room for all of it in either way, there also
+        // is for any mix.
+        return plan.objectLayout?.hostCount.map { fits(used, over: $0) } ?? true
     }
 }
