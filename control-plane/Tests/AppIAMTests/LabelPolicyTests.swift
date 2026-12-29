@@ -648,10 +648,23 @@ struct LabelPolicyTests {
             #expect(try await own("payments").map(\.usedInPolicies) == [true, true, false])
             let everything = try await fixture.add("images", "block", ["image:create"], ["everyone": true])
             #expect(try await own("payments").filter(\.prefill).map(\.key) == ["team"])
+            let create = try await fixture.add("create", "allow", ["vm:create"], ["who": [Self.payments]])
+            #expect(try await own("payments").filter(\.prefill).map(\.key) == ["team"])
             let creating = try await block("vm:create", "team", "payments")
             #expect(try await own("payments").map(\.usedInPolicies) == [true, true, false])
             #expect(try await own("payments").allSatisfy { !$0.prefill })
-            for policy in [everything, creating] {
+            for policy in [create, creating] {
+                #expect(try await fixture.send(.DELETE, "/api/policies/\(policy.id)").status == .noContent)
+            }
+            // Nor one without which a condition allows it.
+            let bare = try await fixture.add(
+                "create-bare", "allow", ["vm:create"],
+                [
+                    "who": [Self.payments],
+                    "when": "!(context has newLabels && context.newLabels.hasTag(\"team\"))",
+                ])
+            #expect(try await own("payments").allSatisfy { !$0.prefill })
+            for policy in [everything, bare] {
                 #expect(try await fixture.send(.DELETE, "/api/policies/\(policy.id)").status == .noContent)
             }
 

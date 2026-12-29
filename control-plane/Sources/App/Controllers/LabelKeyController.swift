@@ -81,12 +81,11 @@ struct LabelKeyController: RouteCollection {
         }
         let carried = try await OwnLabels.carried(
             by: req.requireActingPrincipal(), for: container, cache: req.iamCache, on: req.db)
-        func isBlocked(
-            _ labels: [String: String], for action: String = IAMRoleRegistry.labelAction
-        ) async throws -> Bool {
-            try await PolicyUsage.asking {
-                try await req.decision(action, on: container, newLabels: labels).isBlocked
-            }
+        func decision(_ action: String, _ labels: [String: String]) async throws -> CedarCheckDecision {
+            try await PolicyUsage.asking { try await req.decision(action, on: container, newLabels: labels) }
+        }
+        func isBlocked(_ labels: [String: String]) async throws -> Bool {
+            try await decision(IAMRoleRegistry.labelAction, labels).isBlocked
         }
         // What a block refuses isn't offered, since it would make the form fail.
         var offered: CarriedLabels = [:]
@@ -109,7 +108,9 @@ struct LabelKeyController: RouteCollection {
                 && CedarSchemaBuilder.resourceTypes(for: $0).contains(container.type.cedarEntityType)
         }
         for action in creating.sorted() where !prefilled.isEmpty {
-            if try await isBlocked(prefilled, for: action), try await !isBlocked([:], for: action) { prefilled = [:] }
+            if try await !decision(action, prefilled).allowed, try await decision(action, [:]).allowed {
+                prefilled = [:]
+            }
         }
         let items = offered.sorted { $0.key < $1.key }.map {
             OwnLabelListResponse.Item(
