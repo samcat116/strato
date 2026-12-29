@@ -12,7 +12,7 @@ extension QuotaCommand {
         @Option(
             name: .long,
             help:
-                "UpdateResourceQuotaRequest JSON file. Optional fields include name, maxVCPUs, maxMemoryGB, maxStorageGB, maxVMs, maxSandboxes, maxVolumes, maxNetworks, maxLoadBalancers, isEnabled."
+                "UpdateResourceQuotaRequest JSON file. Optional fields include name, maxVCPUs, maxMemoryGB, maxStorageGB, maxVMs, maxSandboxes, maxVolumes, maxNetworks, maxLoadBalancers, maxObjectStorageGB, isEnabled."
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
@@ -59,7 +59,7 @@ extension QuotaCommand {
         @Option(
             name: .long,
             help:
-                "CreateResourceQuotaRequest JSON file. Required fields include name, maxVCPUs, maxMemoryGB, maxStorageGB, maxVMs. Optional fields include maxSandboxes, maxVolumes, maxNetworks, maxLoadBalancers, environment, isEnabled."
+                "CreateResourceQuotaRequest JSON file. Required fields include name, maxVCPUs, maxMemoryGB, maxStorageGB, maxVMs. Optional fields include maxSandboxes, maxVolumes, maxNetworks, maxLoadBalancers, maxObjectStorageGB, environment, isEnabled."
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
@@ -89,7 +89,7 @@ extension QuotaCommand {
         @Option(
             name: .long,
             help:
-                "CreateResourceQuotaRequest JSON file. Required fields include name, maxVCPUs, maxMemoryGB, maxStorageGB, maxVMs. Optional fields include maxSandboxes, maxVolumes, maxNetworks, maxLoadBalancers, environment, isEnabled."
+                "CreateResourceQuotaRequest JSON file. Required fields include name, maxVCPUs, maxMemoryGB, maxStorageGB, maxVMs. Optional fields include maxSandboxes, maxVolumes, maxNetworks, maxLoadBalancers, maxObjectStorageGB, environment, isEnabled."
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
@@ -117,7 +117,7 @@ extension QuotaCommand {
         @Option(
             name: .long,
             help:
-                "CreateResourceQuotaRequest JSON file. Required fields include name, maxVCPUs, maxMemoryGB, maxStorageGB, maxVMs. Optional fields include maxSandboxes, maxVolumes, maxNetworks, maxLoadBalancers, environment, isEnabled."
+                "CreateResourceQuotaRequest JSON file. Required fields include name, maxVCPUs, maxMemoryGB, maxStorageGB, maxVMs. Optional fields include maxSandboxes, maxVolumes, maxNetworks, maxLoadBalancers, maxObjectStorageGB, environment, isEnabled."
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {

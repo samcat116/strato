@@ -49,6 +49,8 @@ struct QuotaMeasuredUsage: Sendable {
     var volumeCount: Int
     var networkCount: Int
     var loadBalancerCount: Int = 0
+    /// What projects reserved on S3 gateways, whether they use it or not.
+    var objectStorageBytes: Int64 = 0
 
     static let none = QuotaMeasuredUsage(
         vcpus: 0, memoryBytes: 0, storageBytes: 0, vmCount: 0, sandboxCount: 0, volumeCount: 0,
@@ -64,7 +66,8 @@ struct QuotaMeasuredUsage: Sendable {
             sandboxes: sandboxCount,
             volumes: volumeCount,
             networks: networkCount,
-            loadBalancers: loadBalancerCount
+            loadBalancers: loadBalancerCount,
+            objectStorageGB: objectStorageBytes.bytesToGB
         )
     }
 }
@@ -76,9 +79,10 @@ struct QuotaInfrastructureTotals: Sendable {
     let volumeCount: Int
     let networkCount: Int
     let loadBalancerCount: Int
+    let objectStorageBytes: Int64
 
     static let none = QuotaInfrastructureTotals(
-        storageBytes: 0, volumeCount: 0, networkCount: 0, loadBalancerCount: 0)
+        storageBytes: 0, volumeCount: 0, networkCount: 0, loadBalancerCount: 0, objectStorageBytes: 0)
 }
 
 /// A breakdown of a scope's VMs by environment and by status, for the quota
@@ -180,7 +184,8 @@ struct QuotaUsageAggregator {
             sandboxCount: Int(sandboxes?.sandbox_count ?? 0),
             volumeCount: infrastructure.volumeCount,
             networkCount: infrastructure.networkCount,
-            loadBalancerCount: infrastructure.loadBalancerCount
+            loadBalancerCount: infrastructure.loadBalancerCount,
+            objectStorageBytes: infrastructure.objectStorageBytes
         )
     }
 
@@ -300,6 +305,7 @@ struct QuotaUsageAggregator {
             let export_bytes: Int64
             let network_count: Int64
             let load_balancer_count: Int64
+            let object_storage_bytes: Int64
         }
         let totals = try await sql.raw(
             """
@@ -318,7 +324,9 @@ struct QuotaUsageAggregator {
                 (SELECT COUNT(*)::bigint FROM logical_networks
                  WHERE \(networkScope)) AS network_count,
                 (SELECT COUNT(*)::bigint FROM load_balancers
-                 WHERE \(networkScope)) AS load_balancer_count
+                 WHERE \(networkScope)) AS load_balancer_count,
+                (SELECT COALESCE(SUM(GREATEST(reserved_bytes, allowed_bytes)), 0)::bigint FROM object_storage_accounts
+                 WHERE \(networkScope)) AS object_storage_bytes
             """
         ).first(decoding: Totals.self)
 
@@ -327,7 +335,8 @@ struct QuotaUsageAggregator {
                 + (totals?.export_bytes ?? 0),
             volumeCount: Int(totals?.volume_count ?? 0),
             networkCount: Int(totals?.network_count ?? 0),
-            loadBalancerCount: Int(totals?.load_balancer_count ?? 0))
+            loadBalancerCount: Int(totals?.load_balancer_count ?? 0),
+            objectStorageBytes: totals?.object_storage_bytes ?? 0)
     }
 
     /// Counts the scope's VMs by environment and by status in one grouped

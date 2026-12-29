@@ -20,7 +20,8 @@ struct QuotaUsageService {
                 maxSandboxes: quota.maxSandboxes,
                 maxVolumes: quota.maxVolumes,
                 maxNetworks: quota.maxNetworks,
-                maxLoadBalancers: quota.maxLoadBalancers
+                maxLoadBalancers: quota.maxLoadBalancers,
+                maxObjectStorageGB: quota.maxObjectStorage?.bytesToGB
             ),
             reserved: QuotaUsage(
                 vcpus: quota.reservedVCPUs,
@@ -30,7 +31,8 @@ struct QuotaUsageService {
                 sandboxes: quota.sandboxCount,
                 volumes: quota.volumeCount,
                 networks: quota.networkCount,
-                loadBalancers: quota.loadBalancerCount
+                loadBalancers: quota.loadBalancerCount,
+                objectStorageGB: quota.reservedObjectStorage.bytesToGB
             ),
             actual: actualUsage,
             utilization: QuotaUtilization(

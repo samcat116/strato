@@ -9,6 +9,10 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
     case tooOld(String?)
     case unknownEndpointName(String)
     case notAGateway(String)
+    case otherCluster(String)
+    case foreignAccount(String)
+    case unexpectedAnswer(String)
+    case superseded
     case refused(operation: String, status: Int, code: String?)
 
     var description: String {
@@ -27,6 +31,12 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
             "The gateway takes '\(host)' for the name of a bucket. Set 'rgw_dns_name' to it, or add it to the zone "
                 + "group's hostnames"
         case .notAGateway(let url): "\(url) isn't a Ceph Object Gateway"
+        case .otherCluster(let id):
+            "The gateway belongs to another Ceph cluster, \(id), than the one with the projects' data"
+        case .foreignAccount(let id): "The gateway already has an account \(id) that Strato didn't make"
+        case .unexpectedAnswer(let operation):
+            "The gateway gave an answer that Strato doesn't understand when asked to \(operation)"
+        case .superseded: "The control plane has other orders, or hasn't been heard from for a while"
         case .refused(let operation, let status, let code):
             "The gateway refused to \(operation): \(code ?? "HTTP \(status)")"
         }
@@ -38,7 +48,10 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
 /// The parts of a Ceph Object Gateway's APIs that Strato uses.
 struct ObjectGatewayClient: Sendable {
     /// What the administrator must be able to do.
-    static let neededCapabilities = ["accounts", "buckets", "users"]
+    static let neededCapabilities = [
+        Capability(type: "accounts", perm: "*"), Capability(type: "buckets", perm: "read"),
+        Capability(type: "info", perm: "read"), Capability(type: "users", perm: "*"),
+    ]
     /// The releases before accounts that still name themselves.
     private static let oldReleases: Set<String> = ["nautilus", "octopus", "pacific", "quincy", "reef"]
 
@@ -47,6 +60,8 @@ struct ObjectGatewayClient: Sendable {
     let administrator: S3Credentials
     let transport: any ObjectGatewayTransport
     var now: @Sendable () -> Date = { Date() }
+    /// Whether this agent may still change anything, asked before every change.
+    var mayChange: @Sendable () async -> Bool = { true }
 
     /// Finds out whether everything is in place to manage the gateway, and
     /// returns the Ceph release that it says it is.
@@ -57,18 +72,18 @@ struct ObjectGatewayClient: Sendable {
         guard user.status == 200 else {
             // Even looking at its own user takes a capability.
             guard user.status != 403 else {
-                throw ObjectGatewayError.missingCapabilities(Self.neededCapabilities.map { "\($0)=*" })
+                throw ObjectGatewayError.missingCapabilities(Self.neededCapabilities.map(\.description))
             }
             throw refusal(user, to: "show its administrator")
         }
         guard let info = try? JSONDecoder().decode(UserInfo.self, from: user.body) else {
             throw ObjectGatewayError.notAGateway(adminEndpoint)
         }
-        let missing = Self.neededCapabilities.filter { type in
-            !(info.caps ?? []).contains { $0.type == type && $0.perm == "*" }
+        let missing = Self.neededCapabilities.filter { needed in
+            !(info.caps ?? []).contains { $0.type == needed.type && [needed.perm, "*"].contains($0.perm) }
         }
         guard missing.isEmpty else {
-            throw ObjectGatewayError.missingCapabilities(missing.map { "\($0)=*" })
+            throw ObjectGatewayError.missingCapabilities(missing.map(\.description))
         }
 
         // No account has this number, so "not found" is the good answer.
@@ -104,6 +119,7 @@ struct ObjectGatewayClient: Sendable {
     func admin(
         _ method: String, _ path: String, _ query: [String: String] = [:]
     ) async throws -> ObjectGatewayHTTPResponse {
+        if method != "GET", await !mayChange() { throw ObjectGatewayError.superseded }
         let response = try await signed(
             method, at: adminEndpoint, path: "/admin" + path, query: query.merging(["format": "json"]) { $1 },
             credentials: administrator)
@@ -129,7 +145,7 @@ struct ObjectGatewayClient: Sendable {
             ObjectGatewayHTTPRequest(method: method, url: url, headers: headers, body: body))
     }
 
-    private func refusal(_ response: ObjectGatewayHTTPResponse, to operation: String) -> ObjectGatewayError {
+    func refusal(_ response: ObjectGatewayHTTPResponse, to operation: String) -> ObjectGatewayError {
         guard let code = Self.errorCode(response) else {
             return Self.release(response.server) == nil
                 ? .notAGateway(adminEndpoint) : .refused(operation: operation, status: response.status, code: nil)
@@ -169,11 +185,12 @@ struct ObjectGatewayClient: Sendable {
         return String(text[start.upperBound..<end.lowerBound].prefix(64))
     }
 
-    private struct UserInfo: Decodable {
-        struct Capability: Decodable {
-            let type: String
-            let perm: String
-        }
-        let caps: [Capability]?
+    struct Capability: Decodable, CustomStringConvertible {
+        let type: String
+        let perm: String
+
+        var description: String { "\(type)=\(perm)" }
     }
+
+    private struct UserInfo: Decodable { let caps: [Capability]? }
 }
