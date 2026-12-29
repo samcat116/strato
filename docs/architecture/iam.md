@@ -380,14 +380,10 @@ Sandboxes have a single `sandbox:exec` (in `operator`): a sandbox is ephemeral
 compute that exists to be executed in. `sandbox:exec` also covers connecting to
 a port inside the sandbox.
 
-**Route verbs.** `AuthorizationMiddleware` maps method and path to an action
-for the resource-mapped prefixes. An unlisted POST subpath falls back to
-`update`, an unlisted GET to `read`. The interactive attach is a WebSocket
-upgrade (a GET on `…/exec/:sessionID/attach`) and the recorded run is a POST
-under `…/actions/run`, so the verb list is consulted for GET as well as POST
-and an `/actions/<verb>` subpath is read one segment deeper. A GET whose
-subpath is not a registered verb (`/status`, `/operations`, `/console`,
-snapshot listing) is a read.
+**Interactive routes are GETs.** The console, the display and the exec attach
+are WebSocket upgrades, so their method says nothing about what they allow. Each
+handler asks for `vm:viewConsole`, `vm:exec` or `sandbox:exec` before it
+upgrades (`Request.upgradeToWebSocket`), and a refusal is an ordinary `403`.
 
 ### Guest configuration
 
@@ -964,8 +960,7 @@ decision lands in `iam_decision_logs`, separate from the mutation
   conditioned bindings the slice skipped.
 - **Cedar-side failures are verdicts** (`skipped`, `error`). A replica that
   never compiled its set shows up as `skipped` rows.
-- **Coverage.** Every check `IAMAuthorizer` evaluates — the middleware's
-  route-mapped checks and `req.can` calls — is recorded.
+- **Coverage.** Every check `IAMAuthorizer` evaluates is recorded.
 - **Reading.** `GET /api/iam/decision-logs` (`platform:readDecisions`), and
   `/summary`, which buckets by action, verdict, and tier over a bounded window
   (`?sinceHours`, default 24).
@@ -997,25 +992,25 @@ Every registered route falls into exactly one class:
 |---|---|---|
 | public | Login, health, the agent mTLS surfaces, the SCIM data plane | Explicit allowlist |
 | loginOnly | API keys, users, operations, OAuth sessions, the can-i/who-can endpoints | Row scoping in the handler |
-| resource-mapped | `/api/vms`, `/api/sandboxes` | The middleware evaluates the method/path-derived check on the named resource; the handler decides lists and creates |
 | handlerChecked | Everything else | The handler decides through the evaluator |
 
 - A path matching no class is denied. `assertAllRoutesClassified` fails *boot*
   if a route is registered without one, in every environment.
 - **Unmatched paths return 403, not 404**, because the middleware denies
   before the router can 404.
-- **Handler-checked routes are asserted**, and so are the resource-mapped ones,
-  whose lists and creates only the handler decides. After the handler runs, a
-  successful request must have evaluated a decision (`req.can`, the evaluator,
+- **The handler holds the only check.** It alone knows the exact permission and
+  resource. `WorkloadRouteAuthorizationTests` walks every route on a VM or
+  sandbox and pins the permission it asks for, so a new one needs a line there.
+- **Handler-checked routes are asserted.** After the handler runs, a
+  successful request, a WebSocket upgrade included, must have evaluated a
+  decision (`req.can`, the evaluator,
   or an explicit `req.markRowScopedAuthorization()` /
   `req.markUndecidedRead()`). A miss is a `500` under `.testing` and an error
   log in production. An empty `canFilter` batch counts as decided.
   `markUndecidedRead()` is only for reference data that describes the
   software.
-- **The question is canonical at the edge.** Route metadata, middleware,
-  handlers, list filters, and the check API all pass a registry action and a
-  typed IAM node. The middleware validates that the action is registered and
-  applies to the node type.
+- **The question is canonical at the edge.** Handlers, list filters, and the
+  check API all pass a registry action and a typed IAM node.
 - **System admins go through the evaluator.** The `platform-system-admin`
   tier-1 policy allows them, so guardrail forbids bind them and every admin
   allow leaves a decision row.
@@ -1090,9 +1085,7 @@ Every registered route falls into exactly one class:
 - the principal's bindings at each chain node (`IAMBindingFact` snapshots);
 - the verdict per `(principal, action, node)`.
 
-Resource-mapped routes deliberately ask the same question twice: the
-middleware evaluates the path-derived check and the handler re-checks through
-`Request.authorizedVM`. The verdict memo makes the second free. A memoized
+A request that asks the same question twice pays for it once. A memoized
 verdict still sets the audit flags but is not logged again; its span carries
 `iam.cache_hit`.
 

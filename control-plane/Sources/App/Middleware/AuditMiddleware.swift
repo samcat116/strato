@@ -150,7 +150,8 @@ func isVMGuestExecutionAuditPath(_ path: String) -> Bool {
 }
 
 /// WebSocket upgrade completion precedes the asynchronous attach handler's
-/// authorization and session checks. That handler records the final outcome.
+/// session checks. That handler records the final outcome. A refusal before the
+/// upgrade, such as a missing permission, is an ordinary error response.
 func isVMGuestExecAttachAuditPath(_ path: String) -> Bool {
     let components = path.split(separator: "/").map(String.init)
     guard components.count == 6,

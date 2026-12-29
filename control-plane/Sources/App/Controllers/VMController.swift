@@ -1446,10 +1446,12 @@ struct VMController: RouteCollection {
     /// `POST /api/vms/:id/actions/run`: accept a durable captured command and
     /// queue its exec stream on the replica that owns the VM's agent socket.
     func runCommand(req: Request) async throws -> Response {
+        _ = try req.requireActingUser("Running a command on a VM")
+        let vm = try await fetchVMWithAction(req: req, action: "vm:runCommand")
+        let vmID = try vm.requireID()
         let run = try req.content.decodeValidated(VMRunCommandRequest.self)
-        guard let vmID = req.parameters.get("vmID", as: UUID.self) else { throw Abort(.badRequest) }
         let executionID = UUID()
-        let execution = try await acceptRunCommand(req: req, vmID: vmID, run: run, executionID: executionID, on: req.db)
+        let execution = try await acceptRunCommand(req: req, vm: vm, run: run, executionID: executionID, on: req.db)
         do {
             try await req.application.replicaBridge.deliver(
                 GuestExecStartMessage(
@@ -1484,14 +1486,14 @@ struct VMController: RouteCollection {
     }
 
     /// Shared acceptance path: the fleet owns queueing, but every child uses
-    /// the same permission, eligibility, attribution and durable command contract.
+    /// the same eligibility, attribution and durable command contract. The caller
+    /// has checked `vm:runCommand` on `vm`.
     func acceptRunCommand(
-        req: Request, vmID: UUID, run: VMRunCommandRequest, executionID: UUID = UUID(),
+        req: Request, vm: VM, run: VMRunCommandRequest, executionID: UUID = UUID(),
         on db: any Database, recordAudit: Bool = true
     ) async throws -> VMCommandExecution {
-        _ = try req.requireActingUser("Running a command on a VM")
         let actor = try req.requireActingPrincipal()
-        let vm = try await req.authorizedVM(vmID, action: "vm:runCommand")
+        let vmID = try vm.requireID()
 
         guard vm.isRunning else {
             throw Abort(
@@ -1554,11 +1556,11 @@ struct VMController: RouteCollection {
     func exec(req: Request) async throws -> Response {
         let user = try req.requireActingUser("Mutating a VM")
 
-        let execRequest = try req.content.decode(GuestExecRequest.self)
-        try execRequest.validate()
-
         let vm = try await fetchVMWithAction(req: req, action: "vm:exec")
         let vmID = try vm.requireID()
+
+        let execRequest = try req.content.decode(GuestExecRequest.self)
+        try execRequest.validate()
 
         guard vm.isRunning else {
             throw Abort(
