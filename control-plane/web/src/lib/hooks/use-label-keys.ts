@@ -13,7 +13,7 @@ export type LabelPlace = IAMNode & { folderId?: string };
 
 /**
  * The labels in use around `place`, to suggest where one is typed, with the ones
- * that are locked or that access rules read first. Only somebody who may set
+ * that are locked or that policies read first. Only somebody who may set
  * labels there is told, so pass undefined otherwise. Suggestions are a help:
  * without them, typing still works.
  */
