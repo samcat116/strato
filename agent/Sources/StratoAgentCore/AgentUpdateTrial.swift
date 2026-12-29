@@ -35,22 +35,19 @@ public struct AgentUpdateTrial: Codable, Sendable, Equatable {
     let binarySHA256: String
     /// The systemd unit that runs the agent.
     let unit: String
-    /// The options that the agent runs with.
-    let options: [String]
     private var stateName = State.pending.rawValue
     /// Why the previous agent came back.
     var reason: String?
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, targetVersion, previousVersion, artifactSHA256, assignedAtMs, binaryPath
-        case previousBinaryPath, binarySHA256, unit, options, reason
+        case previousBinaryPath, binarySHA256, unit, reason
         case stateName = "state"
     }
 
     init(
         id: UUID = UUID(), targetVersion: String, previousVersion: String, artifactSHA256: String,
-        assignedAtMs: Int64?, binaryPath: String, previousBinaryPath: String, binarySHA256: String, unit: String,
-        options: [String]
+        assignedAtMs: Int64?, binaryPath: String, previousBinaryPath: String, binarySHA256: String, unit: String
     ) {
         self.id = id
         self.targetVersion = targetVersion
@@ -61,7 +58,6 @@ public struct AgentUpdateTrial: Codable, Sendable, Equatable {
         self.previousBinaryPath = previousBinaryPath
         self.binarySHA256 = binarySHA256
         self.unit = unit
-        self.options = options
     }
 
     /// One that this version doesn't know belongs to a finished update.
@@ -80,6 +76,24 @@ public struct AgentUpdateTrial: Codable, Sendable, Equatable {
     }
 }
 
+/// How the previous agent reached its control plane, for the guard to ask the same
+/// one. Not read from the config again: part of that can be in the environment of
+/// the agent's service, which the guard doesn't have. Only the version that wrote
+/// this reads it.
+public struct AgentControlPlaneAccess: Codable, Sendable, Equatable {
+    /// Without a path.
+    public let httpBase: String
+    public let agentName: String
+    /// Nil if the agent has no identity.
+    public let spiffe: SPIFFEConfig?
+
+    public init(httpBase: String, agentName: String, spiffe: SPIFFEConfig?) {
+        self.httpBase = httpBase
+        self.agentName = agentName
+        self.spiffe = spiffe
+    }
+}
+
 /// How far the new agent got, written only by that agent. The guard, an older
 /// version, reads it: the same contract as ``AgentUpdateTrial``.
 struct AgentUpdateProgress: Codable, Sendable, Equatable {
@@ -94,7 +108,7 @@ struct AgentUpdateProgress: Codable, Sendable, Equatable {
     var reason: String?
 }
 
-/// The two records of an update, in a directory of their own beside the agent's
+/// The records of an update, in a directory of their own beside the agent's
 /// other state.
 struct AgentUpdateRecords: Sendable {
     let directory: String
@@ -116,6 +130,10 @@ struct AgentUpdateRecords: Sendable {
     }
 
     func save(_ progress: AgentUpdateProgress) throws { try write(progress, to: "progress.json") }
+
+    func controlPlane() throws -> AgentControlPlaneAccess? { try read("control-plane.json") }
+
+    func save(_ controlPlane: AgentControlPlaneAccess) throws { try write(controlPlane, to: "control-plane.json") }
 
     private func path(_ name: String) -> String { (directory as NSString).appendingPathComponent(name) }
 

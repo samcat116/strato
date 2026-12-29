@@ -4,8 +4,7 @@ import Logging
 /// What the update guard needs from the host.
 protocol AgentUpdateGuardHost: Sendable {
     func service(_ unit: String) async -> AgentUpdateJudge.Service
-    /// - Parameter options: What the agent runs with.
-    func controlPlane(options: [String]) async -> AgentUpdateGuard.ControlPlane
+    func ask(_ controlPlane: AgentControlPlaneAccess) async -> AgentUpdateGuard.ControlPlane
     /// Starts the agent again, whatever state it is in.
     func restart(_ unit: String) async throws
     /// Makes sure that the guard doesn't start again.
@@ -46,9 +45,9 @@ public struct AgentUpdateGuard {
         self.logger = logger
     }
 
-    /// - Parameter askControlPlane: Takes the options that the agent runs with.
     public init(
-        directory: String, logger: Logger, askControlPlane: @escaping @Sendable ([String]) async -> ControlPlane
+        directory: String, logger: Logger,
+        askControlPlane: @escaping @Sendable (AgentControlPlaneAccess) async -> ControlPlane
     ) {
         self.init(
             records: AgentUpdateRecords(directory: directory),
@@ -98,13 +97,14 @@ public struct AgentUpdateGuard {
     private func watch(_ trial: AgentUpdateTrial) async throws -> AgentUpdateJudge.Verdict {
         var judge = AgentUpdateJudge(limits: limits, at: now())
         var binary = InstalledBinary()
+        let access = try? records.controlPlane()
         while true {
             let isInstalled = binary.sha256(at: trial.binaryPath) == trial.binarySHA256
             // A record that is being replaced or can't be read says nothing yet.
             let progress = try? records.progress(of: trial)
             let controlPlane: ControlPlane =
                 if isInstalled, progress != nil, !judge.isConnected(at: now()) {
-                    await host.controlPlane(options: trial.options)
+                    if let access { await host.ask(access) } else { .noIdentity }
                 } else { .silent }
             let verdict = judge.judge(
                 isInstalled: isInstalled, progress: progress, service: await host.service(trial.unit),
@@ -133,11 +133,13 @@ public struct AgentUpdateGuard {
 
 private struct SystemdUpdateGuardHost: AgentUpdateGuardHost {
     let service: AgentUpdateGuardService
-    let askControlPlane: @Sendable ([String]) async -> AgentUpdateGuard.ControlPlane
+    let askControlPlane: @Sendable (AgentControlPlaneAccess) async -> AgentUpdateGuard.ControlPlane
 
     func service(_ unit: String) async -> AgentUpdateJudge.Service { await service.state(of: unit) }
 
-    func controlPlane(options: [String]) async -> AgentUpdateGuard.ControlPlane { await askControlPlane(options) }
+    func ask(_ controlPlane: AgentControlPlaneAccess) async -> AgentUpdateGuard.ControlPlane {
+        await askControlPlane(controlPlane)
+    }
 
     func restart(_ unit: String) async throws { try await service.restart(unit) }
 

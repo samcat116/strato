@@ -22,8 +22,8 @@ extension StratoAgent {
             let factory = AgentLogHandlerFactory(logLevel: .info, metadataProvider: nil)
             let logger = Logger(label: "strato-agent.update-guard") { factory.makeHandler(label: $0) }
             do {
-                try await AgentUpdateGuard(directory: directory, logger: logger) { options in
-                    await UpdateGuardProbe(options: options, logger: logger).ask()
+                try await AgentUpdateGuard(directory: directory, logger: logger) { controlPlane in
+                    await UpdateGuardProbe(access: controlPlane, logger: logger).ask()
                 }.run()
             } catch {
                 // systemd starts the guard again, and it carries on from its record.
@@ -38,31 +38,19 @@ extension StratoAgent {
 /// Asks the control plane for something small, with the identity that the agent
 /// uses, to tell an agent that can't connect from a control plane that is away.
 private struct UpdateGuardProbe {
-    let options: [String]
+    let access: AgentControlPlaneAccess
     let logger: Logger
 
     func ask() async -> AgentUpdateGuard.ControlPlane {
-        let target: (url: URL, identity: String)
+        guard let spiffe = access.spiffe, spiffe.enabled,
+            let url = URL(string: access.httpBase + AgentUpdateBridgeResponse.path)
+        else { return .noIdentity }
         let svid: X509SVID
-        // The agent has said what there is to say about its config, and this runs
-        // every few seconds.
-        var quiet = logger
-        quiet.logLevel = .error
         do {
-            let options = try AgentOptions.parse(self.options)
-            let config =
-                if let configFile = options.configFile {
-                    try await AgentConfig.load(from: configFile, logger: quiet)
-                } else {
-                    try await AgentConfig.loadDefaultConfig(logger: quiet)
-                }
-            let base = WebSocketURLs.httpBase(of: options.controlPlaneURL ?? config.controlPlaneURL)
-            guard let spiffe = config.spiffe, spiffe.enabled,
-                let url = URL(string: base + AgentUpdateBridgeResponse.path)
-            else { return .noIdentity }
-            target = (url, spiffe.resolvedControlPlaneSPIFFEID)
-            let client = try Agent.makeSPIFFEClient(
-                config: spiffe, agentName: options.agentID ?? ProcessInfo.processInfo.hostName, logger: quiet)
+            // This runs every few seconds, and the outcome says enough.
+            var quiet = logger
+            quiet.logLevel = .error
+            let client = try Agent.makeSPIFFEClient(config: spiffe, agentName: access.agentName, logger: quiet)
             defer { Task { await client.close() } }
             svid = try await StageBudget.run(seconds: 15, stage: "update-guard-identity", onTimeout: .abandon) {
                 try await client.fetchX509SVID()
@@ -73,7 +61,7 @@ private struct UpdateGuardProbe {
         }
         do {
             _ = try await SPIFFEUpdateBridge.fetch(
-                url: target.url, svid: svid, expectedSPIFFEID: target.identity,
+                url: url, svid: svid, expectedSPIFFEID: spiffe.resolvedControlPlaneSPIFFEID,
                 on: MultiThreadedEventLoopGroup.singleton, logger: logger)
             return .answers
         } catch {

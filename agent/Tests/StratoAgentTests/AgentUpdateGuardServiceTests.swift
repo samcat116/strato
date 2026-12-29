@@ -10,6 +10,8 @@ import Testing
 struct AgentUpdateGuardServiceTests {
     private static let unit = "strato-agent.service"
     private static let guardUnit = "strato-agent-update-guard.service"
+    private static let controlPlane = AgentControlPlaneAccess(
+        httpBase: "https://example.test", agentName: "host-1", spiffe: nil)
 
     /// Answers `systemctl`, and calls `onCall` before.
     private struct Systemctl: NodeDependencyCommandExecuting {
@@ -108,7 +110,8 @@ struct AgentUpdateGuardServiceTests {
             logger: Logger(label: "test.agent-updater"), installMode: .supervisedBinary, binaryPath: host.binary,
             download: { _, destination in try FileManager.default.copyItem(atPath: artifact, toPath: destination) },
             rollback: AgentUpdateRollback(
-                targetVersion: "v2", previousVersion: "v1", assignedAtMs: 1000, options: ["--debug"], unit: Self.unit,
+                targetVersion: "v2", previousVersion: "v1", assignedAtMs: 1000,
+                controlPlane: Self.controlPlane, unit: Self.unit,
                 records: host.records,
                 service: AgentUpdateGuardService(executor: systemctl, unitDirectory: host.directory)))
         _ = try await updater.applyUpdate(
@@ -139,7 +142,8 @@ struct AgentUpdateGuardServiceTests {
             let installed = try FileHashing.sha256Hex(ofFileAt: host.binary)
             #expect(trial.binarySHA256 == installed)
             #expect(trial.previousBinaryPath == host.binary + ".prev")
-            #expect(trial.options == ["--debug"])
+            let controlPlane = try host.records.controlPlane()
+            #expect(controlPlane == Self.controlPlane)
             #expect(trial.assignedAtMs == 1000)
             let unitFile = try String(contentsOfFile: host.guardFile, encoding: .utf8)
             #expect(unitFile.contains("strato-agent.prev\" update-guard --directory "))

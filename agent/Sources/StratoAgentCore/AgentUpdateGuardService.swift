@@ -158,19 +158,20 @@ public struct AgentUpdateRollback: Sendable {
     let targetVersion: String
     let previousVersion: String
     let assignedAtMs: Int64?
-    let options: [String]
+    let controlPlane: AgentControlPlaneAccess
     let unit: String
     let records: AgentUpdateRecords
     var service = AgentUpdateGuardService()
 
     /// Nil where nothing but this process could undo an update: without systemd.
     public static func forThisProcess(
-        targetVersion: String, previousVersion: String, assignedAtMs: Int64?, options: [String], vmStoragePath: String
+        targetVersion: String, previousVersion: String, assignedAtMs: Int64?,
+        controlPlane: AgentControlPlaneAccess, vmStoragePath: String
     ) async -> AgentUpdateRollback? {
         guard let unit = await AgentUpdateGuardService().unitOfThisProcess() else { return nil }
         return AgentUpdateRollback(
             targetVersion: targetVersion, previousVersion: previousVersion, assignedAtMs: assignedAtMs,
-            options: options, unit: unit, records: AgentUpdateRecords(vmStoragePath: vmStoragePath))
+            controlPlane: controlPlane, unit: unit, records: AgentUpdateRecords(vmStoragePath: vmStoragePath))
     }
 
     /// Starts the guard for a binary that is about to be put in place.
@@ -178,8 +179,9 @@ public struct AgentUpdateRollback: Sendable {
         let trial = AgentUpdateTrial(
             targetVersion: targetVersion, previousVersion: previousVersion, artifactSHA256: artifactSHA256,
             assignedAtMs: assignedAtMs, binaryPath: binaryPath, previousBinaryPath: previousPath,
-            binarySHA256: try FileHashing.sha256Hex(ofFileAt: stagedBinary), unit: unit, options: options)
+            binarySHA256: try FileHashing.sha256Hex(ofFileAt: stagedBinary), unit: unit)
         do {
+            try records.save(controlPlane)
             try records.save(trial)
             try await service.start(for: trial, records: records.directory)
         } catch {

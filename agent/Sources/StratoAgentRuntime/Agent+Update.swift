@@ -45,12 +45,13 @@ extension Agent {
     /// The updater of an ordinary update: checks the host for the new version,
     /// and can undo the update if systemd runs this agent.
     func makeAgentUpdater(for update: DesiredAgentUpdate) async -> AgentUpdater {
-        let hostCheck = AgentUpdateHostCheck.forThisProcess()
-        return AgentUpdater(
-            logger: logger, download: makeUpdateArtifactDownload(), hostCheck: hostCheck,
+        AgentUpdater(
+            logger: logger, download: makeUpdateArtifactDownload(), hostCheck: .forThisProcess(),
             rollback: await .forThisProcess(
                 targetVersion: update.targetVersion, previousVersion: BuildInfo.version,
-                assignedAtMs: update.optionalAssignedAtMs, options: hostCheck.options,
+                assignedAtMs: update.optionalAssignedAtMs,
+                controlPlane: AgentControlPlaneAccess(
+                    httpBase: controlPlaneHTTPBase, agentName: initialAgentID, spiffe: configuration.spiffeConfig),
                 vmStoragePath: configuration.vmStoragePath))
     }
 }

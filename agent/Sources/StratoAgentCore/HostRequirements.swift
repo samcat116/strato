@@ -196,7 +196,7 @@ public struct AgentUpdateContract: Codable, Sendable, Equatable {
 /// How the running agent has its successor check the host.
 public struct AgentUpdateHostCheck: Sendable {
     /// The options that this agent was started with. The next one gets them too.
-    public let options: [String]
+    let options: [String]
     /// What this agent already misses. An update doesn't make that worse, and can
     /// be what fixes it.
     let currentReport: @Sendable () async -> HostRequirementReport

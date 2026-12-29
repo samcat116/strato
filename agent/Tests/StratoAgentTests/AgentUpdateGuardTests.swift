@@ -13,7 +13,7 @@ struct AgentUpdateGuardTests {
         struct State {
             var service = AgentUpdateJudge.Service()
             var controlPlane = AgentUpdateGuard.ControlPlane.answers
-            var askedWith: [[String]] = []
+            var asked: [AgentControlPlaneAccess] = []
             var restarts: [String] = []
             var failedRestarts = 0
             var removals: [String] = []
@@ -22,9 +22,9 @@ struct AgentUpdateGuardTests {
 
         func service(_ unit: String) async -> AgentUpdateJudge.Service { state.withLock { $0.service } }
 
-        func controlPlane(options: [String]) async -> AgentUpdateGuard.ControlPlane {
+        func ask(_ controlPlane: AgentControlPlaneAccess) async -> AgentUpdateGuard.ControlPlane {
             state.withLock {
-                $0.askedWith.append(options)
+                $0.asked.append(controlPlane)
                 return $0.controlPlane
             }
         }
@@ -44,6 +44,9 @@ struct AgentUpdateGuardTests {
 
     private struct Lab {
         static let unit = "strato-agent.service"
+        static let controlPlane = AgentControlPlaneAccess(
+            httpBase: "https://example.test:8443", agentName: "host-1",
+            spiffe: SPIFFEConfig(enabled: true, trustDomain: "example.test"))
         let directory: String
         let host = Host()
         var binary: String { directory + "/strato-agent" }
@@ -88,8 +91,8 @@ struct AgentUpdateGuardTests {
             AgentUpdateTrial(
                 targetVersion: "v2", previousVersion: "v1", artifactSHA256: "AB", assignedAtMs: 1000,
                 binaryPath: lab.binary, previousBinaryPath: lab.previous,
-                binarySHA256: try FileHashing.sha256Hex(ofFileAt: lab.binary), unit: Lab.unit,
-                options: ["--config-file", "/etc/strato/config.toml"]))
+                binarySHA256: try FileHashing.sha256Hex(ofFileAt: lab.binary), unit: Lab.unit))
+        try lab.records.save(Lab.controlPlane)
         try await test(lab)
     }
 
@@ -118,7 +121,7 @@ struct AgentUpdateGuardTests {
             lab.host.state.withLock {
                 #expect($0.restarts == [Lab.unit])
                 #expect($0.removals == [Lab.unit])
-                #expect($0.askedWith.isEmpty)
+                #expect($0.asked.isEmpty)
             }
             let previous = lab.participant(lab.binary)
             #expect(!previous.isOnTrial)
@@ -140,7 +143,7 @@ struct AgentUpdateGuardTests {
             try expect(lab, runs: "old agent")
             #expect(lab.participant(lab.binary).failure?.reason.contains("didn't connect") == true)
             lab.host.state.withLock {
-                #expect($0.askedWith.first == ["--config-file", "/etc/strato/config.toml"])
+                #expect($0.asked.first == Lab.controlPlane)
             }
         }
     }
@@ -229,6 +232,32 @@ struct AgentUpdateGuardTests {
         }
     }
 
+    @Test("A verdict that couldn't be saved counts once the control plane repeats it")
+    func verdictNotSaved() async throws {
+        try await withLab { lab in
+            var new = lab.participant(lab.binary)
+            new.recordStart()
+            // A directory in the place of the record keeps it from being replaced.
+            let record = lab.records.directory + "/progress.json"
+            try FileManager.default.removeItem(atPath: record)
+            try FileManager.default.createDirectory(atPath: record + "/in-the-way", withIntermediateDirectories: true)
+            new.accept()
+            #expect(new.isOnTrial)
+            new.refuse(reason: "is worse")
+            #expect(new.isOnTrial)
+
+            try FileManager.default.removeItem(atPath: record)
+            new.recordContact()
+            var saved = try lab.records.progress(of: lab.trial())
+            #expect(saved?.starts == 1 && saved?.contacts == 1)
+            #expect(saved?.accepted == nil && saved?.reason == nil)
+            new.accept()
+            #expect(!new.isOnTrial)
+            saved = try lab.records.progress(of: lab.trial())
+            #expect(saved?.accepted == true)
+        }
+    }
+
     @Test("Another update waits while the guard still needs the previous binary")
     func nextUpdateWaits() async throws {
         try await withLab { lab in
@@ -251,7 +280,7 @@ struct AgentUpdateGuardTests {
                 #"""
                 {"schemaVersion":2,"id":"8E1B7F0C-3C55-4F0E-9E43-1A2B3C4D5E6F","targetVersion":"v3",
                 "previousVersion":"v2","artifactSHA256":"ab","binaryPath":"/a","previousBinaryPath":"/a.prev",
-                "binarySHA256":"cd","unit":"strato-agent.service","options":[],"state":"paused","color":"red"}
+                "binarySHA256":"cd","unit":"strato-agent.service","state":"paused","color":"red"}
                 """#.utf8))
         #expect(trial.state == .kept)
         #expect(trial.assignedAtMs == nil)

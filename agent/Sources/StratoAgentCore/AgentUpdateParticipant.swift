@@ -90,12 +90,15 @@ public struct AgentUpdateParticipant: Sendable {
     private mutating func update(_ change: (inout AgentUpdateProgress) -> Void) {
         guard isOnTrial, var changed = progress else { return }
         change(&changed)
-        progress = changed
         do {
             try records.save(changed)
         } catch {
             logger.error("Could not record how the agent update is going: \(error)")
+            // The guard doesn't know the verdict, so this isn't over. The control
+            // plane repeats it, and the other numbers go with the next record.
+            (changed.accepted, changed.reason) = (nil, nil)
         }
+        progress = changed
     }
 
     /// Why another update has to wait: the guard still watches the last one, and
