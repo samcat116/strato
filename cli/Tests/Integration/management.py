@@ -40,6 +40,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.command == "PUT":
                 self.server.settings = payload
             body = dict(body, **self.server.settings)
+        elif path.startswith("/api/policies") and getattr(self.server, "policies", None):
+            status, body = self.policies(path)
         response = json.dumps(body).encode() if body is not None else b""
         self.send_response(status)
         if response:
@@ -47,6 +49,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(response)))
         self.end_headers()
         self.wfile.write(response)
+
+    def policies(self, path):
+        policy = self.server.policies
+        if path.endswith("/lookup"):
+            return 200, dict(who=[], where=policy["where"])
+        if path.endswith("/preview"):
+            return 200, dict(actions=policy["permissions"], affected=[], hiddenAffected=0)
+        if self.command == "DELETE":
+            return 204, None
+        if self.command == "GET" and path == "/api/policies":
+            return 200, dict(items=[policy], total=1, limit=50, offset=0)
+        return 201 if self.command == "POST" else 200, policy
 
     do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = handle_request
 
@@ -137,7 +151,7 @@ def check(binary, server, home):
     run(pool + ["--clear-gateway"], response, body=dict(siteId=SITE))
     print("PASS: full dual-stack replacements and explicit removal of ranges, uplinks and gateways")
 
-    for command in ["policy", "role"]:
+    for command in ["custom-policy", "role"]:
         run([command, "list", "--owner-type", "platform", "--owner", ORG], invalid=True)
         for owner in ["organization", "project"]:
             reply = {"roles" if command == "role" else "policies": []}
@@ -150,6 +164,39 @@ def check(binary, server, home):
         assert server.calls[0][2] == dict(nodeType=kind, nodeId=ORG, effective="true")
         run(["role", "bindable", *args], dict(node=node, ancestors=[], roles=[]))
         assert server.calls[0][2] == dict(nodeType=kind, nodeId=ORG)
+
+    # Policies take names. A mistake in the options is found before any request.
+    create = ["policy", "create", "p", "--org", ORG, "--where", "project/billing"]
+    for bad in [
+        ["--allow", "viewer", "--block", "vm:delete", "--who", "vm/web-1"], ["--who", "vm/web-1"],
+        ["--allow", "viewer"], ["--block", "vm:delete", "--who", "everyone", "--who", "vm/web-1"],
+        ["--allow", "viewer", "--who", "vm/web-1", "--until", "soon"],
+    ]:
+        run(create + bad, invalid=True)
+    run(["policy", "update", "p", "--until", "3d", "--no-until"], invalid=True)
+    run(["policy", "list", "--who", "vm/web-1", "--where", "project/billing"], invalid=True)
+    policy = dict(
+        id=ROLE, organizationId=ORG, name="p", effect="block", permissions=["vm:delete"], everyone=True, who=[],
+        **{"except": [], "where": [dict(type="project", id=SITE, name="billing")]}, hiddenPlaces=0, ended=False,
+        origin="manual", canChange=True, revision=3)
+    server.policies = policy
+    block = ["--block", "vm:delete", "--who", "everyone", "--until", "2027-01-31T18:00:00Z"]
+    assert run(create + block, status=201, count=2)["id"] == ROLE
+    assert server.calls[0][3] == dict(organizationId=ORG, who=[], where=["project/billing"])
+    assert server.calls[1][3] == dict(
+        name="p", effect="block", permissions=["vm:delete"], everyone=True, who=[],
+        **{"except": [], "where": [dict(type="project", id=SITE)]}, until="2027-01-31T18:00:00Z"), server.calls[1]
+    run(create + block + ["--dry-run"], count=2)
+    assert [call[1] for call in server.calls] == ["/api/policies/lookup", "/api/policies/preview"]
+    # A change names the revision it saw. What is left out stays, and an end can go.
+    run(["policy", "update", ROLE, "--no-until", "--description", "why"], count=2)
+    assert server.calls[1][3] == dict(revision=3, description="why", until=None), server.calls[1]
+    run(["policy", "delete", "p", "--org", ORG], count=2)
+    assert server.calls[1][:3] == ("DELETE", f"/api/policies/{ROLE}", dict(revision="3"))
+    assert "p" in run(["policy", "list", "--org", ORG], table=True)
+    server.policies = None
+    print("PASS: policies by name, dry runs, revisions and options that contradict each other")
+
     question = dict(action="project:read", node=dict(type="project", id=ORG))
     principals = [dict(type="service_account", id=USER), dict(type="workload", id=SITE)]
     for principal in principals:
@@ -174,7 +221,7 @@ def check(binary, server, home):
     scope = ["--owner-type", "project", "--owner", ORG]
     for command, key, args, fields in [
         ("role", "roles", scope, dict(owner, actions=[], managed=False)),
-        ("policy", "policies", scope, dict(owner, effect="permit", enabled=True)),
+        ("custom-policy", "policies", scope, dict(owner, effect="permit", enabled=True)),
         ("guardrail", "guardrails", ["--node-type", "project", "--node", ORG],
          dict(node=node, effect="forbid", actions=[], principalMatch=dict(kind="any"),
               resourceMatch=dict(kind="any"), shape="all", authored=False, enabled=True)),

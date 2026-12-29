@@ -122,6 +122,27 @@ strato security-group create --file group.json
 strato security-group list --project "$PROJECT"
 ```
 
+## Give access with policies
+
+A policy says what is allowed or blocked, for whom, where and until when. Name people, machines and places by type and name:
+
+```bash
+strato policy create billing-viewers --allow viewer --allow vm:restart \
+  --who vm/web-1 --who group/payments --where project/billing
+strato policy create bob-on-web-1 --allow vm:editor \
+  --who user/bob@example.com --where vm/web-1 --until 30d
+strato policy create no-deletes --block vm:delete --who everyone \
+  --except group/platform --where folder/production --dry-run
+```
+
+`--dry-run` says who gains or loses what, and saves nothing. When a name fits more than one thing, put its project or folder in front, such as `vm/billing/web-1`, or use the ID. `--until` takes a length (`12h`, `30d`, `2w`), a day, which still counts in full, or an ISO 8601 time.
+
+`strato policy update` changes only what you pass. A list you pass replaces the whole list. It refuses if someone else changed the policy since it was read.
+
+Policies written in Cedar are under `strato custom-policy`. Before this release that command was `strato policy`, so update scripts that call `strato policy validate` or `strato policy create --file`.
+
+## Find and change settings
+
 Use the following commands to find the relevant scope and inspect existing settings before a change.
 
 | Task | Examples |
@@ -130,7 +151,8 @@ Use the following commands to find the relevant scope and inspect existing setti
 | Object storage | `strato object-storage list --project "$PROJECT"`, `strato bucket list --project "$PROJECT"`, `strato bucket key list --site "$SITE" --project "$PROJECT"` |
 | Tenant resources | `strato org projects "$ORG"`, `strato folder list "$ORG"`, `strato group list "$ORG"`, `strato project members "$PROJECT"` |
 | Quotas | `strato quota project-list "$PROJECT"`, `strato quota usage "$QUOTA"` |
-| Roles and policy | `strato role list --owner-type project --owner "$PROJECT"`, `strato policy validate --file policy.json`, `strato iam actions` |
+| Access | `strato policy list --where project/billing --inherited`, `strato policy list --who user/bob@example.com`, `strato iam actions` |
+| Custom roles and Cedar | `strato role list --owner-type project --owner "$PROJECT"`, `strato custom-policy validate --file policy.json` |
 | Identities and events | `strato service-account list "$PROJECT"`, `strato audit org "$ORG" --limit 20`, `strato webhook list "$ORG"` |
 | Infrastructure | `strato agent enrollments`, `strato site uplink "$SITE"`, `strato storage-device list --site "$SITE"`, `strato ceph get "$SITE"` |
 

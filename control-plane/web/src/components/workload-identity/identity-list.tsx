@@ -27,8 +27,8 @@ import {
 const sections: { group: WorkloadIdentity["group"]; title: string }[] = [
   { group: "access", title: "Has access to Strato" },
   { group: "certificate", title: "Only has a certificate" },
-  { group: "unused", title: "No role yet" },
-  { group: "idle", title: "No role and no certificate" },
+  { group: "unused", title: "No access yet" },
+  { group: "idle", title: "No access and no certificate" },
 ];
 
 const kinds: { value: WorkloadIdentityKind; label: string }[] = [
@@ -155,10 +155,10 @@ export function IdentityList({
         />
         {openPolicies.length > 0 && (
           <p className="mb-5 text-sm text-muted-foreground">
-            {openPolicies.length === 1 ? "A policy" : `${openPolicies.length} policies`}{" "}
-            can give any of these more access than their roles say:{" "}
+            {openPolicies.length === 1 ? "A custom policy" : `${openPolicies.length} custom policies`}{" "}
+            can give any of these more access than is shown here:{" "}
             <Link
-              href="/access/policies"
+              href="/access/custom-policies"
               className="text-foreground underline underline-offset-4"
             >
               {openPolicies.slice(0, 3).join(", ")}
@@ -210,14 +210,14 @@ export function IdentityList({
             {filtered && !counts?.idle
               ? "No identity matches."
               : filtered
-                ? "None with a role or a certificate."
+                ? "None with access or a certificate."
                 : "No identities yet. Every VM and sandbox gets one when it is created."}
           </p>
         )}
         {!search && !!counts?.idle && (
           <p className="text-sm text-muted-foreground">
             {showIdle
-              ? "VMs and sandboxes without a role or a certificate are listed too."
+              ? "VMs and sandboxes without access or a certificate are listed too."
               : idleText(counts.idle, identities.length > 0)}{" "}
             <button
               type="button"
@@ -243,7 +243,6 @@ export function IdentityList({
             organizationId={organizationId}
             identity={shown}
             problem={identityProblem(shown, now)}
-            projects={projects.data ?? []}
             onClose={() => onPick(undefined)}
           />
         ) : pickedId && alone.isLoading ? (
@@ -263,8 +262,8 @@ export function IdentityList({
 
 function idleText(count: number, more: boolean): string {
   return count === 1
-    ? `1${more ? " more" : ""} VM or sandbox has an identity but no role and no certificate.`
-    : `${count}${more ? " more" : ""} VMs and sandboxes have an identity but no role and no certificate.`;
+    ? `1${more ? " more" : ""} VM or sandbox has an identity but no access and no certificate.`
+    : `${count}${more ? " more" : ""} VMs and sandboxes have an identity but no access and no certificate.`;
 }
 
 function IdentityRow({
@@ -326,7 +325,7 @@ function RoleSummary({
   identity: WorkloadIdentity;
 }) {
   const access = [...roles.map(roleText), ...policies.map(policyText)];
-  if (access.length === 0) return <span className="text-muted-foreground">No role</span>;
+  if (access.length === 0) return <span className="text-muted-foreground">No access</span>;
   return (
     <span title={access.join("\n")}>
       {access.slice(0, 2).join(", ")}
