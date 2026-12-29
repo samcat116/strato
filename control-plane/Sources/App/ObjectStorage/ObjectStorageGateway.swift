@@ -1,0 +1,165 @@
+import Fluent
+import Foundation
+import StratoShared
+import Vapor
+
+/// The S3 gateway of a site: a Ceph Object Gateway that somebody else runs and
+/// an operator registered (ADR 0014, #1676).
+final class ObjectStorageGateway: Model, @unchecked Sendable {
+    static let schema = "object_storage_gateways"
+
+    /// What an agent reported longer ago than this says nothing about now. Agents
+    /// report at least every five minutes.
+    static let observationStaleAfter: TimeInterval = 15 * 60
+
+    @ID(key: .id)
+    var id: UUID?
+
+    @Parent(key: "site_id")
+    var site: Site
+
+    /// The URL that S3 clients use, without a slash at the end.
+    @Field(key: "endpoint")
+    var endpoint: String
+
+    /// Where the Admin Ops API is, as the site's agents reach it.
+    @Field(key: "admin_endpoint")
+    var adminEndpoint: String
+
+    /// PEM certificates that agents trust for both, besides the host's own.
+    @OptionalField(key: "ca_certificates")
+    var caCertificates: String?
+
+    /// The gateway's administrator, whose secret key is in `secretKey`.
+    @Field(key: "access_key")
+    var accessKey: String
+
+    @Parent(key: "secret_key_ref")
+    var secretKey: StoredSecret
+
+    /// Every change of the settings above raises it, so that nobody takes what an
+    /// agent found with earlier ones for news about these.
+    @Field(key: "generation")
+    var generation: Int64
+
+    /// The one agent of the site that talks to the gateway. See
+    /// `ObjectStorageAuthority`.
+    @OptionalParent(key: "managing_agent_id")
+    var managingAgent: Agent?
+
+    /// The Ceph release that the gateway says it is.
+    @OptionalField(key: "release")
+    var release: String?
+
+    /// Why the gateway couldn't be used at the last look.
+    @OptionalField(key: "last_error")
+    var lastError: String?
+
+    @OptionalField(key: "observed_at")
+    var observedAt: Date?
+
+    @Timestamp(key: "created_at", on: .create)
+    var createdAt: Date?
+
+    @Timestamp(key: "updated_at", on: .update)
+    var updatedAt: Date?
+
+    init() {}
+
+    init(siteID: UUID, secretKeyRef: UUID) {
+        self.$site.id = siteID
+        self.$secretKey.id = secretKeyRef
+        self.generation = 0
+    }
+
+    func health(at now: Date) -> ObjectStorageGatewayHealth {
+        guard let observedAt, now.timeIntervalSince(observedAt) <= Self.observationStaleAfter else { return .unknown }
+        return lastError == nil ? .ok : .error
+    }
+}
+
+enum ObjectStorageGatewayHealth: String, Codable, Sendable {
+    /// Nothing looked at it yet, or not for a while.
+    case unknown
+    case ok
+    case error
+}
+
+struct UpsertObjectStorageGatewayRequest: Content, ValidatedRequestBody {
+    var endpoint: String
+    /// The same as `endpoint` when this is absent.
+    var adminEndpoint: String?
+    var caCertificates: String?
+    var accessKey: String
+    /// Can be left out when the gateway is registered and `accessKey` stays.
+    var secretKey: String?
+
+    mutating func validate() throws {
+        endpoint = try Self.url(endpoint, "endpoint")
+        adminEndpoint = try adminEndpoint.map { try Self.url($0, "adminEndpoint") }
+        try Self.key(accessKey, "accessKey")
+        if let secretKey { try Self.key(secretKey, "secretKey") }
+        if let pem = caCertificates?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            caCertificates = pem.isEmpty ? nil : pem
+            if !pem.isEmpty { try Self.certificates(pem) }
+        }
+    }
+
+    private static func url(_ raw: String, _ field: String) throws -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while text.hasSuffix("/") { text.removeLast() }
+        guard text.count <= 255, let parts = URLComponents(string: text), let scheme = parts.scheme?.lowercased(),
+            scheme == "https" || scheme == "http", let host = parts.host, !host.isEmpty, parts.path.isEmpty,
+            parts.query == nil, parts.fragment == nil, parts.user == nil, parts.password == nil,
+            parts.port.map({ (1...65535).contains($0) }) ?? true
+        else {
+            throw Abort(
+                .badRequest,
+                reason: "'\(field)' must be an http or https URL with a host and optionally a port, and nothing more")
+        }
+        return "\(scheme)://\(host.lowercased())\(parts.port.map { ":\($0)" } ?? "")"
+    }
+
+    private static func key(_ value: String, _ field: String) throws {
+        guard (1...256).contains(value.utf8.count), value.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) else {
+            throw Abort(
+                .badRequest, reason: "'\(field)' must have 1 to 256 printable characters, and no spaces")
+        }
+    }
+}
+
+struct ObjectStorageGatewayResponse: Content {
+    let id: UUID?
+    let siteId: UUID
+    let endpoint: String
+    let adminEndpoint: String
+    let caCertificates: String?
+    let accessKey: String
+    let health: ObjectStorageGatewayHealth
+    let release: String?
+    let lastError: String?
+    let observedAt: Date?
+    let managingAgentId: UUID?
+    /// Why changes don't get to the gateway right now.
+    let managingAgentIssue: String?
+    let createdAt: Date?
+    let updatedAt: Date?
+
+    /// `now` must come from ``ClusterClock``.
+    init(from gateway: ObjectStorageGateway, managingAgentIssue: String?, at now: Date) {
+        id = gateway.id
+        siteId = gateway.$site.id
+        endpoint = gateway.endpoint
+        adminEndpoint = gateway.adminEndpoint
+        caCertificates = gateway.caCertificates
+        accessKey = gateway.accessKey
+        health = gateway.health(at: now)
+        release = gateway.release
+        lastError = gateway.lastError
+        observedAt = gateway.observedAt
+        managingAgentId = gateway.$managingAgent.id
+        self.managingAgentIssue = managingAgentIssue
+        createdAt = gateway.createdAt
+        updatedAt = gateway.updatedAt
+    }
+}

@@ -77,6 +77,7 @@ extension NetworkServiceLinux {
 
         #if os(Linux)
         guard isConnected else {
+            await protectResolverPorts()
             // Removing the process for an explicitly empty host-local resolver
             // set does not require a connection to OVN/OVS. Drain its DNS even
             // if the host-side network feet cannot yet be removed.
@@ -288,8 +289,12 @@ extension NetworkServiceLinux {
         _ resolverNetworks: [ResolverNetworkConfig]?, dnsZones: [DesiredDNSZone]?
     ) async {
         #if os(Linux)
-        guard let resolverNetworks else { return }
+        guard let resolverNetworks else {
+            await protectResolverPorts()
+            return
+        }
         guard let resolverSupervisor else {
+            await protectResolverPorts()
             if !resolverNetworks.isEmpty {
                 logger.debug(
                     "Networks want a resolver but this host has no usable CoreDNS; skipping",
@@ -298,11 +303,21 @@ extension NetworkServiceLinux {
             return
         }
 
+        // Before the interfaces, so that no guest gets there first.
+        if resolverNetworks.isEmpty {
+            await protectResolverPorts()
+        } else {
+            await changeResolverFirewall { try await $0.install(ResolverFirewallRules.script) }
+        }
+
         // The host-namespace foot for each network, converged before the
         // process: CoreDNS binds these addresses, and `bind` naming one that
         // does not exist makes it refuse to start — for every network at once,
         // now that one process serves them all.
         let builtPorts = await reconcileResolverHostPorts(resolverNetworks)
+        if resolverNetworks.isEmpty, !Self.hasResolverPorts() {
+            await changeResolverFirewall { try await $0.remove() }
+        }
 
         let zones = dnsZones ?? []
         let ipv6 = ResolverSupervisionPolicy.supportsIPv6()
@@ -319,6 +334,38 @@ extension NetworkServiceLinux {
             ResolverRenderRequest(networks: networks), addressesAppeared: builtPorts)
         #endif
     }
+
+    #if os(Linux)
+    /// Keeps guests away from this host at resolver ports that are there already,
+    /// also while OVN or CoreDNS isn't: an earlier agent process may have made them
+    /// without rules.
+    func protectResolverPorts() async {
+        guard Self.hasResolverPorts() else { return }
+        await changeResolverFirewall { try await $0.keep(orInstall: ResolverFirewallRules.script) }
+    }
+
+    /// Without the rules the resolvers still run: a host without `nft` would
+    /// otherwise leave all its guests without names.
+    private func changeResolverFirewall(_ change: (HostFirewall) async throws -> Void) async {
+        do {
+            try await change(resolverFirewall)
+            resolverFirewallFailure = nil
+        } catch {
+            guard resolverFirewallFailure != "\(error)" else { return }
+            resolverFirewallFailure = "\(error)"
+            logger.error("Guests may be able to reach this host's services at their resolver's address: \(error)")
+        }
+    }
+
+    /// Asks the kernel, because the ports carry traffic whether or not Open vSwitch
+    /// answers. Also true when it can't tell.
+    private static func hasResolverPorts() -> Bool {
+        guard let interfaces = try? FileManager.default.contentsOfDirectory(atPath: "/sys/class/net") else {
+            return true
+        }
+        return interfaces.contains(where: isResolverHostInterfaceName)
+    }
+    #endif
 
     /// Converge the host-namespace interface that terminates each network's
     /// resolver localport, plus its policy routing and rate limit. Returns
