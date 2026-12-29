@@ -157,8 +157,8 @@ struct LabelPolicyTests {
         }
     }
 
-    private static let payments: [String: Any] = ["type": "label", "key": "team", "value": "payments"]
-    private static let anyTeam: [String: Any] = ["type": "label", "key": "team"]
+    private static let payments: [String: String] = ["type": "label", "key": "team", "value": "payments"]
+    private static let anyTeam: [String: String] = ["type": "label", "key": "team"]
 
     // MARK: - Allows
 
