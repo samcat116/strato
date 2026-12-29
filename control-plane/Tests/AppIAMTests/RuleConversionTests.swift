@@ -300,6 +300,10 @@ struct RuleConversionTests {
             let copies = try await AccessPolicy.query(on: fixture.app.db).filter(\.$condition != nil).all()
             #expect(copies.count == 2 && copies.allSatisfy { $0.customRoleID == nil && $0.revision == 2 })
             #expect(copies.allSatisfy { $0.permissions == ["vm:restart", "vm:stop"] })
+            let rows = try await RoleBinding.query(on: fixture.app.db)
+                .filter(\.$policyID ~~ copies.compactMap(\.id)).all()
+            #expect(rows.count == 2)
+            #expect(rows.allSatisfy { $0.roleID == RoleBinding.noRoleID && $0.condition != nil })
         }
     }
 
