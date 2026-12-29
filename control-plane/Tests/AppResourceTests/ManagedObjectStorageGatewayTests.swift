@@ -274,6 +274,7 @@ struct ManagedObjectStorageGatewayTests {
 
             // The pool stays, and so does the way it keeps objects.
             #expect(try await cluster.fixture.send(.DELETE, cluster.path).status == .noContent)
+            #expect(try await cluster.fixture.current().management?.objectDataLayout == .erasure22)
             #expect(try reason(try await cluster.fixture.send(.DELETE, host)).contains("at least 4 others"))
             #expect(
                 try reason(try await cluster.put(request(certificate, layout: .replicated))).contains("can't change"))

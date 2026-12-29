@@ -21498,8 +21498,8 @@ components:
           allOf:
             - $ref: "#/components/schemas/ObjectStorageDataLayout"
           description: >-
-            `replicated` when this is absent. It can't change once the cluster
-            had a gateway.
+            It can't change once the cluster had a gateway. When this is absent,
+            the cluster goes on with what it has, or starts with `replicated`.
 
     ManagedObjectStorageGateway:
       type: object
@@ -22043,6 +22043,12 @@ components:
             $ref: "#/components/schemas/CephClusterHost"
         pool:
           $ref: "#/components/schemas/ManagedCephPool"
+        objectDataLayout:
+          allOf:
+            - $ref: "#/components/schemas/ObjectStorageDataLayout"
+          description: >-
+            How the cluster keeps objects, which can't change any more. Absent
+            until it first has an S3 gateway, and stays when that is removed.
 
     CephClusterUpgrade:
       type: object
