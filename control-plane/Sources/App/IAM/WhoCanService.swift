@@ -840,6 +840,8 @@ enum WhoCanService {
             return false
         }
 
+        // A policy only sees the labels of its own organization's groups.
+        let carried = GroupMembers.carried(in: [group])
         let blocks = try await blocks(covering: action, along: chain, on: db)
         let names = try await AccessPolicyStore.names(of: blocks.compactMap(\.policy.id), on: db)
         let asksAboutContents = IAMRoleRegistry.asksAboutContents(action, of: node.type)
@@ -848,7 +850,8 @@ enum WhoCanService {
             // This block waits for the labels of what is created or listed.
             if asksAboutContents, own.narrowing.places[place] != nil { continue }
             guard own.except.isDisjoint(with: identities), policy.everyone || !own.who.isDisjoint(with: identities),
-                own.narrowing.applies(at: place, to: labels, carried: group.carried)
+                own.narrowing.applies(
+                    at: place, to: labels, carried: policy.organizationID.flatMap { carried[$0] } ?? [:])
             else { continue }
             return false
         }
