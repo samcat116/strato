@@ -16,6 +16,9 @@ export type RotateObjectStorageKeyRequest = Schema<"RotateObjectStorageKeyReques
 export type VMBucketAccess = Schema<"VMBucketAccess">;
 export type ObjectStorageGateway = Schema<"ObjectStorageGateway">;
 export type UpsertObjectStorageGatewayRequest = Schema<"UpsertObjectStorageGatewayRequest">;
+export type UpsertManagedObjectStorageGatewayRequest =
+  Schema<"UpsertManagedObjectStorageGatewayRequest">;
+export type ObjectStorageDataLayout = Schema<"ObjectStorageDataLayout">;
 
 export const bucketsApi = {
   list: (projectId: string, signal?: AbortSignal) =>
@@ -64,5 +67,8 @@ export const objectStorageGatewaysApi = {
     api.get<ObjectStorageGateway>(gateway(siteId), undefined, signal),
   save: (siteId: string, data: UpsertObjectStorageGatewayRequest) =>
     api.put<ObjectStorageGateway>(gateway(siteId), data),
+  /** The site's own Ceph cluster then runs one, which takes a few minutes. */
+  saveManaged: (siteId: string, data: UpsertManagedObjectStorageGatewayRequest) =>
+    api.put<ObjectStorageGateway>(`${gateway(siteId)}/managed`, data),
   remove: (siteId: string) => api.delete<void>(gateway(siteId)),
 };

@@ -25,6 +25,8 @@ struct CephClusterConfigurator {
         /// Nil when that wasn't looked at.
         var work: CephClusterWork?
         var upgrade: ObservedCephUpgrade?
+        /// Nil without a gateway, and when that wasn't looked at.
+        var objectGateway: ObservedCephObjectGateway?
     }
 
     /// Health warnings about the older kind of key that project identities use.
@@ -69,6 +71,7 @@ struct CephClusterConfigurator {
                 try await raiseReplicaCount(pool, settings, &outcome)
                 try await ensureClients(of: pool, settings, &outcome)
             }
+            await keepObjectGateway(settings, poolIsReady: poolIsReady, &outcome)
             if placed || removed || poolIsReady { outcome.look = try await look() }
         } catch {
             outcome.problems.append(Self.describe(error))
@@ -214,7 +217,9 @@ struct CephClusterConfigurator {
     private func raiseReplicaCount(
         _ pool: DesiredCephPool, _ settings: CephClusterSettings, _ outcome: inout Outcome
     ) async throws {
-        let pools = [pool.name, Self.managerPool].compactMap { settings.pools[$0] }
+        let pools =
+            [pool.name, Self.managerPool].compactMap { settings.pools[$0] }
+            + settings.pools.values.filter(\.holdsObjectCopies).sorted { $0.pool_name < $1.pool_name }
         let isDefaultBehind =
             settings.pools[pool.name] != nil && (settings.defaultReplicaCount ?? 0) < pool.replicaCount
         guard isDefaultBehind || pools.contains(where: { $0.size < pool.replicaCount }) else { return }
