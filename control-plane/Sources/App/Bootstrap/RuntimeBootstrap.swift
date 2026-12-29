@@ -34,6 +34,9 @@ extension Application {
         // `configureSPIRERegistration` above, which it reads its source from.
         configureJWTSVIDAuthentication()
 
+        // The keys of the tokens that VMs show to other services.
+        configureIdentityTokenIssuer()
+
         // Browser previews of ports inside sandboxes (SANDBOX_PREVIEW_ORIGIN).
         try await configureSandboxPreviews(
             origin: controlPlaneConfiguration.string(.sandboxPreviewOrigin),

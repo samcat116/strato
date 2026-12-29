@@ -129,7 +129,9 @@ services:
   # ---------------------------------------------------------------------------
   spire-server:
     <<: *spire-helper
-    command: ["spire-server", "run", "-config", "/spiffe/spire-server.conf"]
+    command: ["spire-server", "run", "-config", "/spiffe/spire-server.conf", "-expandEnv"]
+    environment:
+      SPIFFE_JWT_ISSUER: &jwt-issuer ${SPIFFE_JWT_ISSUER:-${BASE_URL:-${CONTROL_PLANE_URL}}/api/public/identity}
     volumes:
       - ./spiffe:/spiffe:ro
       - spire_server_data:/var/lib/spire/server
@@ -469,6 +471,9 @@ services:
       # not advertise localhost to remote agents after an upgrade.
       SPIRE_SERVER_PUBLIC_ADDRESS: ${SPIRE_SERVER_PUBLIC_ADDRESS:-${STRATO_HOSTNAME:-localhost}:${SPIRE_NODE_PORT:-8085}}
       SPIRE_TRUST_BUNDLE_PATH: /handoff/bundle.pem
+      # What tokens for other services, such as a Ceph Object Gateway, name as
+      # their issuer. The control plane serves the public keys there.
+      SPIFFE_JWT_ISSUER: *jwt-issuer
       # JWT-SVIDs as programmatic credentials (issue #495). Uncomment to let
       # registered service accounts and workloads authenticate to the HTTP API
       # with a short-lived JWT-SVID bearer token instead of an API key. Off by

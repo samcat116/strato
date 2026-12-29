@@ -311,6 +311,8 @@ spec:
               value: "true"
             - name: SPIRE_TRUST_DOMAIN
               value: "{{ .Values.spire.trustDomain }}"
+            - name: SPIFFE_JWT_ISSUER
+              value: {{ include "strato-control-plane.jwtIssuer" . | quote }}
             - name: SPIRE_BUNDLE_REFRESH_INTERVAL
               value: "{{ .Values.spire.controlPlane.bundleRefreshInterval }}"
             # SPIRE server gRPC API, required for the control-plane-driven
