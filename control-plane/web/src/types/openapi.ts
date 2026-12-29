@@ -13188,6 +13188,8 @@ export interface components {
                 values: string[];
                 /** @description Whether a policy that applies in the project matches this label. It then covers a new resource only if that has the label. */
                 usedInPolicies: boolean;
+                /** @description Whether a form can set this label by itself, along with the others that have this: a policy matches it, it has one value, and no policy blocks setting them all together. */
+                prefill: boolean;
             }[];
         };
         LabelKeyList: {

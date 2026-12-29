@@ -372,15 +372,14 @@ export function MetadataFields({
   const { fillLabels, resets } = draft;
   useEffect(() => {
     if (!own) return;
-    // With several values, only the user knows which one is meant.
-    const clear = own.filter(({ usedInPolicies, values }) => usedInPolicies && values.length === 1);
+    const clear = own.filter(({ prefill }) => prefill);
     fillLabels(Object.fromEntries(clear.map(({ key, values }) => [key, values[0]])));
   }, [own, fillLabels, resets]);
 
   const mayChange = mayLabel || permissions.label;
   const undecided = (own ?? []).filter(
-    ({ key, usedInPolicies, values }) =>
-      usedInPolicies && values.length > 1 && !draft.entries.labels.some((entry) => entry.key === key)
+    ({ key, usedInPolicies, prefill }) =>
+      usedInPolicies && !prefill && !draft.entries.labels.some((entry) => entry.key === key)
   );
   const refusal = !isLoading && "You don't have permission to change labels here.";
   const hasLabels = Object.keys(labels ?? {}).length > 0;

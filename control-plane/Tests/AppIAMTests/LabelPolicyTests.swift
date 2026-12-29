@@ -609,9 +609,9 @@ struct LabelPolicyTests {
             }
             #expect(
                 try await own("payments") == [
-                    .init(key: "area", values: ["eu", "us"], usedInPolicies: true),
-                    .init(key: "team", values: ["payments"], usedInPolicies: true),
-                    .init(key: "floor", values: ["3"], usedInPolicies: false),
+                    .init(key: "area", values: ["eu", "us"], usedInPolicies: true, prefill: false),
+                    .init(key: "team", values: ["payments"], usedInPolicies: true, prefill: true),
+                    .init(key: "floor", values: ["3"], usedInPolicies: false, prefill: false),
                 ])
             #expect(try await own("admin").isEmpty)
 
@@ -626,6 +626,25 @@ struct LabelPolicyTests {
                     """,
                 ])
             #expect(try await own("payments").map(\.values) == [["payments"], ["eu"], ["3"]])
+
+            // A block can also refuse labels only together. Then no form sets them by itself.
+            try await fixture.add(
+                "in-eu", "allow", ["vm:viewer"],
+                [
+                    "who": [Self.anyTeam], "where": [fixture.shop(["labels": [["key": "area", "value": "eu"]]])],
+                ])
+            #expect(try await own("payments").filter(\.prefill).map(\.key) == ["area", "team"])
+            try await fixture.add(
+                "not-both", "block", ["label:manage"],
+                [
+                    "who": [Self.payments],
+                    "when": """
+                    context has newLabels && context.newLabels.hasTag("area")
+                    && context.newLabels.hasTag("team")
+                    """,
+                ])
+            #expect(try await own("payments").map(\.values) == [["eu"], ["payments"], ["3"]])
+            #expect(try await own("payments").allSatisfy { !$0.prefill })
 
             // A record is created in its zone, which can have a block of its own.
             let zone = DNSZone(name: "shop.internal", projectID: try fixture.project.requireID())
