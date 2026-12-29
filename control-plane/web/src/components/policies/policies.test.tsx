@@ -271,6 +271,42 @@ describe("the policy editor", () => {
     expect(screen.getByText(/1 more that you can't see/)).toBeInTheDocument();
   });
 
+  it("says which labels saving locks, and lets the author leave them open", async () => {
+    api.preview.mockResolvedValue({
+      actions: ["vm:delete"], affected: [], hiddenAffected: 0, lockedLabelKeys: ["class", "team"],
+    });
+    show(<PolicyEditor organizationId="org" policy={policy({ effect: "block", everyone: true, who: [] })} />);
+    const lock = await screen.findByRole("checkbox", { name: /Lock the labels/ });
+    expect(lock).toBeChecked();
+    expect(screen.getByText("class, team")).toBeInTheDocument();
+
+    // Whoever may not lock them can still save the policy.
+    api.preview.mockResolvedValue({ actions: ["vm:delete"], affected: [], hiddenAffected: 0, lockedLabelKeys: [] });
+    fireEvent.click(lock);
+    await waitFor(() =>
+      expect(api.preview).toHaveBeenLastCalledWith(expect.objectContaining({ lockLabelKeys: [] }), expect.anything())
+    );
+    expect(screen.getByRole("checkbox", { name: /Lock the labels/ })).not.toBeChecked();
+    api.update.mockResolvedValue(policy());
+    type(screen.getByLabelText("Description"), "why");
+    fireEvent.click(screen.getByRole("button", { name: "Save Policy" }));
+    await waitFor(() =>
+      expect(api.update).toHaveBeenCalledWith("1", { revision: 3, description: "why", lockLabelKeys: [] })
+    );
+  });
+
+  it("offers to leave the labels open when the author may not lock them", async () => {
+    api.preview.mockRejectedValue(new ApiError(403, "locking them takes 'label:manage'"));
+    show(
+      <PolicyEditor
+        organizationId="org"
+        policy={policy({ effect: "block", everyone: true, who: [], when: 'resource.hasTag("class")' })}
+      />
+    );
+    expect(await screen.findByText(/takes 'label:manage'/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /Lock the labels/ })).toBeChecked();
+  });
+
   it("is read-only for a policy that comes from files, and says so", async () => {
     show(
       <PolicyEditor
