@@ -101,7 +101,8 @@ struct RuleConversionCheck: Sendable {
     ) async throws -> [AccessPolicyStore.Names] {
         switch item.outcome {
         case .copied(let ids, _, _): Array(try await AccessPolicyStore.names(of: ids, on: db).values)
-        case .policy(let draft, _, _): [draft.names]
+        case .policy(let draft, let about, _, _):
+            [.init(who: draft.names.who, places: draft.names.places.union([about]))]
         case .nothing, .byHand: []
         }
     }

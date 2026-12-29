@@ -27,7 +27,9 @@ enum RuleConversion {
     enum Outcome: Sendable {
         /// A role's permissions go into the policies that use it.
         case copied(into: [UUID], permissions: [String], condition: String?)
-        case policy(AccessPolicyDraft, organizationID: UUID, createdBy: UUID?)
+        /// `about` is the place that the rule's text names, which can be inside the
+        /// policy's.
+        case policy(AccessPolicyDraft, about: IAMNode, organizationID: UUID, createdBy: UUID?)
         /// It decides nothing, so it is only removed.
         case nothing(String)
         case byHand(String)
@@ -66,8 +68,8 @@ enum RuleConversion {
                 try await item(rule) {
                     try requireEnabled(policy.enabled)
                     return try await outcome(
-                        ofText: policy.cedarText, name: policy.name, description: policy.description,
-                        createdBy: policy.createdBy, on: db)
+                        ofText: policy.cedarText, setOn: policy.ownerNode, name: policy.name,
+                        description: policy.description, createdBy: policy.createdBy, on: db)
                 })
             texts.append((policy.name, policy.cedarText))
         }
@@ -166,8 +168,8 @@ enum RuleConversion {
         if guardrail.authored {
             guard let text = guardrail.cedarText else { throw Unconvertible.byHand("Its text is missing") }
             return try await outcome(
-                ofText: text, name: guardrail.name, description: guardrail.description,
-                createdBy: guardrail.createdBy, on: db)
+                ofText: text, setOn: guardrail.node, name: guardrail.name,
+                description: guardrail.description, createdBy: guardrail.createdBy, on: db)
         }
         guard let place = guardrail.node, let organizationID = try await organization(of: place, on: db) else {
             throw Unconvertible.nothing("What it was set on is gone")
@@ -192,24 +194,32 @@ enum RuleConversion {
             draft(
                 name: guardrail.name, description: guardrail.description, effect: .block,
                 permissions: guardrail.actions, who: who, place: place, condition: joined(conditions)),
-            organizationID: organizationID, createdBy: guardrail.createdBy)
+            about: place, organizationID: organizationID, createdBy: guardrail.createdBy)
     }
 
     // MARK: Cedar text
 
+    /// The policy gets the place that the rule was set on, because whoever manages
+    /// a policy's place can change it. When the text names a smaller one, that
+    /// becomes part of the condition.
     private static func outcome(
-        ofText text: String, name: String, description: String?, createdBy: UUID?, on db: any Database
+        ofText text: String, setOn holder: IAMNode?, name: String, description: String?, createdBy: UUID?,
+        on db: any Database
     ) async throws -> Outcome {
         let parts = try CedarAuthoredPolicyInspector.parts(cedarText: text)
-        guard case .resource(let place, let placeCondition) = parts.resource else {
+        guard case .resource(let about, let placeCondition) = parts.resource else {
             throw Unconvertible.byHand("Its text doesn't name one place")
         }
-        guard let organizationID = try await organization(of: place, on: db) else {
+        guard let organizationID = try await organization(of: about, on: db) else {
             throw Unconvertible.nothing("What it is about is gone")
+        }
+        guard let holder, try await IAMResourceTree.ancestors(of: about, on: db).contains(holder) else {
+            throw Unconvertible.byHand("Its text names a place outside the one it was set on")
         }
         let effect: AccessPolicyEffect = parts.effect == .permit ? .allow : .block
 
         var conditions = [placeCondition].compactMap(\.self)
+        if about != holder { conditions.insert("resource in \(about.cedarUID.cedarLiteral)", at: 0) }
         var who: Set<IAMPrincipal> = []
         switch parts.principal {
         case .everyone(let type):
@@ -245,8 +255,8 @@ enum RuleConversion {
         return .policy(
             draft(
                 name: name, description: description, effect: effect, permissions: permissions, who: who,
-                place: place, condition: joined(conditions)),
-            organizationID: organizationID, createdBy: createdBy)
+                place: holder, condition: joined(conditions)),
+            about: about, organizationID: organizationID, createdBy: createdBy)
     }
 
     static func joined(_ conditions: [String]) -> String? {
@@ -355,7 +365,7 @@ enum RuleConversion {
                     try await AccessPolicyStore.replaceNames(
                         of: policy, with: names[try policy.requireID()] ?? .init(), on: db)
                 }
-            case .policy(let draft, let organizationID, let createdBy):
+            case .policy(let draft, _, let organizationID, let createdBy):
                 let policy = AccessPolicy(
                     organizationID: organizationID,
                     name: try await freeName(draft.name, in: organizationID, on: db),

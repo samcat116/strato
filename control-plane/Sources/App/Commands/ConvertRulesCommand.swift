@@ -68,7 +68,7 @@ struct ConvertRulesCommand: AsyncCommand {
         case .copied(let ids, let permissions, let when):
             return ["copied into \(ids.count) \(ids.count == 1 ? "policy" : "policies")"]
                 + ["permissions: \(permissions.joined(separator: ", "))"] + condition(when)
-        case .policy(let draft, _, _):
+        case .policy(let draft, _, _, _):
             let who =
                 draft.everyone ? "everyone" : draft.names.who.map(\.subject).sorted().joined(separator: ", ")
             let places = draft.names.places.map { "\($0.type.rawValue) \($0.id.uuidString)" }.sorted()
