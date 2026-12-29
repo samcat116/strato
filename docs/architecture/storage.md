@@ -654,8 +654,8 @@ stops if a pool row has any other mode or backing; resolve such rows by hand.
 ## Object storage gateways
 
 A site can have one S3 gateway: a Ceph Object Gateway that an operator
-[registered](../deployment/object-storage.md) (`object_storage_gateways`). Strato doesn't create
-buckets on it yet, only the accounts that will own them.
+[registered](../deployment/object-storage.md) (`object_storage_gateways`). Projects get accounts on
+it, which own their buckets.
 
 One agent of the site manages the gateway, over HTTP alone, so it needs no Ceph software.
 `ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v2`. The number
@@ -689,7 +689,29 @@ and the tenant's name, and neither ever changes.
   gateway's accounts alone if the address ever leads to another cluster.
 - **Quota.** `ResourceQuota` counts the reserved size, not what is stored, and only in quotas without
   an environment. The gateway enforces the size for each account.
-- **Lock order.** The project's network lock, the gateway's row, then the quotas.
+- **Lock order.** The project's network lock, the gateway's row, the account's row, its buckets, then
+  the quotas.
+
+### Buckets
+
+A bucket (`object_storage_buckets`) is a resource of its own in IAM, with the project as its parent.
+It has a generation like an account, and its account's desired state carries it.
+
+- **Strato's user.** Only somebody of the account can change its buckets. The agent makes a root user
+  in each account, `strato-` and the end of the account's number, whose key the gateway makes and
+  keeps. The agent asks for the key when it needs it, and it never reaches the control plane.
+- **Drift.** The bucket's policy, versioning and lifecycle rules are checked with the bucket, every ten
+  minutes. The lifecycle rule's ID has its settings, because setting a rule again makes the gateway
+  start over with the bucket.
+- **Public read** is a bucket policy that allows `s3:GetObject` to everyone. ACLs that would open more
+  are always blocked. On private buckets, public policies are blocked too.
+- **Deletion** goes through S3, which refuses it for a bucket with objects. The Admin Ops API could
+  delete the objects too, even those that object lock protects, so the agent never uses it for that.
+  A refused deletion is called off, so that a bucket doesn't vanish on the day it becomes empty.
+- **Emptying** is a numbered request. The agent deletes page by page, for up to 20 seconds in each
+  look, and reports the number once it is through. The control plane then stops sending it, and an
+  agent never carries out the same number twice, because by then there may be new objects. If another
+  agent takes over halfway, it starts again with what is left.
 
 ## Subprocess budgets
 

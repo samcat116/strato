@@ -82,6 +82,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         "/api/vm-cpu-types",
         "/api/volumes",
         "/api/volume-snapshots",
+        "/api/buckets",
         "/api/networks",
         "/api/load-balancers",
         "/api/images",

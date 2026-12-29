@@ -1,0 +1,419 @@
+import Foundation
+import Logging
+import StratoShared
+import Synchronization
+import Testing
+
+@testable import StratoAgentCore
+
+/// A gateway with buckets, for as much of S3 as Strato uses.
+private final class BucketGateway: ObjectGatewayTransport {
+    struct Bucket {
+        var versioning = "off"
+        var objectLock = false
+        var settings: [String: String] = [:]
+        /// Versions of objects.
+        var objects: [String] = []
+        var locked: Set<String> = []
+    }
+
+    struct State {
+        var users: Set<String> = []
+        var buckets: [String: Bucket] = [:]
+        var pageSize = 2
+        var changes: [String] = []
+    }
+
+    let accounts = ScriptedGateway()
+    let state = Mutex(State())
+    let onDelete: @Sendable () -> Void
+
+    init(onDelete: @escaping @Sendable () -> Void = {}) { self.onDelete = onDelete }
+
+    func close() async {}
+
+    func send(_ request: ObjectGatewayHTTPRequest) async throws -> ObjectGatewayHTTPResponse {
+        let url = try #require(URLComponents(string: request.url))
+        let query = Dictionary(uniqueKeysWithValues: (url.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        let answer: (Int, String)
+        switch url.path {
+        case "/admin/user" where query["uid"] != nil:
+            answer = state.withLock { state in
+                let id = query["uid"]!
+                if request.method == "PUT" { state.users.insert(id) }
+                guard state.users.contains(id) else { return (404, #"{"Code":"NoSuchUser"}"#) }
+                if request.method == "DELETE" { state.users.remove(id) }
+                return (
+                    200,
+                    #"{"account_id":"RGW00000000000000001","keys":[{"access_key":"MK","secret_key":"MS"}]}"#
+                )
+            }
+        case "/admin/bucket":
+            answer = state.withLock {
+                guard let bucket = $0.buckets[String(query["bucket"]!.dropFirst("k3mt9/".count))] else {
+                    return (404, #"{"Code":"NoSuchBucket"}"#)
+                }
+                return (
+                    200,
+                    #"{"owner":"RGW00000000000000001","versioning":"\#(bucket.versioning)","#
+                        + #""object_lock_enabled":\#(bucket.objectLock)}"#
+                )
+            }
+        case "/",
+            _ where url.path.hasPrefix("/admin/"):
+            return try await accounts.send(request)
+        default:
+            #expect(request.headers["authorization"]?.contains("Credential=MK/") == true)
+            if request.method == "POST" { onDelete() }
+            answer = state.withLock { Self.s3(request, String(url.path.dropFirst()), query, &$0) }
+        }
+        return ObjectGatewayHTTPResponse(
+            status: answer.0, server: "Ceph Object Gateway (tentacle)", body: Data(answer.1.utf8))
+    }
+
+    private static func s3(
+        _ request: ObjectGatewayHTTPRequest, _ name: String, _ query: [String: String], _ state: inout State
+    ) -> (Int, String) {
+        let body = String(decoding: request.body, as: UTF8.self)
+        let setting = ["policy", "publicAccessBlock", "lifecycle", "versioning"].first { query[$0] != nil }
+        if request.method != "GET" { state.changes.append("\(request.method) \(setting ?? name)") }
+        guard var bucket = state.buckets[name] else {
+            guard request.method == "PUT", setting == nil else {
+                return (404, "<Error><Code>NoSuchBucket</Code></Error>")
+            }
+            let locks = request.headers["x-amz-bucket-object-lock-enabled"] == "true"
+            state.buckets[name] = Bucket(versioning: locks ? "enabled" : "off", objectLock: locks)
+            return (200, "")
+        }
+        defer { if state.buckets[name] != nil { state.buckets[name] = bucket } }
+        switch (request.method, setting) {
+        case ("GET", let setting?):
+            return bucket.settings[setting].map { (200, $0) } ?? (404, "<Error><Code>NoSuchThing</Code></Error>")
+        case ("PUT", "policy"?)
+        where bucket.settings["publicAccessBlock"]?.contains("<BlockPublicPolicy>true") == true:
+            return (403, "<Error><Code>AccessDenied</Code></Error>")
+        case ("PUT", "versioning"?): bucket.versioning = body.contains("Enabled") ? "enabled" : "suspended"
+        case ("PUT", let setting?): bucket.settings[setting] = body
+        case ("DELETE", let setting?): bucket.settings[setting] = nil
+        case ("DELETE", nil):
+            guard bucket.objects.isEmpty else { return (409, "<Error><Code>BucketNotEmpty</Code></Error>") }
+            state.buckets[name] = nil
+        case ("GET", nil) where query["uploads"] != nil:
+            return (200, "<ListMultipartUploadsResult></ListMultipartUploadsResult>")
+        case ("GET", nil):
+            let rest = bucket.objects.sorted().filter { $0 > query["key-marker"] ?? "" }
+            let page = rest.prefix(state.pageSize)
+            let items = page.map { "<Version><Key>\($0)</Key><VersionId>v-\($0)</VersionId></Version>" }.joined()
+            let next =
+                rest.count > page.count
+                ? "<NextKeyMarker>\(page.last!)</NextKeyMarker><IsTruncated>true</IsTruncated>" : ""
+            return (200, "<ListVersionsResult>\(next)\(items)</ListVersionsResult>")
+        case ("POST", nil):
+            let named = bucket.objects.filter { body.contains("<Key>\($0)</Key><VersionId>v-\($0)</VersionId>") }
+            bucket.objects.removeAll { named.contains($0) && !bucket.locked.contains($0) }
+            let refused = named.filter(bucket.locked.contains).map { _ in "<Error><Code>AccessDenied</Code></Error>" }
+            return (200, "<DeleteResult>\(refused.joined())</DeleteResult>")
+        default: return (200, "")
+        }
+        return (200, "")
+    }
+}
+
+@Suite("Managing projects' buckets")
+struct ObjectStorageBucketTests {
+    private let clock = ManualClock()
+    private let id = UUID()
+
+    private func manager(_ gateway: BucketGateway) -> ObjectStorageManager {
+        ObjectStorageManager(
+            makeTransport: { _ in gateway }, now: { [clock] in clock.now }, logger: Logger(label: "test"))
+    }
+
+    private func bucket(
+        generation: Int64 = 1, isDeleted: Bool = false, objectLock: Bool = false, versioning: Bool = false,
+        publicRead: Bool = false, days: Int32? = nil, noncurrentDays: Int32? = nil, emptying: Int64? = nil
+    ) -> DesiredObjectBucket {
+        DesiredObjectBucket(
+            bucketId: id, name: "assets", generation: generation, isDeleted: isDeleted, objectLock: objectLock,
+            versioning: versioning, publicRead: publicRead, expirationDays: days,
+            noncurrentExpirationDays: noncurrentDays, emptying: emptying)
+    }
+
+    private static let gatewayID = UUID()
+
+    private func desired(_ buckets: [DesiredObjectBucket], accountDeleted: Bool = false) -> DesiredObjectStorage {
+        DesiredObjectStorage(
+            gatewayId: Self.gatewayID, generation: 1, endpoint: "https://s3.example.com",
+            adminEndpoint: "http://10.0.0.9:7480",
+            accessKey: "AK", secretKey: "very-secret",
+            accounts: [
+                DesiredObjectAccount(
+                    accountId: "RGW00000000000000001", tenant: "k3mt9", name: "strato-p", generation: 1,
+                    maxBytes: 1 << 30, isDeleted: accountDeleted, buckets: buckets)
+            ])
+    }
+
+    /// What the manager says about the bucket once it has acted on this.
+    private func report(
+        _ manager: ObjectStorageManager, _ bucket: DesiredObjectBucket
+    ) async throws -> ObservedObjectBucket {
+        await manager.apply(desired([bucket]))
+        await manager.settle()
+        return try #require(await manager.observed?.accounts.values.first?.buckets.values.first)
+    }
+
+    @Test("A bucket is made, changed and deleted, and one that is right is left alone")
+    func lifecycle() async throws {
+        let gateway = BucketGateway()
+        let manager = manager(gateway)
+        var report = try await report(manager, bucket(days: 30))
+        #expect(report == ObservedObjectBucket(bucketId: id.uuidString, generation: 1))
+        #expect(gateway.state.withLock { $0.users } == ["k3mt9$strato-00000000000000001"])
+        let made = try #require(gateway.state.withLock { $0.buckets["assets"] })
+        #expect(made.versioning == "off")
+        #expect(made.settings["policy"] == nil)
+        #expect(made.settings["publicAccessBlock"]?.contains("<BlockPublicPolicy>true") == true)
+        #expect(made.settings["lifecycle"]?.contains("<Expiration><Days>30</Days>") == true)
+
+        let changes = gateway.state.withLock { $0.changes }
+        clock.advance(by: ObjectStorageManager.accountInterval)
+        _ = try await self.report(manager, bucket(days: 30))
+        #expect(gateway.state.withLock { $0.changes } == changes)
+
+        report = try await self.report(
+            manager, bucket(generation: 2, versioning: true, publicRead: true, noncurrentDays: 7))
+        #expect(report.generation == 2 && !report.hasLastError)
+        let open = try #require(gateway.state.withLock { $0.buckets["assets"] })
+        #expect(open.versioning == "enabled")
+        #expect(open.settings["policy"]?.contains(#""arn:aws:s3::k3mt9:assets/*""#) == true)
+        #expect(open.settings["lifecycle"]?.contains("<NoncurrentDays>7</NoncurrentDays>") == true)
+        #expect(open.settings["lifecycle"]?.contains("<Expiration>") == false)
+
+        _ = try await self.report(manager, bucket(generation: 3))
+        let closed = try #require(gateway.state.withLock { $0.buckets["assets"] })
+        #expect(closed.versioning == "suspended")
+        #expect(Set(closed.settings.keys) == ["publicAccessBlock"])
+        #expect(
+            gateway.state.withLock {
+                $0.changes.suffix(4) == [
+                    "PUT publicAccessBlock", "DELETE policy", "PUT versioning", "DELETE lifecycle",
+                ]
+            })
+
+        report = try await self.report(manager, bucket(generation: 4, isDeleted: true))
+        #expect(report == ObservedObjectBucket(bucketId: id.uuidString, generation: 4))
+        #expect(gateway.state.withLock { $0.buckets.isEmpty })
+        await manager.apply(desired([], accountDeleted: true))
+        await manager.settle()
+        #expect(gateway.state.withLock { $0.users.isEmpty })
+        await manager.stop()
+    }
+
+    @Test("A bucket with objects isn't deleted, and nothing deletes them unasked")
+    func notEmpty() async throws {
+        let gateway = BucketGateway()
+        let manager = manager(gateway)
+        _ = try await report(manager, bucket())
+        gateway.state.withLock { $0.buckets["assets"]?.objects = ["a"] }
+        let refused = try await report(manager, bucket(generation: 2, isDeleted: true))
+        #expect(refused.holdsObjects && !refused.hasLastError)
+        #expect(gateway.state.withLock { $0.buckets["assets"]?.objects } == ["a"])
+        await manager.stop()
+    }
+
+    @Test("Emptying goes page by page, once for each request")
+    func emptying() async throws {
+        // Each page takes longer than one look has for it.
+        let clock = clock
+        let gateway = BucketGateway { clock.advance(by: ObjectStorageManager.emptyingTime) }
+        let manager = manager(gateway)
+        _ = try await report(manager, bucket())
+        gateway.state.withLock { $0.buckets["assets"]?.objects = ["a", "b", "c", "d", "e"] }
+        var looks = 0
+        while try await !report(manager, bucket(emptying: 1)).hasEmptied {
+            looks += 1
+            try #require(looks < 5)
+        }
+        #expect(gateway.state.withLock { $0.buckets["assets"]?.objects.isEmpty } == true)
+
+        // The control plane may not have heard yet that it is over.
+        gateway.state.withLock { $0.buckets["assets"]?.objects = ["new"] }
+        clock.advance(by: .seconds(61))
+        #expect(try await report(manager, bucket(emptying: 1)).emptied == 1)
+        #expect(gateway.state.withLock { $0.buckets["assets"]?.objects } == ["new"])
+
+        gateway.state.withLock { $0.buckets["assets"]?.objects = ["kept", "new"] }
+        gateway.state.withLock { $0.buckets["assets"]?.locked = ["kept"] }
+        let outcome = try await report(manager, bucket(emptying: 2))
+        #expect(outcome.emptied == 2)
+        #expect(outcome.emptyingError.contains("still protects 1 version of"))
+        #expect(gateway.state.withLock { $0.buckets["assets"]?.objects } == ["kept"])
+        await manager.stop()
+    }
+
+    @Test("A bucket that Strato didn't make is left alone")
+    func foreign() async throws {
+        let gateway = BucketGateway()
+        gateway.state.withLock { $0.buckets["assets"] = .init(objectLock: true) }
+        let manager = manager(gateway)
+        #expect(try await report(manager, bucket()).lastError.contains("another object lock setting"))
+        #expect(gateway.state.withLock { $0.changes.isEmpty })
+        await manager.stop()
+    }
+
+    @Test("Names in listings are decoded when the gateway says that it encoded them")
+    func listing() throws {
+        let versions = """
+            <?xml version="1.0"?><ListVersionsResult><IsTruncated>true</IsTruncated><EncodingType>url</EncodingType>\
+            <NextKeyMarker>a%2Bb</NextKeyMarker><NextVersionIdMarker>v1</NextVersionIdMarker>\
+            <Version><Key>a%2Bb</Key><VersionId>v1</VersionId><Owner><ID>x</ID></Owner></Version>\
+            <DeleteMarker><Key>%01</Key><VersionId>null</VersionId></DeleteMarker></ListVersionsResult>
+            """
+        let listing = try #require(ObjectListing(Data(versions.utf8)))
+        #expect(listing.items == [.init(key: "a+b", id: "v1"), .init(key: "\u{1}", id: "null")])
+        #expect(listing.next == ["key-marker": "a+b", "version-id-marker": "v1"])
+        let uploads =
+            "<ListMultipartUploadsResult><Upload><Key>a%2Bb &amp; c</Key><UploadId>u</UploadId></Upload>"
+            + "<IsTruncated>false</IsTruncated></ListMultipartUploadsResult>"
+        #expect(ObjectListing(Data(uploads.utf8))?.items == [.init(key: "a%2Bb & c", id: "u")])
+        #expect(ObjectListing(Data("<html></html>".utf8)) == nil)
+        #expect(ObjectListing(Data("<ListVersionsResult><IsTruncated>true".utf8)) == nil)
+    }
+}
+
+@Suite("Buckets on a Ceph Object Gateway", .serialized, .enabled(if: RealGateway.settings != nil))
+struct RealBucketTests {
+    /// Every kind of name that needs care somewhere on the way.
+    private static let names = [
+        "plain", "a b+c%2B&<>'\"", "dir/../up//x", "é/日本", "tab\tline\ncr\r", "\u{1}control", "\u{FFFE}", "?q=1#f",
+    ]
+
+    private func withAccount(
+        _ test: (RealGateway, ObjectGatewayClient, DesiredObjectAccount, S3Credentials) async throws -> Void
+    ) async throws {
+        let gateway = try RealGateway()
+        let client = gateway.client()
+        var account = DesiredObjectAccount(
+            accountId: "RGW8" + String(Int.random(in: 1_000_000_000_000_000...9_999_999_999_999_999)),
+            tenant: "stratotest", name: "strato-\(UUID().uuidString.lowercased())-000001", generation: 1,
+            maxBytes: 1 << 30, isDeleted: false)
+        try await client.realize(account)
+        let manager = try await client.manager(of: account)
+        #expect(try await client.manager(of: account).accessKey == manager.accessKey)
+        try await test(gateway, client, account, manager)
+        account.isDeleted = true
+        try await client.realize(account)
+        #expect(try await client.admin("GET", "/account", ["id": account.accountID]).status == 404)
+        await gateway.transport.close()
+    }
+
+    private func put(
+        _ key: String, in bucket: DesiredObjectBucket, _ client: ObjectGatewayClient, _ manager: S3Credentials,
+        headers: [String: String] = [:]
+    ) async throws {
+        let response = try await client.signed(
+            "PUT", at: client.endpoint, path: "/\(bucket.name)/\(key)", query: [:], headers: headers,
+            body: Data("hello".utf8), credentials: manager)
+        #expect(response.status == 200, "\(key.debugDescription): \(String(decoding: response.body, as: UTF8.self))")
+    }
+
+    private func empty(
+        _ bucket: DesiredObjectBucket, _ client: ObjectGatewayClient, _ manager: S3Credentials
+    ) async throws {
+        var progress: ObjectGatewayClient.EmptyingProgress? = .init()
+        while let current = progress {
+            progress = try await client.deletePage(of: bucket, from: current, as: manager)
+        }
+    }
+
+    @Test("A bucket of a real gateway, from its making to its end")
+    func lifecycle() async throws {
+        try await withAccount { gateway, client, account, manager in
+            var bucket = DesiredObjectBucket(
+                bucketId: UUID(), name: "b-\(UUID().uuidString.lowercased())", generation: 1, expirationDays: 30)
+            func realize() async throws {
+                try await client.realize(bucket, in: account, as: manager)
+                try await client.realize(bucket, in: account, as: manager)
+            }
+            func anonymous() async throws -> Int {
+                try await gateway.transport.send(
+                    ObjectGatewayHTTPRequest(
+                        method: "GET", url: "\(gateway.url)/\(account.tenant):\(bucket.name)/plain", headers: [:],
+                        body: Data())
+                ).status
+            }
+            try await realize()
+            for name in Self.names { try await put(name, in: bucket, client, manager) }
+            #expect(try await anonymous() == 403)
+            bucket.versioning = true
+            bucket.publicRead = true
+            bucket.optionalExpirationDays = nil
+            bucket.optionalNoncurrentExpirationDays = 7
+            try await realize()
+            #expect(try await anonymous() == 200)
+            // Older versions and delete markers have to go as well.
+            for name in Self.names { try await put(name, in: bucket, client, manager) }
+            _ = try await client.signed(
+                "DELETE", at: client.endpoint, path: "/\(bucket.name)/plain", query: [:], credentials: manager)
+            _ = try await client.signed(
+                "POST", at: client.endpoint, path: "/\(bucket.name)/unfinished+%", query: ["uploads": ""],
+                credentials: manager)
+            bucket.publicRead = false
+            bucket.versioning = false
+            bucket.optionalNoncurrentExpirationDays = nil
+            try await realize()
+            #expect(try await anonymous() == 403)
+
+            bucket.isDeleted = true
+            await #expect(throws: ObjectGatewayError.holdsObjects) {
+                try await client.realize(bucket, in: account, as: manager)
+            }
+            try await empty(bucket, client, manager)
+            try await realize()
+        }
+    }
+
+    @Test("More objects than fit on a page")
+    func pages() async throws {
+        try await withAccount { _, client, account, manager in
+            var bucket = DesiredObjectBucket(
+                bucketId: UUID(), name: "b-\(UUID().uuidString.lowercased())", generation: 1, versioning: true)
+            try await client.realize(bucket, in: account, as: manager)
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for worker in 0..<8 {
+                    group.addTask { [bucket] in
+                        for index in 0..<130 { try await put("o \(worker)+\(index)", in: bucket, client, manager) }
+                    }
+                }
+                try await group.waitForAll()
+            }
+            try await empty(bucket, client, manager)
+            bucket.isDeleted = true
+            try await client.realize(bucket, in: account, as: manager)
+        }
+    }
+
+    @Test("Object lock holds against Strato too")
+    func objectLock() async throws {
+        try await withAccount { _, client, account, manager in
+            var bucket = DesiredObjectBucket(
+                bucketId: UUID(), name: "b-\(UUID().uuidString.lowercased())", generation: 1, objectLock: true,
+                versioning: true)
+            try await client.realize(bucket, in: account, as: manager)
+            try await client.realize(bucket, in: account, as: manager)
+            let until = Date().addingTimeInterval(6)
+            try await put(
+                "kept", in: bucket, client, manager,
+                headers: [
+                    "x-amz-object-lock-mode": "COMPLIANCE",
+                    "x-amz-object-lock-retain-until-date": until.formatted(.iso8601),
+                ])
+            try await put("free", in: bucket, client, manager)
+            await #expect(throws: ObjectGatewayError.lockedObjects(1)) { try await empty(bucket, client, manager) }
+            try await Task.sleep(for: .seconds(7))
+            try await empty(bucket, client, manager)
+            bucket.isDeleted = true
+            try await client.realize(bucket, in: account, as: manager)
+        }
+    }
+}

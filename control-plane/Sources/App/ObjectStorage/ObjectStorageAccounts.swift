@@ -5,8 +5,8 @@ import Vapor
 
 /// Reserving and giving up space on S3 gateways.
 ///
-/// Every change takes the project's lock, then the gateway's row and then the
-/// quotas, in that order.
+/// Every change takes the project's lock, then the gateway's row, the account's
+/// and its buckets', and then the quotas, in that order.
 enum ObjectStorageAccounts {
     /// Reserves `bytes` for the project, or changes what it has. The gateway's
     /// agent has yet to be told.
@@ -57,7 +57,11 @@ enum ObjectStorageAccounts {
         guard try await ObjectStorageGateway.keepRow(gatewayID, on: db),
             let account = try await account(of: projectID, on: gatewayID, in: db)
         else { throw missing }
+        // A bucket that is being made holds this row.
+        guard try await ObjectStorageAccount.lockRow(account.requireID(), on: db) else { throw missing }
         guard account.deletionRequestedAt == nil else { return account }
+        guard try await ObjectStorageBucket.query(on: db).filter(\.$account.$id == account.requireID()).count() == 0
+        else { throw Abort(.conflict, reason: "The project still has buckets on this site. Delete them first") }
         account.deletionRequestedAt = Date()
         account.generation += 1
         account.lastError = nil
@@ -69,6 +73,10 @@ enum ObjectStorageAccounts {
     /// managed any longer.
     static func forget(_ id: UUID, projectID: UUID, in db: any Database) async throws {
         try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: projectID, on: db)
+        guard try await ObjectStorageAccount.lockRow(id, on: db) else { return }
+        // Only a gateway that is given up still has some.
+        try await ObjectStorageBuckets.forget(
+            ObjectStorageBucket.query(on: db).filter(\.$account.$id == id).all(\.$id), in: db)
         try await ObjectStorageAccount.query(on: db).filter(\.$id == id).delete()
         try await QuotaEnforcementService.releaseObjectStorage(projectID: projectID, on: db)
     }

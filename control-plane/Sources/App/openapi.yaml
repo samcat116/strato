@@ -218,6 +218,8 @@ tags:
     description: Persistent block volumes and their snapshots.
   - name: Networks
     description: Logical (SDN) networks and their optional stateless ACLs.
+  - name: Buckets
+    description: S3 buckets on the object storage gateways of sites.
   - name: Load Balancers
     description: Project-scoped native L4 load balancers.
   - name: Floating IPs
@@ -3126,6 +3128,132 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/buckets:
+    get:
+      operationId: listBuckets
+      summary: List S3 buckets
+      tags: [Buckets]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
+        - $ref: "#/components/parameters/ProjectIdQuery"
+        - $ref: "#/components/parameters/ListLimitQuery"
+        - $ref: "#/components/parameters/ListOffsetQuery"
+      responses:
+        "200":
+          description: A page of visible buckets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BucketListPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createBucket
+      summary: Create an S3 bucket
+      description: >-
+        Makes a bucket on the S3 gateway of a site. The project needs reserved
+        space there first (`PUT /api/projects/{projectID}/object-storage/{siteId}`).
+        `status` is `ready` once the gateway has the bucket. Requires
+        `bucket:create` on the project, and `bucket:publish` for `publicRead`.
+      tags: [Buckets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateBucketRequest" }
+      responses:
+        "200":
+          description: The created bucket.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/buckets/{bucketId}:
+    parameters:
+      - $ref: "#/components/parameters/BucketID"
+    get:
+      operationId: getBucket
+      summary: Get an S3 bucket
+      tags: [Buckets]
+      responses:
+        "200":
+          description: The bucket.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      operationId: updateBucket
+      summary: Update an S3 bucket
+      description: >-
+        Changes the settings that the request has. Requires `bucket:update`, and
+        `bucket:publish` to turn `publicRead` on.
+      tags: [Buckets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateBucketRequest" }
+      responses:
+        "200":
+          description: The updated bucket.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      operationId: deleteBucket
+      summary: Delete an S3 bucket
+      description: >-
+        Asks the gateway to delete the bucket, which disappears once that is
+        done. If there are objects in it, the bucket stays, and `deletionError`
+        says so.
+      tags: [Buckets]
+      responses:
+        "202":
+          description: Being deleted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/buckets/{bucketId}/empty:
+    parameters:
+      - $ref: "#/components/parameters/BucketID"
+    post:
+      operationId: emptyBucket
+      summary: Delete everything in an S3 bucket
+      description: >-
+        Deletes all objects in the bucket, all their versions and all unfinished
+        uploads. This can't be undone. `isEmptying` is true until it is over.
+        Objects that object lock protects stay, and `emptyingError` says so.
+        Requires `bucket:empty`.
+      tags: [Buckets]
+      responses:
+        "202":
+          description: Being emptied.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/load-balancers:
     get:
       operationId: listLoadBalancers
@@ -11548,6 +11676,14 @@ components:
       schema:
         type: string
         format: uuid
+    BucketID:
+      name: bucketId
+      in: path
+      required: true
+      description: The bucket's id.
+      schema:
+        type: string
+        format: uuid
     LoadBalancerID:
       name: loadBalancerId
       in: path
@@ -15715,6 +15851,160 @@ components:
           type: integer
           minimum: 1
           maximum: 10
+    CreateBucketRequest:
+      type: object
+      required: [name, siteId]
+      properties:
+        name:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+          description: Unique within the organization on the site. Never changes.
+        projectId:
+          type: string
+          format: uuid
+        siteId:
+          type: string
+          format: uuid
+        objectLock:
+          type: boolean
+          description: >-
+            Lets clients protect objects from deletion. Turns versioning on. Can
+            only be chosen here.
+        versioning:
+          type: boolean
+          description: Keeps replaced and deleted versions of objects.
+        publicRead:
+          type: boolean
+          description: Lets anyone read an object whose name they know. Nobody can list them.
+        expirationDays:
+          type: integer
+          minimum: 1
+          maximum: 36500
+          description: >-
+            Days after which objects are deleted. With versioning, their last
+            version stays until `noncurrentExpirationDays` is over too.
+        noncurrentExpirationDays:
+          type: integer
+          minimum: 1
+          maximum: 36500
+          description: Days after which replaced and deleted versions are gone for good.
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
+    UpdateBucketRequest:
+      type: object
+      properties:
+        versioning:
+          type: boolean
+          description: Can't be turned off with object lock.
+        publicRead:
+          type: boolean
+        expirationDays:
+          type: integer
+          minimum: 0
+          maximum: 36500
+          description: >-
+            Days after which objects are deleted. 0 keeps them forever. With versioning, their last
+            version stays until `noncurrentExpirationDays` is over too.
+        noncurrentExpirationDays:
+          type: integer
+          minimum: 0
+          maximum: 36500
+          description: Days after which replaced and deleted versions are gone for good. 0 keeps them forever.
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
+    Bucket:
+      type: object
+      description: An S3 bucket on the gateway of a site.
+      required:
+        - id
+        - name
+        - projectId
+        - siteId
+        - endpoint
+        - objectLock
+        - versioning
+        - publicRead
+        - status
+        - isEmptying
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        projectId:
+          type: string
+          format: uuid
+        siteId:
+          type: string
+          format: uuid
+        endpoint:
+          type: string
+          description: The URL that S3 clients use, together with the bucket's name.
+        objectLock:
+          type: boolean
+        versioning:
+          type: boolean
+        publicRead:
+          type: boolean
+        publicUrl:
+          type: string
+          nullable: true
+          description: Where anyone finds the objects, if `publicRead` is on. Add an object's name to it.
+        expirationDays:
+          type: integer
+          nullable: true
+        noncurrentExpirationDays:
+          type: integer
+          nullable: true
+        status:
+          type: string
+          enum: [pending, ready, error, deleting]
+          description: >-
+            `ready` when the gateway has the bucket as shown here. After an
+            `error`, the site's agent tries again every minute.
+        lastError:
+          type: string
+          nullable: true
+        deletionError:
+          type: string
+          nullable: true
+          description: Why the last deletion was called off.
+        isEmptying:
+          type: boolean
+        emptyingError:
+          type: string
+          nullable: true
+          description: Why there are still objects after the bucket was emptied.
+        labels:
+          $ref: "#/components/schemas/ResourceLabels"
+        annotations:
+          $ref: "#/components/schemas/ResourceAnnotations"
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          nullable: true
+    BucketListPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Bucket" }
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
     CreateLoadBalancerRequest:
       type: object
       required: [name, logicalNetworkId, protocol]
@@ -21990,6 +22280,7 @@ components:
         - network
         - floating_ip
         - load_balancer
+        - bucket
         - security_group
         - dns_zone
         - dns_record

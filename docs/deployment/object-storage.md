@@ -3,11 +3,10 @@
 Strato can use a Ceph Object Gateway (RGW) that you already run as the S3 service of a site. You
 register it once, and one of the site's agents looks after it from then on.
 
-Projects then reserve space on it, which counts against their quota.
+Projects then reserve space on it, which counts against their quota, and make buckets in it.
 
 ::: warning
-Object storage is being built. Strato makes an account on the gateway for each project that
-reserves space, but doesn't offer buckets or access keys yet.
+Object storage is being built. Strato makes buckets, but doesn't issue access keys for them yet.
 :::
 
 ## Requirements
@@ -96,14 +95,50 @@ All reserved space counts against the project's quotas, used or not. A quota lim
 the space belongs to the whole project.
 
 `DELETE` on the path gives the space up. The entry disappears, and its quota is free again, once the
-gateway has deleted the account. A project can't be deleted, or moved to another organization, while
-it has object storage.
+gateway has deleted the account. It is refused while there are buckets. A project can't be deleted, or
+moved to another organization, while it has object storage.
+
+## Buckets
+
+A project makes buckets in the space it reserved. This needs `bucket:create`, which the editor role
+has.
+
+```bash
+curl -X POST "$STRATO/api/buckets" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{
+    "name": "assets", "projectId": "'$PROJECT'", "siteId": "'$SITE'"
+  }'
+```
+
+A name has 3 to 63 lowercase letters, digits and hyphens. It is unique within the organization on
+that gateway, so another organization can use the same one. `status` is `ready` once the gateway has
+the bucket, and later once it has a change.
+
+| Field | Meaning |
+| --- | --- |
+| `versioning` | Keep the earlier versions of objects that are overwritten or deleted |
+| `objectLock` | Let clients protect versions from deletion for a time. Only at creation, and it keeps versioning on |
+| `publicRead` | Let anyone read objects whose name they know. Listing them stays private |
+| `expirationDays` | Delete objects this many days after they were written |
+| `noncurrentExpirationDays` | Delete earlier versions this many days after they were replaced |
+
+`PUT /api/buckets/{id}` changes all but `objectLock`. `0` turns an expiration off. Turning
+`publicRead` on takes `bucket:publish`, which only administrators have. `publicUrl` in the answer is
+then where objects are, followed by their name.
+
+Strato sets a bucket's access policy, versioning and lifecycle rules, and puts them back if they
+differ. Don't change them with S3 tools.
+
+`DELETE /api/buckets/{id}` deletes an empty bucket. If it still holds objects, it stays, and
+`deletionError` says so. `POST /api/buckets/{id}/empty` deletes everything in it for good, including
+earlier versions and unfinished uploads. `isEmptying` tells whether that is still going on. Versions
+that object lock protects are kept, and `emptyingError` says how many.
 
 ## Remove it
 
 `DELETE /api/sites/{id}/object-storage` makes Strato forget the gateway and its key. It is refused
 while projects have space there. If the gateway is gone for good, add `?abandonAccounts=true`: Strato
-then forgets their accounts too and frees their quota, but deletes nothing on the gateway.
+then forgets their accounts and buckets too and frees their quota, but deletes nothing on the gateway.
 
 The gateway and everything in it stay as they are. Delete the user there if nothing else uses it. A
 site can't be deleted while it has a gateway.

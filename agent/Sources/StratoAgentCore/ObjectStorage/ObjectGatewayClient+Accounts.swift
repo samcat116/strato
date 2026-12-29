@@ -58,6 +58,8 @@ extension ObjectGatewayClient {
         guard existing.tenant == account.tenant, existing.name == account.name else {
             throw ObjectGatewayError.foreignAccount(account.accountID)
         }
+        // The gateway keeps an account that has users.
+        try await deleteManager(of: account)
         let response = try await admin("DELETE", "/account", ["id": account.accountID])
         guard response.status == 200 || Self.errorCode(response) == "NoSuchKey" else {
             throw refusal(response, to: "delete an account")

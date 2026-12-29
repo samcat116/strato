@@ -43,6 +43,7 @@ extension VMSnapshot: LabeledResource {}
 extension LogicalNetwork: LabeledResource {}
 extension FloatingIP: LabeledResource {}
 extension LoadBalancer: LabeledResource {}
+extension ObjectStorageBucket: LabeledResource {}
 extension SecurityGroup: LabeledResource {}
 extension DNSZone: LabeledResource {}
 extension DNSRecord: LabeledResource {}

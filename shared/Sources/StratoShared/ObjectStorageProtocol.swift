@@ -47,7 +47,10 @@ extension Strato_Agent_V1_ObservedObjectStorage {
 public typealias DesiredObjectAccount = Strato_Agent_V1_DesiredObjectAccount
 extension Strato_Agent_V1_DesiredObjectAccount {
 
-    public init(accountId: String, tenant: String, name: String, generation: Int64, maxBytes: Int64, isDeleted: Bool) {
+    public init(
+        accountId: String, tenant: String, name: String, generation: Int64, maxBytes: Int64, isDeleted: Bool,
+        buckets: [DesiredObjectBucket] = []
+    ) {
         self.init()
         self.accountID = accountId
         self.tenant = tenant
@@ -55,6 +58,7 @@ extension Strato_Agent_V1_DesiredObjectAccount {
         self.generation = generation
         self.maxBytes = maxBytes
         self.isDeleted = isDeleted
+        self.buckets.values = buckets
     }
 
 }
@@ -63,11 +67,57 @@ extension Strato_Agent_V1_DesiredObjectAccount {
 public typealias ObservedObjectAccount = Strato_Agent_V1_ObservedObjectAccount
 extension Strato_Agent_V1_ObservedObjectAccount {
 
-    public init(accountId: String, generation: Int64, lastError: String? = nil) {
+    public init(
+        accountId: String, generation: Int64, lastError: String? = nil, buckets: [ObservedObjectBucket] = []
+    ) {
         self.init()
         self.accountID = accountId
         self.generation = generation
         self.optionalLastError = lastError
+        self.buckets.values = buckets
+    }
+
+}
+
+/// A bucket of a project.
+public typealias DesiredObjectBucket = Strato_Agent_V1_DesiredObjectBucket
+extension Strato_Agent_V1_DesiredObjectBucket {
+
+    public init(
+        bucketId: UUID, name: String, generation: Int64, isDeleted: Bool = false, objectLock: Bool = false,
+        versioning: Bool = false, publicRead: Bool = false, expirationDays: Int32? = nil,
+        noncurrentExpirationDays: Int32? = nil, emptying: Int64? = nil
+    ) {
+        self.init()
+        self.bucketID = bucketId.uuidString
+        self.name = name
+        self.generation = generation
+        self.isDeleted = isDeleted
+        self.objectLock = objectLock
+        self.versioning = versioning
+        self.publicRead = publicRead
+        self.optionalExpirationDays = expirationDays
+        self.optionalNoncurrentExpirationDays = noncurrentExpirationDays
+        self.optionalEmptying = emptying
+    }
+
+}
+
+/// How the gateway has it.
+public typealias ObservedObjectBucket = Strato_Agent_V1_ObservedObjectBucket
+extension Strato_Agent_V1_ObservedObjectBucket {
+
+    public init(
+        bucketId: String, generation: Int64, lastError: String? = nil, holdsObjects: Bool? = nil, emptied: Int64? = nil,
+        emptyingError: String? = nil
+    ) {
+        self.init()
+        self.bucketID = bucketId
+        self.generation = generation
+        self.optionalLastError = lastError
+        self.optionalHoldsObjects = holdsObjects
+        self.optionalEmptied = emptied
+        self.optionalEmptyingError = emptyingError
     }
 
 }

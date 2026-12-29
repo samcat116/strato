@@ -22,18 +22,22 @@ enum ObjectStorageSync {
         let gatewayID = try gateway.requireID()
         let accounts = try await ObjectStorageAccount.query(on: db).filter(\.$gateway.$id == gatewayID)
             .sort(\.$accountID).all()
+        let buckets = Dictionary(
+            grouping: try await ObjectStorageBucket.query(on: db).filter(\.$gateway.$id == gatewayID)
+                .sort(\.$name).all(), by: \.$account.id)
         return DesiredObjectStorage(
             gatewayId: gatewayID, generation: gateway.generation, endpoint: gateway.endpoint,
             adminEndpoint: gateway.adminEndpoint,
             caCertificates: gateway.caCertificates, accessKey: gateway.accessKey,
             secretKey: try secrets.decrypt(gateway.secretKey.encryptedValue), clusterId: gateway.clusterID,
-            accounts: accounts.map {
+            accounts: try accounts.map {
                 DesiredObjectAccount(
                     accountId: $0.accountID, tenant: $0.tenant,
                     // Names are unique within a tenant, and a gateway may serve two sites.
                     name: "strato-\($0.$project.id.uuidString.lowercased())-\($0.accountID.suffix(6))",
                     generation: $0.generation, maxBytes: $0.reservedBytes,
-                    isDeleted: $0.deletionRequestedAt != nil)
+                    isDeleted: $0.deletionRequestedAt != nil,
+                    buckets: try buckets[$0.requireID(), default: []].map { try $0.desired })
             })
     }
 
@@ -70,8 +74,10 @@ enum ObjectStorageSync {
         ).run()
         var gone: [ObjectStorageAccount] = []
         for account in try await ObjectStorageAccount.query(on: db).filter(\.$gateway.$id == gatewayID).all() {
+            guard let report = reports[account.accountID] else { continue }
+            try await ObjectStorageBuckets.record(report.buckets.values, of: account.requireID(), in: db)
             // One about an earlier wish says nothing about this one.
-            guard let report = reports[account.accountID], report.generation == account.generation else { continue }
+            guard report.generation == account.generation else { continue }
             let problem = report.optionalLastError
             if problem == nil, account.deletionRequestedAt != nil {
                 gone.append(account)

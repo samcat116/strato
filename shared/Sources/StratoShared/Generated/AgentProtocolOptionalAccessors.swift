@@ -2919,6 +2919,86 @@ extension Strato_Agent_V1_DesiredObjectAccount {
             if let newValue { isDeleted = newValue } else { clearIsDeleted() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalBuckets: Strato_Agent_V1_DesiredObjectAccountBucketsSection? {
+        get { hasBuckets ? buckets : nil }
+        set {
+            if let newValue { buckets = newValue } else { clearBuckets() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredObjectBucket {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalBucketID: String? {
+        get { hasBucketID ? bucketID : nil }
+        set {
+            if let newValue { bucketID = newValue } else { clearBucketID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalName: String? {
+        get { hasName ? name : nil }
+        set {
+            if let newValue { name = newValue } else { clearName() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGeneration: Int64? {
+        get { hasGeneration ? generation : nil }
+        set {
+            if let newValue { generation = newValue } else { clearGeneration() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalIsDeleted: Bool? {
+        get { hasIsDeleted ? isDeleted : nil }
+        set {
+            if let newValue { isDeleted = newValue } else { clearIsDeleted() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalObjectLock: Bool? {
+        get { hasObjectLock ? objectLock : nil }
+        set {
+            if let newValue { objectLock = newValue } else { clearObjectLock() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalVersioning: Bool? {
+        get { hasVersioning ? versioning : nil }
+        set {
+            if let newValue { versioning = newValue } else { clearVersioning() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPublicRead: Bool? {
+        get { hasPublicRead ? publicRead : nil }
+        set {
+            if let newValue { publicRead = newValue } else { clearPublicRead() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalExpirationDays: Int32? {
+        get { hasExpirationDays ? expirationDays : nil }
+        set {
+            if let newValue { expirationDays = newValue } else { clearExpirationDays() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNoncurrentExpirationDays: Int32? {
+        get { hasNoncurrentExpirationDays ? noncurrentExpirationDays : nil }
+        set {
+            if let newValue { noncurrentExpirationDays = newValue } else { clearNoncurrentExpirationDays() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalEmptying: Int64? {
+        get { hasEmptying ? emptying : nil }
+        set {
+            if let newValue { emptying = newValue } else { clearEmptying() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedObjectStorage {
@@ -2986,6 +3066,58 @@ extension Strato_Agent_V1_ObservedObjectAccount {
         get { hasLastError ? lastError : nil }
         set {
             if let newValue { lastError = newValue } else { clearLastError() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalBuckets: Strato_Agent_V1_ObservedObjectAccountBucketsSection? {
+        get { hasBuckets ? buckets : nil }
+        set {
+            if let newValue { buckets = newValue } else { clearBuckets() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_ObservedObjectBucket {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalBucketID: String? {
+        get { hasBucketID ? bucketID : nil }
+        set {
+            if let newValue { bucketID = newValue } else { clearBucketID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGeneration: Int64? {
+        get { hasGeneration ? generation : nil }
+        set {
+            if let newValue { generation = newValue } else { clearGeneration() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalLastError: String? {
+        get { hasLastError ? lastError : nil }
+        set {
+            if let newValue { lastError = newValue } else { clearLastError() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalHoldsObjects: Bool? {
+        get { hasHoldsObjects ? holdsObjects : nil }
+        set {
+            if let newValue { holdsObjects = newValue } else { clearHoldsObjects() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalEmptied: Int64? {
+        get { hasEmptied ? emptied : nil }
+        set {
+            if let newValue { emptied = newValue } else { clearEmptied() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalEmptyingError: String? {
+        get { hasEmptyingError ? emptyingError : nil }
+        set {
+            if let newValue { emptyingError = newValue } else { clearEmptyingError() }
         }
     }
 }

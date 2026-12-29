@@ -15,8 +15,11 @@ public actor ObjectStorageManager {
     /// five minutes, so by then this one must have stopped.
     static let lease: Duration = .seconds(240)
 
-    /// How often accounts are checked that nobody wants changed.
+    /// How often accounts and buckets are checked that nobody wants changed.
     static let accountInterval: Duration = .seconds(600)
+
+    /// How long emptying buckets may take before everything else has its turn.
+    static let emptyingTime: Duration = .seconds(20)
 
     typealias TransportFactory = @Sendable (DesiredObjectStorage) throws -> any ObjectGatewayTransport
 
@@ -30,6 +33,10 @@ public actor ObjectStorageManager {
     private var lastLook: ContinuousClock.Instant?
     /// The accounts that the gateway has as wanted, and since when.
     private var realized: [String: (account: DesiredObjectAccount, at: ContinuousClock.Instant)] = [:]
+    private var realizedBuckets: [String: (bucket: DesiredObjectBucket, at: ContinuousClock.Instant)] = [:]
+    private var emptying: [String: Emptying] = [:]
+    /// The users that look after the accounts' buckets, for one look.
+    private var managers: [String: S3Credentials] = [:]
     private var work: Task<Void, Never>?
     private var followUp: Task<Void, Never>?
     private var result: (observed: ObservedObjectStorage, at: ContinuousClock.Instant)?
@@ -66,6 +73,8 @@ public actor ObjectStorageManager {
                 // They were about other settings.
                 result = nil
                 realized = [:]
+                realizedBuckets = [:]
+                emptying = [:]
             }
             self.desired = desired
             lastLook = nil
@@ -165,8 +174,13 @@ public actor ObjectStorageManager {
         if let expected = settings.optionalClusterID, expected != cluster {
             throw ObjectGatewayError.otherCluster(cluster)
         }
+        let deadline = now() + Self.emptyingTime
+        managers = [:]
+        defer { managers = [:] }
         var accounts: [ObservedObjectAccount] = []
-        accounts: for account in settings.accounts.values {
+        accounts: for wanted in settings.accounts.values {
+            var account = wanted
+            account.clearBuckets()
             // Other orders go first, and without orders another agent may be at it.
             guard isCurrent(settings) else { break accounts }
             var problem: String?
@@ -184,12 +198,100 @@ public actor ObjectStorageManager {
                     problem = "\(error)"
                 }
             }
+            var buckets: [ObservedObjectBucket] = []
+            if problem == nil, !account.isDeleted {
+                buckets = try await manage(wanted.buckets.values, in: account, settings, client, until: deadline)
+            }
             accounts.append(
                 ObservedObjectAccount(
-                    accountId: account.accountID, generation: account.generation, lastError: problem))
+                    accountId: account.accountID, generation: account.generation, lastError: problem,
+                    buckets: buckets))
         }
+        let known = Set(settings.accounts.values.flatMap { $0.buckets.values.map(\.bucketID) })
+        realizedBuckets = realizedBuckets.filter { known.contains($0.key) }
+        emptying = emptying.filter { known.contains($0.key) }
         return ObservedObjectStorage(
             gatewayId: settings.gatewayID, generation: settings.generation, release: release, clusterId: cluster,
             accounts: accounts)
+    }
+
+    // MARK: Buckets
+
+    /// One request to delete everything in a bucket.
+    private struct Emptying {
+        let number: Int64
+        /// Nil when it is over.
+        var progress: ObjectGatewayClient.EmptyingProgress? = .init()
+        var problem: String?
+    }
+
+    /// The buckets of one account that this look got to.
+    private func manage(
+        _ buckets: [DesiredObjectBucket], in account: DesiredObjectAccount, _ settings: DesiredObjectStorage,
+        _ client: ObjectGatewayClient, until deadline: ContinuousClock.Instant
+    ) async throws -> [ObservedObjectBucket] {
+        var reports: [ObservedObjectBucket] = []
+        for wanted in buckets {
+            guard isCurrent(settings) else { break }
+            var bucket = wanted
+            bucket.clearEmptying()
+            var report = ObservedObjectBucket(bucketId: bucket.bucketID, generation: bucket.generation)
+            do {
+                let last = realizedBuckets[bucket.bucketID]
+                if last?.bucket != bucket || last.map({ now() >= $0.at + Self.accountInterval }) ?? true {
+                    realizedBuckets[bucket.bucketID] = nil
+                    try await client.realize(bucket, in: account, as: manager(of: account, client))
+                    if desired == settings { realizedBuckets[bucket.bucketID] = (bucket, now()) }
+                }
+                if wanted.hasEmptying, !wanted.isDeleted {
+                    try await empty(wanted, client, as: manager(of: account, client), until: deadline)
+                    if let done = emptying[bucket.bucketID], done.progress == nil {
+                        report.emptied = done.number
+                        report.optionalEmptyingError = done.problem
+                    }
+                }
+            } catch ObjectGatewayError.superseded {
+                break
+            } catch ObjectGatewayError.holdsObjects {
+                report.holdsObjects = true
+            } catch {
+                report.lastError = "\(error)"
+            }
+            reports.append(report)
+        }
+        return reports
+    }
+
+    private func manager(of account: DesiredObjectAccount, _ client: ObjectGatewayClient) async throws -> S3Credentials
+    {
+        if let known = managers[account.accountID] { return known }
+        let manager = try await client.manager(of: account)
+        managers[account.accountID] = manager
+        return manager
+    }
+
+    /// Goes on where the last look stopped. A request that is over isn't carried
+    /// out again: by now there may be new objects.
+    private func empty(
+        _ bucket: DesiredObjectBucket, _ client: ObjectGatewayClient, as manager: S3Credentials,
+        until deadline: ContinuousClock.Instant
+    ) async throws {
+        var state = emptying[bucket.bucketID] ?? Emptying(number: bucket.emptying)
+        if state.number != bucket.emptying { state = Emptying(number: bucket.emptying) }
+        defer { emptying[bucket.bucketID] = state }
+        while let progress = state.progress {
+            guard now() < deadline else {
+                // The rest of it needn't wait for a minute.
+                lastLook = nil
+                return
+            }
+            do {
+                state.progress = try await client.deletePage(of: bucket, from: progress, as: manager)
+            } catch let error as ObjectGatewayError {
+                guard case .lockedObjects = error else { throw error }
+                state.progress = nil
+                state.problem = error.description
+            }
+        }
     }
 }

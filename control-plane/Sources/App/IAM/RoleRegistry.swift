@@ -90,6 +90,8 @@ enum IAMNodeType: String, Codable, Sendable, CaseIterable {
     case network
     case floatingIP = "floating_ip"
     case loadBalancer = "load_balancer"
+    /// An S3 bucket (#1678).
+    case bucket
     case securityGroup = "security_group"
     /// A DNS zone (issue #770) — a project-scoped resource, like a network.
     case dnsZone = "dns_zone"
@@ -154,6 +156,7 @@ enum IAMNodeType: String, Codable, Sendable, CaseIterable {
         case .network: return "network:read"
         case .floatingIP: return "floatingip:read"
         case .loadBalancer: return "loadbalancer:read"
+        case .bucket: return "bucket:read"
         case .securityGroup: return "securitygroup:read"
         case .dnsZone, .dnsRecord: return "dns:read"
         case .volume, .volumeSnapshot: return "volume:read"
@@ -184,6 +187,7 @@ enum IAMNodeType: String, Codable, Sendable, CaseIterable {
         case .network: return LogicalNetwork.schema
         case .floatingIP: return FloatingIP.schema
         case .loadBalancer: return LoadBalancer.schema
+        case .bucket: return ObjectStorageBucket.schema
         case .securityGroup: return SecurityGroup.schema
         case .dnsZone: return DNSZone.schema
         case .dnsRecord: return DNSRecord.schema
@@ -231,7 +235,7 @@ enum IAMRoleRegistry {
             "vm:read",
             "sandbox:read",
             "volume:read",
-            "objectstorage:read",
+            "objectstorage:read", "bucket:read",
             "image:read", "image:download",
             "network:read",
             "floatingip:read", "floatingip:list",
@@ -271,6 +275,7 @@ enum IAMRoleRegistry {
             "volume:snapshot", "volume:clone", "volume:restore", "volume:export",
             // The space of a project on S3 gateways, which its quotas limit.
             "objectstorage:reserve",
+            "bucket:create", "bucket:update", "bucket:delete", "bucket:empty",
             "image:create", "image:update", "image:delete",
             "network:create", "network:update", "network:delete",
             "floatingip:create", "floatingip:update", "floatingip:release",
@@ -313,6 +318,9 @@ enum IAMRoleRegistry {
             "org:update", "org:delete",
             "agent:manage",
             "site:manage",
+            // Lets the whole world read a bucket's objects, so it takes more than
+            // changing a bucket otherwise does.
+            "bucket:publish",
             labelAction,
         ],
     ]
