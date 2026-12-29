@@ -25,7 +25,7 @@ export type Place = Named<IAMNodeType>;
 /** Where the policies apply that make people system admins. They belong to no organization. */
 export const INSTALLATION: Place = {
   type: "platform",
-  id: "00000000-0000-0000-0000-000000000000",
+  id: "00000000-0000-0000-0000-0000000000ff",
   name: "Whole installation",
 };
 
