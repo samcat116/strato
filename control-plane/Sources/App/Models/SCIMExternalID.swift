@@ -1,6 +1,5 @@
 import Fluent
 import Foundation
-import SQLKit
 import Vapor
 
 /// Safety: this mutable Fluent model stays inside one logical operation; child tasks
@@ -136,20 +135,15 @@ extension SCIMExternalID {
             }
         }
 
-        // Two requests can get here with a new mapping each. Under the locks the
+        // Two requests can get here with a new mapping each. Under the lock the
         // second one finds that its own is gone, and leaves the first one's.
         try await db.transaction { tx in
-            guard let sql = tx as? any SQLDatabase else {
-                throw Abort(.internalServerError, reason: "SCIM external IDs require a SQL database")
-            }
-            let current = try await sql.raw(
-                """
-                SELECT external_id FROM scim_external_ids
-                WHERE organization_id = \(bind: organizationID) AND resource_type = \(bind: resourceType.rawValue)
-                    AND internal_id = \(bind: internalId)
-                ORDER BY id FOR UPDATE
-                """
-            ).all(decodingColumn: "external_id", as: String.self)
+            try await AdvisoryLock.acquireTransactionLock(.object(.scimExternalID, id: internalId), on: tx)
+            let current = try await SCIMExternalID.query(on: tx)
+                .filter(\.$organization.$id == organizationID)
+                .filter(\.$resourceType == resourceType.rawValue)
+                .filter(\.$internalId == internalId)
+                .all(\.$externalId)
             guard current.contains(externalId) else { return }
             try await SCIMExternalID.query(on: tx)
                 .filter(\.$organization.$id == organizationID)
