@@ -53,9 +53,13 @@ struct UplinkFirewallRulesTests {
     @Test("nft accepts the rules", .enabled(if: canRunNFT), arguments: [true, false])
     func syntax(hasIPv6: Bool) async throws {
         let rules = try hasIPv6 ? Self.rules() : Self.rules(gateway6: nil, pools6: [])
+        try await Self.check(rules.script)
+    }
+
+    static func check(_ script: String) async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).nft")
         defer { try? FileManager.default.removeItem(at: file) }
-        try rules.script.write(to: file, atomically: true, encoding: .utf8)
+        try script.write(to: file, atomically: true, encoding: .utf8)
         let result = try await ProcessRunner.run(
             executableURL: URL(fileURLWithPath: "/usr/sbin/nft"), arguments: ["--check", "-f", file.path])
         #expect(result.terminationStatus == 0, "\(result.combinedOutput)")

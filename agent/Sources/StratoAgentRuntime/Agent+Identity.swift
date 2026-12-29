@@ -609,6 +609,7 @@ extension Agent {
                 // the ordering guarantees the reconciler relies on.
                 await self?.routeInboundMessage(envelope, inventorySessionID: agreement.inventorySessionID)
             },
+            onUnchanged: { [weak self] in await self?.renewObjectStorage() },
             logger: logger,
             fullRefetchInterval: configuration.desiredStateFullRefetchInterval,
             protocolAgreement: agreement

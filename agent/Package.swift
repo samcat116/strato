@@ -133,6 +133,7 @@ let package = Package(
                 // Streams download bodies to disk off the cooperative pool.
                 // NonBlockingFileIO is deprecated in favor of this.
                 .product(name: "_NIOFileSystem", package: "swift-nio"),
+                .product(name: "NIOFoundationCompat", package: "swift-nio"),
                 .product(name: "NIOSSL", package: "swift-nio-ssl"),
                 .product(name: "AsyncHTTPClient", package: "async-http-client"),
                 // The libvirt driver's *pure* layer lives here — domain-state

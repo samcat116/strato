@@ -87,3 +87,10 @@ public func resolverHostInterfaceName(networkId: String) -> String {
 }
 
 let resolverHostInterfacePrefix = "rsv"
+
+/// Whether `resolverHostInterfaceName` makes such names.
+public func isResolverHostInterfaceName(_ name: String) -> Bool {
+    guard name.hasPrefix(resolverHostInterfacePrefix) else { return false }
+    let digest = name.dropFirst(resolverHostInterfacePrefix.count)
+    return digest.count == 12 && digest.allSatisfy { $0.isHexDigit && !$0.isUppercase }
+}

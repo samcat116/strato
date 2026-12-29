@@ -52,6 +52,15 @@ extension Agent {
         }
     }
 
+    /// An unchanged poll lets this agent keep looking after its site's S3 gateway.
+    /// It waits for the syncs before it, one of which may take the gateway away.
+    func renewObjectStorage() async {
+        let heardAt = ContinuousClock.now
+        await messageQueue.enqueue(keys: [MessageEnvelope.reconcileLane]) { [weak self] in
+            await self?.objectStorage?.renew(at: heardAt)
+        }
+    }
+
     /// Decode once for normal handling, then derive transport metadata from the
     /// typed value. HTTP-polled desired state has no WebSocket byte count and is
     /// deliberately omitted from the WebSocket transport log.
@@ -194,6 +203,7 @@ extension Agent {
                 await reconcileGuestCertificates(message)
                 await cephCluster?.apply(message.optionalCephCluster)
                 await cephObserver?.apply(message.optionalCephObserver)
+                await objectStorage?.apply(message.optionalObjectStorage)
                 // Declarative agent self-update (issue #434), after the
                 // reconciler so freshly enqueued work items are visible to the
                 // precondition gate — the update only runs on a sync that
