@@ -451,7 +451,8 @@ extension DesiredStateAssembler {
                 artifactURL: override.url,
                 sha256: override.sha256,
                 artifactKind: override.kind,
-                tarballMember: override.kind == .tarball ? override.tarballMember : nil
+                tarballMember: override.kind == .tarball ? override.tarballMember : nil,
+                assignedAtMs: agent.updateAssignedAtMs
             )
         }
 
@@ -467,7 +468,8 @@ extension DesiredStateAssembler {
                 artifactURL: artifact.url,
                 sha256: artifact.sha256,
                 artifactKind: artifact.kind,
-                tarballMember: artifact.kind == .tarball ? artifact.tarballMember : nil
+                tarballMember: artifact.kind == .tarball ? artifact.tarballMember : nil,
+                assignedAtMs: agent.updateAssignedAtMs
             )
         } catch {
             app.logger.warning(

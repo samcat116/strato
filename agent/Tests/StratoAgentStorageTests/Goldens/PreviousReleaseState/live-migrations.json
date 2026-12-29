@@ -1,0 +1,21 @@
+{
+  "migrations": [
+    {
+      "downtimeMs": 40,
+      "id": "0000001B-1111-4222-8333-444455556666",
+      "lastError": "slow",
+      "peerEndpoint": "[fd00::2]:16514",
+      "peerSPIFFEID": "spiffe://strato.example/agent/host-2",
+      "phase": "handedOver",
+      "remainingBytes": 10,
+      "role": "source",
+      "supersededBy": "0000001C-1111-4222-8333-444455556666",
+      "transferredBytes": 1000,
+      "vmId": "00000001-1111-4222-8333-444455556666",
+      "volumeIds": [
+        "00000007-1111-4222-8333-444455556666"
+      ]
+    }
+  ],
+  "version": 1
+}

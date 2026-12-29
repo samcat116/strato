@@ -172,7 +172,7 @@ enum MissingInventoryHostProbe {
         // lock file says nothing about workloads.
         let bookkeeping: Set<String> = [
             "vm-manifest.json", "snapshot-records.json", "instance-metadata.json",
-            LiveMigrationJournal.fileName, AgentStateDirectoryLock.fileName,
+            LiveMigrationJournal.fileName, AgentStateDirectoryLock.fileName, AgentUpdateTrial.directoryName,
         ]
         for name in try children(vmStoragePath) where !bookkeeping.contains(name) {
             let path = (vmStoragePath as NSString).appendingPathComponent(name)

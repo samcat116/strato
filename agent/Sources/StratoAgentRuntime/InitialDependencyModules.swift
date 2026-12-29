@@ -4,6 +4,12 @@ import StratoAgentCore
 /// Parses cached installed-version probes for the initial dependency modules.
 /// Callers supply a fixed executable allowlist; configuration cannot add one.
 enum DependencyVersionProbe {
+    static let ovsCandidates = ["/usr/sbin/ovs-vswitchd", "/usr/bin/ovs-vswitchd", "/usr/local/sbin/ovs-vswitchd"]
+    static let ovnCandidates = [
+        "/usr/sbin/ovn-controller", "/usr/bin/ovn-controller", "/usr/local/sbin/ovn-controller",
+    ]
+    static let frrCandidates = ["/usr/lib/frr/zebra", "/usr/libexec/frr/zebra"]
+
     static func version(
         candidates: [String],
         arguments: [String] = ["--version"],

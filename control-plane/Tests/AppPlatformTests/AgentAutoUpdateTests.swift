@@ -1294,4 +1294,216 @@ final class AgentAutoUpdateTests {
             #expect(row.updateDesiredVersion == Self.target)
         }
     }
+
+    @Test("a failure from before a retry isn't taken for the result of the retry")
+    func staleFailureAfterRetry() async throws {
+        try await withAutoUpdateApp { app, _, org, token in
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa-agent", autoUpdate: false)
+            agent.assignUpdate(version: Self.target, source: .rollout, at: .testing(Date(timeIntervalSinceNow: -120)))
+            try await agent.save(on: app.db)
+            func assignment() async throws -> Int64 {
+                let row = try await self.reload(agent, on: app)
+                let update = await app.desiredStateAssembler.desiredAgentUpdateForSync(agent: row)
+                return try #require(update?.optionalAssignedAtMs)
+            }
+            func reportFailure(_ reason: String, of assignedAt: Int64?) async throws -> String? {
+                let failed = ObservedAgentUpdateStatus(
+                    targetVersion: Self.target, disposition: ObservedAgentUpdateStatus.dispositionFailed,
+                    reason: reason, assignedAtMs: assignedAt)
+                await app.agentService.applyObservedStateReport(
+                    try self.report(from: agent, status: failed), fromAgentKey: agent.identity.key)
+                return try await self.reload(agent, on: app).updateFailureReason
+            }
+
+            let first = try await assignment()
+            #expect(try await reportFailure("Open vSwitch is too old", of: first) == "Open vSwitch is too old")
+
+            // Turning auto-update on again is one of the ways to retry.
+            try await app.test(.PATCH, "/api/agents/\(agent.id!)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode(["autoUpdate": true])
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+            }
+            let second = try await assignment()
+            #expect(second > first)
+            #expect(try await reportFailure("Open vSwitch is too old", of: first) == nil)
+            #expect(try await reportFailure("still too old", of: second) == "still too old")
+
+            // An agent from before the field says nothing about the attempt.
+            #expect(try await reportFailure("checksum mismatch", of: nil) == "checksum mismatch")
+        }
+    }
+
+    @Test("a parked assignment isn't a new one for the agent")
+    func parkedAssignmentKeepsItsTime() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa-agent")
+            #expect(agent.updateAssignedAtMs == nil)
+            let now = Date()
+            agent.assignUpdate(version: Self.target, source: .rollout, at: .testing(now))
+            #expect(agent.updateAssignedAtMs == Int64(now.timeIntervalSince1970 * 1000))
+            agent.updateAttemptedAt = nil
+            #expect(agent.updateAssignedAtMs == Int64(now.timeIntervalSince1970 * 1000))
+            agent.clearUpdateAssignment()
+            #expect(agent.updateAssignedAtMs == nil)
+        }
+    }
+
+    // MARK: - What the new agent is told about itself
+
+    private func register(_ agent: Agent, version: String, at date: Date) throws {
+        let registration = AgentRegisterMessage(
+            agentId: try agent.requireID().uuidString, hostname: agent.hostname, version: version,
+            resources: agent.resources, architecture: .x86_64, hypervisors: [])
+        agent.apply(registration: registration, dependencyObservations: [], receivedAt: date)
+    }
+
+    private func review(of agent: Agent, on app: Application) async throws -> AgentUpdateReview? {
+        try await app.desiredStateAssembler.assemble(agentId: agent.requireID().uuidString)
+            .optionalAgentUpdateReview
+    }
+
+    @Test("An updated agent is told to wait, and to stay once its checks pass")
+    func reviewOfWorkingVersion() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa-agent")
+            #expect(try await self.review(of: agent, on: app)?.verdict == .keep)
+            agent.assignUpdate(version: Self.target, source: .rollout, at: .testing(now))
+            try await agent.save(on: app.db)
+            // Nobody minds the version that is about to be replaced.
+            #expect(try await self.review(of: agent, on: app)?.verdict == .keep)
+            agent.version = Self.target
+            try await agent.save(on: app.db)
+            #expect(try await self.review(of: agent, on: app)?.verdict == .pending)
+            agent.clearUpdateAssignment()
+            try await agent.save(on: app.db)
+            #expect(try await self.review(of: agent, on: app)?.verdict == .keep)
+        }
+    }
+
+    @Test("A new version that lost a capability is told to go back, and why")
+    func reviewOfRegression() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa-agent")
+            agent.tpmCapable = true
+            agent.assignUpdate(version: Self.target, source: .rollout, at: .testing(now))
+            agent.version = Self.target
+            agent.tpmCapable = false
+            self.targetHealth(agent, at: now.addingTimeInterval(1), register: true)
+            try await agent.save(on: app.db)
+            await self.sweep(app, at: .testing(now.addingTimeInterval(1)))
+            let review = try await self.review(of: agent, on: app)
+            #expect(review?.verdict == .goBack)
+            #expect(review?.reason == "target-version lost required working capabilities: tpm")
+        }
+    }
+
+    @Test("A host whose state before the update isn't known is an operator's to look at")
+    func reviewWithoutBaseline() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa-agent", version: Self.target)
+            agent.updateDesiredVersion = Self.target
+            try await agent.save(on: app.db)
+            await self.sweep(app)
+            #expect(try await self.reload(agent, on: app).updateFailureReason != nil)
+            #expect(try await self.review(of: agent, on: app)?.verdict == .keep)
+        }
+    }
+
+    @Test("Missing reports count against the new version only while its heartbeats arrive", arguments: [true, false])
+    func missingReports(heartbeats: Bool) async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa-agent")
+            agent.assignUpdate(version: Self.target, source: .rollout, at: .testing(now))
+            agent.version = Self.target
+            self.targetHealth(agent, at: now.addingTimeInterval(1), register: true)
+            agent.updateVerificationStartedAt = now.addingTimeInterval(1)
+            let end = now.addingTimeInterval(61)
+            // Without them it still counts as online: the last one is 40 seconds old.
+            agent.lastHeartbeat = heartbeats ? end : end.addingTimeInterval(-40)
+            try await agent.save(on: app.db)
+            await self.sweep(app, at: .testing(end))
+            #expect(try await self.reload(agent, on: app).updateFailureReason?.contains("stale") == true)
+            #expect(try await self.review(of: agent, on: app)?.verdict == (heartbeats ? .goBack : .keep))
+        }
+    }
+
+    @Test("A control plane that was away takes back its verdict when the new version is there")
+    func outageDuringUpdate() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa-agent")
+            try await self.pinHeartbeat(agent, at: now, on: app)
+            agent.assignUpdate(version: Self.target, source: .rollout, at: .testing(now))
+            try await agent.save(on: app.db)
+            let back = now.addingTimeInterval(1200)
+            await self.sweep(app, at: .testing(back))
+            var row = try await self.reload(agent, on: app)
+            #expect(row.updateFailureReason?.contains("did not re-register") == true)
+
+            try self.register(row, version: Self.target, at: back.addingTimeInterval(5))
+            try await row.save(on: app.db)
+            #expect(row.updateFailureReason == nil)
+            #expect(try await self.review(of: agent, on: app)?.verdict == .pending)
+            // Its checks get their full time.
+            await self.sweep(app, at: .testing(back.addingTimeInterval(500)))
+            row = try await self.reload(agent, on: app)
+            #expect(row.updateFailureReason == nil)
+            await self.sweep(app, at: .testing(back.addingTimeInterval(606)))
+            #expect(try await self.reload(agent, on: app).updateFailureReason != nil)
+        }
+    }
+
+    @Test("An agent that keeps reconnecting doesn't get more time for its checks")
+    func reconnectingAgent() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa-agent")
+            agent.assignUpdate(version: Self.target, source: .rollout, at: .testing(now))
+            for second in stride(from: 10.0, through: 90, by: 20) {
+                try self.register(agent, version: Self.target, at: now.addingTimeInterval(second))
+                agent.lastHeartbeat = now.addingTimeInterval(second)
+            }
+            #expect(agent.updateAttemptedAt == now.addingTimeInterval(10))
+            // After a real absence it does.
+            try self.register(agent, version: Self.target, at: now.addingTimeInterval(400))
+            #expect(agent.updateAttemptedAt == now.addingTimeInterval(400))
+        }
+    }
+
+    @Test("Coming back at the new version doesn't undo a failure of that version")
+    func returnAfterRegression() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa-agent")
+            agent.assignUpdate(version: Self.target, source: .rollout, at: .testing(now))
+            agent.recordUpdateFailure("lost tpm", cause: .unhealthy)
+            try self.register(agent, version: Self.target, at: now.addingTimeInterval(400))
+            #expect(agent.updateReview == AgentUpdateReview(verdict: .goBack, reason: "lost tpm"))
+        }
+    }
+
+    @Test("The reason that the previous agent gives replaces the control plane's guess")
+    func reportAfterReturn() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa-agent")
+            agent.assignUpdate(version: Self.target, source: .rollout, at: .testing(Date()))
+            agent.recordUpdateFailure("did not re-register", cause: .lostContact)
+            try await agent.save(on: app.db)
+            let reason = "went back to 1.0.0 because the new version didn't start within 3 minutes"
+            await app.agentService.applyObservedStateReport(
+                try self.report(
+                    from: agent,
+                    status: ObservedAgentUpdateStatus(
+                        targetVersion: Self.target, disposition: ObservedAgentUpdateStatus.dispositionFailed,
+                        reason: reason, assignedAtMs: agent.updateAssignedAtMs)), fromAgentKey: agent.identity.key)
+            let row = try await self.reload(agent, on: app)
+            #expect(row.updateFailureReason == reason)
+            #expect(row.updateHealthBaseline?.failureCause == .other)
+        }
+    }
 }

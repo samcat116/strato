@@ -67,10 +67,7 @@ actor Agent {
     /// are fetched over SVID mTLS (issue #493) — the same Envoy listener that
     /// carries the WebSocket.
     var controlPlaneHTTPBase: String {
-        (WebSocketURLs.removingQuery(from: webSocketURL) ?? webSocketURL)
-            .replacingOccurrences(of: "ws://", with: "http://")
-            .replacingOccurrences(of: "wss://", with: "https://")
-            .replacingOccurrences(of: "/agent/ws", with: "")
+        WebSocketURLs.httpBase(of: webSocketURL)
     }
 
     var websocketClient: WebSocketClient?
@@ -457,12 +454,16 @@ actor Agent {
     // blocked/failed reason carried on observed-state reports so the control
     // plane's rollout can tell "waiting on a precondition" from "the update
     // itself failed". `attemptedAutoUpdateArtifacts` remembers artifacts
-    // already tried this process lifetime: retrying a failed artifact on
-    // every sync would loop downloads (or, for an artifact whose binary
-    // reports the wrong version, restart-loop the agent), and the control
-    // plane halts the rollout on the reported failure anyway.
+    // already tried this process lifetime, by checksum, with the time of the
+    // assignment that asked for it: retrying a failed artifact on every sync
+    // would loop downloads (or, for an artifact whose binary reports the wrong
+    // version, restart-loop the agent), and the control plane halts the rollout
+    // on the reported failure anyway. A later assignment is somebody asking for
+    // another try. Assignments from older control planes have no time (0).
     var autoUpdateStatus: ObservedAgentUpdateStatus?
-    var attemptedAutoUpdateArtifacts: Set<String> = []
+    var attemptedAutoUpdateArtifacts: [String: Int64] = [:]
+    /// Set once this agent has read its saved state.
+    var updateParticipant: AgentUpdateParticipant?
 
     init(agentID: String, webSocketURL: String, configuration: AgentRuntimeConfiguration, logger: Logger) {
         self.configuration = configuration

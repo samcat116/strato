@@ -1,0 +1,65 @@
+{
+  "activityEpoch": 9,
+  "checkpoint": {
+    "artifacts": [
+      {
+        "kind": "memory",
+        "occupiedBytes": 1024,
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sizeBytes": 4096
+      },
+      {
+        "kind": "vmstate",
+        "occupiedBytes": 1024,
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sizeBytes": 4096
+      },
+      {
+        "kind": "rootfs",
+        "occupiedBytes": 1024,
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sizeBytes": 4096
+      },
+      {
+        "kind": "config",
+        "occupiedBytes": 1024,
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sizeBytes": 4096
+      }
+    ],
+    "firecrackerVersion": "1.16.2",
+    "guestControlProtocolVersion": 5,
+    "identityNonce": "nonce",
+    "sandboxId": "6D5C4B3A-2918-4706-B5A4-938271605F4E",
+    "snapshotId": "0000000D-1111-4222-8333-444455556666",
+    "version": 2
+  },
+  "generation": 4,
+  "guestFence": {
+    "guestToken": "00000011-1111-4222-8333-444455556666",
+    "identityNonce": "nonce",
+    "request": {
+      "activityRevision": 2,
+      "admissionToken": "00000010-1111-4222-8333-444455556666",
+      "generation": 4,
+      "guestProtocolVersion": 5,
+      "operationId": "0000000F-1111-4222-8333-444455556666"
+    },
+    "state": "prepared"
+  },
+  "jailUID": 200001,
+  "lastRestoreFailure": "busy",
+  "lastRestoreMillis": 120,
+  "phase": "suspended",
+  "previousSnapshotId": "0000000E-1111-4222-8333-444455556666",
+  "sandboxId": "6D5C4B3A-2918-4706-B5A4-938271605F4E",
+  "snapshotId": "0000000D-1111-4222-8333-444455556666",
+  "spec": {
+    "cpus": 1,
+    "env": {},
+    "image": "python:3",
+    "memoryBytes": 536870912
+  },
+  "storageReservationBytes": 8192,
+  "version": 1
+}

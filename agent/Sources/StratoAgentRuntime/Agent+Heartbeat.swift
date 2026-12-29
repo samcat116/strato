@@ -138,6 +138,7 @@ extension Agent {
                 return
             } catch AgentError.registrationRejected(let reason) {
                 logger.error("Registration rejected by control plane: \(reason)")
+                updateParticipant?.refuse(reason: "was rejected by the control plane: \(reason)")
                 logger.error(
                     "Verify the SPIRE registration entry for this agent's SPIFFE ID, and that the control plane trusts the same trust domain."
                 )
@@ -207,6 +208,7 @@ extension Agent {
         guard protocolAgreement?.inventorySessionID == agreement.inventorySessionID else { return }
         if let client = websocketClient {
             try await client.sendMessage(message)
+            updateParticipant?.recordContact()
         }
         await sendNextRecordedExecTerminalState()
         // The beat is already on the wire before this bounded host probe runs,
