@@ -48,10 +48,16 @@ struct ObjectStorageUsageTests {
             #expect(bucket.updatedAt == changed)
 
             // 80 percent of one GiB, by a clock that is an hour ahead.
-            try await report(space, at: Date(timeIntervalSinceNow: 3600), 858_993_460)
+            let ahead = Date(timeIntervalSinceNow: 3600)
+            try await report(space, at: ahead, 858_993_460)
             usage = try #require(try await account(space).usage)
             #expect(usage.isNearlyFull && usage.recentTraffic == nil)
             #expect(usage.measuredAt < Date(timeIntervalSinceNow: 60))
+
+            // Told again later, it isn't a newer measurement.
+            try await Task.sleep(for: .seconds(1.5))
+            try await report(space, at: ahead, 858_993_460)
+            #expect(try await account(space).usage?.measuredAt == usage.measuredAt)
 
             // A late report doesn't bring back what was.
             try await report(space, at: early, 1000)

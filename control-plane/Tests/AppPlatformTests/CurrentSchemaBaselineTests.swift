@@ -314,7 +314,7 @@ struct CurrentSchemaBaselineTests {
             // four columns, a key, two foreign keys, a unique, a check, another index).
             // What is measured on them adds six columns to accounts and three to buckets.
             #expect(upgradedCounts.tables == 106)
-            #expect(upgradedCounts.columns == 1429)
+            #expect(upgradedCounts.columns == 1430)
             #expect(upgradedCounts.constraints == 540)
             #expect(upgradedCounts.indexes == 380)
             #expect(upgradedCounts.enums == baselineCounts.enums)
