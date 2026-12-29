@@ -221,12 +221,22 @@ The most involved pieces:
   health charts — there is deliberately no chart library dependency.
 - **Workload identity** (`components/workload-identity/`): what machines may act
   in the organization, for whoever has `iam:readPolicy` on it.
-  `identity-list.tsx` lists them by what they have (a role, only a certificate,
+  `identity-list.tsx` lists them by what they have (access, only a certificate,
   neither) with the picked one's details beside it, or in its place on a phone.
   `issuers.tsx` is the second tab: the organization's certificate authority, and
   for system administrators SPIRE and each host's guests.
   `connect-workload-dialog.tsx` makes a service account, gives it a SPIFFE ID and
   a role last, and goes on from the step that failed when it is submitted again.
+- **Policies** (`components/policies/`): who may do what. `policy-editor.tsx`
+  keeps one draft that the form and the file both edit; `policy-file.ts` reads
+  and writes the YAML of policy files (#2040). A name in the file that the
+  form's lists don't have goes to `POST /api/policies/lookup`.
+  `policy-summary.tsx` shows the server's preview before saving. Anything that a
+  policy can cover shows `PlaceAccess`: on its Access tab, on its page, or from
+  `AccessAction` in its row when it has no page. `PoliciesAction` and
+  `PolicyReach` show the policies that reach a person, a group or a machine.
+  Policies written in Cedar are the older `components/iam/`, under Access,
+  Custom Policies.
 - **Project integrations and governance** (`components/project-integrations/`,
   `components/governance/`): one component per section, over the query hooks in
   `use-project-integrations.ts` and `use-governance.ts`. "Who can?" gets its

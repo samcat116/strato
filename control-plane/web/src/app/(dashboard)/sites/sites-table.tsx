@@ -16,6 +16,7 @@ import {
   Tags,
   Trash2,
 } from "lucide-react";
+import { AccessAction } from "@/components/policies";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -220,6 +221,7 @@ export function SitesTable({
                     <span className="rounded-full bg-muted px-2 py-1 font-mono text-[10.5px] capitalize text-foreground/75">{site.status}</span>
                   </TableCell>
                   <TableCell className="pr-3 text-right">
+                    <AccessAction type="site" id={site.id} name={site.name} />
                     {canManage(site) && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>

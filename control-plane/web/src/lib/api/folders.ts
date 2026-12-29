@@ -4,7 +4,6 @@ import { api } from "./client";
 import type {
   CreateFolderRequest,
   Folder,
-  FolderMembers,
   UpdateFolderRequest,
 } from "@/types/api";
 
@@ -37,17 +36,5 @@ export const foldersApi = {
 
   delete(organizationId: string, folderId: string): Promise<void> {
     return api.delete(`${foldersPath(organizationId)}/${folderId}`);
-  },
-
-  listMembers(
-    organizationId: string,
-    folderId: string,
-    signal?: AbortSignal
-  ): Promise<FolderMembers> {
-    return api.get(
-      `${foldersPath(organizationId)}/${folderId}/members`,
-      undefined,
-      signal
-    );
   },
 };
