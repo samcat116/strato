@@ -7621,7 +7621,7 @@ public nonisolated struct Strato_Agent_V1_DesiredStateMessage: @unchecked Sendab
   public mutating func clearVacatedNetworkSiteID() {_uniqueStorage()._vacatedNetworkSiteID = nil}
 
   /// The S3 gateway of the agent's site, for the one agent that manages it (ADR
-  /// 0014). Sent only to an agent that agreed to `storage/object-storage-v2`.
+  /// 0014). Sent only to an agent that agreed to `storage/object-storage-v3`.
   /// Absence means this agent has no gateway to manage. It never means that
   /// something at a gateway should be removed.
   /// Optional:

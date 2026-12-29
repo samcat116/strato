@@ -658,7 +658,7 @@ A site can have one S3 gateway: a Ceph Object Gateway that an operator
 it, which own their buckets.
 
 One agent of the site manages the gateway, over HTTP alone, so it needs no Ceph software.
-`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v2`. The number
+`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v3`. The number
 goes up whenever agents are asked for more, because one that doesn't know of it would say nothing.
 Only this agent's desired state carries the administrator's key. It looks at the gateway every minute, and
 its report becomes the gateway's `health`, which is `unknown` once the last look is 15 minutes old.

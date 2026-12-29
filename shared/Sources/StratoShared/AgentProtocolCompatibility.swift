@@ -114,11 +114,11 @@ public enum AgentProtocolCompatibility {
     /// reports how it is (STR-158).
     public static let cephObserver = "storage/ceph-observer-v1"
 
-    /// The agent manages the S3 gateway in `DesiredStateMessage.object_storage`
-    /// and reports how it is, and manages the projects' accounts there (#1676). An
-    /// agent without this capability would leave a part of what is asked of it
-    /// undone without a word, so it is never chosen.
-    public static let objectStorage = "storage/object-storage-v2"
+    /// The agent manages the S3 gateway in `DesiredStateMessage.object_storage`, with
+    /// the projects' accounts and buckets there, and reports how they are (#1676,
+    /// #1678). An agent without this capability would leave a part of what is asked
+    /// of it undone without a word, so it is never chosen.
+    public static let objectStorage = "storage/object-storage-v3"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.
