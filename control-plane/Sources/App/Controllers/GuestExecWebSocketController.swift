@@ -305,7 +305,8 @@ struct GuestExecWebSocketController: RouteCollection {
             // `input`, which is bounded; the pump only hears that there is some.
             let (events, eventContinuation) = AsyncStream.makeStream(of: SessionEvent.self)
             let input = ExecInputQueue(admission: req.application.interactiveSessionAdmission)
-            Task {
+            // Tracked, because it records the session's end in the database.
+            req.application.backgroundTasks.spawn {
                 // Whether the start message reached the agent: a close only
                 // needs sending for a session the agent may have spawned.
                 var started = false
