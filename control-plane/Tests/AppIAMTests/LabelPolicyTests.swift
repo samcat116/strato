@@ -162,6 +162,34 @@ struct LabelPolicyTests {
 
     // MARK: - Allows
 
+    @Test("What is read about blocks for one caller isn't taken for the next")
+    func blocksOfEachCaller() async throws {
+        try await withFixture { fixture in
+            try await fixture.add("restart", "allow", ["vm:restart"], ["who": [Self.anyTeam]])
+            try await fixture.add("payments-only", "block", ["vm:restart"], ["who": [Self.payments]])
+            try await fixture.add(
+                "not-search", "block", ["vm:restart"],
+                ["everyone": true, "except": [["type": "label", "key": "team", "value": "search"], Self.payments]])
+            let built = try await IAMDecisionEngine.compiledSet(fixture.app)
+            let node = try fixture.node("bare")
+            let targets = try ["search", "payments", "admin"].map {
+                IAMCheckTarget(principal: try fixture.person($0), node: node)
+            }
+            func allowed(_ asked: [IAMCheckTarget], _ cache: IAMRequestCache?) async throws -> [Bool?] {
+                let decisions = try await IAMDecisionEngine.decide(
+                    asked, action: "vm:restart", built: built, cache: cache, on: fixture.app.db)
+                return asked.map { decisions[$0]?.verdict.allowed }
+            }
+            #expect(try await allowed(targets, nil) == [true, false, false], "Together")
+            for order in [targets, targets.reversed()] {
+                let cache = IAMRequestCache()
+                for target in order {
+                    #expect(try await allowed([target], cache) == [target == targets[0]], "One after the other")
+                }
+            }
+        }
+    }
+
     @Test("One policy lets each team, its people and its machines, use what has the same label")
     func sameLabel() async throws {
         try await withFixture { fixture in
