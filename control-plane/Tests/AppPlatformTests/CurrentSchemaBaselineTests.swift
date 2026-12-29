@@ -99,6 +99,7 @@ struct CurrentSchemaBaselineTests {
             try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
+            try await CreateObjectStorageGateways().revert(on: app.db)
             try await CreateLabelKeyLocks().revert(on: app.db)
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
@@ -226,6 +227,7 @@ struct CurrentSchemaBaselineTests {
             try await RecordLabelChanges().prepare(on: app.db)
             try await CreateLabelKeyLocks().prepare(on: app.db)
             try await LockPoliciesLosingNames().prepare(on: app.db)
+            try await CreateObjectStorageGateways().prepare(on: app.db)
             try await CreatePolicyUsage().prepare(on: app.db)
             try await CreateGroupMachines().prepare(on: app.db)
             try await RecordGroupMemberSource().prepare(on: app.db)
@@ -301,6 +303,8 @@ struct CurrentSchemaBaselineTests {
             // functions.
             // The locks on label keys add one table (six columns, a key, two foreign
             // keys, two unique indexes).
+            // #1676 adds one table (14 columns, primary key, three foreign keys, two
+            // uniques) and replaces a check.
             // #2039 adds one table (three columns, primary key, foreign key) and
             // one policies column.
             // #2007 adds one table (five columns, primary key, three foreign keys, a
@@ -311,10 +315,10 @@ struct CurrentSchemaBaselineTests {
             // Labels on groups add two columns, each with an index, and the two
             // triggers of the history.
             // #2010 adds one policies column.
-            #expect(upgradedCounts.tables == 100)
-            #expect(upgradedCounts.columns == 1348)
-            #expect(upgradedCounts.constraints == 512)
-            #expect(upgradedCounts.indexes == 362)
+            #expect(upgradedCounts.tables == 101)
+            #expect(upgradedCounts.columns == 1362)
+            #expect(upgradedCounts.constraints == 518)
+            #expect(upgradedCounts.indexes == 365)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 54)
             #expect(upgradedCounts.functions == baselineCounts.functions + 12)
@@ -368,6 +372,7 @@ struct CurrentSchemaBaselineTests {
             try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
+            try await CreateObjectStorageGateways().revert(on: app.db)
             try await CreateLabelKeyLocks().revert(on: app.db)
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)
@@ -467,6 +472,7 @@ struct CurrentSchemaBaselineTests {
             try await RecordGroupMemberSource().revert(on: app.db)
             try await CreateGroupMachines().revert(on: app.db)
             try await CreatePolicyUsage().revert(on: app.db)
+            try await CreateObjectStorageGateways().revert(on: app.db)
             try await CreateLabelKeyLocks().revert(on: app.db)
             try await RecordLabelChanges().revert(on: app.db)
             try await AddLabelsToNetworkResources().revert(on: app.db)

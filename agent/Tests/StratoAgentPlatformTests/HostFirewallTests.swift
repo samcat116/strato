@@ -5,10 +5,10 @@ import Testing
 
 @testable import StratoAgentCore
 
-@Suite("Uplink firewall")
-struct UplinkFirewallTests {
-    private func firewall(_ host: FakeHost) -> UplinkFirewall {
-        UplinkFirewall(
+@Suite("Host firewall")
+struct HostFirewallTests {
+    private func firewall(_ host: FakeHost) -> HostFirewall {
+        HostFirewall(
             host: host, retryDelay: .milliseconds(5), settleDelay: .zero, logger: Logger(label: "test"))
     }
 
@@ -25,7 +25,7 @@ struct UplinkFirewallTests {
         let host = FakeHost()
         let firewall = firewall(host)
         let rules = try UplinkFirewallRulesTests.rules()
-        for _ in 0..<3 { try await firewall.install(rules) }
+        for _ in 0..<3 { try await firewall.install(rules.script) }
         #expect(await host.saved == rules.script)
         #expect(await host.loaded == rules.script)
         #expect(await host.loads == 1)
@@ -35,9 +35,9 @@ struct UplinkFirewallTests {
     func change() async throws {
         let host = FakeHost()
         let firewall = firewall(host)
-        try await firewall.install(try UplinkFirewallRulesTests.rules())
+        try await firewall.install(try UplinkFirewallRulesTests.rules().script)
         let rules = try UplinkFirewallRulesTests.rules(links: ["eth9"])
-        try await firewall.install(rules)
+        try await firewall.install(rules.script)
         #expect(await host.loaded == rules.script)
         #expect(await host.saved == rules.script)
     }
@@ -47,7 +47,7 @@ struct UplinkFirewallTests {
         let host = FakeHost()
         let firewall = firewall(host)
         let rules = try UplinkFirewallRulesTests.rules()
-        try await firewall.install(rules)
+        try await firewall.install(rules.script)
         await host.tamper(replacement)
         #expect(await eventually { await host.loaded == rules.script })
     }
@@ -57,7 +57,7 @@ struct UplinkFirewallTests {
         let host = FakeHost()
         let firewall = firewall(host)
         let rules = try UplinkFirewallRulesTests.rules()
-        try await firewall.install(rules)
+        try await firewall.install(rules.script)
         await host.failLoads(3)
         await host.tamper(nil)
         #expect(await eventually { await host.loaded == rules.script })
@@ -69,10 +69,10 @@ struct UplinkFirewallTests {
         let host = FakeHost()
         await host.failLoads(1)
         let firewall = firewall(host)
-        await #expect(throws: UplinkFirewallError.self) {
-            try await firewall.install(try UplinkFirewallRulesTests.rules())
+        await #expect(throws: HostFirewallError.self) {
+            try await firewall.install(try UplinkFirewallRulesTests.rules().script)
         }
-        try await firewall.install(try UplinkFirewallRulesTests.rules())
+        try await firewall.install(try UplinkFirewallRulesTests.rules().script)
         #expect(await host.loaded != nil)
     }
 
@@ -106,9 +106,24 @@ struct UplinkFirewallTests {
         #expect(await host.loads == 1)
     }
 
+    @Test("Without knowing the rules wanted now, the agent keeps the ones there are")
+    func keep() async throws {
+        let fresh = FakeHost()
+        let firewall = HostFirewall(host: fresh, logger: Logger(label: "test"))
+        try await firewall.keep(orInstall: "fallback")
+        #expect(await fresh.loaded == "fallback")
+        try await firewall.install("wanted")
+        try await firewall.keep(orInstall: "fallback")
+        #expect(await fresh.loaded == "wanted")
+
+        let restarted = FakeHost(saved: "saved")
+        try await HostFirewall(host: restarted, logger: Logger(label: "test")).keep(orInstall: "fallback")
+        #expect(await restarted.loaded == "saved")
+    }
+
     @Test("The host loads the rules when it starts, and again after nftables does")
     func unit() {
-        let unit = UplinkFirewallHost.unitFile(nft: "/usr/sbin/nft", scriptPath: "/var/lib/strato/rules.nft")
+        let unit = HostFirewallHost.unitFile(nft: "/usr/sbin/nft", scriptPath: "/var/lib/strato/rules.nft")
         for line in [
             "Before=network-pre.target shutdown.target", "After=nftables.service", "PartOf=nftables.service",
             "ReloadPropagatedFrom=nftables.service", "ExecStart=/usr/sbin/nft -f /var/lib/strato/rules.nft",
@@ -117,7 +132,7 @@ struct UplinkFirewallTests {
     }
 }
 
-private actor FakeHost: UplinkFirewallHosting {
+private actor FakeHost: HostFirewallHosting {
     private(set) var saved: String?
     private(set) var loaded: String?
     private(set) var loads = 0
@@ -142,7 +157,7 @@ private actor FakeHost: UplinkFirewallHosting {
         loads += 1
         if failures > 0 {
             failures -= 1
-            throw UplinkFirewallError.commandFailed("no")
+            throw HostFirewallError.commandFailed("no")
         }
         loaded = saved
         notify()
