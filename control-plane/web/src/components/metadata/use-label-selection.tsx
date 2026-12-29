@@ -17,6 +17,14 @@ export interface LabelSelection<T> {
   cell: (item: T) => ReactNode;
 }
 
+/** Which of `targets` the user may label. */
+function useLabelPermissions(targets: MetadataTarget[]) {
+  const { permissions } = usePermissions(
+    targets.map(({ node }) => ({ key: `label:${node.id}`, action: "label:manage", node }))
+  );
+  return { permissions, allowed: targets.filter(({ node }) => permissions[`label:${node.id}`]) };
+}
+
 const checkbox = "size-4 align-middle accent-primary";
 
 /**
@@ -24,7 +32,8 @@ const checkbox = "size-4 align-middle accent-primary";
  * so this is how everything in a project gets one.
  *
  * Draws nothing for somebody who may not change the labels of any row on the
- * page. `allItems` is the filtered list behind the page, for selecting it whole.
+ * page. `allItems` is the filtered list behind the page, for selecting all of it
+ * that the user may label.
  */
 export function useLabelSelection<T>(
   items: T[],
@@ -33,17 +42,15 @@ export function useLabelSelection<T>(
 ): LabelSelection<T> {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [open, setOpen] = useState(false);
-  const targets = items.map(target);
-  const { permissions } = usePermissions(
-    targets.map(({ node }) => ({ key: `label:${node.id}`, action: "label:manage", node }))
-  );
-  const allowed = targets.filter(({ node }) => permissions[`label:${node.id}`]);
+  const { permissions, allowed } = useLabelPermissions(items.map(target));
+  const pageChosen = allowed.length > 0 && allowed.every(({ node }) => selected.has(node.id));
+  // The other pages are asked about only once they can be selected.
+  const all = allItems.map(target);
+  const selectable = useLabelPermissions(pageChosen ? all : []).allowed;
   if (allowed.length === 0) return { table: undefined, cell: () => null };
 
   // Only what the list still shows: a filter or a delete takes rows out.
-  const all = allItems.map(target);
   const chosen = all.filter(({ node }) => selected.has(node.id));
-  const pageChosen = allowed.every(({ node }) => selected.has(node.id));
   const change = (ids: string[], add: boolean) => {
     const next = new Set(selected);
     for (const id of ids) {
@@ -79,19 +86,19 @@ export function useLabelSelection<T>(
           className="mb-3 flex flex-wrap items-center gap-2 rounded-md border bg-muted/50 px-3 py-2 text-sm"
         >
           <span className="mr-auto">{chosen.length} selected</span>
-          {pageChosen && chosen.length < all.length && (
+          {pageChosen && chosen.length < selectable.length && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
               onClick={() =>
                 change(
-                  all.map(({ node }) => node.id),
+                  selectable.map(({ node }) => node.id),
                   true
                 )
               }
             >
-              Select All {all.length}
+              Select All {selectable.length}
             </Button>
           )}
           <Button type="button" variant="ghost" size="sm" onClick={() => setSelected(new Set())}>
