@@ -2,7 +2,7 @@ import Foundation
 import StratoShared
 
 /// A software release, compared number by number, so `26.03` equals `26.3.0`.
-public struct SoftwareVersion: Sendable, Comparable, CustomStringConvertible {
+public struct SoftwareVersion: Sendable, Comparable, CustomStringConvertible, Encodable {
     private let numbers: [Int]
     /// The numbers as the software writes them, like `26.03.0`.
     public let description: String
@@ -16,6 +16,11 @@ public struct SoftwareVersion: Sendable, Comparable, CustomStringConvertible {
         guard numbers.count >= 2, numbers.count == parts.count, digits.first != "." else { return nil }
         self.numbers = numbers
         description = parts.joined(separator: ".")
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(description)
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { !(lhs < rhs) && !(rhs < lhs) }
@@ -43,8 +48,8 @@ extension SoftwareVersion: ExpressibleByStringLiteral {
 /// new work that depends on it. A version with a known problem still works, so
 /// the problem is only shown: hosts often can't get the fixed release yet.
 /// A version that can't be read is not judged.
-public struct DependencyVersionPolicy: Sendable {
-    public struct KnownProblem: Sendable {
+public struct DependencyVersionPolicy: Sendable, Encodable {
+    public struct KnownProblem: Sendable, Encodable {
         /// The first release with the problem, or nil when all earlier ones have it.
         let since: SoftwareVersion?
         let fixedIn: SoftwareVersion
@@ -81,43 +86,11 @@ public struct DependencyVersionPolicy: Sendable {
 }
 
 extension DependencyVersionPolicy {
-    static let ovnHost = Self(software: "OVN", minimum: AdvertiserRouter.minimumOVN)
-
-    /// The site's `ovn-northd`, which often runs on another host.
-    static let ovnCentral = Self(
-        software: "The site's central OVN service",
-        knownProblems: [
-            .init(since: nil, fixedIn: AdvertiserRouter.minimumOVN, message: "Strato needs 26.03 or later"),
-            // STR-411
-            .init(
-                since: "26.03", fixedIn: "26.03.3",
-                message: "After a security group rule is removed, connections that are already open keep half working. "
-                    + "26.03.3 fixes this"),
-        ])
-
-    /// 10.0 is the first with `redistribute table-direct`.
-    static let frr = Self(software: "FRR", minimum: "10.0")
-
-    static let firecracker = Self(
-        software: "Firecracker",
-        // The first with `network_overrides`, which restoring a sandbox needs.
-        minimum: "1.12",
-        knownProblems: [
-            .init(
-                since: "1.16", fixedIn: "1.16.2",
-                message: "The host can't reach a sandbox again after it was stopped and started. 1.16.2 fixes this")
-        ])
-
-    /// SPIRE supports agents up to one minor release behind the server, and
-    /// Strato's server is 1.16.1.
-    static let spireAgent = Self(
-        software: "The SPIRE agent",
-        knownProblems: [
-            .init(
-                since: nil, fixedIn: "1.15",
-                message: "Strato's SPIRE server supports 1.15 and later. "
-                    + "Run the agent's installer with --upgrade-spire-agent")
-        ])
+    static let ovnHost = HostSoftwareCatalog.ovnHost.versionPolicy
+    static let ovnCentral = HostSoftwareCatalog.ovnCentral.versionPolicy
+    static let frr = HostSoftwareCatalog.frr.versionPolicy
+    static let firecracker = HostSoftwareCatalog.firecracker.versionPolicy
+    static let spireAgent = HostSoftwareCatalog.spireAgent.versionPolicy
 }
 
 extension NodeDependencyInspection {

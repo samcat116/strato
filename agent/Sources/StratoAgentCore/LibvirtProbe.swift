@@ -28,7 +28,7 @@ public enum LibvirtProbe {
     /// carry a regression that breaks reverting to an internal snapshot. 11.5 is
     /// the first release clear of all of it. Ubuntu 24.04 ships 10.0.0 and is
     /// therefore not a supported hypervisor host; 26.04 ships 12.0.0.
-    public static let minimumVersion = Version(major: 11, minor: 5, patch: 0)
+    public static let minimumVersion = HostSoftwareCatalog.minimumLibvirt
 
     /// A libvirt release number, compared component-wise.
     public struct Version: Comparable, CustomStringConvertible, Sendable {

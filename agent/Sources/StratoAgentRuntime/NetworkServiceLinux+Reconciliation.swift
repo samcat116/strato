@@ -77,6 +77,12 @@ extension NetworkServiceLinux {
 
         #if os(Linux)
         guard isConnected else {
+            // Removing the process for an explicitly empty host-local resolver
+            // set does not require a connection to OVN/OVS. Drain its DNS even
+            // if the host-side network feet cannot yet be removed.
+            if resolverNetworks?.isEmpty == true {
+                await resolverSupervisor?.reconcile(ResolverRenderRequest(networks: []))
+            }
             logger.debug("Network service not connected; skipping network reconciliation")
             let reason = NetworkError.notConnected("OVN/OVS connections are unavailable")
             return NetworkReconcileOutcome(

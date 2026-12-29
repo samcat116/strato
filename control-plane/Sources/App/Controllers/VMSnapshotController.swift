@@ -71,14 +71,6 @@ extension VMController {
         // accepted into a desired state nothing would ever realize.
         try await SnapshotArtifactMutation.requireCaptureCapableAgent(
             agentId, kind: .vmCheckpoint, app: req.application)
-        // The machine state needs somewhere to live: inside the VM's qcow2
-        // disks, which a raw or Ceph RBD volume cannot offer (STR-161).
-        if vm.hypervisorType == .qemu,
-            let refusal = try await VMCheckpointEligibility.refusal(forVM: vmID, on: req.db)
-        {
-            throw Abort(.conflict, reason: refusal)
-        }
-
         let project = try await vm.project(on: req.db)
 
         let trimmedName = request.name?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -101,22 +93,39 @@ extension VMController {
             expiresAt: nil,
             createdByID: req.actingUserID)
         snapshot.startAsCopy(of: vm, labels: labels, annotations: request.annotations)
-        // Admission estimate: the machine state is bounded by the memory the
-        // guest was granted. Replaced by the agent's actual figure once its
-        // observed report carries one.
-        snapshot.size = vm.memory
         // The capture has a budget to converge in; past it the stuck-convergence
         // sweep marks the artifact degraded rather than leaving a client polling
         // a checkpoint that will never appear.
         let environment = vm.environment
-        let memory = vm.memory
         let accepted = try await req.db.transaction { db -> ResourceMutation.Accepted in
             try await IdempotencyService.reserve(
                 req.idempotencyContext, actor: actor, on: db)
+            // The checkpoint is pinned to the host the VM is on, so the VM may
+            // not be deleted or start a move before the row exists. Both take
+            // this lock; everything checked above may have changed since.
+            guard try await vm.lockAndRefresh(on: db) else {
+                throw Abort(.notFound, reason: "VM no longer exists")
+            }
+            try vm.requireNotTerminating()
+            try await VMMigrationFreeze.requireSettled(vmID: vmID, on: db)
+            guard vm.hypervisorId == agentId, vm.status == .running || vm.status == .paused else {
+                throw Abort(.conflict, reason: "The VM changed in the meantime. Try again.")
+            }
+            // The machine state needs somewhere to live: inside the VM's qcow2
+            // disks, which a raw or Ceph RBD volume cannot offer (STR-161).
+            if vm.hypervisorType == .qemu,
+                let refusal = try await VMCheckpointEligibility.refusal(forVM: vmID, on: db)
+            {
+                throw Abort(.conflict, reason: refusal)
+            }
+            // Admission estimate: the machine state is bounded by the memory
+            // the guest was granted. Replaced by the agent's actual figure once
+            // its observed report carries one.
+            snapshot.size = vm.memory
             // Checkpoint state draws from the shared storage quota pool
             // (issue #415 enforcement points).
             try await QuotaEnforcementService.reserveSnapshotStorage(
-                for: project, environment: environment, size: memory, on: db)
+                for: project, environment: environment, size: vm.memory, on: db)
             let acceptedAt = try await ClusterClock.read(on: db)
             snapshot.expiresAt = try SnapshotRetention.expiry(
                 requested: request.ttlSeconds,

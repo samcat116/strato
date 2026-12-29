@@ -18,9 +18,8 @@ extension Request {
     func requireRuleAdministration(at node: IAMNode, write: Bool, _ deniedReason: String) async throws {
         let action = write ? "iam:setPolicy" : "iam:readPolicy"
         if try await can(action, on: node) { return }
-        for container in try await IAMResourceTree.ancestors(of: node, on: db).dropFirst() {
-            if try await can(action, on: container) { return }
-        }
+        if try await canRecoverRuleOnAncestor(at: node, write: write) { return }
+        // This is a distinct platform operation, with its own credential check.
         guard try await can("platform:manageRules", on: .platform) else {
             throw Abort(.forbidden, reason: deniedReason)
         }
