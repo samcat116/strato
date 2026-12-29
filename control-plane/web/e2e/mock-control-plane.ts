@@ -27,6 +27,11 @@ const server = createServer((request, response) => {
     return;
   }
 
+  if (fixtureSession && pathname.endsWith("/own-labels")) {
+    response.writeHead(200).end(JSON.stringify({ items: [] }));
+    return;
+  }
+
   if (pathname === "/auth/session") {
     response.writeHead(401).end(JSON.stringify({ reason: "Not authenticated" }));
     return;

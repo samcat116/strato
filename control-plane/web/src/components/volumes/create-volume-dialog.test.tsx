@@ -7,7 +7,7 @@ const { create, snapshots } = vi.hoisted(() => ({ create: vi.fn(), snapshots: []
 vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: { label: true } }) }));
 vi.mock("@/lib/hooks/use-label-keys", () => ({
   useLabelKeys: () => [],
-  useOwnLabels: () => undefined,
+  useOwnLabels: () => ({ isLoading: false, isError: false }),
 }));
 vi.mock("@/lib/api/volumes", () => ({ volumesApi: { create } }));
 vi.mock("@/lib/hooks", () => ({ useProjectStoragePools: () => ({ data: [], isLoading: false, error: null }) }));
