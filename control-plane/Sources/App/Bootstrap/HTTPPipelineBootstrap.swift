@@ -75,7 +75,7 @@ extension Application {
         // behind TLS so the cookie can't leak over a downgraded/plaintext request.
         // SameSite=lax keeps the cookie on top-level navigations (needed for the
         // OAuth/OIDC redirect back into the app) while blocking cross-site sends.
-        sessions.configuration = .init(cookieName: "vapor-session") { sessionID in
+        sessions.configuration = .init(cookieName: Self.sessionCookieName(isSecure: servedOverTLS)) { sessionID in
             HTTPCookies.Value(
                 string: sessionID.string,
                 path: "/",
@@ -84,6 +84,12 @@ extension Application {
                 sameSite: .lax
             )
         }
+    }
+
+    /// Browsers take a `__Host-` cookie only over HTTPS and only from this very
+    /// host, so a sibling subdomain can't plant a session in the browser (#1950).
+    static func sessionCookieName(isSecure: Bool) -> String {
+        isSecure ? "__Host-vapor-session" : "vapor-session"
     }
 
     private func installAuthenticationAndAuthorizationMiddleware() {

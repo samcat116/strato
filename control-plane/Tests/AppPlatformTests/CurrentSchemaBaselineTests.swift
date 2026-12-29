@@ -211,6 +211,7 @@ struct CurrentSchemaBaselineTests {
             try await AddLabelsAndAnnotations().prepare(on: app.db)
             try await AllowMachineGuestSessions().prepare(on: app.db)
             try await CreatePolicies().prepare(on: app.db)
+            try await LockPoliciesLosingNames().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.

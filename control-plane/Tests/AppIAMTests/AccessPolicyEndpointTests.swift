@@ -301,6 +301,36 @@ struct AccessPolicyEndpointTests {
         }
     }
 
+    @Test("A policy that takes its permissions from a custom role lists them before it gets a condition")
+    func conditionOnCustomRole() async throws {
+        try await withFixture { fixture in
+            let roleID = UUID()
+            let prepared = try RoleStore.prepare(
+                id: roleID, actions: ["vm:restart"], cedarText: nil,
+                existingRoles: RoleDescriptor.seededDefaults(), engine: fixture.app.cedarEngine)
+            _ = try await RoleStore.create(
+                id: roleID, name: "restarter", description: nil, ownerType: .organization,
+                ownerID: fixture.organization.requireID(), prepared: prepared, createdBy: nil, on: fixture.app.db)
+            let member = IAMPrincipal.user(try fixture.member.user.requireID())
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: member.id, roleID: roleID, nodeType: .project,
+                nodeID: fixture.project.requireID(), createdBy: nil, on: fixture.app.db)
+            let policy = try #require(
+                try await AccessPolicy.query(on: fixture.app.db).filter(\.$customRoleID == roleID).first())
+            var change: [String: Any] = [
+                "revision": 1, "when": "resource has environment && resource.environment == \"development\"",
+            ]
+            let path = "/\(try policy.requireID())"
+            #expect(try await fixture.send(.PATCH, path, change).status == .conflict)
+
+            change["permissions"] = ["vm:restart"]
+            let listed = try await fixture.send(.PATCH, path, change)
+            #expect(listed.status == .ok, "\(listed.body.string)")
+            let vm = IAMNode(type: .virtualMachine, id: try fixture.vm.requireID())
+            #expect(try await fixture.can(member, "vm:restart", vm))
+        }
+    }
+
     // MARK: - What saving refuses
 
     @Test("A policy needs permission at every place, and hides the places its reader can't see")
@@ -334,6 +364,36 @@ struct AccessPolicyEndpointTests {
                 try await fixture.send(
                     .GET, "?where=project/\(fixture.project.id!)", as: fixture.member.token
                 ).status == .forbidden)
+        }
+    }
+
+    @Test("Changing where a policy applies keeps the places its author can't see")
+    func hiddenPlacesStay() async throws {
+        try await withFixture { fixture in
+            // May set policies in both projects, and read them in one.
+            for (project, permissions) in [
+                (fixture.project, ["admin"]), (fixture.otherProject, ["iam:setPolicy"]),
+            ] {
+                _ = try await fixture.add([
+                    "name": "mia-\(project.name.lowercased())", "effect": "allow", "permissions": permissions,
+                    "who": [Self.ref("user", fixture.member.user.id)], "where": [Self.ref("project", project.id)],
+                ])
+            }
+            let both = try await fixture.add([
+                "name": "both", "effect": "allow", "permissions": ["viewer"],
+                "who": [Self.ref("group", fixture.group.id)],
+                "where": [Self.ref("project", fixture.project.id), Self.ref("project", fixture.otherProject.id)],
+            ])
+
+            let response = try await fixture.send(
+                .PATCH, "/\(both.id)",
+                ["revision": 1, "where": [Self.ref("virtual_machine", fixture.vm.id)]], as: fixture.member.token)
+            try #require(response.status == .ok, "\(response.body.string)")
+            let seen = try response.content.decode(Policy.self)
+            #expect(seen.where.map(\.id) == [fixture.vm.id] && seen.hiddenPlaces == 1)
+
+            let all = try await fixture.send(.GET, "/\(both.id)").content.decode(Policy.self)
+            #expect(Set(all.where.map(\.id)) == [fixture.vm.id, fixture.otherProject.id])
         }
     }
 

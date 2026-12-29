@@ -35,7 +35,7 @@ schemes are accepted interchangeably:
   bindings intersected with the restriction, so a restriction can only
   subtract. Deployments with `SPIFFE_JWT_SVID_AUTH_ENABLED` also accept a
   SPIFFE JWT-SVID on this header.
-- **Session cookie** (`vapor-session`) — set after a WebAuthn/passkey login.
+- **Session cookie** (`vapor-session`, over HTTPS `__Host-vapor-session`) — set after a WebAuthn/passkey login.
 
 Per-object access is enforced by the built-in [IAM system](./architecture/iam.md),
 an in-process Cedar policy evaluator. The same evaluator applies a credential's

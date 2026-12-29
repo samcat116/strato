@@ -843,7 +843,7 @@ actor LibvirtService: HypervisorService {
                         networkAttachments: networkAttachments)
                     cloudInitISOPath = isoPath
                 } catch {
-                    throw HypervisorServiceError.diskError("could not create guest bootstrap seed for VM \(vmId)")
+                    throw Self.seedError("could not create guest bootstrap seed for VM \(vmId)", cause: error)
                 }
             }
 
@@ -1086,8 +1086,7 @@ actor LibvirtService: HypervisorService {
                     noCloudSeedToken: try UUID(protocolString: metadata.noCloudSeedToken),
                     networkAttachments: networkAttachments)
             } catch {
-                throw HypervisorServiceError.diskError(
-                    "could not refresh the IMDS bootstrap seed for VM \(vmId)")
+                throw Self.seedError("could not refresh the IMDS bootstrap seed for VM \(vmId)", cause: error)
             }
 
             guard let repairedXML else { return }
@@ -2894,6 +2893,13 @@ actor LibvirtService: HypervisorService {
         let definition = scope == .live ? "live" : "persistent"
         throw HypervisorServiceError.timeout(
             "network interface \(macAddress) remained in VM \(vmId)'s \(definition) domain XML after detach")
+    }
+
+    /// A seed that is blocked stays blocked until an operator acts, so the
+    /// error has to say where.
+    private static func seedError(_ message: String, cause: any Error) -> HypervisorServiceError {
+        guard let blocked = cause as? SubprocessStagingBlockedError else { return .diskError(message) }
+        return .diskError("\(message): \(blocked.localizedDescription)")
     }
 
     /// An unplug acknowledgement is not proof of removal. Keep observing until

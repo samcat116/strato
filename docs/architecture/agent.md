@@ -642,9 +642,10 @@ An interrupted stage is recovered only under an exclusive lease, with that exact
 identity and an allowlisted, agent-owned, unlinked tree. Unknown, replaced, foreign,
 linked, or concurrently leased stages are preserved and refused. Documents are
 created `0600`; the ISO tool writes into that private staging tree. A durable
-`.building` indicator is recorded before spawning and removed only after the tool
-returns. A stage retaining that indicator is refused even after the agent's lease
-is released: an orphaned ISO tool can survive an agent crash, so its exit cannot
+`.building` indicator is recorded before spawning and removed once the tool has
+returned, never started, or was killed after a timeout and seen to exit. A stage
+retaining that indicator is refused even after the agent's lease is released, and
+the VM's error names the path to remove: an orphaned ISO tool can survive an agent crash, so its exit cannot
 be inferred from age or a released lock. Crashes before provenance publication
 also remain refused. Completed/pre-build stages can be reclaimed automatically.
 The finished regular ISO is restricted to `0600`, synchronized, and renamed into

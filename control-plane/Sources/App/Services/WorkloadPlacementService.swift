@@ -51,7 +51,7 @@ actor WorkloadPlacementService {
         attemptDeadline: Date?, attemptsRemaining: Int,
         imageBaseImporter: NIOLockedValueBox<String?>
     ) async throws -> String? {
-        let schedulableAgents = await schedulableAgentsFromDatabase(on: db)
+        let schedulableAgents = await schedulableAgentsFromDatabase(serving: vm.$project.id, on: db)
         let vmId = try vm.requireID().uuidString
         let imageArchitecture = image?.architecture
         var reservedAgentId: String?
@@ -306,7 +306,7 @@ actor WorkloadPlacementService {
     /// Places a sandbox on a compatible Firecracker agent. Networked sandboxes
     /// additionally require overlay support, sandbox networking, and the NIC's site.
     func createSandbox(sandbox: Sandbox, db: Database) async throws {
-        var schedulableAgents = await schedulableAgentsFromDatabase()
+        var schedulableAgents = await schedulableAgentsFromDatabase(serving: sandbox.$project.id)
         let sandboxId = sandbox.id?.uuidString ?? ""
 
         // The NIC rows are written in the create transaction, before placement
@@ -526,8 +526,11 @@ actor WorkloadPlacementService {
 
     /// The scheduler's view of the fleet, assembled from the shared registry:
     /// agent rows (resources refreshed by heartbeats through any replica) and
-    /// per-agent VM counts, filtered to agents whose presence key is live.
-    func schedulableAgentsFromDatabase(on database: (any Database)? = nil) async -> [SchedulableAgent] {
+    /// per-agent VM counts, filtered to agents that serve the project and whose
+    /// presence key is live.
+    func schedulableAgentsFromDatabase(
+        serving projectID: UUID, on database: (any Database)? = nil
+    ) async -> [SchedulableAgent] {
         let db = database ?? app.db
         do {
             async let onlineAgents = Agent.query(on: db)
@@ -537,9 +540,10 @@ actor WorkloadPlacementService {
             async let clusterInstant = ClusterClock.read(on: db)
             async let identityCapable = Self.vmGuestIdentityAgents(on: db)
             async let diskSizeCapable = Self.agents(offering: AgentProtocolCompatibility.sandboxDiskSize, on: db)
-            let (agents, runningVMCounts, instant, identityAgentIDs, diskSizeAgentIDs) = try await (
+            let (online, runningVMCounts, instant, identityAgentIDs, diskSizeAgentIDs) = try await (
                 onlineAgents, groupedCounts, clusterInstant, identityCapable, diskSizeCapable
             )
+            let agents = try await online.serving(projectID: projectID, on: db)
             // Read after the rows, so telemetry they carry is never in its future.
             let evidenceInstant = try await ClusterClock.read(on: db)
 

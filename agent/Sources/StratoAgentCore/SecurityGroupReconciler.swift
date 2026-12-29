@@ -803,9 +803,9 @@ extension SecurityGroupReconciler {
         var failedByGroup: [UUID: (message: String, classification: ObservedFailureClassification)] = [:]
         var globalFailure: (message: String, classification: ObservedFailureClassification)?
         let groupIDByPlanName = Dictionary(
-            uniqueKeysWithValues: securityGroups.map {
+            securityGroups.map {
                 (OVNNaming.portGroupName(securityGroupId: validatedProtocolUUID($0.id)), validatedProtocolUUID($0.id))
-            })
+            }, uniquingKeysWith: { first, _ in first })
         if !unexpressed.isEmpty {
             logger.error(
                 "Security-group rules from a newer control plane could not be expressed as ACLs; they are NOT enforced",

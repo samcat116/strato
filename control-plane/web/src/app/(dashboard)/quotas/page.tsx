@@ -112,32 +112,40 @@ export default function QuotasPage() {
     [hierarchy, orgId]
   );
 
-  // Organization and folder quotas are gated by `org:update` on the
-  // organization; a project's own quotas by `quota:manage` on that project.
+  // The server asks `quota:manage` on the project for a project's quotas, on the
+  // organization for its own, and on both the organization and the folder for a
+  // folder's.
   const { permissions } = usePermissions([
     ...(orgId
       ? [
           {
             key: "org",
-            action: "org:update",
+            action: "quota:manage",
             node: { type: "organization" as const, id: orgId },
           },
         ]
       : []),
-    ...scopes.flatMap((scope) =>
-      scope.target.scope === "project"
-        ? [
-            {
-              key: scope.key,
-              action: "quota:manage",
-              node: { type: "project" as const, id: scope.target.projectId },
-            },
-          ]
-        : []
-    ),
+    ...scopes.flatMap(({ key, target }) => {
+      if (target.scope === "organization") return [];
+      const node =
+        target.scope === "project"
+          ? { type: "project" as const, id: target.projectId }
+          : { type: "organizational_unit" as const, id: target.ouId };
+      return [{ key, action: "quota:manage", node }];
+    }),
   ]);
-  const canManage = (scope: QuotaScope) =>
-    permissions[scope.target.scope === "project" ? scope.key : "org"] ?? false;
+  const canManage = ({ key, target }: QuotaScope) => {
+    const onOrganization = permissions["org"] ?? false;
+    const onScope = permissions[key] ?? false;
+    switch (target.scope) {
+      case "organization":
+        return onOrganization;
+      case "ou":
+        return onOrganization && onScope;
+      case "project":
+        return onScope;
+    }
+  };
 
   const openCreate = (scope: QuotaScope) => {
     setEditingQuota(undefined);
