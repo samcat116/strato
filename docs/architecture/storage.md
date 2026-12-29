@@ -704,17 +704,18 @@ It has a generation like an account, and its account's desired state carries it.
   in each account, `strato-` and the end of the account's number, whose key the gateway makes and
   keeps. The agent asks for the key when it needs it, and it never reaches the control plane.
 - **Drift.** The bucket's policy, versioning and lifecycle rules are checked with the bucket, every ten
-  minutes. The lifecycle rule's ID has its settings, because setting a rule again makes the gateway
-  start over with the bucket.
+  minutes. A lifecycle rule that has the wanted values is left alone, because setting it again makes the
+  gateway start over with the bucket.
 - **Public read** is a bucket policy that allows `s3:GetObject` to everyone. ACLs that would open more
   are always blocked. On private buckets, public policies are blocked too.
 - **Deletion** goes through S3, which refuses it for a bucket with objects. The Admin Ops API could
   delete the objects too, even those that object lock protects, so the agent never uses it for that.
   A refused deletion is called off, so that a bucket doesn't vanish on the day it becomes empty.
 - **Emptying** is a numbered request. The agent deletes page by page, for up to 20 seconds in each
-  look, and reports the number once it is through. The control plane then stops sending it, and an
-  agent never carries out the same number twice, because by then there may be new objects. If another
-  agent takes over halfway, it starts again with what is left.
+  look, and reports the number once it is through. The control plane then stops sending it. An agent
+  remembers what it has carried out, because by then there may be new objects. If it restarts before the
+  control plane has heard, or another agent takes over, it goes through the bucket again. That is why
+  `isEmptying` means that new objects may be deleted too, until it is false.
 
 ### Access keys
 
