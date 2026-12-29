@@ -90,9 +90,11 @@ struct GroupManager: Content, Equatable {
     /// fills the group. Those added by hand can go, and so can those of whom Strato
     /// doesn't know who added them.
     func decides(about member: UserGroup.Source?, using provider: UUID?) -> Bool {
-        switch member {
+        let isFilled = provider.map { signInProviders[$0] != nil } ?? false
+        return switch member {
         case .scim: isSynced
-        case .signIn: provider.map { signInProviders[$0] != nil } ?? false
+        case .signIn: isFilled
+        case .scimAndSignIn: isSynced || isFilled
         case .manual, nil: false
         }
     }
@@ -118,12 +120,12 @@ struct GroupManager: Content, Equatable {
     func requireRemovable(_ userIDs: [UUID], from groupID: UUID, on db: any Database) async throws {
         let synced = try await UserGroup.query(on: db)
             .filter(\.$group.$id == groupID).filter(\.$user.$id ~~ userIDs)
-            .filter(\.$source ~~ [.scim, .signIn])
+            .filter(\.$source ~~ [.scim, .signIn, .scimAndSignIn])
             .join(parent: \.$user).sort(User.self, \.$username).with(\.$user).all()
         guard let member = synced.first(where: { decides(about: $0.source, using: $0.user.$oidcProvider.id) })
         else { return }
         let filler =
-            member.source == .scim
+            member.source != .signIn && isSynced
             ? sentence : Self.filled(by: member.user.$oidcProvider.id.flatMap { signInProviders[$0] })
         throw Abort(
             .conflict,
