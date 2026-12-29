@@ -128,7 +128,7 @@ public struct ResolverRenderRequest: Sendable {
             },
             upstreams: networks.flatMap { ["\($0.networkId.uuidString)"] + $0.upstreams },
             searchDomain: networks.map { $0.searchDomain ?? "" }.joined(separator: ","),
-            bindAddresses: networks.flatMap(\.bindAddresses))
+            bindAddresses: networks.flatMap { $0.bindAddresses + ["s3", $0.objectGatewayHost ?? ""] })
     }
 
     /// The rendered configuration for the whole host.

@@ -24,7 +24,7 @@ package func withLabelHistoryChecked(_ app: Application, _ test: () async throws
     ).all(decodingColumn: "change", as: String.self)
     #expect(unattributed == [], "These label changes name nobody")
 
-    for table in RecordLabelChanges.tables {
+    for table in LabeledTables.all {
         let unexplained = try await sql.raw(
             """
             WITH latest AS (

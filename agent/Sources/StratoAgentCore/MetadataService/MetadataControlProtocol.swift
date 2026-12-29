@@ -9,27 +9,38 @@ public enum MetadataParentMessage: Codable, Sendable, Equatable {
     case identityResponse(MetadataIdentityResponse)
 }
 
+/// What the guest needs from the parent: an identity token for an audience, or
+/// its VM's temporary S3 credentials (#1682).
+public enum MetadataIdentitySubject: Codable, Sendable, Equatable {
+    case token(audience: String, ttlSeconds: Int)
+    case bucketCredentials
+}
+
 public struct MetadataIdentityRequest: Codable, Sendable, Equatable {
     public let requestId: UUID
     public let vmId: UUID
-    public let audience: String
-    public let ttlSeconds: Int
+    public let subject: MetadataIdentitySubject
 
-    public init(requestId: UUID, vmId: UUID, audience: String, ttlSeconds: Int) {
+    public init(requestId: UUID, vmId: UUID, subject: MetadataIdentitySubject) {
         self.requestId = requestId
         self.vmId = vmId
-        self.audience = audience
-        self.ttlSeconds = ttlSeconds
+        self.subject = subject
+    }
+
+    public init(requestId: UUID, vmId: UUID, audience: String, ttlSeconds: Int) {
+        self.init(requestId: requestId, vmId: vmId, subject: .token(audience: audience, ttlSeconds: ttlSeconds))
     }
 }
 
 public struct MetadataIdentityResponse: Codable, Sendable, Equatable {
     public let requestId: UUID
     public let svid: GuestJWTSVIDResponse?
+    public let credentials: TemporaryS3Credentials?
 
-    public init(requestId: UUID, svid: GuestJWTSVIDResponse?) {
+    public init(requestId: UUID, svid: GuestJWTSVIDResponse? = nil, credentials: TemporaryS3Credentials? = nil) {
         self.requestId = requestId
         self.svid = svid
+        self.credentials = credentials
     }
 }
 
@@ -82,7 +93,7 @@ public enum MetadataControlProtocol {
 /// Listener-side request/reply adapter over the child's stdout and stdin.
 public actor MetadataIdentityIPCClient {
     private struct Pending {
-        let continuation: CheckedContinuation<GuestJWTSVIDResponse, Error>
+        let continuation: CheckedContinuation<MetadataIdentityResponse, Error>
         let timeoutTask: Task<Void, Never>
     }
 
@@ -103,8 +114,20 @@ public actor MetadataIdentityIPCClient {
     }
 
     public func mint(vmId: UUID, audience: String, ttlSeconds: Int) async throws -> GuestJWTSVIDResponse {
-        let request = MetadataIdentityRequest(
-            requestId: UUID(), vmId: vmId, audience: audience, ttlSeconds: ttlSeconds)
+        let response = try await ask(
+            MetadataIdentityRequest(requestId: UUID(), vmId: vmId, audience: audience, ttlSeconds: ttlSeconds))
+        guard let svid = response.svid else { throw GuestIdentityMintingError.unavailable }
+        return svid
+    }
+
+    public func bucketCredentials(vmId: UUID) async throws -> TemporaryS3Credentials {
+        let response = try await ask(
+            MetadataIdentityRequest(requestId: UUID(), vmId: vmId, subject: .bucketCredentials))
+        guard let credentials = response.credentials else { throw GuestIdentityMintingError.unavailable }
+        return credentials
+    }
+
+    private func ask(_ request: MetadataIdentityRequest) async throws -> MetadataIdentityResponse {
         let frame = try MetadataControlProtocol.encode(request)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -137,13 +160,7 @@ public actor MetadataIdentityIPCClient {
     }
 
     public func receive(_ response: MetadataIdentityResponse) {
-        guard let svid = response.svid else {
-            complete(
-                requestId: response.requestId,
-                with: .failure(GuestIdentityMintingError.unavailable))
-            return
-        }
-        complete(requestId: response.requestId, with: .success(svid))
+        complete(requestId: response.requestId, with: .success(response))
     }
 
     public func finish() {
@@ -161,7 +178,7 @@ public actor MetadataIdentityIPCClient {
 
     private func complete(
         requestId: UUID,
-        with result: Result<GuestJWTSVIDResponse, Error>
+        with result: Result<MetadataIdentityResponse, Error>
     ) {
         guard let request = pending.removeValue(forKey: requestId) else { return }
         request.timeoutTask.cancel()

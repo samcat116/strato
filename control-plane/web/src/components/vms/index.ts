@@ -3,6 +3,7 @@ export { VMStatusBadge } from "./vm-status-badge";
 export { VMActions } from "./vm-actions";
 export { CreateVMDialog } from "./create-vm-dialog";
 export { LogViewer } from "./log-viewer";
+export { VMBucketsCard } from "./vm-buckets-card";
 export { VMVolumesCard } from "./vm-volumes-card";
 export { VMNetworkCard } from "./vm-network-card";
 export { VMSnapshotsCard } from "./vm-snapshots-card";

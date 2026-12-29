@@ -38,6 +38,7 @@ import {
   VMStatusBadge,
   VMActions,
   LogViewer,
+  VMBucketsCard,
   VMVolumesCard,
   VMNetworkCard,
   VMSnapshotsCard,
@@ -366,6 +367,7 @@ export function VMDetailPage({ id }: { id: string }) {
 
           <VMNetworkCard vm={vm} />
           <VMVolumesCard vm={vm} />
+          <VMBucketsCard vm={vm} />
           <VMSnapshotsCard vm={vm} />
           <VMMovesCard vm={vm} />
           <MetadataCard target={metadataTargets.vm(vm)} onSaved={invalidateVMs} />

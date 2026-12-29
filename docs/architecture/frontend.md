@@ -27,8 +27,8 @@ Everything lives under `control-plane/web/src/`:
   redirects unauthenticated users to `/login` (and users with zero orgs to
   `/onboarding`), and mounts the `Sidebar`, `Header`, and the global
   `MutationWatcher`. Pages cover VMs, sandboxes, images, agents, sites,
-  networks, security groups, floating IPs, load balancers, DNS zones, storage,
-  projects, folders, quotas, access, workload identity, admin (users, audit,
+  networks, security groups, floating IPs, load balancers, DNS zones, storage
+  (devices, volumes, snapshots, buckets), projects, folders, quotas, access, workload identity, admin (users, audit,
   governance), and settings (profile, organization, API keys, CLI sessions,
   webhooks, project integrations).
 
