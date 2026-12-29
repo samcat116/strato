@@ -83,6 +83,7 @@ struct RuleAdministrationTests {
 
     private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
         try await withTestApp { app in
+            app.acceptsOlderRules = true
             let builder = TestDataBuilder(db: app.db)
             let organization = try await builder.createOrganization(name: "Lockout")
             let project = try await builder.createProject(name: "A", description: "", organization: organization)
