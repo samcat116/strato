@@ -212,6 +212,16 @@ enum ManagedCephCluster {
                     .conflict,
                     reason: "Only a host that runs one of the cluster's monitors can take over as storage controller")
             }
+            // An agent that doesn't know the gateway would neither change it nor
+            // take it down. The layout outlasts a removed gateway, whose services
+            // may still have to go.
+            if cluster.plan?.objectLayout != nil,
+                try await !ManagedObjectStorageGateway.canRunGateway(cluster, controllerID: agentID, on: db)
+            {
+                throw Abort(
+                    .conflict,
+                    reason: "The agent of this host is too old to look after the cluster's S3 gateway. Update it")
+            }
             cluster.$storageControllerAgent.id = agentID
             cluster.convergencePhase = nil
             advance(cluster, at: instant)

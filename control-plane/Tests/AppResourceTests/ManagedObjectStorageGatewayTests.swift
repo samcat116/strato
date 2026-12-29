@@ -73,11 +73,14 @@ struct ManagedObjectStorageGatewayTests {
 
     private func withCluster(
         _ names: [String] = ["a", "b", "c"], capabilities: [String] = Self.capabilities, copies: Int? = nil,
-        hasDisks: Bool = true, _ test: (Cluster) async throws -> Void
+        hasDisks: Bool = true, tooOld: Set<String> = [], _ test: (Cluster) async throws -> Void
     ) async throws {
         try await withManagedCephFixture { fixture in
             var hosts: [String: UUID] = [:]
-            for name in names { hosts[name] = try await fixture.addAgent(name, capabilities: capabilities) }
+            for name in names {
+                hosts[name] = try await fixture.addAgent(
+                    name, capabilities: tooOld.contains(name) ? [AgentProtocolCompatibility.cephCluster] : capabilities)
+            }
             let controller = try await fixture.createWithMembers(hosts, copies: copies)
             let cluster = Cluster(fixture: fixture, hosts: hosts, controller: controller)
             if hasDisks {
@@ -271,6 +274,28 @@ struct ManagedObjectStorageGatewayTests {
             #expect(try await cluster.put(request(certificate), token: token).status == .forbidden)
             #expect(try await ObjectStorageGateway.query(on: cluster.fixture.app.db).count() == 0)
             #expect(try await StoredSecret.query(on: cluster.fixture.app.db).count() == 0)
+        }
+    }
+
+    @Test("A host that can't look after the gateway doesn't take over as storage controller")
+    func takeOver() async throws {
+        let certificate = try TestCertificate(for: ["s3.example.com"])
+        try await withCluster(tooOld: ["b"]) { cluster in
+            func move(to name: String) async throws -> TestingHTTPResponse {
+                try await cluster.fixture.send(
+                    .PUT, cluster.fixture.path("/storage-controller"),
+                    body: UpdateStorageControllerRequest(storageControllerAgentId: cluster.hosts[name]!))
+            }
+            // Without a gateway, any of them does.
+            #expect(try await move(to: "b").status == .ok)
+            #expect(try await move(to: "a").status == .ok)
+
+            _ = try await cluster.put(request(certificate))
+            #expect(try reason(try await move(to: "b")).contains("too old"))
+            // Its services may still have to go.
+            #expect(try await cluster.fixture.send(.DELETE, cluster.path).status == .noContent)
+            #expect(try reason(try await move(to: "b")).contains("too old"))
+            #expect(try await move(to: "c").status == .ok)
         }
     }
 

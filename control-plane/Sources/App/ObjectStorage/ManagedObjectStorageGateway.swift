@@ -261,7 +261,14 @@ enum ManagedObjectStorageGateway {
 
     static func canRunGateway(_ cluster: CephCluster, on db: any Database) async throws -> Bool {
         guard let controllerID = cluster.$storageControllerAgent.id else { return false }
-        return try await StorageControllerAuthority.agents(
+        return try await canRunGateway(cluster, controllerID: controllerID, on: db)
+    }
+
+    /// Whether `cluster`'s gateway works with this agent as storage controller.
+    static func canRunGateway(
+        _ cluster: CephCluster, controllerID: UUID, on db: any Database
+    ) async throws -> Bool {
+        try await StorageControllerAuthority.agents(
             siteID: cluster.$site.id, supporting: AgentProtocolCompatibility.cephObjectGateway, on: db
         ).contains(controllerID)
     }
