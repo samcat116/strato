@@ -1006,7 +1006,15 @@ fails over by itself.
     only lost its tunnels, and the gateway stays there.
   - At a BGP site, it asks FRR whether this host still has a session. Without one,
     this host is the one that is cut off, so the other host gets the gateways.
-    Peered sites have no such check.
+  - At a peered site the BGP session is with the other host, not an independent
+    router. Before the controller takes another host's gateway, it requires a fresh ARP
+    reply from an independent IPv4 default router on the peering LAN. When no
+    such router is configured or reachable, the binding stays where it is and
+    the agent retries. A router's ARP reply proves local L2 reachability, not
+    end-to-end routing or the other host's death; peer-only partitions are
+    still ambiguous. A site with no suitable default router needs an operator
+    to resolve the ambiguity rather than assuming a lost tunnel means a dead
+    host.
   - On two KVM hosts at a LAN site, a power cut of the gateway host interrupted
     traffic for 5 seconds and a normal shutdown for 8. See
     [measured outages](#measured-outages-at-a-bgp-site) for a BGP site.
@@ -1023,8 +1031,9 @@ fails over by itself.
   has no working uplink, even if its links and tunnels are up. Its agent looks
   every 3 seconds and tells the control plane at once, which matters when the
   tunnels use another network (`ovn_encap_ip`). When every host loses its
-  sessions, the gateways stay where they are. At a peered site the agent does not
-  check this.
+  sessions, the gateways stay where they are. At a peered site the agent only
+  probes the upstream router before a local gateway takeover; this is not a
+  periodic uplink-health report.
 - **Which order.** Each router ranks the hosts by a hash of its own key and the
   host's OVN name. A host that joins or leaves moves only the projects it takes
   or had.

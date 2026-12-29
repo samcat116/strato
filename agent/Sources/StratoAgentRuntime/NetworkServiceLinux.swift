@@ -48,6 +48,8 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     var settledGatewayHosts: [String: GatewayHostWatch.Reachability]?
     /// Whether an unreachable gateway host was still in use, to log that once.
     var isUnreachableGatewayInUse = false
+    /// Logs withheld peered takeovers once; the witness is retried every watch pass.
+    var isPeeredGatewayTakeoverWithheld = false
     /// Whether BGP connects this host to an upstream router, if FRR says.
     let hasUpstreamSession: @Sendable () async -> Bool?
     /// Keeps VMs away from this host's own services at a routed site (STR-444).

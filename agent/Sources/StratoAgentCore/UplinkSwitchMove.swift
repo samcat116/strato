@@ -138,6 +138,29 @@ public enum ARPProbe {
             && Array(frame[22..<28]) == bytes(mac) && Array(frame[28..<32]) == bytes(address)
     }
 
+    /// Ask a directly attached upstream router whose MAC is not known yet.
+    /// This is a fresh broadcast request, not a lookup in a possibly stale ARP cache.
+    public static func upstreamRequest(for address: IPv4Address, from source: MACAddress) -> [UInt8] {
+        [UInt8](repeating: 0xff, count: 6) + bytes(source) + header + [0, 1] + bytes(source)
+            + [UInt8](repeating: 0, count: 10) + bytes(address)
+    }
+
+    /// Count only a reply from the requested IPv4 address to this probe's MAC.
+    /// The request has no sender IP, so the target protocol address must be zero.
+    public static func isUpstreamReply(
+        _ frame: some Collection<UInt8>, from address: IPv4Address, to source: MACAddress
+    ) -> Bool {
+        guard frame.count >= frameSize else { return false }
+        let frame = [UInt8](frame.prefix(frameSize))
+        let ours = bytes(source)
+        let theirs = Array(frame[22..<28])
+        return Array(frame[12..<20]) == header && frame[20..<22].elementsEqual([0, 2])
+            && frame[28..<32].elementsEqual(bytes(address)) && frame[32..<38].elementsEqual(ours)
+            && frame[38..<42].elementsEqual([0, 0, 0, 0]) && frame[0..<6].elementsEqual(ours)
+            && frame[6..<12].elementsEqual(theirs) && theirs != ours && theirs[0] & 1 == 0
+            && theirs.contains(where: { $0 != 0 })
+    }
+
     private static func bytes(_ address: IPv4Address) -> [UInt8] {
         withUnsafeBytes(of: address.raw.bigEndian, Array.init)
     }

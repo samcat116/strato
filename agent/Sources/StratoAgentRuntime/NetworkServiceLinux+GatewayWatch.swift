@@ -19,6 +19,7 @@ extension NetworkServiceLinux {
         gatewayWatch = GatewayHostWatch()
         watchedGateways = [:]
         settledGatewayHosts = nil
+        isPeeredGatewayTakeoverWithheld = false
     }
 
     #if os(Linux)
@@ -109,9 +110,11 @@ extension NetworkServiceLinux {
 
     /// - Parameters:
     ///   - up: The hosts to which a tunnel works.
+    ///   - peeredUpstream: A fresh, positive witness from the peering LAN, injected by tests.
     ///   - inUse: Which of these router ports still answer on the outside network.
     func checkGateways(
         networkController: String, up: Set<String>, at now: ContinuousClock.Instant = .now,
+        peeredUpstream: (() async -> Bool)? = nil,
         inUse: ([OVNLogicalRouterPort]) async throws -> Set<String>
     ) async throws {
         let others = Set(watchedGateways.values.joined()).subtracting([networkController])
@@ -139,6 +142,33 @@ extension NetworkServiceLinux {
             if isCutOff, next == networkController { next = order.first { $0 != networkController } ?? next }
             if next != current { moves.append((port, current, next)) }
         }
+        // The BGP sessions of a peered site are between its hosts, not with
+        // an independent router. Loss of the peer's tunnels proves neither
+        // that the peer is dead nor that this controller can take its traffic.
+        // Keep the binding until the controller receives an upstream answer.
+        var withheldPeeredTakeover = false
+        if let site = siteUplink, site.uplinkType == .peered,
+            moves.contains(where: { $0.to == networkController && hosts[$0.from] == .unreachable })
+        {
+            let epoch = topologyEpoch
+            let answers: Bool
+            if let peeredUpstream {
+                answers = await peeredUpstream()
+            } else {
+                answers = await peeredUpstreamAnswers(networkController: networkController)
+            }
+            guard siteUplink == site, topologyEpoch == epoch else { return }
+            if !answers {
+                moves.removeAll { $0.to == networkController && hosts[$0.from] == .unreachable }
+                withheldPeeredTakeover = true
+            }
+        }
+        if withheldPeeredTakeover, !isPeeredGatewayTakeoverWithheld {
+            logger.warning(
+                "Leaving the peered gateway on its current host: no answer from an independent IPv4 default router on the peering LAN"
+            )
+        }
+        isPeeredGatewayTakeoverWithheld = withheldPeeredTakeover
         let lost = moves.filter { hosts[$0.from] == .unreachable }
         let used = lost.isEmpty ? [] : try await inUse(lost.map(\.port))
         if !used.isEmpty, !isUnreachableGatewayInUse {
@@ -171,7 +201,7 @@ extension NetworkServiceLinux {
                     ])
             }
         }
-        settledGatewayHosts = used.isEmpty ? hosts : nil
+        settledGatewayHosts = used.isEmpty && !withheldPeeredTakeover ? hosts : nil
     }
 
     /// Which routers another host still answers for.

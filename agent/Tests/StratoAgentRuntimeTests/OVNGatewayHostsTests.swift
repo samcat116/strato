@@ -231,6 +231,34 @@ final class OVNGatewayHostsTests {
         }
     }
 
+    @Test("A cut-off peered controller leaves the remote gateway and retries until its own router answers")
+    func peeredGatewayNeedsWitness() async throws {
+        try await withTwoHosts(type: .peered) { agent, manager in
+            let start = ContinuousClock.now
+            func check(_ up: Set<String>, at seconds: Int, witness: Bool) async throws -> [String] {
+                try await agent.checkGateways(
+                    networkController: "ovn-nc", up: up, at: start + .seconds(seconds),
+                    peeredUpstream: { witness }, inUse: { _ in [] })
+                return try await order(manager).chassis
+            }
+            // Both hosts are up. The negative/absent router witness is not needed.
+            #expect(try await check(["ovn-b"], at: 0, witness: false) == ["ovn-b"])
+            // The controller itself is cut off: the peer's BFD disappeared but
+            // the router does not answer from the controller's LAN.
+            #expect(try await check([], at: 5, witness: false) == ["ovn-b"])
+            #expect(try await check([], at: 6, witness: false) == ["ovn-b"])
+            try await agent.ensureGatewayChassis(for: router, networkController: "ovn-nc")
+            #expect(try await order(manager).chassis == ["ovn-b"])
+            // The other host is really gone: a fresh affirmative witness
+            // allows takeover without waiting for BFD reachability to change.
+            #expect(try await check([], at: 7, witness: true) == ["ovn-nc"])
+            #expect(try await check(["ovn-b"], at: 8, witness: false) == ["ovn-nc"])
+            #expect(try await check(["ovn-b"], at: 68, witness: false) == ["ovn-b"])
+            // A prior affirmative observation cannot authorize a later loss.
+            #expect(try await check([], at: 69, witness: false) == ["ovn-b"])
+        }
+    }
+
     @Test("A network controller that BGP cuts off leaves a gateway where it is if that is another host")
     func cutOffNetworkControllerIsNoGatewayHost() async throws {
         let upstream = Upstream()
