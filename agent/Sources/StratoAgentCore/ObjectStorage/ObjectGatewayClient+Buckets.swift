@@ -16,6 +16,13 @@ extension ObjectGatewayClient {
 
     /// The key of Strato's user in the account, who is made if need be.
     func manager(of account: DesiredObjectAccount) async throws -> S3Credentials {
+        guard let manager = try await manager(of: account, orMake: true) else {
+            throw ObjectGatewayError.unexpectedAnswer("make a user")
+        }
+        return manager
+    }
+
+    func manager(of account: DesiredObjectAccount, orMake: Bool) async throws -> S3Credentials? {
         struct User: Decodable {
             struct Key: Decodable { let access_key: String, secret_key: String }
             let account_id: String?
@@ -25,6 +32,7 @@ extension ObjectGatewayClient {
         let operation = "make a user"
         var response = try await admin("GET", "/user", ["uid": id])
         if Self.errorCode(response) == "NoSuchUser" {
+            guard orMake else { return nil }
             response = try await admin(
                 "PUT", "/user",
                 [
@@ -36,7 +44,10 @@ extension ObjectGatewayClient {
         guard let user = try? JSONDecoder().decode(User.self, from: response.body), let key = user.keys.first else {
             throw ObjectGatewayError.unexpectedAnswer(operation)
         }
-        guard user.account_id == account.accountID else { throw ObjectGatewayError.foreignUser(id) }
+        guard user.account_id == account.accountID else {
+            guard orMake else { return nil }
+            throw ObjectGatewayError.foreignUser(id)
+        }
         return S3Credentials(accessKey: key.access_key, secretKey: key.secret_key)
     }
 

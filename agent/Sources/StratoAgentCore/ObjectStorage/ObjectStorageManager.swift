@@ -35,6 +35,11 @@ public actor ObjectStorageManager {
     private var realized: [String: (account: DesiredObjectAccount, at: ContinuousClock.Instant)] = [:]
     private var realizedBuckets: [String: (bucket: DesiredObjectBucket, at: ContinuousClock.Instant)] = [:]
     private var realizedKeys: [String: (key: DesiredObjectKey, at: ContinuousClock.Instant)] = [:]
+    private var realizedRoles: [String: (role: DesiredObjectRole, at: ContinuousClock.Instant)] = [:]
+    /// The accounts that have just these roles.
+    private var tidiedRoles: [String: (roleIDs: [String], at: ContinuousClock.Instant)] = [:]
+    /// Since when the gateway is known to give out temporary credentials.
+    private var temporaryCredentialsAt: ContinuousClock.Instant?
     private var emptying: [String: Emptying] = [:]
     /// The users that look after the accounts' buckets, for one look.
     private var managers: [String: S3Credentials] = [:]
@@ -78,6 +83,9 @@ public actor ObjectStorageManager {
                 realized = [:]
                 realizedBuckets = [:]
                 realizedKeys = [:]
+                realizedRoles = [:]
+                tidiedRoles = [:]
+                temporaryCredentialsAt = nil
                 emptying = [:]
             }
             self.desired = desired
@@ -190,6 +198,7 @@ public actor ObjectStorageManager {
             var account = wanted
             account.clearBuckets()
             account.clearKeys()
+            account.clearRoles()
             // Other orders go first, and without orders another agent may be at it.
             guard isCurrent(settings) else { break accounts }
             var keys: [ObservedObjectKey] = []
@@ -211,18 +220,21 @@ public actor ObjectStorageManager {
                 }
             }
             var buckets: [ObservedObjectBucket] = []
+            var roles: [ObservedObjectRole] = []
             if problem == nil, !account.isDeleted {
-                (buckets, keys) = await manage(wanted, account, settings, client, until: deadline)
+                (buckets, keys, roles) = await manage(wanted, account, settings, client, until: deadline)
             }
             accounts.append(
                 ObservedObjectAccount(
                     accountId: account.accountID, generation: account.generation, lastError: problem,
-                    buckets: buckets, keys: keys))
+                    buckets: buckets, keys: keys, roles: roles))
         }
         let known = Set(settings.accounts.values.flatMap { $0.buckets.values.map(\.bucketID) })
         realizedBuckets = realizedBuckets.filter { known.contains($0.key) }
         let knownKeys = Set(settings.accounts.values.flatMap { $0.keys.values.map(\.keyID) })
         realizedKeys = realizedKeys.filter { knownKeys.contains($0.key) }
+        let knownRoles = Set(settings.accounts.values.flatMap { $0.roles.values.map(\.roleID) })
+        realizedRoles = realizedRoles.filter { knownRoles.contains($0.key) }
         emptying = emptying.filter { known.contains($0.key) }
         return ObservedObjectStorage(
             gatewayId: settings.gatewayID, generation: settings.generation, release: release, clusterId: cluster,
@@ -239,14 +251,21 @@ public actor ObjectStorageManager {
         var problem: String?
     }
 
-    /// The buckets and keys of one account that this look got to. `account` is
-    /// `wanted` without them.
+    /// The buckets, keys and roles of one account that this look got to. `account`
+    /// is `wanted` without them.
     private func manage(
         _ wanted: DesiredObjectAccount, _ account: DesiredObjectAccount, _ settings: DesiredObjectStorage,
         _ client: ObjectGatewayClient, until deadline: ContinuousClock.Instant
-    ) async -> ([ObservedObjectBucket], [ObservedObjectKey]) {
+    ) async -> ([ObservedObjectBucket], [ObservedObjectKey], [ObservedObjectRole]) {
         let keys = await manage(wanted.keys.values, in: account, settings, client)
-        let keysAreRight = keys.count == wanted.keys.values.count && !keys.contains(where: \.hasLastError)
+        var roles: [ObservedObjectRole] = []
+        // A role opens nothing without a bucket.
+        var keysAreRight = keys.count == wanted.keys.values.count && !keys.contains(where: \.hasLastError)
+        if !wanted.roles.values.isEmpty || !wanted.buckets.values.isEmpty {
+            let outcome = await manage(wanted.roles.values, in: account, settings, client)
+            roles = outcome.reports
+            keysAreRight = keysAreRight && outcome.areRight
+        }
         var reports: [ObservedObjectBucket] = []
         for wanted in wanted.buckets.values {
             guard isCurrent(settings) else { break }
@@ -277,7 +296,7 @@ public actor ObjectStorageManager {
             }
             reports.append(report)
         }
-        return (reports, keys)
+        return (reports, keys, roles)
     }
 
     /// The keys of one account that this look got to.
@@ -311,6 +330,61 @@ public actor ObjectStorageManager {
             reports.append(report)
         }
         return reports
+    }
+
+    /// The roles of one account that this look got to, and whether none of them can
+    /// open a bucket that it shouldn't.
+    private func manage(
+        _ roles: [DesiredObjectRole], in account: DesiredObjectAccount, _ settings: DesiredObjectStorage,
+        _ client: ObjectGatewayClient
+    ) async -> (reports: [ObservedObjectRole], areRight: Bool) {
+        let isOld = { (at: ContinuousClock.Instant) in self.now() >= at + Self.accountInterval }
+        let issuer = settings.optionalIdentityIssuer
+        let roleIDs = roles.map(\.roleID).sorted()
+        let last = tidiedRoles[account.accountID]
+        var problem: (any Error)?
+        if last?.roleIDs != roleIDs || last.map({ isOld($0.at) }) ?? true {
+            tidiedRoles[account.accountID] = nil
+            do {
+                let manager = try await manager(of: account, client)
+                try await client.deleteRoles(except: roleIDs, as: manager)
+                if let issuer, !roles.isEmpty { try await client.trust(issuer, in: account, as: manager) }
+                if desired == settings { tidiedRoles[account.accountID] = (roleIDs, now()) }
+            } catch {
+                problem = error
+            }
+        }
+        var areRight = problem == nil
+        var reports: [ObservedObjectRole] = []
+        for role in roles {
+            guard isCurrent(settings) else { return (reports, false) }
+            var report = ObservedObjectRole(roleId: role.roleID, generation: role.generation)
+            do {
+                if let last = realizedRoles[role.roleID], last.role == role, !isOld(last.at) {
+                } else {
+                    realizedRoles[role.roleID] = nil
+                    try await client.realize(role, in: account, issuer: issuer, as: manager(of: account, client))
+                    if desired == settings { realizedRoles[role.roleID] = (role, now()) }
+                }
+                // Without these the role is right, but of no use.
+                if !role.reads.values.isEmpty || !role.writes.values.isEmpty {
+                    if let problem { throw problem }
+                    if issuer == nil { throw ObjectGatewayError.noIssuer }
+                    if temporaryCredentialsAt.map(isOld) ?? true {
+                        temporaryCredentialsAt = nil
+                        try await client.checkTemporaryCredentials(as: manager(of: account, client))
+                        temporaryCredentialsAt = now()
+                    }
+                }
+            } catch ObjectGatewayError.superseded {
+                return (reports, false)
+            } catch {
+                if realizedRoles[role.roleID] == nil { areRight = false }
+                report.lastError = "\(error)"
+            }
+            reports.append(report)
+        }
+        return (reports, areRight)
     }
 
     private func manager(of account: DesiredObjectAccount, _ client: ObjectGatewayClient) async throws -> S3Credentials

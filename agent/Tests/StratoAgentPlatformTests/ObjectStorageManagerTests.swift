@@ -53,12 +53,15 @@ final class ScriptedGateway: ObjectGatewayTransport {
         let script = script.withLock { $0 }
         if let failure = script.failure { throw failure }
         let (status, body) =
-            request.url.contains("/admin/user")
-            ? script.user
-            : request.url.contains("/admin/info")
-                ? (200, #"{"info":{"storage_backends":[{"name":"rados","cluster_id":"\#(script.cluster)"}]}}"#)
-                : request.url.contains("/admin/account")
-                    ? script.account ?? self.script.withLock { Self.account(request, &$0) } : script.root
+            request.url.contains("uid=")
+            // Nobody made users for the accounts.
+            ? (404, #"{"Code":"NoSuchUser"}"#)
+            : request.url.contains("/admin/user")
+                ? script.user
+                : request.url.contains("/admin/info")
+                    ? (200, #"{"info":{"storage_backends":[{"name":"rados","cluster_id":"\#(script.cluster)"}]}}"#)
+                    : request.url.contains("/admin/account")
+                        ? script.account ?? self.script.withLock { Self.account(request, &$0) } : script.root
         return ObjectGatewayHTTPResponse(status: status, server: script.server, body: Data(body.utf8))
     }
 
@@ -144,6 +147,11 @@ struct ObjectStorageManagerTests {
         #expect(
             try await outcome { $0.user = (403, #"{"Code":"AccessDenied"}"#) }.lastError
                 .contains("accounts=*;buckets=read;info=read;users=*"))
+        #expect(
+            try await outcome {
+                $0.user = (403, #"{"Code":"AccessDenied"}"#)
+                $0.root = (403, "<Error><Code>AccessDenied</Code></Error>")
+            }.lastError == ObjectGatewayError.unknownKeys.description)
         #expect(
             try await outcome {
                 $0.user = (200, #"{"caps":[{"type":"users","perm":"*"},{"type":"buckets","perm":"read"}]}"#)
@@ -407,11 +415,13 @@ struct RealObjectGatewayTests {
     func check() async throws {
         let gateway = try RealGateway()
         #expect(try await gateway.client().check() != nil)
-        await #expect(throws: ObjectGatewayError.wrongSecretKey) {
-            _ = try await gateway.client(secretKey: "nonsense").check()
-        }
-        await #expect(throws: ObjectGatewayError.unknownAccessKey) {
-            _ = try await gateway.client(accessKey: "nobody").check()
+        for (client, reason) in [
+            (try gateway.client(secretKey: "nonsense"), ObjectGatewayError.wrongSecretKey),
+            (try gateway.client(accessKey: "nobody"), .unknownAccessKey),
+        ] {
+            let error = await #expect(throws: ObjectGatewayError.self) { _ = try await client.check() }
+            // With `rgw_s3_auth_use_sts`, it doesn't tell the two apart.
+            #expect(error == reason || error == .unknownKeys)
         }
         await #expect(throws: ObjectGatewayError.self) {
             _ = try await gateway.client(endpoint: "http://127.0.0.1:1").check()

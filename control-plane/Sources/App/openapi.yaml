@@ -673,6 +673,70 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /api/vms/{vmID}/buckets:
+    parameters:
+      - $ref: "#/components/parameters/VMID"
+    get:
+      operationId: getVMBucketAccess
+      summary: Show which buckets a VM can use without an access key
+      tags: [Virtual Machines]
+      responses:
+        "200":
+          description: The VM's access to buckets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VMBucketAccess" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/vms/{vmID}/buckets/{bucketId}:
+    parameters:
+      - $ref: "#/components/parameters/VMID"
+      - $ref: "#/components/parameters/BucketID"
+    put:
+      operationId: setVMBucketAccess
+      summary: Let a VM use a bucket without an access key
+      description: >-
+        AWS SDKs in the VM get temporary credentials from its instance
+        metadata. Everyone who can enter the VM can use the bucket, so this
+        requires `vm:update` on the VM and, on the bucket, `bucket:readObjects`,
+        with `bucket:writeObjects` for `readWrite`. The bucket has to be in the
+        VM's project, and all buckets of a VM at one site. Only for QEMU VMs.
+      tags: [Virtual Machines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetVMBucketAccessRequest" }
+      responses:
+        "200":
+          description: The VM's access to buckets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VMBucketAccess" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      operationId: removeVMBucketAccess
+      summary: Take a bucket away from a VM
+      description: >-
+        Also stops the credentials that the VM already has, once the gateway
+        knows. Requires `vm:update`.
+      tags: [Virtual Machines]
+      responses:
+        "200":
+          description: The VM's access to buckets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VMBucketAccess" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/vms/{vmID}/start:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -21300,10 +21364,54 @@ components:
           maximum: 1048576
           description: How much the project may store, in GiB.
 
+    SetVMBucketAccessRequest:
+      type: object
+      required: [access]
+      properties:
+        access: { $ref: "#/components/schemas/ObjectStorageKeyAccess" }
+    VMBucketAccess:
+      type: object
+      description: The buckets that a VM can use without an access key.
+      required: [vmId, buckets]
+      properties:
+        vmId: { type: string, format: uuid }
+        buckets:
+          type: array
+          items:
+            type: object
+            required: [id, access]
+            properties:
+              id: { type: string, format: uuid }
+              name:
+                type: string
+                description: Absent if you may not see the bucket.
+              access: { $ref: "#/components/schemas/ObjectStorageKeyAccess" }
+        status:
+          type: string
+          enum: [pending, ready, error, deleting]
+          description: >-
+            `ready` when the gateway has the access as shown here, `deleting`
+            until it has taken the last bucket away. Absent if there is none.
+            After an `error`, the site's agent tries again every minute.
+        lastError:
+          type: string
+          description: Why the gateway doesn't have the access as wanted.
+        issue:
+          type: string
+          description: >-
+            Why the VM can't get credentials, whatever the gateway has. Its
+            instance metadata may be off, for example.
+        siteId: { type: string, format: uuid }
+        endpoint:
+          type: string
+          description: The URL that S3 clients in the VM use.
+        roleArn:
+          type: string
+          description: The role on the gateway that the VM's credentials are for.
     ObjectStorageKeyAccess:
       type: string
       description: >-
-        What a key may do with the objects of its buckets. Neither value lets it
+        What a key or a VM may do with the objects of its buckets. Neither value lets it
         create, delete or change a bucket.
       enum: [read, readWrite]
     ObjectStorageKey:

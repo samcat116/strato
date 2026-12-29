@@ -79,6 +79,8 @@ enum AuditEventType: String, Sendable {
     case objectStorageKeyCreated = "object_storage.key_created"
     case objectStorageKeyRevoked = "object_storage.key_revoked"
     case objectStorageKeyExpired = "object_storage.key_expired"
+    case objectStorageVMAccessGranted = "object_storage.vm_access_granted"
+    case objectStorageVMAccessRevoked = "object_storage.vm_access_revoked"
 }
 
 // MARK: - Record

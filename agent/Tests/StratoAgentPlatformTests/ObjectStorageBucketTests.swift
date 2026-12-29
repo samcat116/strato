@@ -23,6 +23,9 @@ final class BucketGateway: ObjectGatewayTransport {
         /// What was asked for to make each user.
         var orders: [String: [String: String]] = [:]
         var policies: [String: String] = [:]
+        var roles: [String: (trust: String, policy: String?)] = [:]
+        var issuers: Set<String> = []
+        var givesTemporaryCredentials = true
         /// The account that they are in.
         var usersAccount = "RGW00000000000000001"
         var buckets: [String: Bucket] = [:]
@@ -75,8 +78,16 @@ final class BucketGateway: ObjectGatewayTransport {
             }
         case "/" where request.method == "POST":
             #expect(request.headers["authorization"]?.contains("Credential=MK/") == true)
-            #expect(request.headers["authorization"]?.contains("/iam/") == true)
-            answer = state.withLock { Self.iam(request, &$0) }
+            let isSTS = request.headers["authorization"]?.contains("/sts/") == true
+            #expect(isSTS || request.headers["authorization"]?.contains("/iam/") == true)
+            answer = state.withLock {
+                guard isSTS else { return Self.iam(request, &$0) }
+                return $0.givesTemporaryCredentials
+                    ? (200, Self.session) : (400, "<Error><Code>InvalidArgument</Code></Error>")
+            }
+        case "/" where request.headers["x-amz-security-token"] != nil:
+            #expect(request.headers["authorization"]?.contains("Credential=TK/") == true)
+            answer = (200, "")
         case "/",
             _ where url.path.hasPrefix("/admin/"):
             return try await accounts.send(request)
@@ -89,12 +100,56 @@ final class BucketGateway: ObjectGatewayTransport {
             status: answer.0, server: "Ceph Object Gateway (tentacle)", body: Data(answer.1.utf8))
     }
 
+    static let session = """
+        <GetSessionTokenResponse><GetSessionTokenResult><Credentials><AccessKeyId>TK</AccessKeyId>\
+        <Expiration>2026-12-29T07:37:03.427564454Z</Expiration><SecretAccessKey>TS</SecretAccessKey>\
+        <SessionToken>TT</SessionToken></Credentials></GetSessionTokenResult></GetSessionTokenResponse>
+        """
+
+    private static func roles(_ values: [String: String], _ state: inout State) -> (Int, String)? {
+        let missing = (404, "<Error><Code>NoSuchEntity</Code></Error>")
+        let escaped = { (text: String) in text.replacing("\"", with: "&quot;") }
+        switch values["Action"] {
+        case "ListRoles":
+            let names = state.roles.keys.map { "<member><RoleName>k3mt9$\($0)</RoleName></member>" }
+            return (200, "<ListRolesResult>\(names.joined())</ListRolesResult>")
+        case "ListOpenIDConnectProviders":
+            return (200, state.issuers.map { "<member><Arn>\($0)</Arn></member>" }.joined())
+        case "CreateOpenIDConnectProvider":
+            let name = values["Url"]!.replacing("https://", with: "")
+            state.issuers.insert("arn:aws:iam::RGW00000000000000001:oidc-provider/\(name)")
+        case "DeleteOpenIDConnectProvider": state.issuers.remove(values["OpenIDConnectProviderArn"]!)
+        case "CreateRole": state.roles[values["RoleName"]!] = (values["AssumeRolePolicyDocument"]!, nil)
+        default:
+            guard let name = values["RoleName"] else { return nil }
+            guard let role = state.roles[name] else { return missing }
+            switch values["Action"] {
+            case "GetRole":
+                return (200, "<AssumeRolePolicyDocument>\(escaped(role.trust))</AssumeRolePolicyDocument>")
+            case "GetRolePolicy":
+                return role.policy.map { (200, "<PolicyDocument>\(escaped($0))</PolicyDocument>") } ?? missing
+            case "UpdateAssumeRolePolicy": state.roles[name]?.trust = values["PolicyDocument"]!
+            case "PutRolePolicy": state.roles[name]?.policy = values["PolicyDocument"]
+            case "DeleteRolePolicy":
+                guard role.policy != nil else { return missing }
+                state.roles[name]?.policy = nil
+            case "DeleteRole":
+                guard role.policy == nil else { return (409, "<Error><Code>DeleteConflict</Code></Error>") }
+                state.roles[name] = nil
+            default: return (400, "")
+            }
+        }
+        return (200, "")
+    }
+
     private static func iam(_ request: ObjectGatewayHTTPRequest, _ state: inout State) -> (Int, String) {
         var form = URLComponents()
         form.percentEncodedQuery = String(decoding: request.body, as: UTF8.self)
         let values = Dictionary(uniqueKeysWithValues: form.queryItems!.map { ($0.name, $0.value ?? "") })
+        let action = values["Action"]!
+        if !action.hasPrefix("Get"), !action.hasPrefix("List") { state.changes.append(action) }
+        if let answer = roles(values, &state) { return answer }
         let id = "k3mt9$" + values["UserName"]!
-        if values["Action"] != "GetUserPolicy" { state.changes.append(values["Action"]!) }
         switch values["Action"] {
         case "PutUserPolicy": state.policies[id] = values["PolicyDocument"]
         case "DeleteUserPolicy": state.policies[id] = nil

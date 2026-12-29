@@ -213,7 +213,10 @@ struct AgentGuestIdentityController: RouteCollection {
         }
 
         let config = req.application.guestIdentityIssuanceConfig
-        guard config.permits(audiences: audiences) else {
+        let otherAudiences = audiences.filter { $0 != InstanceBucketAccess.audience }
+        let isForBuckets = otherAudiences.count < audiences.count
+        let mayUseBuckets = isForBuckets ? try await ObjectStorageRoles.hasAccess(vmID, on: req.db) : false
+        guard config.permits(audiences: mayUseBuckets ? otherAudiences : audiences) else {
             throw await refusal(
                 .audienceNotAllowed,
                 status: .forbidden,

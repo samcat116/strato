@@ -12,6 +12,8 @@ export type ObjectStorageSpace = Schema<"ObjectStorageAccount">;
 export type ObjectStorageKey = Schema<"ObjectStorageKey">;
 export type CreateObjectStorageKeyRequest = Schema<"CreateObjectStorageKeyRequest">;
 export type RotateObjectStorageKeyRequest = Schema<"RotateObjectStorageKeyRequest">;
+/** The buckets that a VM can use without an access key. */
+export type VMBucketAccess = Schema<"VMBucketAccess">;
 export type ObjectStorageGateway = Schema<"ObjectStorageGateway">;
 export type UpsertObjectStorageGatewayRequest = Schema<"UpsertObjectStorageGatewayRequest">;
 
@@ -44,6 +46,15 @@ export const objectStorageApi = {
     api.post<ObjectStorageKey>(`${space(key.projectId, key.siteId)}/keys/${key.id}/rotate`, data),
   revokeKey: (key: ObjectStorageKey) =>
     api.delete<ObjectStorageKey>(`${space(key.projectId, key.siteId)}/keys/${key.id}`),
+};
+
+export const vmBucketsApi = {
+  get: (vmId: string, signal?: AbortSignal) =>
+    api.get<VMBucketAccess>(`/api/vms/${vmId}/buckets`, undefined, signal),
+  set: (vmId: string, bucketId: string, access: VMBucketAccess["buckets"][number]["access"]) =>
+    api.put<VMBucketAccess>(`/api/vms/${vmId}/buckets/${bucketId}`, { access }),
+  remove: (vmId: string, bucketId: string) =>
+    api.delete<VMBucketAccess>(`/api/vms/${vmId}/buckets/${bucketId}`),
 };
 
 const gateway = (siteId: string) => `/api/sites/${siteId}/object-storage`;

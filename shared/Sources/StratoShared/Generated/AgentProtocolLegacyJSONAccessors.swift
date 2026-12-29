@@ -3987,6 +3987,16 @@ extension Strato_Agent_V1_InstanceMetadata {
             }
         }
     }
+    var _jsonBucketAccess: Strato_Agent_V1_InstanceBucketAccess? {
+        get { hasBucketAccess ? (bucketAccess) : nil }
+        set {
+            if let value = newValue {
+                self.bucketAccess = value
+            } else {
+                clearBucketAccess()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_MachineProfile {

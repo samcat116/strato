@@ -4,6 +4,7 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
     case unreachable(String)
     case unknownAccessKey
     case wrongSecretKey
+    case unknownKeys
     case clockSkew
     case missingCapabilities([String])
     case tooOld(String?)
@@ -16,6 +17,8 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
     case otherObjectLock(String)
     case lostKey
     case keysFirst
+    case noTemporaryCredentials
+    case noIssuer
     case holdsObjects
     case lockedObjects(Int)
     case unexpectedAnswer(String)
@@ -27,6 +30,7 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
         case .unreachable(let reason): "The gateway can't be reached: \(reason)"
         case .unknownAccessKey: "The gateway doesn't know the administrator's access key"
         case .wrongSecretKey: "The administrator's secret key is wrong"
+        case .unknownKeys: "The administrator's access key or secret key is wrong"
         case .clockSkew: "The clocks of the gateway and this host differ by more than 15 minutes"
         case .missingCapabilities(let missing):
             "The administrator lacks the capabilities \(missing.joined(separator: ", ")). Add them with "
@@ -47,7 +51,12 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
         case .otherObjectLock(let name): "The gateway already has a bucket '\(name)' with another object lock setting"
         case .lostKey:
             "The gateway no longer has this key, and Strato doesn't keep secrets. Revoke it and make another one"
-        case .keysFirst: "The bucket waits until all of the project's access keys are up to date"
+        case .keysFirst:
+            "The bucket waits until all of the project's access keys, and what its VMs may do, are up to date"
+        case .noTemporaryCredentials:
+            "The gateway gives out no temporary credentials, which VMs need. Set 'rgw_sts_key' to 16 characters of "
+                + "your own and 'rgw_s3_auth_use_sts' to true, and restart it"
+        case .noIssuer: "This installation publishes no keys for identity tokens, so VMs can't use buckets"
         case .holdsObjects: "The bucket still holds objects"
         case .lockedObjects(let count):
             "Object lock still protects \(count) version\(count == 1 ? "" : "s") of objects in the bucket"
@@ -89,6 +98,11 @@ struct ObjectGatewayClient: Sendable {
         guard user.status == 200 else {
             // Even looking at its own user takes a capability.
             guard user.status != 403 else {
+                // One that gives out temporary credentials doesn't say that it doesn't
+                // know a key. Anyone whom it knows may list their own buckets.
+                let buckets = try await signed(
+                    "GET", at: adminEndpoint, path: "/", query: [:], credentials: administrator)
+                guard buckets.status != 403 else { throw ObjectGatewayError.unknownKeys }
                 throw ObjectGatewayError.missingCapabilities(Self.neededCapabilities.map(\.description))
             }
             throw refusal(user, to: "show its administrator")

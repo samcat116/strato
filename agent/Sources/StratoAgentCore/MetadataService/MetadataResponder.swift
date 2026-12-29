@@ -274,6 +274,9 @@ public actor MetadataResponder {
         }
 
         guard case .document(let path) = route else { return .rejected(404, "not found") }
+        if case .ec2MetaData(.roleCredentials(let role)) = path {
+            return await credentials(for: role, of: vmId, at: wallTime)
+        }
         guard let metadata = byVM[vmId], let body = MetadataDocument.render(path, for: metadata) else {
             // A key that exists in the tree but not for this instance — a
             // hostname-less VM. 404 rather than an empty 200: nothing here may
@@ -281,6 +284,26 @@ public actor MetadataResponder {
             return .rejected(404, "not found")
         }
         return MetadataResponse(status: 200, body: body)
+    }
+
+    /// The VM's temporary S3 credentials (#1682). They never touch the snapshot:
+    /// the parent has them, in memory alone.
+    private func credentials(for role: String, of vmId: UUID, at now: Date) async -> MetadataResponse {
+        guard let access = byVM[vmId]?.optionalBucketAccess, EC2MetadataRenderer.role(access) == role else {
+            return .rejected(404, "not found")
+        }
+        do {
+            guard let identityMinter else { throw GuestIdentityMintingError.unavailable }
+            let credentials = try await identityMinter.bucketCredentials(vmId: vmId)
+            guard let metadata = byVM[vmId], metadata.isServiceEnabled, metadata.optionalBucketAccess == access else {
+                return .rejected(404, "not found")
+            }
+            return MetadataResponse(status: 200, body: EC2MetadataRenderer.document(for: credentials, at: now))
+        } catch {
+            // The parent has logged why.
+            return .rejected(
+                503, "credentials are temporarily unavailable", headers: [.init("retry-after", "2")])
+        }
     }
 
     /// Compares the fixed-size capability without exposing a useful matching

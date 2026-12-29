@@ -473,6 +473,8 @@ extension DoubleFireRequest {
         .init(
             "POST /api/projects/{project}/object-storage/{externalSite}/keys/{storageKey}/rotate",
             #"{"overlapHours":1}"#),
+        .init("PUT /api/vms/{runningVM}/buckets/{bucket}", #"{"access":"readWrite"}"#),
+        .init("DELETE /api/vms/{stoppedVM}/buckets/{bucket}"),
         .init(
             "PUT /api/sites/{cephSite}/ceph-cluster/storage-controller",
             #"{"storageControllerAgentId":"{cephMonitorHost}"}"#),

@@ -233,6 +233,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vms/{vmID}/buckets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+            };
+            cookie?: never;
+        };
+        /** Show which buckets a VM can use without an access key */
+        get: operations["getVMBucketAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vms/{vmID}/buckets/{bucketId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+                /** @description The bucket's id. */
+                bucketId: components["parameters"]["BucketID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Let a VM use a bucket without an access key
+         * @description AWS SDKs in the VM get temporary credentials from its instance metadata. Everyone who can enter the VM can use the bucket, so this requires `vm:update` on the VM and, on the bucket, `bucket:readObjects`, with `bucket:writeObjects` for `readWrite`. The bucket has to be in the VM's project, and all buckets of a VM at one site. Only for QEMU VMs.
+         */
+        put: operations["setVMBucketAccess"];
+        post?: never;
+        /**
+         * Take a bucket away from a VM
+         * @description Also stops the credentials that the VM already has, once the gateway knows. Requires `vm:update`.
+         */
+        delete: operations["removeVMBucketAccess"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vms/{vmID}/start": {
         parameters: {
             query?: never;
@@ -11709,8 +11758,38 @@ export interface components {
             /** @description How much the project may store, in GiB. */
             reservedGB: number;
         };
+        SetVMBucketAccessRequest: {
+            access: components["schemas"]["ObjectStorageKeyAccess"];
+        };
+        /** @description The buckets that a VM can use without an access key. */
+        VMBucketAccess: {
+            /** Format: uuid */
+            vmId: string;
+            buckets: {
+                /** Format: uuid */
+                id: string;
+                /** @description Absent if you may not see the bucket. */
+                name?: string;
+                access: components["schemas"]["ObjectStorageKeyAccess"];
+            }[];
+            /**
+             * @description `ready` when the gateway has the access as shown here, `deleting` until it has taken the last bucket away. Absent if there is none. After an `error`, the site's agent tries again every minute.
+             * @enum {string}
+             */
+            status?: "pending" | "ready" | "error" | "deleting";
+            /** @description Why the gateway doesn't have the access as wanted. */
+            lastError?: string;
+            /** @description Why the VM can't get credentials, whatever the gateway has. Its instance metadata may be off, for example. */
+            issue?: string;
+            /** Format: uuid */
+            siteId?: string;
+            /** @description The URL that S3 clients in the VM use. */
+            endpoint?: string;
+            /** @description The role on the gateway that the VM's credentials are for. */
+            roleArn?: string;
+        };
         /**
-         * @description What a key may do with the objects of its buckets. Neither value lets it create, delete or change a bucket.
+         * @description What a key or a VM may do with the objects of its buckets. Neither value lets it create, delete or change a bucket.
          * @enum {string}
          */
         ObjectStorageKeyAccess: "read" | "readWrite";
@@ -15042,6 +15121,96 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    getVMBucketAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The VM's access to buckets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMBucketAccess"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setVMBucketAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+                /** @description The bucket's id. */
+                bucketId: components["parameters"]["BucketID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetVMBucketAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description The VM's access to buckets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMBucketAccess"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    removeVMBucketAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+                /** @description The bucket's id. */
+                bucketId: components["parameters"]["BucketID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The VM's access to buckets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMBucketAccess"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     startVM: {
