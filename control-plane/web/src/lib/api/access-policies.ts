@@ -10,6 +10,7 @@ import type {
   AccessPolicyPreview,
   AccessPolicyPreviewRequest,
   AccessPolicyUpdateRequest,
+  AccessPolicyUsage,
 } from "@/types/api";
 
 /** Which policies to list: one organization's, a place's, or those that reach someone. */
@@ -30,6 +31,10 @@ export const accessPoliciesApi = {
 
   get(id: string, signal?: AbortSignal): Promise<AccessPolicy> {
     return api.get<AccessPolicy>(`/api/policies/${id}`, undefined, signal);
+  },
+
+  usage(id: string, signal?: AbortSignal): Promise<AccessPolicyUsage> {
+    return api.get<AccessPolicyUsage>(`/api/policies/${id}/usage`, undefined, signal);
   },
 
   create(data: AccessPolicyCreateRequest): Promise<AccessPolicy> {

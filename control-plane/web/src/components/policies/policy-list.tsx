@@ -13,10 +13,10 @@ import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
 import { useAccessPolicies } from "@/lib/hooks";
 import type { AccessPolicy } from "@/types/api";
-import { pathOf, permissionsOf, typeLabel } from "./policy-model";
+import { DAYS_UNTIL_UNUSED, isUnused, pathOf, permissionsOf, typeLabel } from "./policy-model";
 import { PolicyTable } from "./policy-table";
 
-type Show = "active" | "ended" | "all";
+type Show = "active" | "unused" | "ended" | "all";
 
 /** What a search looks through. */
 function searchText(policy: AccessPolicy): string {
@@ -59,12 +59,14 @@ export function PolicyList({ organizationId }: { organizationId: string }) {
         (policy) =>
           (!effect || policy.effect === effect) &&
           (!place || policy.where.some(({ id }) => id === place)) &&
-          (show === "all" || policy.ended === (show === "ended"))
+          (show === "all" ||
+            (policy.ended === (show === "ended") && (show !== "unused" || isUnused(policy))))
       ),
     [effect, place, policies, show]
   );
   const { controls, pageItems } = useResourceList(filtered, searchText);
   const ended = policies.filter((policy) => policy.ended).length;
+  const unused = policies.filter((policy) => !policy.ended && isUnused(policy)).length;
   const someone = who && namedIn(policies, who);
 
   return (
@@ -123,6 +125,9 @@ export function PolicyList({ organizationId }: { organizationId: string }) {
               onChange={(event) => setShow(event.target.value as Show)}
             >
               <option value="active">Active</option>
+              <option value="unused">
+                Not used in {DAYS_UNTIL_UNUSED} days ({unused})
+              </option>
               <option value="ended">Ended ({ended})</option>
               <option value="all">Active and ended</option>
             </NativeSelect>

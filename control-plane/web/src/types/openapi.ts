@@ -6048,6 +6048,29 @@ export interface paths {
         patch: operations["updateAccessPolicy"];
         trace?: never;
     };
+    "/api/policies/{policyID}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The policy's id. */
+                policyID: components["parameters"]["PolicyID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Show which permissions of a policy are used
+         * @description Lists when each permission last allowed or blocked something, and what is left of an allow without the ones that nobody used in the last 90 days. Nothing is removed by itself: some access is only for emergencies.
+         */
+        get: operations["getAccessPolicyUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/policies/{policyID}/detach": {
         parameters: {
             query?: never;
@@ -12649,6 +12672,28 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        AccessPolicyUsage: {
+            /**
+             * Format: date-time
+             * @description From when on the uses of the policy as it is now are recorded. Starts again when the policy is changed.
+             */
+            since?: string;
+            /** @description Whether that is at least 90 days ago. Until then nothing is called unused. */
+            enoughHistory: boolean;
+            /** @description Every action that the policy covers today. */
+            actions: {
+                action: string;
+                /**
+                 * Format: date
+                 * @description The last day, in UTC. Left out if it never was.
+                 */
+                lastUsed?: string;
+            }[];
+            /** @description The actions that nobody used in the last 90 days. */
+            unused: string[];
+            /** @description The `permissions` of the policy without those. A set such as `editor` is replaced by what was used of it. Left out when nothing would change or nothing would be left, and for a block. */
+            withoutUnused?: string[];
         };
         AccessPolicyListPage: {
             items: components["schemas"]["AccessPolicy"][];
@@ -25086,6 +25131,33 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getAccessPolicyUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The policy's id. */
+                policyID: components["parameters"]["PolicyID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The use of the policy. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicyUsage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     detachAccessPolicy: {

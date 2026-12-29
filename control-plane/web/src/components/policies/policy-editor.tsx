@@ -54,6 +54,7 @@ import {
 import { Chip, EffectBadge, FieldGroup } from "./policy-parts";
 import { PlaceLabels } from "./place-labels";
 import { PolicySummary } from "./policy-summary";
+import { PolicyUse } from "./policy-use";
 import {
   useNameOptions,
   usePermissionOptions,
@@ -305,6 +306,9 @@ export function PolicyEditor({
                     : missing
               }
             />
+            {policy && (
+              <PolicyUse policy={policy} onReduce={readOnly ? undefined : (permissions) => edit({ permissions })} />
+            )}
           </div>}
         </div>
       </form>

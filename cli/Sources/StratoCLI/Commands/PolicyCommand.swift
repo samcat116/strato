@@ -32,6 +32,14 @@ struct PolicyCommand: AsyncParsableCommand {
 
     static func date(_ date: Date) -> String { formatDate(date) }
 
+    /// Reads `90d`.
+    static func days(_ text: String) throws -> Int {
+        guard let days = PolicySummary.days(text) else {
+            throw ValidationError("Give a number of days, such as 90d.")
+        }
+        return days
+    }
+
     struct List: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "list", abstract: "List policies of the organization, of a place or of someone.")
@@ -42,6 +50,10 @@ struct PolicyCommand: AsyncParsableCommand {
         @Flag(name: .long, help: "With --where, also those set above it.") var inherited = false
         @Option(name: .long, help: "Policies that reach someone, such as user/bob@example.com or vm/web-1.")
         var who: String?
+        @Option(
+            name: .long, help: "Only policies that nobody used for this many days, such as 90d.",
+            transform: PolicyCommand.days)
+        var unused: Int?
 
         func validate() throws {
             guard place == nil || who == nil else { throw ValidationError("Use either --where or --who.") }
@@ -61,7 +73,9 @@ struct PolicyCommand: AsyncParsableCommand {
                     return "\($0._type.rawValue)/\(id)"
                 }
                 let organization = node == nil && principal == nil ? try await policies.organizationID() : nil
-                let found = try await paging.collect(id: { $0.id }) { limit, offset in
+                // How long something is unused is decided here, so --limit counts what is left.
+                let (first, count) = unused == nil ? (paging.offset, paging.limit) : (0, nil)
+                let all = try await collectListItems(limit: count, offset: first, id: { $0.id }) { limit, offset in
                     let page = try await policies.client.listAccessPolicies(
                         query: .init(
                             organization: organization, _where: node, inherited: node == nil ? nil : inherited,
@@ -69,6 +83,11 @@ struct PolicyCommand: AsyncParsableCommand {
                     ).ok.body.json
                     return (page.items, page.total, page.offset)
                 }
+                let found =
+                    unused.map { days in
+                        let unused = all.filter { PolicySummary.isUnused($0, days: days) }.dropFirst(paging.offset)
+                        return Array(unused.prefix(paging.limit ?? unused.count))
+                    } ?? all
                 try printResult(found, format: scope.global.output) {
                     PolicySummary.table(found, date: PolicyCommand.date)
                 }
@@ -83,9 +102,15 @@ struct PolicyCommand: AsyncParsableCommand {
 
         func run() async throws {
             try await runHandlingCLIErrors {
-                let found = try await scope.client().policy(policy)
+                let policies = try scope.client()
+                let found = try await policies.policy(policy)
+                // Only the table shows it. A server from before this doesn't know it.
+                let usage =
+                    scope.global.output == .table
+                    ? try? await policies.client.getAccessPolicyUsage(path: .init(policyID: found.id)).ok.body.json
+                    : nil
                 try printResult(found, format: scope.global.output) {
-                    PolicySummary.detail(found, date: PolicyCommand.date)
+                    PolicySummary.detail(found, usage: usage, date: PolicyCommand.date)
                 }
             }
         }

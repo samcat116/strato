@@ -204,6 +204,31 @@ struct PolicyTests {
         #expect(PolicySummary.detail(policy, date: { _ in "" }).render().contains("vm:stop, vm:restart"))
     }
 
+    @Test("A policy is unused once it had the time to be used")
+    func unused() throws {
+        func days(_ ago: Int) -> String { Date(timeIntervalSinceNow: -86400 * Double(ago)).formatted(.iso8601) }
+        func policy(since: Int, last: Int? = nil) throws -> PolicySummary.Policy {
+            var over: [String: Any] = ["usageSince": days(since)]
+            if let last { over["lastUsed"] = String(days(last).prefix(10)) }
+            return try Self.policy(over)
+        }
+        let policies = [
+            try policy(since: 89), try policy(since: 91), try policy(since: 200, last: 91),
+            try policy(since: 200, last: 5),
+        ]
+        #expect(policies.map { PolicySummary.isUnused($0, days: 90) } == [false, true, true, false])
+        #expect(PolicySummary.isUnused(policies[3], days: 3))
+        let text = PolicySummary.table(policies, date: { _ in "DATE" }).render()
+        #expect(text.contains("not enough history yet") && text.contains("not since DATE"))
+        #expect(text.contains(String(days(5).prefix(10))))
+
+        let usage = PolicySummary.Usage(
+            enoughHistory: true, actions: [], unused: ["vm:stop"], withoutUnused: ["vm:read", "vm:start"])
+        let detail = PolicySummary.detail(policies[3], usage: usage, date: { _ in "DATE" }).render()
+        #expect(detail.contains("vm:stop") && detail.contains("vm:read, vm:start"))
+        #expect(["90d", "90", "0d", "d", "-1d"].map(PolicySummary.days) == [90, nil, nil, nil, nil])
+    }
+
     @Test("Saving a policy without an end says so")
     func saved() throws {
         let policy = try Self.policy()

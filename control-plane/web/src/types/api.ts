@@ -390,6 +390,7 @@ export type AccessPolicyWho = OpenAPISchemas["AccessPolicyWho"];
 export type AccessPolicyWhoType = OpenAPISchemas["AccessPolicyWhoType"];
 export type AccessPolicyLabel = OpenAPISchemas["AccessPolicyLabel"];
 export type AccessPolicyCreateRequest = OpenAPISchemas["AccessPolicyCreateRequest"];
+export type AccessPolicyUsage = OpenAPISchemas["AccessPolicyUsage"];
 export type AccessPolicyUpdateRequest = OpenAPISchemas["AccessPolicyUpdateRequest"];
 export type AccessPolicyPreview = OpenAPISchemas["AccessPolicyPreview"];
 export type AccessPolicyPreviewRequest = OpenAPISchemas["AccessPolicyPreviewRequest"];

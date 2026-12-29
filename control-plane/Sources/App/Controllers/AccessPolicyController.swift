@@ -25,6 +25,7 @@ struct AccessPolicyController: RouteCollection {
             policy.patch(use: update)
             policy.delete(use: delete)
             policy.post("detach", use: detach)
+            policy.get("usage", use: usage)
         }
     }
 
@@ -293,6 +294,24 @@ struct AccessPolicyController: RouteCollection {
         let updatedAt: Date?
     }
 
+    /// What of a policy is used (#2039).
+    struct Usage: Content {
+        struct Action: Content {
+            let action: String
+            let lastUsed: String?
+        }
+
+        /// From when on uses of the policy as it is now are recorded.
+        let since: Date?
+        /// Whether that is long enough ago to call something unused.
+        let enoughHistory: Bool
+        let actions: [Action]
+        let unused: [String]
+        /// Its permissions without the unused ones. Nil when nothing would change or
+        /// nothing would be left, and for a block.
+        let withoutUnused: [String]?
+    }
+
     struct Preview: Content {
         /// Every permission it covers today.
         let actions: [String]
@@ -388,6 +407,39 @@ struct AccessPolicyController: RouteCollection {
 
     /// GET /api/policies/:policyID
     func get(req: Request) async throws -> Policy { try await show(find(req).policy.requireID(), req: req) }
+
+    /// GET /api/policies/:policyID/usage
+    func usage(req: Request) async throws -> Usage {
+        let policy = try await find(req).policy
+        guard let sql = req.db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let days = try await PolicyUsage.lastDays(ofActionsIn: policy.requireID(), on: sql)
+        let covered =
+            if let role = policy.customRoleID {
+                Set(try await IAMRoleDefinition.find(role, on: req.db)?.actions ?? [])
+            } else {
+                policy.permissions.map(PolicyPermission.init).reduce(into: Set<String>()) { $0.formUnion($1.actions) }
+            }
+        // A permission that was added yesterday isn't one that nobody needs.
+        let start = [policy.usageSince, policy.updatedAt].compactMap { $0 }.max()
+        let hasHistory = start.map { $0 <= Date().addingTimeInterval(-86400 * Double(PolicyUsage.daysUntilUnused)) }
+        let first = PolicyUsage.day(PolicyUsage.daysUntilUnused)
+        let used = Set(days.filter { $0.value >= first }.keys)
+        let actions = covered.sorted().map { Usage.Action(action: $0, lastUsed: days[$0]) }
+        guard hasHistory == true else {
+            return Usage(since: start, enoughHistory: false, actions: actions, unused: [], withoutUnused: nil)
+        }
+        // A block that never had to act may still be needed.
+        let reduced =
+            policy.effect == .allow && policy.customRoleID == nil
+            ? PolicyUsage.reduce(policy.permissions, toUsed: used) : []
+        // `org:update` was used when something it includes was.
+        let unused = actions.map(\.action).filter { action in
+            !used.contains(action) && !used.contains { PolicyPermission.action(action).covers($0) }
+        }
+        return Usage(
+            since: start, enoughHistory: true, actions: actions, unused: unused,
+            withoutUnused: reduced.isEmpty || Set(reduced) == Set(policy.permissions) ? nil : reduced)
+    }
 
     /// POST /api/policies
     func create(req: Request) async throws -> Response {

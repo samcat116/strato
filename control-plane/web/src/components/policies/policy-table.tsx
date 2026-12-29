@@ -13,7 +13,7 @@ import { formatRelative } from "@/lib/format-time";
 import { useDeleteAccessPolicy } from "@/lib/hooks";
 import type { AccessPolicy } from "@/types/api";
 import { confirmDelete } from "./policy-editor";
-import { lastDay, permissionsOf, sourceLabel } from "./policy-model";
+import { lastDay, lastUsedText, permissionsOf, sourceLabel } from "./policy-model";
 import { EffectBadge, NameList } from "./policy-parts";
 
 /** Policies, one per row, with what the viewer may do about each. */
@@ -41,7 +41,7 @@ export function PolicyTable({
 
   return (
     <ResourceTable
-      columns={["Policy", "Permissions", "Who", "Where", "Until"]}
+      columns={["Policy", "Permissions", "Who", "Where", "Until", "Last Used"]}
       isLoading={isLoading}
       isEmpty={policies.length === 0}
       emptyMessage={emptyMessage}
@@ -91,6 +91,7 @@ export function PolicyTable({
             )}
             {policy.when && <Small>Only when a condition is true</Small>}
           </TableCell>
+          <TableCell className="align-top whitespace-normal">{lastUsedText(policy)}</TableCell>
           <TableCell className="text-right align-top">
             <div className="flex justify-end gap-1">
               <RowAction

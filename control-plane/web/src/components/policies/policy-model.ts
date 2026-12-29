@@ -8,7 +8,7 @@ import type {
   IAMNodeType,
 } from "@/types/api";
 import { changedFields } from "@/lib/changed-fields";
-import { formatDetailedDateTime, formatShortDate } from "@/lib/format-time";
+import { formatDate, formatDetailedDateTime, formatShortDate } from "@/lib/format-time";
 import { formatLabel, type LabelTerm } from "@/lib/metadata";
 import { NODE_TYPE_LABELS } from "@/components/governance/iam-nodes";
 
@@ -300,6 +300,28 @@ export function endText(until: string): string {
   const wholeDay =
     end.getTime() % 86_400_000 === 0 || next.getHours() * 60 + next.getMinutes() === 0;
   return wholeDay ? `the end of ${lastDay(until)}` : formatDetailedDateTime(until);
+}
+
+/** How many days a policy goes without use before it is called unused. The server says the same. */
+export const DAYS_UNTIL_UNUSED = 90;
+
+const isLongAgo = (time: string) =>
+  Date.now() - new Date(time).getTime() >= DAYS_UNTIL_UNUSED * 86_400_000;
+
+/** A day such as `2026-12-29`, which is one in UTC, for people to read. */
+export const dayText = (day: string) =>
+  formatDate(day, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
+
+/** Whether nobody used a policy for long enough to wonder if it is needed. */
+export function isUnused({ lastUsed, usageSince }: AccessPolicy): boolean {
+  return !!usageSince && isLongAgo(usageSince) && (!lastUsed || isLongAgo(lastUsed));
+}
+
+/** When a policy last allowed or blocked something. */
+export function lastUsedText({ lastUsed, usageSince }: AccessPolicy): string {
+  if (lastUsed) return dayText(lastUsed);
+  if (!usageSince || !isLongAgo(usageSince)) return "Not enough history yet";
+  return `Not since ${formatShortDate(usageSince)}`;
 }
 
 /** Where a policy that people can't change here comes from, or null. */

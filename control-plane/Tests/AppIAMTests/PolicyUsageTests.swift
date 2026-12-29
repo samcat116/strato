@@ -180,4 +180,62 @@ struct PolicyUsageTests {
             #expect(try await fixture.recorded().map(\.day) == ["2026-01-03"])
         }
     }
+
+    @Test("After 90 days without a change, a policy says which permissions nobody used")
+    func unused() async throws {
+        try await withFixture { fixture in
+            let sql = try #require(fixture.app.db as? any SQLDatabase)
+            let id = try await fixture.policy("test-first", .allow, ["vm:operator"])
+            let block = try await fixture.policy("test-block", .block, ["vm:delete", "vm:stop"])
+            func usage(_ id: UUID, as token: String? = nil) async throws -> AccessPolicyController.Usage {
+                let response = try await fixture.send(
+                    .GET, "/api/policies/\(id)/usage", as: token ?? fixture.admin)
+                try #require(response.status == .ok, "\(response.body.string)")
+                return try response.content.decode(AccessPolicyController.Usage.self)
+            }
+            for (action, days) in [("vm:read", 1), ("vm:restart", 89), ("vm:start", 91)] {
+                try await sql.raw(
+                    """
+                    INSERT INTO policy_usage (policy_id, action, last_day)
+                    VALUES (\(bind: id), \(bind: action), (now() AT TIME ZONE 'UTC')::date - \(bind: days)::int)
+                    """
+                ).run()
+            }
+
+            let early = try await usage(id)
+            #expect(!early.enoughHistory && early.unused.isEmpty && early.withoutUnused == nil)
+            #expect(early.actions.first { $0.action == "vm:read" }?.lastUsed == PolicyUsage.day(1))
+
+            try await sql.raw(
+                "UPDATE policies SET usage_since = now() - INTERVAL '100 days', updated_at = now() - INTERVAL '91 days'"
+            ).run()
+            let later = try await usage(id)
+            #expect(later.enoughHistory && later.withoutUnused == ["vm:read", "vm:restart"])
+            #expect(later.unused.contains("vm:start") && !later.unused.contains("vm:restart"))
+            #expect(later.unused.count + 2 == later.actions.count)
+
+            // Nobody tried, which doesn't make a block useless.
+            let blocked = try await usage(block)
+            #expect(blocked.unused == ["vm:delete", "vm:stop"] && blocked.withoutUnused == nil)
+
+            let hidden = try await fixture.send(.GET, "/api/policies/\(id)/usage", as: fixture.token)
+            #expect(hidden.status == .notFound)
+        }
+    }
+
+    @Test(
+        "Leaving out what nobody used keeps what was",
+        arguments: [
+            (["viewer"], ["vm:read"], ["vm:read"]),
+            (["vm:read", "vm:stop"], ["vm:read", "vm:stop"], ["vm:read", "vm:stop"]),
+            (["vm:operator", "volume:read"], ["volume:read"], ["volume:read"]),
+            // It includes a permission of its own for this since #2004.
+            (["org:update"], ["org:readAuditLog"], ["org:readAuditLog"]),
+            (["org:update"], ["org:readAuditLog", "org:update"], ["org:update"]),
+            (["vm:read"], ["vm:stop"], []), (["vm:gone"], [], []),
+        ] as [([String], Set<String>, [String])])
+    func reduced(permissions: [String], used: Set<String>, expected: [String]) {
+        #expect(PolicyUsage.reduce(permissions, toUsed: used) == expected)
+        #expect(PolicyUsage.reduce(["vm:viewer"], toUsed: PolicyPermission("vm:viewer").actions) == ["vm:viewer"])
+    }
 }

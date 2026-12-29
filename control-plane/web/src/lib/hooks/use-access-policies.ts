@@ -33,6 +33,13 @@ export function useAccessPolicy(id: string) {
   });
 }
 
+export function useAccessPolicyUsage(id: string) {
+  return useQuery({
+    queryKey: ["access-policies", "usage", id],
+    queryFn: ({ signal }) => accessPoliciesApi.usage(id, signal),
+  });
+}
+
 export function useAccessPolicyPreview(request: AccessPolicyPreviewRequest | null) {
   return useQuery({
     queryKey: ["access-policies", "preview", request],
