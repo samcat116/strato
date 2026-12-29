@@ -266,6 +266,14 @@ struct LabelPolicyTests {
             #expect(try await isListed("inherited=true&where=virtual_machine/\(ids["payments"]!)"))
             #expect(try await !isListed("inherited=true&where=virtual_machine/\(ids["search"]!)"))
             #expect(try await isListed("where=project/\(fixture.project.id!)"))
+
+            // Somebody may be in the same team as a VM that has one, and nobody as one without.
+            let place = try fixture.projectNode
+            let same = PolicyNarrowing(places: [place: [PlaceLabels(same: ["team"])]])
+            #expect(same.canApply(at: place, to: ["team": "search"]) && !same.canApply(at: place, to: ["env": "prod"]))
+            let block = PolicyNarrowing(places: same.places, unlabeled: .block)
+            #expect(block.canApply(at: place, to: [:]))
+
             #expect(try await isListed("who=user/\(fixture.people["payments"]!.id!)"))
             #expect(try await isListed("who=virtual_machine/\(ids["bare"]!)"))
             #expect(try await !isListed("who=user/\(fixture.people["search"]!.id!)"))
