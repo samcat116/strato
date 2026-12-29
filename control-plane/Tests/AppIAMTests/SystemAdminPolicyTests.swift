@@ -2,6 +2,7 @@ import AppTestSupport
 import Fluent
 import Foundation
 import SQLKit
+import SwiftSCIM
 import Testing
 import Vapor
 import VaporTesting
@@ -292,6 +293,63 @@ struct SystemAdminPolicyTests {
             #expect(try await SystemAdmins.hasLasting(on: fixture.app.db))
         }
     }
+
+    @Test(
+        "Nobody removes someone who is being made the last system admin", arguments: ["delete", "SCIM", "SCIM delete"])
+    func handoverDuringRemoval(_ way: String) async throws {
+        try await withFixture { fixture in
+            let (app, olga, bob) = (fixture.app, fixture.olga, fixture.bob)
+            let organizationID = try fixture.organization.requireID()
+            _ = try await fixture.add("olga-today", who: olga, ["until": soon])
+            bob.user.source = .scim
+            bob.user.scimProvisioned = true
+            bob.user.scimOrganizationID = organizationID
+            try await bob.user.save(on: app.db)
+            let policyID = try #require(
+                try await AccessPolicy.query(on: app.db).filter(\.$name == "root-system-admin").first()
+            ).requireID()
+            let (path, token, id) = ("/api/users/\(bob.id)", olga.token, bob.id.uuidString)
+
+            try await withThrowingTaskGroup(of: Bool.self) { group in
+                try await app.db.transaction { db in
+                    try await SystemAdmins.lock(on: db)
+                    try await RoleBinding.query(on: db).filter(\.$policyID == policyID)
+                        .set(\.$principalID, to: bob.id).update()
+                    group.addTask {
+                        if way == "delete" {
+                            var status = HTTPStatus.ok
+                            try await app.test(.DELETE, path) { req in
+                                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                            } afterResponse: {
+                                status = $0.status
+                            }
+                            return status == .conflict
+                        }
+                        let handler = UserSCIMHandler(db: app.db, organizationID: organizationID)
+                        let context = SCIMRequestContext(
+                            auth: .anonymous, baseURL: URL(string: "http://localhost/scim/v2")!,
+                            request: SCIMRequest(method: .PUT, path: "/Users"))
+                        do {
+                            if way == "SCIM" {
+                                _ = try await handler.replace(
+                                    id: id, with: SCIMUser(userName: "bob", active: false), context: context)
+                            } else {
+                                try await handler.delete(id: id, context: context)
+                            }
+                            return false
+                        } catch is SCIMServerError {
+                            return true
+                        }
+                    }
+                    try await waitForLockWaiters(1, on: app.db)
+                }
+                #expect(try await group.next() == true)
+            }
+            #expect(try await SystemAdmins.hasLasting(on: app.db))
+        }
+    }
+
+    private var soon: String { ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600)) }
 
     // MARK: - Servers from before this change
 

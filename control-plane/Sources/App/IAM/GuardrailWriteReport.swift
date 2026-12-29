@@ -421,8 +421,7 @@ enum GuardrailWriteReport {
         for action in overlapping {
             for type in CedarSchemaBuilder.resourceTypes(for: action)
             where reachable.contains(type) && representatives[type] == nil {
-                // The ceiling's text may only say the permission that a job was split from.
-                representatives[type] = IAMRoleRegistry.splitActions[action] ?? action
+                representatives[type] = action
             }
         }
         guard !representatives.isEmpty else { return nil }

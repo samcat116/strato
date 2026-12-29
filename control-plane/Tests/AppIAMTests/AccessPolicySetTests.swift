@@ -372,13 +372,41 @@ struct AccessPolicySetTests {
         try await withFixture { fixture in
             try await fixture.apply([Self.file("one")])
             let next = [Self.file("one", ["vm:operator"]), Self.file("two")]
-            let plan = try await fixture.plan(next)
-            let body = try JSONSerialization.data(withJSONObject: [
-                "organizationId": try fixture.organization.requireID().uuidString, "set": "infra", "policies": next,
-                "fingerprint": plan.fingerprint,
-            ])
-            let statuses = try await withThrowingTaskGroup(of: HTTPStatus.self) { group in
-                for _ in 0..<2 {
+            #expect(try await atOnce([next, next], in: fixture) == [.ok, .conflict])
+            #expect(try await fixture.policies()["one"] == "infra 2 vm:operator")
+        }
+    }
+
+    @Test("Two applies at once that change different policies: one works, as each speaks for the whole set")
+    func atOnceElsewhere() async throws {
+        try await withFixture { fixture in
+            let (one, two) = (Self.file("one"), Self.file("two"))
+            try await fixture.apply([one, two])
+            let statuses = try await atOnce(
+                [[Self.file("one", ["vm:operator"]), two], [one, Self.file("two", ["vm:operator"])]], in: fixture)
+            #expect(statuses == [.ok, .conflict])
+            #expect(try await fixture.policies().values.count { $0 == "infra 2 vm:operator" } == 1)
+        }
+    }
+
+    /// Plans each, and applies them so that all have read the policies before any
+    /// of them writes.
+    private func atOnce(_ sets: [[[String: Any]]], in fixture: Fixture) async throws -> [HTTPStatus] {
+        let organizationID = try fixture.organization.requireID()
+        var bodies: [Data] = []
+        for files in sets {
+            let plan = try await fixture.plan(files)
+            bodies.append(
+                try JSONSerialization.data(withJSONObject: [
+                    "organizationId": organizationID.uuidString, "set": "infra", "policies": files,
+                    "fingerprint": plan.fingerprint,
+                ]))
+        }
+        return try await withThrowingTaskGroup(of: HTTPStatus.self) { [bodies] group in
+            try await fixture.app.db.transaction { db in
+                let sql = try #require(db as? any SQLDatabase)
+                try await sql.raw("SELECT id FROM organizations WHERE id = \(bind: organizationID) FOR UPDATE").run()
+                for body in bodies {
                     group.addTask { [app = fixture.app, admin = fixture.admin] in
                         var status = HTTPStatus.internalServerError
                         try await app.test(.POST, "/api/policies/apply") { req in
@@ -391,10 +419,9 @@ struct AccessPolicySetTests {
                         return status
                     }
                 }
-                return try await group.reduce(into: []) { $0.append($1) }
+                try await waitForLockWaiters(bodies.count, on: fixture.app.db)
             }
-            #expect(statuses.sorted { $0.code < $1.code } == [.ok, .conflict])
-            #expect(try await fixture.policies()["one"] == "infra 2 vm:operator")
+            return try await group.reduce(into: []) { $0.append($1) }.sorted { $0.code < $1.code }
         }
     }
 
