@@ -221,6 +221,33 @@ policy blocks for the group.
 Custom policies in Cedar that say `principal in Group::"..."` without
 `principal is User` count for the machines you add.
 
+## Decide access by label
+
+An authored guardrail or policy can read the labels of the resource it is asked
+about. This one keeps everyone from deleting VMs labeled `class=production` in an
+organization:
+
+```
+forbid(principal, action == Action::"vm:delete",
+       resource in Organization::"6f1c2f0e-8a3b-4f57-9c1d-2b7a90c4e8d1")
+when { resource.hasTag("class") && resource.getTag("class").contains("production") };
+```
+
+Labels aren't inherited, so label the VMs, not their project. Before you rely on a
+label, count what lacks it:
+
+```bash
+curl -fsS "$STRATO_URL/api/iam/label-coverage?nodeType=organization&nodeId=$ORG&key=class" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Project admins may change labels in their project, which would let them get around
+such a rule. When you create a guardrail on an organization or folder, Strato
+therefore locks the label keys that it reads: from then on, only people with
+`label:manage` at that place can set, change or remove them. Find the locks under
+**Locked Labels** in the organization's settings and on each folder's page. See
+[labels in rules](../architecture/iam.md#labels-in-rules) for the details.
+
 ## Programmatic credentials
 
 | Credential | Prefix | Scope |

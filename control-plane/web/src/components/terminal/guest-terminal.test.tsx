@@ -9,6 +9,7 @@ interface TestTerminal {
 import { act, fireEvent, render, screen, waitFor, cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: {} }) }));
 vi.mock("@/components/vms/vm-guest-configuration-card", () => ({ VMGuestConfigurationCard: () => null }));
 
 const mocks = vi.hoisted(() => ({

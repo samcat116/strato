@@ -13,6 +13,7 @@ import { AgentUpdateAction } from "@/components/agents/agent-update-action";
 import { AgentAutoUpdate } from "@/components/agents/agent-auto-update";
 import { AgentDependencies } from "@/components/agents/agent-dependencies";
 import { AgentWorkloadSafety } from "@/components/agents/agent-workload-safety";
+import { MetadataCard, metadataTargets } from "@/components/metadata";
 import { AgentStatusBadge } from "./agent-status-badge";
 import { AgentForceOfflineAction } from "@/components/agents/agent-force-offline-action";
 import { AgentRemoveAction } from "@/components/agents/agent-remove-action";
@@ -205,6 +206,8 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
           </DetailRows>
         </PageSection>
       </div>
+
+      <MetadataCard target={metadataTargets.agent(agent)} />
       <PlaceAccess type="agent" id={agent.id} />
     </DetailPageShell>
   );

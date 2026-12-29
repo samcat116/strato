@@ -568,6 +568,8 @@ final class DoubleFireWorldBuilder {
              "resourceMatch":{"kind":"any"}}
             """, as: "guardrail")
         try await api(
+            .POST, "/api/organizations/{org}/label-locks", #"{"key":"class"}"#, as: "labelLock")
+        try await api(
             .POST, "/api/iam/policies",
             """
             {"name":"starter","ownerType":"organization","ownerId":"{org}",

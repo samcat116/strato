@@ -5,7 +5,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
+import { ResourceListControls, useLabeledResourceList } from "@/components/ui/resource-list-controls";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import {
@@ -34,7 +34,7 @@ export default function NetworksPage() {
       ? [{ key: "create", action: "network:create", node: { type: "project", id: currentProject.id } }]
       : []
   );
-  const list = useResourceList(networks, (network) => `${network.name} ${network.subnet} ${network.subnet6 ?? ""}`);
+  const list = useLabeledResourceList(networks, (network) => `${network.name} ${network.subnet} ${network.subnet6 ?? ""}`);
 
   return (
     <PageShell>
@@ -71,6 +71,7 @@ export default function NetworksPage() {
               <ResourceListControls label="networks" {...list.controls} />
               <NetworkTable
                 networks={list.pageItems}
+                allItems={list.filteredItems}
                 isLoading={isLoading || projectsLoading}
                 onRefresh={invalidateNetworks}
                 onEdit={setEditing}

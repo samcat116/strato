@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { LabelBadges, metadataTargets, useLabelSelection } from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { SandboxStatusBadge } from "./sandbox-status-badge";
@@ -11,12 +12,15 @@ import type { ActionCheckItem, Sandbox } from "@/types/api";
 
 interface SandboxTableProps {
   sandboxes: Sandbox[];
+  /** The whole filtered list, when `sandboxes` is one page of it. */
+  allItems?: Sandbox[];
   isLoading?: boolean;
   onRefresh?: () => void;
 }
 
 export function SandboxTable({
   sandboxes,
+  allItems,
   isLoading,
   onRefresh,
 }: SandboxTableProps) {
@@ -25,8 +29,11 @@ export function SandboxTable({
     actions.map((action) => ({ key: `${sandbox.id}:${action}`, action: `sandbox:${action}`, node: { type: "sandbox", id: sandbox.id } }))
   ));
 
+  const selection = useLabelSelection(sandboxes, metadataTargets.sandbox, allItems);
+
   return (
     <ResourceTable
+      selection={selection.table}
       columns={["Name", "Status", "Image", "vCPUs", "Memory"]}
       isLoading={isLoading}
       isEmpty={sandboxes.length === 0}
@@ -34,6 +41,7 @@ export function SandboxTable({
     >
       {sandboxes.map((sandbox) => (
         <TableRow key={sandbox.id}>
+          {selection.cell(sandbox)}
           <TableCell>
             <Link
               href={`/sandboxes/${sandbox.id}`}
@@ -41,6 +49,7 @@ export function SandboxTable({
             >
               {sandbox.name}
             </Link>
+            <LabelBadges labels={sandbox.labels} />
           </TableCell>
           <TableCell>
             <SandboxStatusBadge

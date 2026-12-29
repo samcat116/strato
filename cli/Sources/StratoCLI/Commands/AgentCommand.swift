@@ -10,7 +10,7 @@ struct AgentCommand: AsyncParsableCommand {
         subcommands: [
             List.self, Get.self, Enroll.self, RenewCredentials.self, Enrollments.self, RevokeEnrollment.self,
             Update.self, Deregister.self, ForceOffline.self, Resume.self, UpdateBinary.self, CancelUpdate.self,
-            AdoptWorkloads.self,
+            AdoptWorkloads.self, LabelsCommand<AgentMetadataTarget>.self,
         ],
         defaultSubcommand: List.self
     )
@@ -19,6 +19,7 @@ struct AgentCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "List agents.")
 
         @OptionGroup var global: GlobalOptions
+        @OptionGroup var filters: MetadataFilterOptions
         @OptionGroup var paging: ListOptions
         @Option(name: .long, help: "Filter by organization id.", transform: listFilterID) var org: String?
 
@@ -28,7 +29,7 @@ struct AgentCommand: AsyncParsableCommand {
                 let client = environment.makeClient()
                 let agents = try await paging.collect(id: { $0.id }) { limit, offset in
                     let page = try await client.listAgents(
-                        query: .init(organizationId: org, limit: limit, offset: offset)
+                        query: .init(filter: filters.query, organizationId: org, limit: limit, offset: offset)
                     ).ok.body.json
                     return (page.items, page.total, page.offset)
                 }
@@ -71,6 +72,8 @@ struct AgentCommand: AsyncParsableCommand {
                     table.addRow(["architecture", agent.architecture?.rawValue ?? ""])
                     table.addRow(["os", agent.operatingSystem?.rawValue ?? ""])
                     table.addRow(["online", agent.isOnline ? "yes" : "no"])
+                    table.addRow(["labels", formatMetadata(agent.labels?.additionalProperties)])
+                    table.addRow(["annotations", formatMetadata(agent.annotations?.additionalProperties)])
                     table.addRow(["last heartbeat", formatDate(agent.lastHeartbeat)])
                     table.addRow(["registered", formatDate(agent.createdAt)])
                     return table
