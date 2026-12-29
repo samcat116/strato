@@ -263,6 +263,9 @@ tags:
     description: >-
       Machine principals (issue #491): project-scoped service accounts and the
       workload registry mapping SPIFFE identities to registered principals.
+  - name: Policies
+    description: >-
+      What is allowed or blocked, for whom, where and until when.
   - name: IAM
     description: >-
       Canonical action checks, guardrails, and decision logs.
@@ -9405,6 +9408,211 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /api/policies:
+    get:
+      operationId: listAccessPolicies
+      summary: List policies
+      description: >-
+        Send exactly one of `organization`, `where` and `who`. `where` lists the
+        policies set at a place and takes `iam:readPolicy` there or at a place
+        above it. The other two list what the caller may read, which is every
+        policy that applies to at least one place where they hold
+        `iam:readPolicy`. Policies that have ended are listed too, with `ended`
+        set. Sorted by name.
+      tags: [Policies]
+      parameters:
+        - name: organization
+          in: query
+          description: The organization whose policies to list.
+          schema: { type: string, format: uuid }
+        - name: where
+          in: query
+          description: >-
+            A place, as `type/ID`, such as
+            `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`.
+          schema: { type: string }
+        - name: inherited
+          in: query
+          description: With `where`, also list the policies set above the place.
+          schema: { type: boolean, default: false }
+        - name: who
+          in: query
+          description: >-
+            Someone, as `type/ID`, such as `group/ID` or `virtual_machine/ID`.
+            Lists the policies that name them or a group they are in, and the
+            blocks for everyone, without those that leave them out.
+          schema: { type: string }
+        - name: name
+          in: query
+          description: Only the policy with exactly this name.
+          schema: { type: string }
+        - $ref: "#/components/parameters/ListLimitQuery"
+        - $ref: "#/components/parameters/ListOffsetQuery"
+      responses:
+        "200":
+          description: A page of policies.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicyListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createAccessPolicy
+      summary: Add a policy
+      description: >-
+        Takes `iam:setPolicy` at every place it applies to, which must all be in
+        one organization. Naming someone from outside that organization also
+        takes `iam:grantExternal`. Only a system administrator can allow
+        `network:announce`, `agent:updateArtifact` or `agent:renewCredentials`. A
+        block that would stop its author from changing it is refused with `409`.
+        The policy counts from the next request on. A condition in `when` counts
+        as soon as each server has compiled it. Until then an allow gives nothing
+        and a block applies to all it names.
+      tags: [Policies]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccessPolicyCreateRequest"
+      responses:
+        "201":
+          description: The policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicy"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/policies/preview:
+    post:
+      operationId: previewAccessPolicy
+      summary: See what a policy would do
+      description: >-
+        Runs every check that saving runs, with the same refusals, and saves
+        nothing. The answer compares who, where and permissions with the policies
+        and guardrails that exist. It doesn't evaluate conditions, and it leaves
+        out custom policies written in Cedar.
+      tags: [Policies]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccessPolicyPreviewRequest"
+      responses:
+        "200":
+          description: What the policy would do.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicyPreview"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/policies/lookup:
+    post:
+      operationId: lookUpAccessPolicyNames
+      summary: Find who and where a policy names by name
+      description: >-
+        Takes a type and a name, such as `user/bob@example.com`,
+        `group/Payments`, `project/billing` or `vm/billing/web-1`, and answers
+        with IDs in the same order. The names of the project and folders can go in
+        front. `vm`, `folder` and `org` are short for the full type names. An ID in
+        place of a name comes back unchanged. The answer is a 400 that lists each
+        name that nothing you can read has, or that several things have.
+      tags: [Policies]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccessPolicyLookupRequest"
+      responses:
+        "200":
+          description: What the names stand for.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicyLookupResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/policies/{policyID}:
+    parameters:
+      - $ref: "#/components/parameters/PolicyID"
+    get:
+      operationId: getAccessPolicy
+      summary: Get a policy
+      description: >-
+        Takes `iam:readPolicy` at one of its places or above it. Otherwise the
+        policy is not found.
+      tags: [Policies]
+      responses:
+        "200":
+          description: The policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicy"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateAccessPolicy
+      summary: Change a policy
+      description: >-
+        Fields left out stay as they are. `where` replaces the places that the
+        caller sees, and keeps the ones that `hiddenPlaces` counts. Takes
+        `iam:setPolicy` at every place the policy applies to, before and after the
+        change, or at a place above. An
+        allow can't become a block. A policy that sign-in or a set of files made
+        can't be changed here. Answers `409` if the policy changed after the
+        revision the caller sends.
+      tags: [Policies]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccessPolicyUpdateRequest"
+      responses:
+        "200":
+          description: The changed policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessPolicy"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      operationId: deleteAccessPolicy
+      summary: Delete a policy
+      description: >-
+        Takes the same permissions as changing it. An organization keeps at least
+        one person who administers it by name without an end date.
+      tags: [Policies]
+      parameters:
+        - name: revision
+          in: query
+          description: Refuse with `409` if the policy changed after this revision.
+          schema: { type: integer }
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/iam/policies:
     get:
       operationId: listPolicies
@@ -12035,7 +12243,7 @@ components:
       name: policyID
       in: path
       required: true
-      description: The authored policy's id.
+      description: The policy's id.
       schema:
         type: string
         format: uuid
@@ -22837,6 +23045,407 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/IAMPolicy"
+    AccessPolicyEffect:
+      type: string
+      description: >-
+        Any block wins. Without one, a single allow is enough.
+      enum: [allow, block]
+
+    AccessPolicyNameType:
+      type: string
+      description: >-
+        `workload` is one that Strato doesn't run, by the ID of its registration.
+      enum: [user, group, service_account, virtual_machine, sandbox, workload]
+
+    AccessPolicyName:
+      type: object
+      description: Someone a policy names. A VM or sandbox goes by its own ID.
+      required: [type, id]
+      properties:
+        type: { $ref: "#/components/schemas/AccessPolicyNameType" }
+        id: { type: string, format: uuid }
+
+    AccessPolicyNamedPrincipal:
+      type: object
+      required: [type, id]
+      properties:
+        type: { $ref: "#/components/schemas/AccessPolicyNameType" }
+        id: { type: string, format: uuid }
+        name:
+          type: string
+          description: Left out when it no longer exists.
+        project:
+          type: string
+          description: The name of its project, for what is in one.
+
+    AccessPolicyNamedPlace:
+      type: object
+      required: [type, id]
+      properties:
+        type: { $ref: "#/components/schemas/IAMNodeType" }
+        id: { type: string, format: uuid }
+        name:
+          type: string
+          description: Left out when it no longer exists.
+        project:
+          type: string
+          description: The name of its project, for what is in one.
+
+    AccessPolicy:
+      type: object
+      description: What is allowed or blocked, for whom, where and until when.
+      required:
+        - id
+        - organizationId
+        - name
+        - effect
+        - permissions
+        - everyone
+        - who
+        - except
+        - where
+        - hiddenPlaces
+        - ended
+        - origin
+        - canChange
+        - revision
+      properties:
+        id: { type: string, format: uuid }
+        organizationId: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        effect: { $ref: "#/components/schemas/AccessPolicyEffect" }
+        permissions:
+          type: array
+          description: Empty when a custom role decides them.
+          items: { type: string }
+        customRoleId:
+          type: string
+          format: uuid
+          description: >-
+            The custom role that decides the permissions, on a policy made from a
+            role that somebody held.
+        customRoleName: { type: string }
+        everyone: { type: boolean }
+        who:
+          type: array
+          items: { $ref: "#/components/schemas/AccessPolicyNamedPrincipal" }
+        except:
+          type: array
+          items: { $ref: "#/components/schemas/AccessPolicyNamedPrincipal" }
+        where:
+          type: array
+          items: { $ref: "#/components/schemas/AccessPolicyNamedPlace" }
+        hiddenPlaces:
+          type: integer
+          description: >-
+            How many places are left out of `where` because the caller can't read
+            policies there.
+        until: { type: string, format: date-time }
+        ended:
+          type: boolean
+          description: Whether `until` has passed, so that it no longer applies.
+        when: { type: string }
+        origin:
+          type: string
+          description: >-
+            What made it. The ones from `sign_in` and `files` can only be changed
+            there.
+          enum: [manual, sign_in, invitation, files]
+        originRef:
+          type: string
+          description: The sign-in provider's ID, or the name of the set of files.
+        canChange:
+          type: boolean
+          description: >-
+            Whether you may change or remove it. Never for a policy that sign-in or
+            a set of files made, because it changes there.
+        revision:
+          type: integer
+          description: Goes up with every change.
+        createdBy: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    AccessPolicyListPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AccessPolicy" }
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+
+    AccessPolicyLookupRequest:
+      type: object
+      required: [organizationId]
+      properties:
+        organizationId: { type: string, format: uuid }
+        who:
+          type: array
+          maxItems: 1000
+          items: { type: string }
+        where:
+          type: array
+          maxItems: 1000
+          items: { type: string }
+
+    AccessPolicyLookupResponse:
+      type: object
+      required: [who, where]
+      properties:
+        who:
+          type: array
+          items: { $ref: "#/components/schemas/AccessPolicyLookupMatch" }
+        where:
+          type: array
+          items: { $ref: "#/components/schemas/AccessPolicyLookupMatch" }
+
+    AccessPolicyLookupMatch:
+      type: object
+      required: [type, id, name]
+      properties:
+        type:
+          type: string
+          description: The type as `who` and `where` of a policy take it.
+        id: { type: string, format: uuid }
+        name: { type: string }
+        project:
+          type: string
+          description: The name of its project, for what is in one.
+
+    AccessPolicyCreateRequest:
+      type: object
+      required: [name, effect, permissions, where]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 63
+          pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+          description: Unique in the organization.
+        description:
+          type: string
+          maxLength: 4096
+        effect: { $ref: "#/components/schemas/AccessPolicyEffect" }
+        permissions:
+          type: array
+          minItems: 1
+          maxItems: 256
+          description: >-
+            Permissions such as `vm:restart`, or a set of them: `viewer`,
+            `operator`, `editor` and `admin`. A type in front of a set limits it to
+            that type, such as `vm:editor`; `admin` can't be limited. Sets gain
+            permissions as Strato does. A block can also list `vm:*` for a whole
+            type and `*` for everything.
+          items: { type: string }
+        everyone:
+          type: boolean
+          description: Only for a block. Instead of `who`.
+        who:
+          type: array
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/AccessPolicyName" }
+        except:
+          type: array
+          maxItems: 1000
+          description: Only for a block. Who it skips.
+          items: { $ref: "#/components/schemas/AccessPolicyName" }
+        where:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          description: >-
+            Organizations, folders, projects or single resources. The policy also
+            applies to everything in them. An allow can have at most 1000 pairs of
+            who and where.
+          items: { $ref: "#/components/schemas/IAMNode" }
+        until:
+          type: string
+          format: date-time
+          description: When it stops applying. Without one it has no end.
+        when:
+          type: string
+          maxLength: 4096
+          description: >-
+            A Cedar expression that must also hold, such as
+            `resource has environment && resource.environment == "production"`.
+
+    AccessPolicyPreviewRequest:
+      type: object
+      required: [name, effect, permissions, where]
+      properties:
+        replaces:
+          type: string
+          format: uuid
+          description: The policy that this one would replace.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 63
+          pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+          description: Unique in the organization.
+        description:
+          type: string
+          maxLength: 4096
+        effect: { $ref: "#/components/schemas/AccessPolicyEffect" }
+        permissions:
+          type: array
+          minItems: 1
+          maxItems: 256
+          description: >-
+            Permissions such as `vm:restart`, or a set of them: `viewer`,
+            `operator`, `editor` and `admin`. A type in front of a set limits it to
+            that type, such as `vm:editor`; `admin` can't be limited. Sets gain
+            permissions as Strato does. A block can also list `vm:*` for a whole
+            type and `*` for everything.
+          items: { type: string }
+        everyone:
+          type: boolean
+          description: Only for a block. Instead of `who`.
+        who:
+          type: array
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/AccessPolicyName" }
+        except:
+          type: array
+          maxItems: 1000
+          description: Only for a block. Who it skips.
+          items: { $ref: "#/components/schemas/AccessPolicyName" }
+        where:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          description: >-
+            Organizations, folders, projects or single resources. The policy also
+            applies to everything in them. An allow can have at most 1000 pairs of
+            who and where.
+          items: { $ref: "#/components/schemas/IAMNode" }
+        until:
+          type: string
+          format: date-time
+          description: When it stops applying. Without one it has no end.
+        when:
+          type: string
+          maxLength: 4096
+          description: >-
+            A Cedar expression that must also hold, such as
+            `resource has environment && resource.environment == "production"`.
+
+    AccessPolicyUpdateRequest:
+      type: object
+      description: >-
+        Fields left out stay as they are. `null` removes a description, an end or a
+        condition. A list replaces the whole list.
+      required: [revision]
+      properties:
+        revision:
+          type: integer
+          description: The revision the caller saw.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 63
+          pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+          description: Unique in the organization.
+        description:
+          type: string
+          maxLength: 4096
+          nullable: true
+        permissions:
+          type: array
+          minItems: 1
+          maxItems: 256
+          description: >-
+            Permissions such as `vm:restart`, or a set of them: `viewer`,
+            `operator`, `editor` and `admin`. A type in front of a set limits it to
+            that type, such as `vm:editor`; `admin` can't be limited. Sets gain
+            permissions as Strato does. A block can also list `vm:*` for a whole
+            type and `*` for everything.
+          items: { type: string }
+        everyone:
+          type: boolean
+          description: Only for a block. Instead of `who`.
+        who:
+          type: array
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/AccessPolicyName" }
+        except:
+          type: array
+          maxItems: 1000
+          description: Only for a block. Who it skips.
+          items: { $ref: "#/components/schemas/AccessPolicyName" }
+        where:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          description: >-
+            Organizations, folders, projects or single resources. The policy also
+            applies to everything in them. An allow can have at most 1000 pairs of
+            who and where.
+          items: { $ref: "#/components/schemas/IAMNode" }
+        until:
+          type: string
+          format: date-time
+          description: When it stops applying. Without one it has no end.
+          nullable: true
+        when:
+          type: string
+          maxLength: 4096
+          description: >-
+            A Cedar expression that must also hold, such as
+            `resource has environment && resource.environment == "production"`.
+          nullable: true
+
+    AccessPolicyPreview:
+      type: object
+      required: [actions, affected, hiddenAffected]
+      properties:
+        actions:
+          type: array
+          description: Every permission it covers today.
+          items: { type: string }
+        people:
+          type: integer
+          description: >-
+            The people it names, also through groups. Left out when it is for
+            everyone.
+        machines:
+          type: integer
+          description: >-
+            The service accounts, VMs, sandboxes and other workloads it names. Left
+            out when it is for everyone.
+        affected:
+          type: array
+          description: >-
+            For an allow, the blocks that take from it. For a block, the allows it
+            takes from.
+          items: { $ref: "#/components/schemas/AccessPolicyPreviewAffected" }
+        hiddenAffected:
+          type: integer
+          description: How many more there are where the caller can't read policies.
+
+    AccessPolicyPreviewAffected:
+      type: object
+      required: [id, name, kind, actions, conditional]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        kind:
+          type: string
+          enum: [policy, guardrail]
+        actions:
+          type: array
+          description: The permissions that both name.
+          items: { type: string }
+        conditional:
+          type: boolean
+          description: >-
+            It has a condition, or is a guardrail that may be for other people, so
+            it may not count.
+
     IAMPolicyCreateRequest:
       type: object
       required: [name, ownerType, ownerId, cedarText]

@@ -107,12 +107,16 @@ final class IAMRequestAuthState: Sendable {
         return IAMRequestAuthState(suspendingCeilingOf: self)
     }
 
-    /// Rule recovery applies the credential ceiling to the actual rule before
-    /// evaluating the principal's authority at a strict ancestor. Only the
-    /// dedicated recovery check in this file may derive this probe state.
-    fileprivate func ruleRecoveryProbe(action: String, targetChain: [IAMNode]) -> IAMRequestAuthState? {
-        guard !targetChain.isEmpty, restriction.permits(action: action, chain: targetChain) else { return nil }
-        return restriction.isUnrestricted ? self : IAMRequestAuthState(suspendingCeilingOf: self)
+    /// Rule recovery applies the credential ceiling to the actual rule, here,
+    /// before evaluating the principal's authority at a strict ancestor.
+    fileprivate func permitsRuleRecovery(action: String, targetChain: [IAMNode]) -> Bool {
+        !targetChain.isEmpty && restriction.permits(action: action, chain: targetChain)
+    }
+
+    /// Only the dedicated recovery check in this file may derive this probe
+    /// state, and only for rules that `permitsRuleRecovery` let through.
+    fileprivate func ruleRecoveryProbe() -> IAMRequestAuthState {
+        restriction.isUnrestricted ? self : IAMRequestAuthState(suspendingCeilingOf: self)
     }
 
     /// The derived probe state. Frozen rather than refreshed, and that is safe
@@ -474,23 +478,23 @@ extension Request {
         return decision.allowed
     }
 
-    /// Check a principal's rule-administration authority at strict ancestors
-    /// after independently enforcing the credential ceiling on the affected
-    /// rule. This does not grant access to those ancestors or serve as a
-    /// general authorization primitive.
-    func canRecoverRuleOnAncestor(at node: IAMNode, write: Bool) async throws -> Bool {
+    /// Which of these nodes' rules the principal administers from a strict
+    /// ancestor, after independently enforcing the credential ceiling on each
+    /// affected rule. This does not grant access to those ancestors or serve
+    /// as a general authorization primitive.
+    func rulesRecoverable(at nodes: Set<IAMNode>, write: Bool) async throws -> Set<IAMNode> {
         let action = write ? "iam:setPolicy" : "iam:readPolicy"
-        let chain = try await IAMResourceTree.ancestors(of: node, on: db)
-        guard let probe = iamAuthState.ruleRecoveryProbe(action: action, targetChain: chain) else { return false }
-        let principal = try requireActingPrincipal()
-        for container in chain.dropFirst() {
-            let decision = try await IAMAuthorizer.authorize(
-                principal: principal, action: action, node: container,
-                context: IAMCheckContext(path: url.path, method: method.rawValue, requestID: id),
-                state: probe, cache: iamCache, app: application, db: db)
-            if decision.allowed { return true }
-        }
-        return false
+        let state = iamAuthState
+        let chains = try await IAMResourceTree.resolve(Array(nodes), cache: iamCache, on: db)
+            .mapValues(\.chain)
+            .filter { state.permitsRuleRecovery(action: action, targetChain: $0.value) }
+        let above = Set(chains.values.flatMap { $0.dropFirst() })
+        guard !above.isEmpty else { return [] }
+        let decisions = try await IAMAuthorizer.authorize(
+            principal: try requireActingPrincipal(), action: action, nodes: Array(above),
+            context: IAMCheckContext(path: url.path, method: method.rawValue, requestID: id),
+            state: state.ruleRecoveryProbe(), cache: iamCache, app: application, db: db)
+        return Set(chains.filter { $0.value.dropFirst().contains { decisions[$0]?.allowed == true } }.keys)
     }
 
     /// Scope a list: the subset of `nodes` the current user may `action`,
