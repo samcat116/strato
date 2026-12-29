@@ -98,7 +98,7 @@ struct LabelPolicyTests {
 
         func whoCan(_ action: String, _ name: String) async throws -> Set<IAMPrincipal> {
             let entries = try await WhoCanService.whoCan(action: action, node: node(name), app: app, on: app.db)
-            return Set(entries.map { IAMPrincipal(type: $0.principal.type, id: $0.principal.id) })
+            return Set(entries.principals.map { IAMPrincipal(type: $0.principal.type, id: $0.principal.id) })
         }
 
         func label(_ vm: String, _ labels: [String: String]) async throws {
@@ -157,8 +157,8 @@ struct LabelPolicyTests {
         }
     }
 
-    private static let payments: [String: Any] = ["type": "label", "key": "team", "value": "payments"]
-    private static let anyTeam: [String: Any] = ["type": "label", "key": "team"]
+    private static let payments: [String: String] = ["type": "label", "key": "team", "value": "payments"]
+    private static let anyTeam: [String: String] = ["type": "label", "key": "team"]
 
     // MARK: - Allows
 

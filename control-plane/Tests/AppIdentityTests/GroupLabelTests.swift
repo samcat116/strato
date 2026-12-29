@@ -29,7 +29,10 @@ struct GroupLabelTests {
             var response: TestingHTTPResponse?
             try await app.test(method, path) { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: tokens[name]!)
-                if let body { try req.content.encode(body) }
+                if let body {
+                    req.headers.contentType = .json
+                    req.body = ByteBuffer(data: try JSONEncoder().encode(body))
+                }
             } afterResponse: {
                 response = $0
             }

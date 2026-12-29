@@ -163,8 +163,8 @@ struct AccessPolicySetTests {
             let export = try response.content.decode(AccessPolicyController.Export.self)
             #expect(export.skipped.contains { $0.name == "over" && $0.reason == "It has ended" })
             let nights = try #require(export.policies.first { $0.name == "night-shift" })
-            #expect(nights.who == ["group/Night Shift"] && nights.where == ["project/Shop"])
-            #expect(try #require(export.policies.first { $0.name == "keep-web" }).where == ["vm/Shop/web"])
+            #expect(nights.who == ["group/Night Shift"] && nights.where == [.init("project/Shop")])
+            #expect(try #require(export.policies.first { $0.name == "keep-web" }).where == [.init("vm/Shop/web")])
 
             // As they came, the way the CLI sends them back.
             let raw = try #require(
