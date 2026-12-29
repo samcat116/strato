@@ -1,16 +1,20 @@
 "use client";
 
-import { PoliciesSection } from "@/components/iam";
+import { Suspense } from "react";
+
 import { OrgAccessPage } from "@/components/layout/org-access-page";
+import { PolicyList } from "@/components/policies";
 
 export default function PoliciesPage() {
   return (
     <OrgAccessPage
       title="Policies"
-      info="Cedar policies that permit or forbid actions in the organization. A forbid always wins, even over a role."
+      info="A policy says what is allowed or blocked, for whom, where and until when. Nobody has access without one."
     >
-      {({ orgId, canManage }) => (
-        <PoliciesSection ownerType="organization" ownerId={orgId} canManage={canManage} />
+      {({ orgId }) => (
+        <Suspense>
+          <PolicyList key={orgId} organizationId={orgId} />
+        </Suspense>
       )}
     </OrgAccessPage>
   );

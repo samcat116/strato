@@ -87,7 +87,7 @@ const identityKeys = () => [
   ["workload-identity"],
   ["vms"],
   ["sandboxes"],
-  ["project-members"],
+  ["access-policies"],
 ];
 
 export function useSetCertificate() {

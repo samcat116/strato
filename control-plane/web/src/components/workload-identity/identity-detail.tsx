@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { PolicyReach } from "@/components/policies";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Input } from "@/components/ui/input";
@@ -23,23 +24,19 @@ import {
 } from "@/lib/hooks/use-workload-identity";
 import { useAuth } from "@/providers";
 import { confirmAction } from "@/providers/confirmation-provider";
-import type { Project } from "@/lib/api/projects";
 import type { WorkloadIdentity } from "@/types/api";
-import { IdentityRoles } from "./identity-roles";
-import { identityPlace } from "./identity";
+import { identityPlace, policyText, principalOf } from "./identity";
 
 /** Everything about one identity, and what the viewer may change about it. */
 export function IdentityDetail({
   organizationId,
   identity,
   problem,
-  projects,
   onClose,
 }: {
   organizationId: string;
   identity: WorkloadIdentity;
   problem: string | undefined;
-  projects: Project[];
   onClose: () => void;
 }) {
   const isAccount = identity.kind === "service_account";
@@ -84,13 +81,12 @@ export function IdentityDetail({
       </div>
 
       <Section title="What it can do in Strato">
-        <IdentityRoles identity={identity} projects={projects} />
-        {identity.group === "access" && (
-          <p className="text-xs text-muted-foreground">
-            Some of Strato&apos;s API only accepts people so far, whatever the role
-            says.
+        {identity.policies.map((policy, index) => (
+          <p key={policy.id ?? index} className="border-b border-border pb-2 break-words">
+            {policyText(policy)}
           </p>
-        )}
+        ))}
+        <PolicyReach {...principalOf(identity)} />
       </Section>
 
       {isAccount ? (
@@ -394,7 +390,7 @@ function Removal({
     const confirmed = await confirmAction({
       title: isAccount ? "Delete service account" : "Revoke identity",
       description: guest
-        ? `Revoke the identity of ${identity.name}? It loses its roles and its certificate for good. To give this ${guest} an identity again, you would have to replace it.`
+        ? `Revoke the identity of ${identity.name}? It loses its access and its certificate for good. To give this ${guest} an identity again, you would have to replace it.`
         : `${isAccount ? "Delete" : "Revoke"} ${identity.name}? Whatever uses it loses its access immediately.`,
       confirmLabel: isAccount ? "Delete" : "Revoke",
     });

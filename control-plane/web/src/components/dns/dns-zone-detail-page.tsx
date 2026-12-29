@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PlaceAccess } from "@/components/policies";
 import {
   Card,
   CardAction,
@@ -285,6 +286,7 @@ export function DNSZoneDetailPage({ id }: { id: string }) {
       <DNSZoneOutsideCard zone={zone} onChanged={refresh} />
       <DNSZoneNetworksCard zone={zone} onChanged={refresh} />
       <DerivedRecordsCard zone={zone} />
+      <PlaceAccess type="dns_zone" id={zone.id} />
       {editing && (
         <DNSZoneFormDialog
           zone={zone}

@@ -11,6 +11,7 @@ import {
   useLabelSelection,
 } from "@/components/metadata";
 import { ResourceTable } from "@/components/ui/resource-table";
+import { AccessAction } from "@/components/policies";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
 import {
@@ -136,6 +137,11 @@ export function LoadBalancerTable({
           </TableCell>
           <TableCell className="text-right">
             <MetadataRowAction target={metadataTargets.loadBalancer(loadBalancer)} />
+            <AccessAction
+              type="load_balancer"
+              id={loadBalancer.id}
+              name={loadBalancer.name}
+            />
             <RowAction
               icon={ListChecks}
               label={`Manage listeners and backends for ${loadBalancer.name}`}

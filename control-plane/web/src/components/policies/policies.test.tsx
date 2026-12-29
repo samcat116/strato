@@ -1,0 +1,262 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ApiError } from "@/lib/api/client";
+import { confirmAction } from "@/providers/confirmation-provider";
+import type { AccessPolicy } from "@/types/api";
+import { PlaceAccess, PolicyEditor, PolicyList } from ".";
+
+const router = vi.hoisted(() => ({ push: vi.fn() }));
+const search = vi.hoisted(() => ({ value: "" }));
+const mayShare = vi.hoisted(() => ({ value: true }));
+const api = vi.hoisted(() => ({
+  list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), preview: vi.fn(), lookUp: vi.fn(),
+}));
+const billing = vi.hoisted(() => ({ type: "project" as const, id: "p-1", name: "billing" }));
+const web = vi.hoisted(() => ({
+  type: "virtual_machine" as const, id: "vm-1", name: "web-1", project: "billing",
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  useSearchParams: () => new URLSearchParams(search.value),
+}));
+vi.mock("@/lib/api/access-policies", () => ({ accessPoliciesApi: api }));
+vi.mock("@/lib/hooks", async (original) => ({
+  ...(await original<object>()),
+  usePermissions: () => ({ permissions: { set_policy: mayShare.value } }),
+}));
+vi.mock("@/providers/confirmation-provider", () => ({ confirmAction: vi.fn() }));
+vi.mock("@/components/layout/org-access-page", () => ({
+  PageActions: ({ children }: { children: React.ReactNode }) => children,
+}));
+vi.mock("./use-policy-options", () => ({
+  useNameOptions: () => ({
+    principals: [{ key: "virtual_machine/vm-1", item: web, label: "web-1", group: "VMs" }],
+    places: [{ key: "project/p-1", item: billing, label: "billing", group: "Projects" }],
+    isLoading: false,
+  }),
+  usePermissionOptions: () => [
+    { key: "vm:editor", label: "Editor on VMs", group: "Sets for one type" },
+    { key: "vm:restart", label: "Restart: VMs", detail: "vm:restart", group: "Single permissions for VMs" },
+  ],
+}));
+
+const policy = (over: Partial<AccessPolicy> = {}): AccessPolicy => ({
+  id: "1", organizationId: "org", name: "billing-viewers", effect: "allow", permissions: ["viewer"],
+  everyone: false, who: [web], except: [], where: [billing], hiddenPlaces: 0, ended: false, origin: "manual",
+  canChange: true, revision: 3, ...over,
+});
+
+function show(page: React.ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}>{page}</QueryClientProvider>);
+}
+
+const file = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Policy file" });
+const type = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
+/** Types in a picker and takes the first thing it offers. */
+function pick(name: string, text: string) {
+  const field = screen.getByRole("combobox", { name });
+  fireEvent.focus(field);
+  type(field, text);
+  fireEvent.keyDown(field, { key: "Enter" });
+}
+
+beforeEach(() => {
+  search.value = "";
+  mayShare.value = true;
+  vi.mocked(confirmAction).mockResolvedValue(true);
+  api.list.mockResolvedValue([]);
+  api.preview.mockResolvedValue({ actions: ["vm:restart"], people: 0, machines: 1, affected: [], hiddenAffected: 0 });
+});
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
+
+describe("the policy editor", () => {
+  it("keeps the form and the file the same, whichever is edited", async () => {
+    show(<PolicyEditor organizationId="org" place={billing} />);
+    expect(file().value).toContain("- project: billing");
+    expect(screen.getByRole("button", { name: "Create Policy" })).toBeDisabled();
+
+    type(screen.getByLabelText("Name"), "Web Restarts");
+    pick("Add a permission", "restart");
+    pick("Add who it is for", "web");
+    expect(file().value).toContain("name: web-restarts\nallow:\n  - vm:restart\nwho:\n  - vm: billing/web-1");
+
+    type(file(), file().value.replace("vm:restart", "vm:editor"));
+    expect(screen.getByText("Editor on VMs")).toBeInTheDocument();
+    expect(screen.queryByText("Restart: VMs")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create Policy" }));
+    await waitFor(() =>
+      expect(api.create).toHaveBeenCalledWith({
+        name: "web-restarts", effect: "allow", permissions: ["vm:editor"], everyone: false,
+        who: [{ type: "virtual_machine", id: "vm-1" }], except: [], where: [{ type: "project", id: "p-1" }],
+      })
+    );
+    expect(router.push).toHaveBeenCalledWith("/access/policies");
+  });
+
+  it("won't save while the file has a mistake, and a form edit replaces the file", () => {
+    show(<PolicyEditor organizationId="org" policy={policy()} />);
+    const saved = file().value;
+    type(file(), saved.replace("allow:", "alow:"));
+    expect(screen.getByText(/"alow" isn't a field/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save Policy" })).toBeDisabled();
+
+    type(screen.getByLabelText("Description"), "why");
+    expect(file().value).toContain("description: why\nallow:");
+    expect(screen.getByRole("button", { name: "Save Policy" })).toBeEnabled();
+  });
+
+  it("won't turn a saved allow into a block", () => {
+    show(<PolicyEditor organizationId="org" policy={policy()} />);
+    const saved = file().value;
+    type(file(), saved.replace("allow:", "block:"));
+    expect(screen.getByText(/An allow can't become a block/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save Policy" })).toBeDisabled();
+    type(file(), saved);
+    expect(screen.getByRole("button", { name: "Save Policy" })).toBeEnabled();
+  });
+
+  it("asks the server for a name that the form doesn't know", async () => {
+    api.lookUp.mockResolvedValueOnce({
+      who: [{ type: "user", id: "u-1", name: "bob" }], where: [],
+    });
+    show(<PolicyEditor organizationId="org" policy={policy()} />);
+    type(file(), file().value.replace("vm: billing/web-1", "user: bob@example.com"));
+    expect(screen.getByRole("button", { name: "Save Policy" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Remove bob" })).toBeInTheDocument();
+    expect(api.lookUp).toHaveBeenCalledWith("org", { who: ["user/bob@example.com"], where: [] });
+
+    api.lookUp.mockRejectedValueOnce(new ApiError(400, "You can see no user named 'eve'"));
+    type(file(), file().value.replace("bob@example.com", "eve"));
+    expect(await screen.findByText(/You can see no user named 'eve'/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save Policy" })).toBeDisabled();
+  });
+
+  it("keeps what changed while a name was looked up", async () => {
+    let answer: (found: object) => void = () => {};
+    api.lookUp.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    show(<PolicyEditor organizationId="org" policy={policy()} />);
+    pick("Add who it is for", "user/mia");
+    fireEvent.click(screen.getByRole("button", { name: "Remove web-1" }));
+    // Saving now would leave the name out.
+    type(screen.getByLabelText("Description"), "why");
+    expect(screen.getByRole("button", { name: "Save Policy" })).toBeDisabled();
+    answer({ who: [{ type: "user", id: "u-1", name: "mia" }], where: [] });
+    await waitFor(() => expect(file().value).toContain("- user: mia"));
+    expect(screen.getByRole("button", { name: "Save Policy" })).toBeEnabled();
+    expect(file().value).not.toContain("web-1");
+  });
+
+  it("sends only what changed, with the revision it started from", async () => {
+    show(<PolicyEditor organizationId="org" policy={policy({ until: "2027-02-01T00:00:00Z" })} />);
+    api.update.mockRejectedValueOnce(new ApiError(409, "Someone changed this policy"));
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "why" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Policy" }));
+    // The refusal is shown, and the edits stay.
+    expect(await screen.findByRole("alert")).toHaveTextContent("Someone changed this policy");
+    expect(api.update).toHaveBeenCalledWith("1", { revision: 3, description: "why" });
+    expect(screen.getByLabelText("Description")).toHaveValue("why");
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("shows whom a block takes permissions from before it is saved", async () => {
+    api.preview.mockResolvedValue({
+      actions: ["vm:delete"], affected: [
+        { id: "2", name: "billing-admins", kind: "policy", actions: ["vm:delete"], conditional: false },
+      ], hiddenAffected: 1,
+    });
+    show(<PolicyEditor organizationId="org" policy={policy({ effect: "block", everyone: true, who: [] })} />);
+    expect(await screen.findByText("billing-admins")).toBeInTheDocument();
+    expect(screen.getByText(/Blocks\s*everyone\s*from\s*1 permission/)).toBeInTheDocument();
+    expect(screen.getByText(/1 more that you can't see/)).toBeInTheDocument();
+  });
+
+  it("is read-only for a policy that comes from files, and says so", () => {
+    show(
+      <PolicyEditor
+        organizationId="org"
+        policy={policy({ canChange: false, origin: "files", originRef: "infra/policies" })}
+      />
+    );
+    expect(screen.getByText(/From files in infra\/policies/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save Policy" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+    expect(file()).toHaveAttribute("readonly");
+    expect(screen.getByLabelText("Name")).toBeDisabled();
+  });
+});
+
+describe("the list of policies", () => {
+  const block = policy({ id: "2", name: "no-deletes", effect: "block", permissions: ["vm:delete"], everyone: true, who: [] });
+  const ended = policy({ id: "3", name: "last-week", ended: true, until: "2026-12-01T00:00:00Z" });
+
+  it("hides ended policies, and filters by effect", async () => {
+    api.list.mockResolvedValue([policy(), block, ended]);
+    show(<PolicyList organizationId="org" />);
+    expect(await screen.findByRole("link", { name: "billing-viewers" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "last-week" })).not.toBeInTheDocument();
+
+    type(screen.getByRole("combobox", { name: "Effect" }), "block");
+    expect(screen.queryByRole("link", { name: "billing-viewers" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "no-deletes" })).toBeInTheDocument();
+
+    type(screen.getByRole("combobox", { name: "Effect" }), "");
+    type(screen.getByRole("combobox", { name: "Show" }), "ended");
+    expect(screen.getAllByRole("link", { name: /last-week|billing-viewers|no-deletes/ })).toHaveLength(1);
+  });
+
+  it("deletes only what the viewer may change, after asking", async () => {
+    api.list.mockResolvedValue([policy(), { ...block, canChange: false }]);
+    show(<PolicyList organizationId="org" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete billing-viewers" }));
+    await waitFor(() => expect(api.delete.mock.calls[0][0]).toBe("1"));
+    expect(confirmAction).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Delete no-deletes" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View no-deletes" })).toBeInTheDocument();
+  });
+
+  it("narrows to one person, and carries them into a new policy", async () => {
+    search.value = "who=user/u-1";
+    api.list.mockResolvedValue([policy({ who: [{ type: "user", id: "u-1", name: "bob" }] })]);
+    show(<PolicyList organizationId="org" />);
+    expect(await screen.findByText("bob", { selector: "strong" })).toBeInTheDocument();
+    expect(api.list).toHaveBeenCalledWith({ who: "user/u-1" }, expect.anything());
+    expect(screen.getByRole("link", { name: "Create Policy" })).toHaveAttribute(
+      "href", "/access/policies/new?who=user/u-1"
+    );
+  });
+});
+
+describe("the access of a place", () => {
+  it("shows what reaches it, with blocks apart and ended policies left out", async () => {
+    api.list.mockResolvedValue([
+      policy(),
+      policy({ id: "2", name: "no-deletes", effect: "block" }),
+      policy({ id: "3", name: "last-week", ended: true }),
+    ]);
+    show(<PlaceAccess type="virtual_machine" id="vm-1" />);
+    const link = await screen.findByRole("link", { name: "no-deletes" });
+    const blocked = link.closest<HTMLElement>("[data-slot=card]")!;
+    expect(within(blocked).getByText("What is blocked here")).toBeInTheDocument();
+    expect(within(blocked).queryByRole("link", { name: "billing-viewers" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "last-week" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Create Policy" })).toHaveAttribute(
+      "href", "/access/policies/new?where=virtual_machine/vm-1"
+    );
+  });
+
+  it("offers no new policy to someone who can't add one, and says who may look", async () => {
+    mayShare.value = false;
+    api.list.mockRejectedValue(new ApiError(403, "Forbidden"));
+    show(<PlaceAccess type="virtual_machine" id="vm-1" />);
+    expect(await screen.findByText(/You may not see who can reach this VM/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Create Policy" })).not.toBeInTheDocument();
+  });
+});
